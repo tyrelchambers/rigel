@@ -32,11 +32,13 @@ export interface IssuerRef {
 }
 
 export interface Certificate {
-  metadata: ObjectMeta;
+  metadata: ObjectMeta & { resourceVersion?: string };
   spec?: {
     dnsNames?: string[];
+    commonName?: string;
     secretName?: string;
     issuerRef?: IssuerRef;
+    renewBefore?: string;
   };
   status?: {
     conditions?: Condition[];
@@ -98,6 +100,11 @@ export interface RequestNode {
   namespace?: string;
   ready: boolean;
   reason: string;
+  /** Ready condition message, when cert-manager gave one. */
+  message: string;
+  /** "True" approved, "False" denied, undefined when nobody has decided yet. */
+  approved?: string;
+  createdAt?: string;
   order: OrderNode | null;
 }
 
