@@ -1,315 +1,206 @@
 import { useEffect, useMemo, useState } from "react";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowRightArrowLeft } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import { useCluster, filterByNamespace } from "@/store/cluster";
 import { subscribe, unsubscribe } from "@/lib/ws";
 import { handoffToChat } from "@/lib/chatHandoff";
-import { viewYaml } from "@/store/yamlViewer";
+import { editYaml, viewYaml } from "@/store/yamlViewer";
+import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { KindAccessNotice } from "@/components/KindAccessNotice";
-import { ListRow } from "@/panels/components/ListRow";
-import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
-import { TagPill } from "@/panels/components/TagPill";
-import { StatusBadge } from "@/panels/components/StatusBadge";
+import { useForwards, type ActionBlock } from "@/lib/api";
 import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
-import { useFocusRow } from "@/panels/components/useFocusRow";
-import { useForwards } from "@/lib/api";
-import type { Service } from "./types";
-import type { Pod } from "../pods/types";
-import {
-  typeLabel,
-  isExternalName,
-  portSummaries,
-  externalAddress,
-  endpointCount,
-  matchesSearch,
-  sortServices,
-} from "./servicesDisplay";
-import { getForwardingServices } from "./portForward";
-import { ActiveForwardsList } from "./ActiveForwardsList";
-import { PortForwardDialog, type PortForwardTarget } from "./PortForwardDialog";
+import { HealthGroupedList } from "@/panels/components/health/HealthGroupedList";
+import type { HealthEntry } from "@/panels/components/health/tones";
+import { LoadingState } from "@/panels/components/LoadingState";
 import { PanelHeader } from "@/panels/components/PanelHeader";
 import { PanelSearch } from "@/panels/components/PanelSearch";
-import { ServiceDetail } from "./ServiceDetail";
+import { PanelSelect } from "@/panels/components/PanelSelect";
+import { PanelSort, applySort } from "@/panels/components/PanelSort";
+import { useFocusRow } from "@/panels/components/useFocusRow";
+import type { Service, ServicePort } from "./types";
+import { ActiveForwardsList } from "./ActiveForwardsList";
+import { forwardsTo } from "./portForward";
+import { PortForwardDialog, type PortForwardTarget } from "./PortForwardDialog";
+import { ServiceDrawer } from "./ServiceDrawer";
+import { SERVICE_GROUPS, summarizeService, type ServiceContext, type ServiceGroup, type ServiceSummary } from "./serviceHealth";
+import type { ServiceActions } from "./serviceMenu";
+import { ServiceRow } from "./ServiceRow";
+import { SERVICE_SORT_OPTIONS, canForward, matchesSearch, typeLabel } from "./servicesDisplay";
 
-// ---------------------------------------------------------------------------
-// IMPLEMENTED: Port-forward (docs/parity/portforward.md).
-// Errors/Logs/Explain handoffs use handoffToChat.
-// Read-only panel — no destructive mutations. Port-forward remains in row strip.
-// ---------------------------------------------------------------------------
+type GroupBy = "health" | "namespace" | "type";
+
+type Entry = HealthEntry<Service, ServiceSummary>;
+
+const SECTION_OF: Record<GroupBy, ((svc: Service) => string) | undefined> = {
+  health: undefined,
+  namespace: (svc) => svc.metadata.namespace ?? "default",
+  type: typeLabel,
+};
+
+const WATCHED_KINDS = ["services", "pods", "deployments", "statefulsets", "daemonsets", "ingresses"];
+
+const CONTEXT_KINDS = ["pods", "deployments", "statefulsets", "daemonsets"] as const;
+
+function serviceKey(svc: Service): string {
+  return svc.metadata.uid;
+}
 
 export default function ServicesPanel() {
   const resources = useCluster((s) => s.resources);
+  const accessByKind = useCluster((s) => s.accessByKind);
   const isLoading = useCluster((s) => s.isLoading);
   const error = useCluster((s) => s.error);
   const namespaceFilter = useCluster((s) => s.namespaceFilter);
-  const access = useCluster((s) => s.accessByKind["services"]);
+  const access = accessByKind["services"];
 
   const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [sortValue, setSortValue] = useState("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [groupFilter, setGroupFilter] = useState<ServiceGroup | "all">("all");
+  const [groupBy, setGroupBy] = useState<GroupBy>("health");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [forwardTarget, setForwardTarget] = useState<PortForwardTarget | null>(null);
+  const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
 
-  // Active port-forwards (polled every 3s)
   const { data: forwards = [] } = useForwards();
 
   useEffect(() => {
-    subscribe("services", "*");
-    return () => unsubscribe("services", "*");
+    for (const kind of WATCHED_KINDS) subscribe(kind, "*");
+    return () => {
+      for (const kind of WATCHED_KINDS) unsubscribe(kind, "*");
+    };
   }, []);
 
   const allServices = useMemo(
-    () => sortServices(filterByNamespace(resources["services"] as Record<string, Service>, namespaceFilter)),
+    () => filterByNamespace(resources["services"], namespaceFilter) as Service[],
     [resources, namespaceFilter],
   );
-  const filtered = useMemo(
-    () => allServices.filter((s) => matchesSearch(s, search)),
-    [allServices, search],
-  );
+  const summaries = useMemo(() => {
+    const context = Object.fromEntries(
+      CONTEXT_KINDS.map((kind) => {
+        const readable = (accessByKind[kind]?.status ?? "ok") === "ok";
+        const slice = resources[kind];
+        return [kind, readable && slice ? Object.values(slice) : undefined];
+      }),
+    ) as unknown as ServiceContext;
+    return new Map(allServices.map((svc) => [svc, summarizeService(svc, context)]));
+  }, [allServices, resources, accessByKind]);
+  const entries = useMemo<Entry[]>(() => {
+    const matched = allServices.filter((svc) => matchesSearch(svc, search));
+    const option = SERVICE_SORT_OPTIONS.find((o) => o.value === sortValue);
+    return applySort(matched, option, sortDir).map((item) => ({ item, key: serviceKey(item), summary: summaries.get(item)! }));
+  }, [allServices, summaries, search, sortValue, sortDir]);
+  const shown = groupFilter === "all" ? entries : entries.filter((e) => e.summary.group === groupFilter);
+  const selected = allServices.find((svc) => serviceKey(svc) === selectedKey);
 
-  const pods = useMemo(
-    () => Object.values((resources["pods"] ?? {}) as Record<string, Pod>),
-    [resources],
-  );
+  useFocusRow("service", allServices, serviceKey, (k) => {
+    setSelectedKey(k);
+    setGroupFilter("all");
+    setSearch("");
+    setCollapsed(new Set());
+  });
 
-  const forwardingUids = useMemo(
-    () => getForwardingServices(forwards, allServices),
-    [forwards, allServices],
-  );
-
-  const shown = filtered.length;
-
-  useFocusRow("service", allServices, (svc) => svc.metadata.uid, (k) => setExpanded((prev) => new Set(prev).add(k)));
-
-  function toggleExpand(uid: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
-      return next;
-    });
-  }
-
-  function askClaude(svc: Service, topic: "Errors" | "Logs" | "Explain") {
-    handoffToChat(buildHandoffPrompt("service", svc.metadata.name, svc.metadata.namespace, topic));
-  }
-
-  function openForwardDialog(svc: Service) {
-    const ports = svc.spec?.ports ?? [];
-    if (ports.length === 0) return;
+  function openForward(svc: Service, port: ServicePort) {
     setForwardTarget({
       service: svc.metadata.name,
       namespace: svc.metadata.namespace ?? "default",
-      remotePort: ports[0].port,
+      remotePort: port.port,
     });
+  }
+
+  function actionsFor(svc: Service): ServiceActions {
+    const { name, namespace } = svc.metadata;
+    const port = svc.spec?.ports?.find((p) => canForward(svc, p));
+    const topic = summaries.get(svc)?.group === "attention" ? "Errors" : "Explain";
+    return {
+      ask: () => handoffToChat(buildHandoffPrompt("service", name, namespace, topic)),
+      forward: port ? () => openForward(svc, port) : null,
+      editYaml: () => editYaml("service", name, namespace),
+      viewYaml: () => viewYaml("service", name, namespace),
+      remove: () =>
+        setPendingAction({
+          kind: "deleteResource",
+          resourceKind: "service",
+          name,
+          namespace,
+          destructive: true,
+          label: `Delete service ${name}`,
+        }),
+    };
   }
 
   return (
     <div className="flex h-full flex-col">
-      <PanelHeader
-        title="Services"
-        subtitle="ClusterIP · NodePort · LoadBalancer"
-        count={shown}
-        loading={isLoading}
-      >
-        <PanelSearch
-          value={search}
-          onValueChange={setSearch}
-          placeholder="Search services…"
-          className="w-56"
+      <PanelHeader title="Services" subtitle="Stable addresses for your pods" count={shown.length} loading={isLoading}>
+        <PanelSearch value={search} onValueChange={setSearch} placeholder="Search name, port, selector" className="w-56" />
+        <PanelSelect value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)} ariaLabel="Group by" className="max-w-44">
+          <option value="health">Group: Health</option>
+          <option value="namespace">Group: Namespace</option>
+          <option value="type">Group: Type</option>
+        </PanelSelect>
+        <PanelSort
+          options={SERVICE_SORT_OPTIONS}
+          value={sortValue}
+          onValueChange={setSortValue}
+          direction={sortDir}
+          onDirectionChange={setSortDir}
         />
       </PanelHeader>
 
-      <div className="flex-1 overflow-auto">
-        {/* Error banner */}
-        {error && (
-          <pre className="bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
-            {error}
-          </pre>
+      {error && (
+        <pre className="shrink-0 bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
+          {error}
+        </pre>
+      )}
+
+      <HealthGroupedList
+        entries={entries}
+        groups={SERVICE_GROUPS}
+        filter={groupFilter}
+        onFilterChange={setGroupFilter}
+        sectionOf={SECTION_OF[groupBy]}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        leading={forwards.length > 0 && <ActiveForwardsList forwards={forwards} />}
+        renderRow={(entry) => (
+          <ServiceRow
+            service={entry.item}
+            rowKey={entry.key}
+            summary={entry.summary}
+            forwarding={forwardsTo(entry.item, forwards).some((f) => f.status === "running")}
+            selected={entry.key === selectedKey}
+            actions={actionsFor(entry.item)}
+            onSelect={() => setSelectedKey(entry.key === selectedKey ? null : entry.key)}
+          />
         )}
-
-        {/* Active port-forwards (hidden when none) */}
-        <div className="px-3 pt-2">
-          <ActiveForwardsList forwards={forwards} />
-        </div>
-
-        {/* Row list */}
-        <div className="flex flex-col gap-0.5 px-3 py-2">
-        {filtered.map((svc) => {
-          const uid = svc.metadata.uid;
-          const isOpen = expanded.has(uid);
-          const type = typeLabel(svc);
-          const clusterIP = svc.spec?.clusterIP;
-          const showClusterIP = !!clusterIP && clusterIP !== "None";
-          const summaries = portSummaries(svc.spec?.ports);
-          const endpoints = endpointCount(svc, pods);
-          const external = externalAddress(svc);
-          const isForwarding = forwardingUids.has(uid);
-          const notExternalName = !isExternalName(svc);
-          const canForward = notExternalName && (svc.spec?.ports ?? []).length > 0;
-
-          const rowMenu = (
-            <>
-              <ContextMenuItem onClick={() => askClaude(svc, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(svc, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(svc, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-              {canForward && (
-                <>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem onClick={() => openForwardDialog(svc)}>Forward…</ContextMenuItem>
-                </>
-              )}
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => viewYaml("service", svc.metadata.name, svc.metadata.namespace)}>View YAML…</ContextMenuItem>
-              <ContextMenuItem onClick={() => toggleExpand(uid)}>{isOpen ? "Collapse" : "Manage…"}</ContextMenuItem>
-            </>
-          );
-
-          return (
-            <ListRow
-              key={uid}
-              rowKey={uid}
-              isOpen={isOpen}
-              onToggle={() => toggleExpand(uid)}
-              contextMenu={rowMenu}
-              expandedContent={<ServiceDetail service={svc} />}
-            >
-              {/* Name */}
-              <button
-                type="button"
-                onClick={() => toggleExpand(uid)}
-                className="shrink-0 font-mono text-xs font-medium leading-none hover:underline text-foreground"
-              >
-                {svc.metadata.name}
-              </button>
-
-              {/* Namespace chip */}
-              <span
-                className="text-3xs"
-                style={{
-                  fontFamily: "ui-monospace, monospace",
-                  color: "var(--fg-tertiary)",
-                  background: "var(--surface-sunken)",
-                  padding: "1px 5px",
-                  borderRadius: 4,
-                  border: "1px solid #26272B",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {svc.metadata.namespace ?? "—"}
-              </span>
-
-              {/* Type — purple TagPill */}
-              <TagPill label={type} />
-
-              {/* Cluster IP — dim */}
-              {showClusterIP && (
-                <span
-                  className="text-3xs"
-                  style={{
-                    fontFamily: "ui-monospace, monospace",
-                    color: "var(--fg-secondary)",
-                    whiteSpace: "nowrap",
-                    flexShrink: 1,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    minWidth: 0,
-                  }}
-                >
-                  {clusterIP}
-                </span>
-              )}
-
-              {/* Ports — dim */}
-              {summaries.length > 0 && (
-                <span
-                  className="text-3xs"
-                  style={{
-                    fontFamily: "ui-monospace, monospace",
-                    color: "var(--fg-tertiary)",
-                    whiteSpace: "nowrap",
-                    flexShrink: 1,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    minWidth: 0,
-                  }}
-                  title={summaries.join(", ")}
-                >
-                  {summaries.join(", ")}
-                </span>
-              )}
-
-              {/* Spacer */}
-              <span className="flex-1" />
-
-              {/* Forwarding badge */}
-              {isForwarding && (
-                <span
-                  className="inline-flex items-center gap-1 shrink-0 text-3xs"
-                  style={{
-                    fontFamily: "ui-monospace, monospace",
-                    fontWeight: 500,
-                    color: "var(--status-running)",
-                    background: "rgba(16,185,129,0.12)",
-                    padding: "1px 5px",
-                    borderRadius: 4,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  <FontAwesomeIcon icon={faArrowRightArrowLeft} className="size-2.5" />
-                  Forwarding
-                </span>
-              )}
-
-              {/* Endpoint count badge — red if 0 */}
-              {endpoints !== null && (
-                <StatusBadge
-                  label={`${endpoints} ep`}
-                  variant={endpoints === 0 ? "error" : "neutral"}
-                  title={`${endpoints} endpoint${endpoints !== 1 ? "s" : ""}`}
-                />
-              )}
-
-              {/* External address — dim */}
-              {external && (
-                <span
-                  className="text-3xs"
-                  style={{
-                    fontFamily: "ui-monospace, monospace",
-                    color: "var(--fg-secondary)",
-                    whiteSpace: "nowrap",
-                    flexShrink: 1,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    minWidth: 0,
-                    maxWidth: "12rem",
-                  }}
-                  title={external}
-                >
-                  {external}
-                </span>
-              )}
-            </ListRow>
-          );
-        })}
-      </div>
-
-        {/* Empty / filtered-to-zero states */}
+        drawer={
+          selected && (
+            <ServiceDrawer
+              key={selectedKey}
+              service={selected}
+              summary={summaries.get(selected)!}
+              forwards={forwardsTo(selected, forwards)}
+              actions={actionsFor(selected)}
+              onForward={(port) => openForward(selected, port)}
+              onClose={() => setSelectedKey(null)}
+            />
+          )
+        }
+      >
+        {isLoading && allServices.length === 0 && <LoadingState message="Loading services…" />}
         {allServices.length === 0 &&
           (access && access.status !== "ok" ? (
             <KindAccessNotice kind="services" access={access} />
           ) : (
             !isLoading && <p className="px-4 py-4 text-sm text-muted-foreground">No services found</p>
           ))}
-        {!isLoading && allServices.length > 0 && filtered.length === 0 && (
-          <p className="px-4 py-4 text-sm text-muted-foreground">No services match search</p>
+        {!isLoading && allServices.length > 0 && shown.length === 0 && (
+          <p className="px-5 py-4 text-sm text-muted-foreground">No services match your filters</p>
         )}
-      </div>
+      </HealthGroupedList>
 
-      {/* Start-a-forward dialog */}
-      <PortForwardDialog
-        target={forwardTarget}
-        activeForwards={forwards}
-        onClose={() => setForwardTarget(null)}
-      />
+      <PortForwardDialog target={forwardTarget} activeForwards={forwards} onClose={() => setForwardTarget(null)} />
+
+      <ConfirmSheet action={pendingAction} open={!!pendingAction} onClose={() => setPendingAction(null)} />
     </div>
   );
 }

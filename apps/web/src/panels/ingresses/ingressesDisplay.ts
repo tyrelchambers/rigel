@@ -115,6 +115,24 @@ export function siteUrl(ingress: Ingress): string | null {
   return null;
 }
 
+export interface Endpoint {
+  host: string;
+  url: string;
+}
+
+export function serviceEndpoints(serviceNames: Set<string>, namespace: string, ingresses: Ingress[]): Endpoint[] {
+  const byHost = new Map<string, Endpoint>();
+  for (const ing of ingresses) {
+    if ((ing.metadata.namespace ?? "default") !== namespace) continue;
+    for (const route of flattenRoutes(ing)) {
+      if (!serviceNames.has(route.service) || byHost.has(route.host)) continue;
+      const url = hostUrl(ing, route.host);
+      if (url) byHost.set(route.host, { host: route.host, url });
+    }
+  }
+  return [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host));
+}
+
 const byName = (a: Ingress, b: Ingress) => a.metadata.name.localeCompare(b.metadata.name);
 
 const createdAt = (i: Ingress) => Date.parse(i.metadata.creationTimestamp ?? "") || 0;

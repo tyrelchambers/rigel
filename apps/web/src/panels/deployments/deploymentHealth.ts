@@ -3,7 +3,6 @@ import type { RawObject } from "@rigel/k8s/src/issues/types";
 import type { HealthSummary, Tone } from "@/panels/components/health/tones";
 import type { Deployment } from "./types";
 import type { Pod } from "../pods/types";
-import { restartCount } from "../pods/podDisplay";
 import { pastStartupGrace, podProblem, podReady, problemDetail, problemReason, sentence } from "../pods/podHealth";
 import { childPods, desiredReplicas } from "./deploymentDisplay";
 
@@ -21,7 +20,7 @@ export interface DeploymentSummary extends HealthSummary<HealthGroup> {
   ready: number;
   failing: number;
   deployedAt: string | undefined;
-  pods: { pod: Pod; tone: Tone; restarts: number }[];
+  pods: { pod: Pod; tone: Tone }[];
 }
 
 const TONE_ORDER: Tone[] = ["failing", "progressing", "ok"];
@@ -60,7 +59,7 @@ export function summarizeDeployment(d: Deployment, allPods: Pod[], now: Date = n
   const pods = live
     .map((pod) => {
       const tone: Tone = failing.includes(pod) ? "failing" : podReady(pod) ? "ok" : "progressing";
-      return { pod, tone, restarts: restartCount(pod) };
+      return { pod, tone };
     })
     .sort(
       (a, b) =>

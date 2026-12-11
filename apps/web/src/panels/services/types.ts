@@ -40,6 +40,7 @@ export interface Service {
     name: string;
     namespace?: string;
     uid: string;
+    resourceVersion?: string;
     creationTimestamp?: string; // ISO 8601
     labels?: Record<string, string>;
     annotations?: Record<string, string>;

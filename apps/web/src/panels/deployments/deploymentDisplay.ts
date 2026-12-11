@@ -4,7 +4,7 @@ import type { ActionBlock } from "@/lib/api";
 import type { SortOption } from "@/panels/components/PanelSort";
 import { restartCount } from "../pods/podDisplay";
 import { selectorMatches } from "@/lib/relatedResources";
-import { flattenRoutes, hostUrl } from "../ingresses/ingressesDisplay";
+import { serviceEndpoints, type Endpoint } from "../ingresses/ingressesDisplay";
 import { compactAge } from "@/lib/time";
 
 const REVISION_ANNOTATION = "deployment.kubernetes.io/revision";
@@ -131,12 +131,6 @@ export function previousRelease(d: Deployment, replicaSets: ReplicaSet[]): Previ
   return { revision: String(latest.revision), tag: imageTag(latest.rs.spec?.template?.spec?.containers?.[0]?.image) };
 }
 
-/** One external HTTP endpoint resolved for a deployment. */
-export interface Endpoint {
-  host: string;
-  url: string;
-}
-
 /**
  * External HTTP endpoints for a deployment: ingress hosts whose backend service
  * selects the deployment's pods. `https` when an ingress TLS block covers the
@@ -156,18 +150,7 @@ export function deploymentEndpoints(
       .filter((s) => (s?.metadata?.namespace ?? "default") === ns && selectorMatches(s?.spec?.selector, podLabels))
       .map((s) => s?.metadata?.name as string),
   );
-  if (serviceNames.size === 0) return [];
-
-  const byHost = new Map<string, Endpoint>();
-  for (const ing of Object.values(ingresses)) {
-    if ((ing?.metadata?.namespace ?? "default") !== ns) continue;
-    for (const route of flattenRoutes(ing)) {
-      if (!serviceNames.has(route.service) || byHost.has(route.host)) continue;
-      const url = hostUrl(ing, route.host);
-      if (url) byHost.set(route.host, { host: route.host, url });
-    }
-  }
-  return [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host));
+  return serviceEndpoints(serviceNames, ns, Object.values(ingresses));
 }
 
 /**

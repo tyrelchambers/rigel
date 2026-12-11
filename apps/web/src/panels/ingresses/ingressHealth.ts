@@ -1,11 +1,11 @@
 import { differenceInDays, differenceInMinutes, formatDistance, isBefore } from "date-fns";
 import { certRules } from "@rigel/k8s/src/issues/rules/certs";
 import type { IssueInput, RawObject } from "@rigel/k8s/src/issues/types";
-import { selectorMatches } from "@/lib/relatedResources";
 import { sentence, podReady } from "@/panels/pods/podHealth";
 import type { HealthSummary, Tone } from "@/panels/components/health/tones";
 import type { Certificate } from "@/panels/certificates/types";
 import type { Pod } from "@/panels/pods/types";
+import { servicePods } from "@/panels/services/servicesDisplay";
 import type { Service } from "@/panels/services/types";
 import type { Ingress, IngressRoute } from "./types";
 import { flattenRoutes } from "./ingressesDisplay";
@@ -68,15 +68,8 @@ function routeHealth(
   if (!exposesPort(service, route.port)) {
     return { ...found, tone: "failing", state: `No port ${route.port}`, fault: "port" };
   }
-  const selector = service.spec?.selector ?? {};
-  if (!pods || Object.keys(selector).length === 0) return found;
-  const backing = pods.filter(
-    (p) =>
-      sameNamespace(p, namespace) &&
-      !p.metadata.deletionTimestamp &&
-      p.status?.phase !== "Succeeded" &&
-      selectorMatches(selector, p.metadata.labels),
-  );
+  const backing = pods && servicePods(service, pods);
+  if (!backing) return found;
   if (backing.length === 0) return { ...found, tone: "failing", state: "No pods", fault: "pods" };
   const ready = backing.filter(podReady).length;
   const state = `${ready} of ${backing.length} ready`;

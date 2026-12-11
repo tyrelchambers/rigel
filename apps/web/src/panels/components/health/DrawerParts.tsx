@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
-import { faArrowRight, faArrowUpRight, faChevronDown } from "@awesome.me/kit-6050953220/icons/classic/solid";
+import { faArrowRight, faArrowUpRight, faCheck, faChevronDown, faCopy } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { useCopyToClipboard } from "@/lib/useCopyToClipboard";
 import { cn } from "@/lib/utils";
 
 export function DrawerSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
@@ -43,10 +44,11 @@ interface DrawerPillProps {
   internal?: boolean;
   onClick?: () => void;
   expanded?: boolean;
+  ariaLabel?: string;
   children: ReactNode;
 }
 
-export function DrawerPill({ icon, mono, href, internal, onClick, expanded, children }: DrawerPillProps) {
+export function DrawerPill({ icon, mono, href, internal, onClick, expanded, ariaLabel, children }: DrawerPillProps) {
   const className = cn(PILL, mono && "font-mono font-medium");
   const content = (
     <>
@@ -63,7 +65,7 @@ export function DrawerPill({ icon, mono, href, internal, onClick, expanded, chil
     );
   }
   return (
-    <button type="button" onClick={onClick} aria-expanded={expanded} className={className}>
+    <button type="button" onClick={onClick} aria-expanded={expanded} aria-label={ariaLabel} className={className}>
       {content}
     </button>
   );
@@ -79,5 +81,14 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
       <dt className="text-[var(--fg-tertiary)]">{label}</dt>
       <dd className="min-w-0">{children}</dd>
     </>
+  );
+}
+
+export function CopyPill({ text, label }: { text: string; label?: string }) {
+  const { copied, copy } = useCopyToClipboard();
+  return (
+    <DrawerPill icon={copied ? faCheck : faCopy} mono={label === undefined} ariaLabel={`Copy ${text}`} onClick={() => copy(text)}>
+      {label === undefined ? text : copied ? "Copied" : label}
+    </DrawerPill>
   );
 }

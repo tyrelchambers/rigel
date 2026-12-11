@@ -12,6 +12,7 @@ interface HealthGroupedListProps<T, G extends string, S extends HealthSummary<G>
   collapsed: Set<string>;
   onCollapsedChange: (collapsed: Set<string>) => void;
   renderRow: (entry: HealthEntry<T, S>) => ReactNode;
+  leading?: ReactNode;
   drawer?: ReactNode;
   children?: ReactNode;
 }
@@ -25,6 +26,7 @@ export function HealthGroupedList<T, G extends string, S extends HealthSummary<G
   collapsed,
   onCollapsedChange,
   renderRow,
+  leading,
   drawer,
   children,
 }: HealthGroupedListProps<T, G, S>) {
@@ -81,8 +83,9 @@ export function HealthGroupedList<T, G extends string, S extends HealthSummary<G
 
       <div className="@container relative flex min-h-0 flex-1">
         <div className="@container min-w-0 flex-1 overflow-auto">
-          {sections.length > 0 && (
+          {(leading || sections.length > 0) && (
             <div className="flex flex-col gap-3.5 p-5">
+              {leading}
               {sections.map((section) => (
                 <GroupCard
                   key={section.id}
