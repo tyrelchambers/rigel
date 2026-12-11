@@ -49677,7 +49677,7 @@
           "name": "Deployments redesign · B · Detail drawer",
           "clip": true,
           "width": 1280,
-          "height": 2057,
+          "height": 2021,
           "fill": "$surface-primary",
           "cornerRadius": 12,
           "stroke": "$border-subtle",
@@ -50161,7 +50161,7 @@
               "id": "mZhvkU",
               "name": "Body",
               "width": "fill_container",
-              "height": 1956,
+              "height": 1920,
               "children": [
                 {
                   "type": "frame",
@@ -52525,9 +52525,9 @@
                           "width": "fill_container",
                           "layout": "vertical",
                           "padding": [
-                            2,
+                            0,
                             18,
-                            18,
+                            8,
                             18
                           ],
                           "children": [
@@ -52537,10 +52537,8 @@
                               "name": "Resources table",
                               "clip": true,
                               "width": "fill_container",
-                              "fill": "$surface-sunken",
-                              "cornerRadius": 8,
+                              "fill": "#00000000",
                               "stroke": "$border-subtle",
-                              "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "layout": "vertical",
                               "children": [
@@ -52557,7 +52555,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -52567,9 +52565,9 @@
                                       "name": "Kind tile",
                                       "width": 28,
                                       "height": 28,
-                                      "fill": "$surface-elevated",
+                                      "fill": "#FFFFFF0A",
                                       "cornerRadius": 6,
-                                      "stroke": "$border-subtle",
+                                      "stroke": "$border-strong",
                                       "strokeWidth": 1,
                                       "strokeAlignment": "inner",
                                       "justifyContent": "center",
@@ -52644,7 +52642,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -52654,9 +52652,9 @@
                                       "name": "Kind tile",
                                       "width": 28,
                                       "height": 28,
-                                      "fill": "$surface-elevated",
+                                      "fill": "#FFFFFF0A",
                                       "cornerRadius": 6,
-                                      "stroke": "$border-subtle",
+                                      "stroke": "$border-strong",
                                       "strokeWidth": 1,
                                       "strokeAlignment": "inner",
                                       "justifyContent": "center",
@@ -52731,7 +52729,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -52741,9 +52739,9 @@
                                       "name": "Kind tile",
                                       "width": 28,
                                       "height": 28,
-                                      "fill": "$surface-elevated",
+                                      "fill": "#FFFFFF0A",
                                       "cornerRadius": 6,
-                                      "stroke": "$border-subtle",
+                                      "stroke": "$border-strong",
                                       "strokeWidth": 1,
                                       "strokeAlignment": "inner",
                                       "justifyContent": "center",
@@ -52818,7 +52816,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -52828,9 +52826,9 @@
                                       "name": "Kind tile",
                                       "width": 28,
                                       "height": 28,
-                                      "fill": "$surface-elevated",
+                                      "fill": "#FFFFFF0A",
                                       "cornerRadius": 6,
-                                      "stroke": "$border-subtle",
+                                      "stroke": "$border-strong",
                                       "strokeWidth": 1,
                                       "strokeAlignment": "inner",
                                       "justifyContent": "center",
@@ -52900,7 +52898,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -52910,9 +52908,9 @@
                                       "name": "Kind tile",
                                       "width": 28,
                                       "height": 28,
-                                      "fill": "$surface-elevated",
+                                      "fill": "#FFFFFF0A",
                                       "cornerRadius": 6,
-                                      "stroke": "$border-subtle",
+                                      "stroke": "$border-strong",
                                       "strokeWidth": 1,
                                       "strokeAlignment": "inner",
                                       "justifyContent": "center",
@@ -53047,9 +53045,9 @@
                           "width": "fill_container",
                           "layout": "vertical",
                           "padding": [
-                            2,
+                            0,
                             18,
-                            18,
+                            8,
                             18
                           ],
                           "children": [
@@ -53059,10 +53057,8 @@
                               "name": "Labels table",
                               "clip": true,
                               "width": "fill_container",
-                              "fill": "$surface-sunken",
-                              "cornerRadius": 8,
+                              "fill": "#00000000",
                               "stroke": "$border-subtle",
-                              "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "layout": "vertical",
                               "children": [
@@ -53079,7 +53075,7 @@
                                   "gap": 12,
                                   "padding": [
                                     8,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53122,7 +53118,7 @@
                                   "gap": 12,
                                   "padding": [
                                     8,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53165,7 +53161,7 @@
                                   "gap": 12,
                                   "padding": [
                                     8,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53208,7 +53204,7 @@
                                   "gap": 12,
                                   "padding": [
                                     8,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53251,7 +53247,7 @@
                                   "gap": 12,
                                   "padding": [
                                     8,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53289,7 +53285,7 @@
                                   "gap": 12,
                                   "padding": [
                                     8,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53392,9 +53388,9 @@
                           "width": "fill_container",
                           "layout": "vertical",
                           "padding": [
-                            2,
+                            0,
                             18,
-                            18,
+                            8,
                             18
                           ],
                           "children": [
@@ -53404,10 +53400,8 @@
                               "name": "Annotations table",
                               "clip": true,
                               "width": "fill_container",
-                              "fill": "$surface-sunken",
-                              "cornerRadius": 8,
+                              "fill": "#00000000",
                               "stroke": "$border-subtle",
-                              "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "layout": "vertical",
                               "children": [
@@ -53424,7 +53418,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53486,7 +53480,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53576,7 +53570,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53633,7 +53627,7 @@
                                   "gap": 12,
                                   "padding": [
                                     9,
-                                    12
+                                    0
                                   ],
                                   "alignItems": "center",
                                   "children": [
@@ -53787,9 +53781,9 @@
                                   "type": "frame",
                                   "id": "oBbM9",
                                   "name": "Selector app=api-gateway",
-                                  "fill": "$surface-sunken",
+                                  "fill": "#FFFFFF0A",
                                   "cornerRadius": 4,
-                                  "stroke": "$border-subtle",
+                                  "stroke": "$border-strong",
                                   "strokeWidth": 1,
                                   "strokeAlignment": "inner",
                                   "padding": [
@@ -53815,9 +53809,9 @@
                                   "type": "frame",
                                   "id": "l8aUY3",
                                   "name": "Selector tier=edge",
-                                  "fill": "$surface-sunken",
+                                  "fill": "#FFFFFF0A",
                                   "cornerRadius": 4,
-                                  "stroke": "$border-subtle",
+                                  "stroke": "$border-strong",
                                   "strokeWidth": 1,
                                   "strokeAlignment": "inner",
                                   "padding": [
@@ -53847,9 +53841,9 @@
                               "name": "Spec block",
                               "clip": true,
                               "width": "fill_container",
-                              "fill": "$surface-sunken",
+                              "fill": "#FFFFFF08",
                               "cornerRadius": 8,
-                              "stroke": "$border-subtle",
+                              "stroke": "$border-strong",
                               "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "layout": "vertical",
@@ -53859,7 +53853,7 @@
                                   "id": "A7RYs",
                                   "name": "Spec toolbar",
                                   "width": "fill_container",
-                                  "stroke": "$border-subtle",
+                                  "stroke": "$border-strong",
                                   "strokeWidth": {
                                     "bottom": 1
                                   },
@@ -54591,7 +54585,7 @@
                                   "id": "qd9cv",
                                   "name": "Spec footer",
                                   "width": "fill_container",
-                                  "stroke": "$border-subtle",
+                                  "stroke": "$border-strong",
                                   "strokeWidth": {
                                     "top": 1
                                   },
