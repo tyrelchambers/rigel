@@ -57,6 +57,12 @@ export interface BackupRow {
   method: BackupMethod;
   phase: string; // raw CNPG phase
   status: BackupEventStatus;
+  /** Why it failed, from status.error. */
+  error?: string;
+  /** Where it was written, e.g. s3://bucket/app-db, plus the backup id when known. */
+  location?: string;
+  /** The instance it was taken from. */
+  takenFrom?: string;
   finishedAt?: string; // status.stoppedAt ?? creationTimestamp
   startedAt?: string;
   durationSec?: number;

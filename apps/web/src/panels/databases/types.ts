@@ -25,6 +25,7 @@ export interface CNPGClusterCondition {
 export interface CNPGClusterSpec {
   instances?: number;
   imageName?: string;
+  postgresql?: { parameters?: Record<string, string> };
 }
 
 export interface CNPGClusterStatus {
@@ -65,6 +66,10 @@ export interface CNPGBackup {
   };
   status?: {
     phase?: string; // "completed" | "failed" | "running" | …
+    error?: string; // why a failed backup failed
+    destinationPath?: string; // object-store location, e.g. s3://bucket/app-db
+    backupId?: string;
+    instanceID?: { podName?: string };
     startedAt?: string; // RFC3339 — when the backup began
     stoppedAt?: string; // RFC3339 — when the backup finished
     beginWal?: string;
@@ -96,7 +101,7 @@ export interface WorkloadDB {
 // --- Raw Pod (label-matched children) --------------------------------------
 
 export interface DatabasePodRaw {
-  metadata: { name: string; namespace?: string; labels?: Record<string, string> };
+  metadata: { name: string; namespace?: string; uid?: string; labels?: Record<string, string> };
   spec?: { nodeName?: string };
   status?: { phase?: string; containerStatuses?: { ready?: boolean }[] };
 }

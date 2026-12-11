@@ -4,7 +4,6 @@ import type {
   CNPGCluster,
   CNPGScheduledBackup,
   DatabaseInstance,
-  DatabasePod,
   DatabasePodRaw,
   WorkloadDB,
 } from "./types";
@@ -14,7 +13,6 @@ import {
   buildInstances,
   capabilities,
   compareInstances,
-  connectionString,
   detectKindFromImage,
   dsn,
   instanceFromCNPG,
@@ -22,12 +20,8 @@ import {
   latestCompletedBackup,
   matchPods,
   matchesDatabase,
-  podStatusBadge,
-  podNodes,
-  readyColorClass,
   relativeAge,
   sortInstances,
-  sourceBadgeLabel,
   walArchivingStatus,
   walBadgeVariant,
 } from "./databasesDisplay";
@@ -376,10 +370,6 @@ describe("matchPods", () => {
     expect(matchPods(wl, pods)).toEqual([]);
   });
 
-  test("podNodes returns distinct nodes in order", () => {
-    const matched = matchPods(inst, pods);
-    expect(podNodes(matched)).toEqual(["node-a", "node-b"]);
-  });
 });
 
 // --- search ----------------------------------------------------------------
@@ -403,60 +393,6 @@ describe("matchesDatabase", () => {
 });
 
 // --- connectionString ------------------------------------------------------
-
-describe("connectionString", () => {
-  test("CNPG uses service .svc host and pg scheme/port", () => {
-    expect(
-      connectionString({ kind: "postgres", source: "cnpg", target: "pg-rw", namespace: "default", username: "app", dbname: "app" }),
-    ).toBe("postgresql://app@pg-rw.default.svc:5432/app");
-  });
-  test("generic uses pod host without .svc", () => {
-    expect(
-      connectionString({ kind: "redis", source: "statefulset", target: "redis-0", namespace: "monitoring" }),
-    ).toBe("redis://redis-0.monitoring:6379");
-  });
-  test("explicit port overrides default", () => {
-    expect(
-      connectionString({ kind: "mysql", source: "deployment", target: "db", namespace: "default", port: 13306 }),
-    ).toBe("mysql://db.default:13306");
-  });
-});
-
-// --- misc badge helpers ----------------------------------------------------
-
-describe("badge helpers", () => {
-  test("sourceBadgeLabel", () => {
-    expect(sourceBadgeLabel("cnpg")).toBe("CNPG");
-    expect(sourceBadgeLabel("deployment")).toBe("DEPLOY");
-    expect(sourceBadgeLabel("statefulset")).toBe("STS");
-  });
-  test("readyColorClass switches on health", () => {
-    expect(readyColorClass(true)).toContain("green");
-    expect(readyColorClass(false)).toContain("red");
-  });
-});
-
-describe("podStatusBadge", () => {
-  const pod = (phase: string, readyContainers = 0, totalContainers = 0): DatabasePod => ({
-    name: "pg-1",
-    phase,
-    readyContainers,
-    totalContainers,
-    isPrimary: false,
-  });
-
-  test("maps pod phases to StatusBadge variants", () => {
-    expect(podStatusBadge(pod("Running", 2, 2))).toEqual({ label: "Running", variant: "healthy" });
-    expect(podStatusBadge(pod("Pending")).variant).toBe("pending");
-    expect(podStatusBadge(pod("Failed")).variant).toBe("error");
-    expect(podStatusBadge(pod("Succeeded")).variant).toBe("neutral");
-    expect(podStatusBadge(pod("Unknown")).variant).toBe("neutral");
-  });
-
-  test("a Running pod with unready containers shows the ready count in amber", () => {
-    expect(podStatusBadge(pod("Running", 1, 2))).toEqual({ label: "Running · 1/2", variant: "pending" });
-  });
-});
 
 describe("walBadgeVariant", () => {
   test("maps WAL archiving status to StatusBadge variants", () => {
