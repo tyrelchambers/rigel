@@ -7,9 +7,11 @@ import { analyzeContainer, summarizeWorkload } from "./displayHelper";
 
 vi.mock("@/lib/ws", () => ({ subscribe: vi.fn(), unsubscribe: vi.fn() }));
 vi.mock("@/components/ConfirmSheet", () => ({
-  ConfirmSheet: ({ action, onClose }: { action: Record<string, string> | null; onClose: () => void }) =>
+  ConfirmSheet: ({ action, notice, onClose }: { action: Record<string, unknown> | null; notice?: string; onClose: () => void }) =>
     action ? (
-      <button data-testid="confirm" onClick={onClose}>{`${action.kind} ${action.name}/${action.container} ${action.requests}`}</button>
+      <button data-testid="confirm" data-notice={notice} data-action={JSON.stringify(action)} onClick={onClose}>
+        {`${action.kind} ${action.name}/${action.container} ${action.requests}`}
+      </button>
     ) : null,
 }));
 vi.mock("./MetricsInstallDialog", () => ({ MetricsInstallDialog: ({ open }: { open: boolean }) => (open ? <div>install dialog</div> : null) }));
@@ -31,6 +33,14 @@ function container(name: string, memRequest: number, memLimit: number, over: { m
   return analyzeContainer(
     { container: name, cpuRequest: 0.05, cpuLimit: 0.5, memRequest, memLimit },
     { container: name, cpuPeak: 0.1, cpuTypical: 0.05, memPeak: 100 * MiB, memTypical: 80 * MiB, hoursCovered: 720, ...over },
+    { margins: { cpu: 1.5, memory: 1.2 }, oomKilled: false },
+  );
+}
+
+function workload(kind: "deployment" | "statefulset", name: string, namespace: string, containers: ReturnType<typeof container>[], over: object = {}) {
+  return summarizeWorkload(
+    { kind, name, namespace, replicas: 1, margins: { cpu: 1.5, memory: 1.2 }, marginsSource: "default", linkedSource: null, ...over },
+    containers,
   );
 }
 
@@ -40,10 +50,10 @@ const setChoice = vi.fn();
 function setData(over: Record<string, unknown> = {}) {
   data.current = {
     workloads: [
-      summarizeWorkload("deployment", "api", "prod", [container("app", 2 * GiB, 4 * GiB)]),
-      summarizeWorkload("statefulset", "postgres", "data", [container("db", 100 * MiB, 400 * MiB, { memPeak: 384 * MiB })]),
-      summarizeWorkload("deployment", "tidy", "prod", [container("app", 100 * MiB, 400 * MiB)]),
-      summarizeWorkload("deployment", "pair", "prod", [container("app", 2 * GiB, 4 * GiB), container("proxy", 100 * MiB, 400 * MiB)]),
+      workload("deployment", "api", "prod", [container("app", 2 * GiB, 4 * GiB)]),
+      workload("statefulset", "postgres", "data", [container("db", 100 * MiB, 400 * MiB, { memPeak: 384 * MiB })]),
+      workload("deployment", "tidy", "prod", [container("app", 100 * MiB, 400 * MiB)]),
+      workload("deployment", "pair", "prod", [container("app", 2 * GiB, 4 * GiB), container("proxy", 100 * MiB, 400 * MiB)]),
     ],
     usage: { available: true, backend: ours, items: [] },
     detecting: false,
@@ -86,7 +96,7 @@ describe("RightSizingPanel list", () => {
     expect(screen.getByRole("button", { name: /^Close to the limit.*1$/, expanded: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Reserving too much.*2$/, expanded: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Right size.*1$/, expanded: true })).toBeTruthy();
-    expect(screen.getByText("About 3.8 GiB of memory to free")).toBeTruthy();
+    expect(screen.getByText("About 3.8 GiB to free")).toBeTruthy();
   });
 
   it("respects the namespace filter", () => {
@@ -101,7 +111,8 @@ describe("RightSizingPanel list", () => {
     expect(screen.queryByRole("button", { name: "Apply suggestion pair" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Apply suggestion tidy" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Apply suggestion api" }));
-    expect(screen.getByTestId("confirm").textContent).toBe("setResources api/app cpu=50m,memory=80Mi");
+    expect(screen.getByTestId("confirm").textContent).toBe("setResources api/app memory=80Mi");
+    expect(screen.getByTestId("confirm").dataset.notice).toBe("Every pod in api restarts with the new settings.");
   });
 
   it("doesn't refetch usage after a resize is confirmed or cancelled", () => {
@@ -119,6 +130,8 @@ describe("RightSizingPanel drawer", () => {
     expect(drawer.getByText("Deployment, based on 30 days of usage")).toBeTruthy();
     const row = drawer.getByRole("rowheader", { name: "Memory reserved" }).closest("tr")!;
     expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["2.0 GiB", "80 MiB"]);
+    const limit = drawer.getByRole("rowheader", { name: "Memory limit" }).closest("tr")!;
+    expect(within(limit).getAllByRole("cell").map((c) => c.textContent)).toEqual(["4.0 GiB", "No change"]);
     fireEvent.click(drawer.getByRole("button", { name: "Apply" }));
     expect(screen.getByTestId("confirm").textContent).toContain("setResources api/app");
   });
@@ -127,12 +140,14 @@ describe("RightSizingPanel drawer", () => {
     renderPanel();
     const drawer = openDrawer("pair");
     expect(drawer.getByText("app suggestion")).toBeTruthy();
-    fireEvent.click(drawer.getAllByRole("button", { name: "Apply" })[1]);
-    expect(screen.getByTestId("confirm").textContent).toContain("setResources pair/proxy");
+    expect(drawer.getByText("proxy suggestion")).toBeTruthy();
+    expect(drawer.getByText(/Nothing to change/)).toBeTruthy();
+    fireEvent.click(drawer.getByRole("button", { name: "Apply" }));
+    expect(screen.getByTestId("confirm").textContent).toContain("setResources pair/app");
   });
 
   it("makes no suggestion until there is enough data", () => {
-    setData({ workloads: [summarizeWorkload("deployment", "new", "prod", [container("app", 100 * MiB, 400 * MiB, { hoursCovered: 6 })])] });
+    setData({ workloads: [workload("deployment", "new", "prod", [container("app", 100 * MiB, 400 * MiB, { hoursCovered: 6 })])] });
     renderPanel();
     expect(screen.getByText("Suggestions need 24 hours of usage")).toBeTruthy();
     expect(openDrawer("new").queryByRole("button", { name: "Apply" })).toBeNull();
@@ -142,6 +157,54 @@ describe("RightSizingPanel drawer", () => {
     renderPanel();
     fireEvent.click(openDrawer("postgres").getByRole("button", { name: "Ask Rigel why" }));
     expect(handoffToChat).toHaveBeenCalledWith(expect.stringContaining("container db: close to the limit."));
+  });
+
+  it("opens a pull request instead for a GitOps-linked workload", () => {
+    setData({ workloads: [workload("deployment", "linked", "prod", [container("app", 2 * GiB, 4 * GiB)], { linkedSource: "infra" })] });
+    renderPanel();
+    fireEvent.click(openDrawer("linked").getByRole("button", { name: "Open pull request" }));
+    const confirm = screen.getByTestId("confirm");
+    expect(JSON.parse(confirm.dataset.action!)).toMatchObject({
+      kind: "proposeRepoFix",
+      source: "infra",
+      name: "linked",
+      resourceKind: "deployment",
+      edit: { op: "setResources", container: "app", requests: { memory: "80Mi" } },
+    });
+    expect(confirm.dataset.notice).toContain("Once the pull request is merged and synced");
+  });
+
+  it("warns when an autoscaler scales on the reservation being changed", () => {
+    useCluster.setState({
+      resources: {
+        horizontalpodautoscalers: {
+          a: {
+            metadata: { namespace: "prod" },
+            spec: {
+              scaleTargetRef: { kind: "Deployment", name: "api" },
+              metrics: [{ type: "Resource", resource: { name: "memory", target: { type: "Utilization" } } }],
+            },
+          },
+        },
+      },
+    });
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Apply suggestion api" }));
+    expect(screen.getByTestId("confirm").dataset.notice).toContain("api scales on memory use");
+  });
+
+  it("sets safety margins for the app or its namespace", () => {
+    renderPanel();
+    fireEvent.click(openDrawer("api").getByRole("button", { name: "Change" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Memory/ }), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Everything in prod" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(JSON.parse(screen.getByTestId("confirm").dataset.action!)).toMatchObject({
+      kind: "annotate",
+      resourceKind: "namespace",
+      name: "prod",
+      annotations: { "rigel.dev/cpu-margin": "1.5", "rigel.dev/memory-margin": "2" },
+    });
   });
 });
 

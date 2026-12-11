@@ -17,13 +17,23 @@ import { PanelSort, applySort } from "@/panels/components/PanelSort";
 import { METRICS_SERVICE_NAME, type InstalledBackend } from "@rigel/k8s";
 import { backendValue, choiceSelectValue } from "./backendChoice";
 import { DataSourceMenu } from "./DataSourceMenu";
-import { MIN_HOURS, RIGHT_SIZING_SORT_OPTIONS, formatMemBytes, matchesSearch, suggestionQuantities } from "./displayHelper";
+import { CPU_MARGIN_ANNOTATION, MEMORY_MARGIN_ANNOTATION } from "./aggregate";
+import { applyNotice } from "./applyNotice";
+import {
+  MIN_HOURS,
+  RIGHT_SIZING_SORT_OPTIONS,
+  hasChanges,
+  matchesSearch,
+  suggestionChanges,
+  suggestionQuantities,
+} from "./displayHelper";
+import { MarginsDialog, type MarginScope } from "./MarginsDialog";
 import { MetricsInstallDialog } from "./MetricsInstallDialog";
 import { MetricsRemoveDialog } from "./MetricsRemoveDialog";
 import { RightSizingDrawer } from "./RightSizingDrawer";
 import type { RightSizingActions } from "./rightSizingMenu";
-import { RightSizingRow } from "./RightSizingRow";
-import type { RightSizingResult, Verdict, WorkloadRightSizing } from "./types";
+import { RightSizingRow, freeText } from "./RightSizingRow";
+import type { Margins, RightSizingResult, Verdict, WorkloadRightSizing } from "./types";
 import { useRightSizing, type UsageBackend } from "./useRightSizing";
 import { FIT_GROUPS, fitLabel, summarizeFit, type FitSummary } from "./workloadFit";
 
@@ -41,6 +51,7 @@ function namespaceOf(w: WorkloadRightSizing): string {
 
 export default function RightSizingPanel() {
   const namespaceFilter = useCluster((s) => s.namespaceFilter);
+  const resources = useCluster((s) => s.resources);
 
   const [search, setSearch] = useState("");
   const [sortValue, setSortValue] = useState("reclaimable");
@@ -50,6 +61,8 @@ export default function RightSizingPanel() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+  const [marginsTarget, setMarginsTarget] = useState<WorkloadRightSizing | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
 
@@ -118,7 +131,10 @@ export default function RightSizingPanel() {
   }, [inNamespace, search, sortValue, sortDir]);
   const shown = fitFilter === "all" ? entries : entries.filter((e) => e.summary.group === fitFilter);
   const selected = inNamespace.find((w) => workloadKey(w) === selectedKey);
-  const reclaimable = inNamespace.reduce((sum, w) => sum + w.reclaimableMemBytes, 0);
+  const reclaimableText = freeText({
+    reclaimableMemBytes: inNamespace.reduce((sum, w) => sum + w.reclaimableMemBytes, 0),
+    reclaimableCpuCores: inNamespace.reduce((sum, w) => sum + w.reclaimableCpuCores, 0),
+  })?.replace(/^/, "About ");
 
   // A backend is connected but hasn't scraped ~24h yet → every row reads
   // "Gathering data"; show a banner explaining the wait.
@@ -135,6 +151,25 @@ export default function RightSizingPanel() {
   // --- Container actions ----------------------------------------------------
 
   function apply(w: WorkloadRightSizing, c: RightSizingResult) {
+    const changes = suggestionChanges(c);
+    const summary = Object.entries(changes)
+      .flatMap(([group, values]) => Object.entries(values).map(([k, v]) => `${k} ${group} ${v}`))
+      .join(", ");
+    setPendingNotice(applyNotice(w, c, resources["horizontalpodautoscalers"]));
+    if (w.linkedSource) {
+      setPendingAction({
+        kind: "proposeRepoFix",
+        source: w.linkedSource,
+        name: w.name,
+        namespace: w.namespace,
+        resourceKind: w.kind,
+        edit: { op: "setResources", container: c.container, ...changes },
+        title: `Right-size ${w.name} (${c.container})`,
+        body: `${c.rationale}\n\nChanges ${summary} for container ${c.container}, from Rigel's right-sizing.`,
+        label: `Open a pull request to right-size ${w.name}`,
+      });
+      return;
+    }
     const { requests, limits } = suggestionQuantities(c);
     setPendingAction({
       kind: "setResources",
@@ -142,21 +177,34 @@ export default function RightSizingPanel() {
       namespace: w.namespace,
       container: c.container,
       resourceKind: w.kind,
-      requests,
-      limits,
+      ...(requests ? { requests } : {}),
+      ...(limits ? { limits } : {}),
       label: `Right-size ${w.name}/${c.container}`,
     });
   }
 
+  function saveMargins(w: WorkloadRightSizing, margins: Margins, scope: MarginScope) {
+    const annotations = { [CPU_MARGIN_ANNOTATION]: String(margins.cpu), [MEMORY_MARGIN_ANNOTATION]: String(margins.memory) };
+    setMarginsTarget(null);
+    setPendingNotice(null);
+    setPendingAction(
+      scope === "namespace"
+        ? { kind: "annotate", resourceKind: "namespace", name: w.namespace, namespace: w.namespace, annotations, label: `Set safety margins for ${w.namespace}` }
+        : { kind: "annotate", resourceKind: w.kind, name: w.name, namespace: w.namespace, annotations, label: `Set safety margins for ${w.name}` },
+    );
+  }
+
   function actionsFor(w: WorkloadRightSizing): RightSizingActions {
     const sole = w.containers.length === 1 ? w.containers[0] : null;
-    const canApply = sole !== null && sole.verdict !== "ok" && sole.verdict !== "insufficientData";
+    const canApply = sole !== null && hasChanges(sole);
     const findings = w.containers.map((c) => `container ${c.container}: ${fitLabel(c.verdict).toLowerCase()}. ${c.rationale}`);
     return {
       ask: () =>
         handoffToChat(`Review right-sizing for ${w.kind} ${w.name} in namespace ${w.namespace}. Findings: ${findings.join(" ")}`),
       apply: (c) => apply(w, c),
       applySole: canApply ? () => apply(w, sole) : null,
+      applyLabel: w.linkedSource ? "Open pull request" : "Apply suggestion",
+      editMargins: () => setMarginsTarget(w),
       editYaml: () => editYaml(w.kind, w.name, w.namespace),
       viewYaml: () => viewYaml(w.kind, w.name, w.namespace),
     };
@@ -214,7 +262,7 @@ export default function RightSizingPanel() {
           sectionOf={groupBy === "namespace" ? namespaceOf : undefined}
           collapsed={collapsed}
           onCollapsedChange={setCollapsed}
-          trailing={reclaimable > 0 && `About ${formatMemBytes(reclaimable)} of memory to free`}
+          trailing={reclaimableText}
           leading={
             isWarmingUp && (
               <div className="rounded-xl border border-[color-mix(in_oklab,var(--accent-primary)_25%,transparent)] bg-[var(--accent-dim)] px-4 py-3">
@@ -257,12 +305,24 @@ export default function RightSizingPanel() {
 
       <ConfirmSheet
         action={pendingAction}
+        notice={pendingNotice}
         open={!!pendingAction}
         onClose={() => {
           if (pendingAction?.kind === "applyManifest") reload();
           setPendingAction(null);
+          setPendingNotice(null);
         }}
       />
+      {marginsTarget && (
+        <MarginsDialog
+          open
+          workload={marginsTarget.name}
+          namespace={marginsTarget.namespace}
+          margins={marginsTarget.margins}
+          onClose={() => setMarginsTarget(null)}
+          onSave={(margins, scope) => saveMargins(marginsTarget, margins, scope)}
+        />
+      )}
       <MetricsInstallDialog open={installOpen} onOpenChange={setInstallOpen} onInstall={handleInstall} />
       {removable && (
         <MetricsRemoveDialog

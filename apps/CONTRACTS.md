@@ -89,7 +89,9 @@ Additional kinds:
     a Deployment): the change as an intent, and the server finds the manifest
     and writes it. `edit` is one of `{"op":"annotate","annotations":{…}}`,
     `{"op":"label","labels":{…}}`, `{"op":"setImage","container":"…",
-    "image":"…"}`, `{"op":"scale","replicas":N}`, with a null annotation or
+    "image":"…"}`, `{"op":"scale","replicas":N}`,
+    `{"op":"setResources","container":"…","requests":{"cpu":"…","memory":"…"},
+    "limits":{…}}` (only the values named change), with a null annotation or
     label value removing the key. This is the shape Issues' "Fix in Git" sends.
 
   Both or neither is a 422, never a silent preference. The manifest is located

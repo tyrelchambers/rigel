@@ -38,6 +38,8 @@ export interface ActionBlock {
   requests?: string;
   limits?: string;
   resourceKind?: string;
+  /** annotate only — desired annotations; a null value removes the key. */
+  annotations?: Record<string, string | null>;
   /** linkCatalogApp only: catalog app id the workload is bound to. */
   appID?: string;
   args?: string[];

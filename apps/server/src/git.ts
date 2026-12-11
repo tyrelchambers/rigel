@@ -36,7 +36,7 @@ import {
 // implementation. ensureCheckout is used below by diffSource/applySource;
 // the rest is re-exported so callers keep importing it from "./git" unchanged.
 import { ensureCheckout } from "@rigel/k8s/src/repoFix";
-import type { ManifestEdit } from "@rigel/k8s/src/manifestEdit";
+import type { ManifestEdit, ResourceValues } from "@rigel/k8s/src/manifestEdit";
 export {
   ensureCheckout,
   previewRepoFix,
@@ -352,6 +352,19 @@ function isStringOrNullMap(v: unknown): v is Record<string, string | null> {
   return isRecord(v) && Object.values(v).every((x) => x === null || typeof x === "string");
 }
 
+function resourceValues(raw: unknown): ResourceValues | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) return null;
+  const out: ResourceValues = {};
+  for (const key of ["cpu", "memory"] as const) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || value === "") return null;
+    out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function parseEdit(raw: unknown): ManifestEdit | string {
   if (!isRecord(raw)) return "edit must be an object naming the change to make";
   switch (raw.op) {
@@ -368,8 +381,21 @@ function parseEdit(raw: unknown): ManifestEdit | string {
     case "scale":
       if (!Number.isInteger(raw.replicas)) return "a scale edit needs a whole replica count";
       return { op: "scale", replicas: raw.replicas as number };
+    case "setResources": {
+      if (raw.container !== undefined && typeof raw.container !== "string") return "container must be a name";
+      const requests = resourceValues(raw.requests);
+      const limits = resourceValues(raw.limits);
+      if (requests === null || limits === null) return "requests and limits must map cpu and memory to quantities";
+      if (!requests && !limits) return "a setResources edit needs requests or limits";
+      return {
+        op: "setResources",
+        ...(raw.container ? { container: raw.container } : {}),
+        ...(requests ? { requests } : {}),
+        ...(limits ? { limits } : {}),
+      };
+    }
     default:
-      return `"${String(raw.op)}" is not an edit Rigel can make; the edits are annotate, label, setImage and scale`;
+      return `"${String(raw.op)}" is not an edit Rigel can make; the edits are annotate, label, setImage, scale and setResources`;
   }
 }
 

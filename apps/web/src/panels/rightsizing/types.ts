@@ -28,6 +28,14 @@ export interface WindowStats {
   hoursCovered: number;
 }
 
+export type ResourceField = "cpuRequest" | "cpuLimit" | "memRequest" | "memLimit";
+
+/** Safety margins: limits are set to peak usage times these. */
+export interface Margins {
+  cpu: number;
+  memory: number;
+}
+
 /** Result of analyzing one container against its usage stats. */
 export interface RightSizingResult {
   container: string;
@@ -41,11 +49,12 @@ export interface RightSizingResult {
   cpuLimit?: number;
   memRequest?: number;
   memLimit?: number;
-  suggestedCpuRequest?: number;
-  suggestedCpuLimit?: number;
-  suggestedMemRequest?: number;
-  suggestedMemLimit?: number;
+  /** Only the values worth changing, and what to change them to. */
+  changes: Partial<Record<ResourceField, number>>;
   resource?: "cpu" | "memory";
+  oomKilled: boolean;
+  /** Over-provisioned, but held back until there is a week of usage. */
+  waitingToLower: boolean;
   rationale: string;
 }
 
@@ -60,5 +69,11 @@ export interface WorkloadRightSizing {
   generation?: number;
   containers: RightSizingResult[];
   worst: Verdict; // most urgent verdict across containers
+  replicas: number;
+  /** Memory and CPU the whole workload could give back (per pod × replicas). */
   reclaimableMemBytes: number;
+  reclaimableCpuCores: number;
+  margins: Margins;
+  marginsSource: "default" | "namespace" | "workload";
+  linkedSource: string | null;
 }

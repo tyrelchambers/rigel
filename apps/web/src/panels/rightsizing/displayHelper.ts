@@ -4,21 +4,25 @@
 // RightSizing.swift + Quantity formatting). No I/O — fully testable.
 
 import type { SortOption } from "@/panels/components/PanelSort";
+import type { ResourceValues } from "@rigel/k8s/src/manifestEdit";
 import type {
   ContainerResources,
+  Margins,
+  ResourceField,
   RightSizingResult,
   Verdict,
   WindowStats,
   WorkloadRightSizing,
 } from "./types";
 
-// --- Analysis constants (verbatim from the Swift engine) -------------------
+// --- Analysis constants ---------------------------------------------------
 
 const MiB = 1024 * 1024;
 
 export const MIN_HOURS = 24; // insufficient data below this
-const CPU_LIMIT_HEADROOM = 1.5; // limits = peak × this (CPU burst room)
-const MEM_LIMIT_HEADROOM = 1.2; // limits = peak × this (OOM cushion)
+export const MIN_HOURS_TO_LOWER = 7 * 24; // a week before suggesting less
+export const DEFAULT_MARGINS: Margins = { cpu: 1.5, memory: 1.2 };
+const OOM_LIMIT_STEP = 1.5; // after an OOM kill, at least this × the old limit
 const AT_RISK_MEM_FRACTION = 0.9; // peak ≥ 90% of mem limit → risk
 const AT_RISK_CPU_FRACTION = 0.95; // peak ≥ 95% of cpu limit → throttling
 const OVER_MEM_RATIO = 2.0; // request > 2× typical → wasteful
@@ -47,20 +51,23 @@ export function worstVerdict(a: Verdict, b: Verdict): Verdict {
 
 // --- Analysis engine -------------------------------------------------------
 
+export interface AnalyzeOptions {
+  margins: Margins;
+  /** A current pod of this container was killed for running out of memory. */
+  oomKilled: boolean;
+}
+
 /**
- * Analyze one container's current resources against observed usage.
- * First matching rule wins (insufficient → atRisk → unset → over → ok).
+ * Analyze one container's current resources against observed usage. Rules, in
+ * order: an OOM kill, too little data, near a limit, missing values, reserving
+ * too much, fine. Only the values a rule is about are changed.
  */
 export function analyzeContainer(
   current: ContainerResources,
   stats: WindowStats,
+  { margins, oomKilled }: AnalyzeOptions,
 ): RightSizingResult {
-  const {
-    cpuRequest,
-    cpuLimit,
-    memRequest,
-    memLimit,
-  } = current;
+  const { cpuRequest, cpuLimit, memRequest, memLimit } = current;
   const { cpuPeak, cpuTypical, memPeak, memTypical, hoursCovered } = stats;
 
   const base = {
@@ -74,9 +81,28 @@ export function analyzeContainer(
     cpuLimit,
     memRequest,
     memLimit,
+    oomKilled,
+    waitingToLower: false,
+    changes: {},
   };
 
-  // 1. Insufficient data — no suggestion shown.
+  const cpuNeed = Math.max(cpuTypical, MIN_CPU_REQUEST);
+  const memNeed = Math.max(memTypical, MIN_MEM_REQUEST);
+  const cpuRoom = (floor: number) => Math.max(cpuPeak * margins.cpu, floor);
+  const memRoom = (floor: number) => Math.max(memPeak * margins.memory, floor);
+
+  // 1. Killed for running out of memory — the samples can't show how high it went.
+  if (oomKilled && memLimit != null) {
+    return {
+      ...base,
+      verdict: "atRisk",
+      resource: "memory",
+      changes: { memLimit: memRoom(memLimit * OOM_LIMIT_STEP) },
+      rationale: "It was killed for running out of memory, so its real peak is higher than Rigel could record.",
+    };
+  }
+
+  // 2. Insufficient data — no suggestion shown.
   if (hoursCovered < MIN_HOURS) {
     return {
       ...base,
@@ -85,102 +111,98 @@ export function analyzeContainer(
     };
   }
 
-  // Suggestions (shared by all remaining verdicts).
-  const suggestedCpuRequest = Math.max(cpuTypical, MIN_CPU_REQUEST);
-  const suggestedMemRequest = Math.max(memTypical, MIN_MEM_REQUEST);
-  const suggestedCpuLimit = Math.max(
-    cpuPeak * CPU_LIMIT_HEADROOM,
-    cpuRequest ?? suggestedCpuRequest,
-  );
-  const suggestedMemLimit = Math.max(
-    memPeak * MEM_LIMIT_HEADROOM,
-    memRequest ?? suggestedMemRequest,
-  );
-  const suggestions = {
-    suggestedCpuRequest,
-    suggestedCpuLimit,
-    suggestedMemRequest,
-    suggestedMemLimit,
-  };
-
-  // 2. At risk — peak near a limit.
-  const memAtRisk =
-    memLimit != null && memLimit > 0 && memPeak >= memLimit * AT_RISK_MEM_FRACTION;
-  const cpuAtRisk =
-    cpuLimit != null && cpuLimit > 0 && cpuPeak >= cpuLimit * AT_RISK_CPU_FRACTION;
+  // 3. At risk — peak near a limit. Only that limit changes.
+  const memAtRisk = memLimit != null && memLimit > 0 && memPeak >= memLimit * AT_RISK_MEM_FRACTION;
+  const cpuAtRisk = cpuLimit != null && cpuLimit > 0 && cpuPeak >= cpuLimit * AT_RISK_CPU_FRACTION;
   if (memAtRisk || cpuAtRisk) {
-    const rationale = memAtRisk
-      ? "Peak memory is within 10% of the limit, so it could be killed for running out (OOM)."
-      : "Peak CPU is at the limit, so it is probably being slowed down (throttling).";
-    return { ...base, ...suggestions, verdict: "atRisk", resource: memAtRisk ? "memory" : "cpu", rationale };
-  }
-
-  // 3. Unset — any request/limit missing.
-  if (
-    cpuRequest == null ||
-    cpuLimit == null ||
-    memRequest == null ||
-    memLimit == null
-  ) {
     return {
       ...base,
-      ...suggestions,
-      verdict: "unset",
-      rationale:
-        "Some requests or limits aren't set, so Kubernetes can't plan around this container or protect it.",
+      verdict: "atRisk",
+      resource: memAtRisk ? "memory" : "cpu",
+      changes: {
+        ...(memAtRisk ? { memLimit: memRoom(memLimit! * margins.memory) } : {}),
+        ...(cpuAtRisk ? { cpuLimit: cpuRoom(cpuLimit! * margins.cpu) } : {}),
+      },
+      rationale: memAtRisk
+        ? "Peak memory is within 10% of the limit, so it could be killed for running out (OOM)."
+        : "Peak CPU is at the limit, so it is probably being slowed down (throttling).",
     };
   }
 
-  // 4. Over-provisioned — requests well above real usage.
-  const memOver =
-    memRequest > memTypical * OVER_MEM_RATIO &&
-    memRequest - memTypical > MIN_MEM_SLACK;
-  const cpuOver =
-    cpuRequest > cpuTypical * OVER_CPU_RATIO &&
-    cpuRequest - cpuTypical > MIN_CPU_SLACK;
-  if (memOver || cpuOver) {
+  // 4. Unset — fill in only what is missing.
+  if (cpuRequest == null || cpuLimit == null || memRequest == null || memLimit == null) {
     return {
       ...base,
-      ...suggestions,
+      verdict: "unset",
+      changes: {
+        ...(cpuRequest == null ? { cpuRequest: cpuNeed } : {}),
+        ...(memRequest == null ? { memRequest: oomKilled ? Math.max(memNeed, memPeak) : memNeed } : {}),
+        ...(cpuLimit == null ? { cpuLimit: cpuRoom(cpuRequest ?? cpuNeed) } : {}),
+        ...(memLimit == null ? { memLimit: memRoom(memRequest ?? memNeed) } : {}),
+      },
+      rationale: "Some requests or limits aren't set, so Kubernetes can't plan around this container or protect it.",
+    };
+  }
+
+  // 5. Over-provisioned — lower only the requests that are well above real use.
+  const memOver = !oomKilled && memRequest > memTypical * OVER_MEM_RATIO && memRequest - memTypical > MIN_MEM_SLACK;
+  const cpuOver = cpuRequest > cpuTypical * OVER_CPU_RATIO && cpuRequest - cpuTypical > MIN_CPU_SLACK;
+  if (memOver || cpuOver) {
+    if (hoursCovered < MIN_HOURS_TO_LOWER) {
+      return {
+        ...base,
+        verdict: "insufficientData",
+        resource: memOver ? "memory" : "cpu",
+        waitingToLower: true,
+        rationale: "It may reserve more than it needs. Rigel waits for a week of usage before suggesting less, so weekly peaks are counted.",
+      };
+    }
+    return {
+      ...base,
       verdict: "overProvisioned",
       resource: memOver ? "memory" : "cpu",
-      rationale:
-        "It reserves far more than it uses, so that capacity goes to waste.",
+      changes: {
+        ...(memOver ? { memRequest: memNeed } : {}),
+        ...(cpuOver ? { cpuRequest: cpuNeed } : {}),
+      },
+      rationale: "It reserves far more than it uses, so that capacity goes to waste.",
     };
   }
 
-  // 5. OK.
-  return {
-    ...base,
-    ...suggestions,
-    verdict: "ok",
-    rationale: "Requests and limits match what it uses.",
-  };
+  // 6. OK.
+  return { ...base, verdict: "ok", rationale: "Requests and limits match what it uses." };
 }
 
-/**
- * Reclaimable memory for one container result: how many bytes of *request*
- * could be given back. Only over-provisioned containers contribute.
- */
-export function reclaimableMemBytes(r: RightSizingResult): number {
-  if (r.verdict !== "overProvisioned") return 0;
-  if (r.memRequest == null || r.suggestedMemRequest == null) return 0;
-  return Math.max(0, r.memRequest - r.suggestedMemRequest);
+/** Memory and CPU one pod could give back: only requests that are being lowered. */
+export function reclaimablePerPod(r: RightSizingResult): { memory: number; cpu: number } {
+  const lowered = (now: number | undefined, next: number | undefined) =>
+    now != null && next != null && next < now ? now - next : 0;
+  return { memory: lowered(r.memRequest, r.changes.memRequest), cpu: lowered(r.cpuRequest, r.changes.cpuRequest) };
+}
+
+export interface WorkloadIdentity {
+  kind: WorkloadRightSizing["kind"];
+  name: string;
+  namespace: string;
+  uid?: string;
+  generation?: number;
+  replicas: number;
+  margins: Margins;
+  marginsSource: WorkloadRightSizing["marginsSource"];
+  linkedSource: string | null;
 }
 
 /** Roll up per-container results into a workload-level summary. */
-export function summarizeWorkload(
-  kind: WorkloadRightSizing["kind"],
-  name: string,
-  namespace: string,
-  containers: RightSizingResult[],
-): WorkloadRightSizing {
-  const worst = containers.reduce<Verdict>(
-    (acc, c) => worstVerdict(acc, c.verdict),
-    "insufficientData",
-  );
-  const reclaim = containers.reduce((sum, c) => sum + reclaimableMemBytes(c), 0);
-  return { kind, name, namespace, containers, worst, reclaimableMemBytes: reclaim };
+export function summarizeWorkload(identity: WorkloadIdentity, containers: RightSizingResult[]): WorkloadRightSizing {
+  const worst = containers.reduce<Verdict>((acc, c) => worstVerdict(acc, c.verdict), "insufficientData");
+  const perPod = containers.map(reclaimablePerPod);
+  return {
+    ...identity,
+    containers,
+    worst,
+    reclaimableMemBytes: perPod.reduce((sum, r) => sum + r.memory, 0) * identity.replicas,
+    reclaimableCpuCores: perPod.reduce((sum, r) => sum + r.cpu, 0) * identity.replicas,
+  };
 }
 
 // --- Quantity parsing (k8s manifest strings → numbers) ---------------------
@@ -255,31 +277,47 @@ export function quantityToString(value: number, type: "cpu" | "memory"): string 
   return type === "cpu" ? cpuToString(value) : memToString(value);
 }
 
-/** Build the kubectl `--requests`/`--limits` value strings for a result. */
-export function suggestionQuantities(r: RightSizingResult): {
-  requests: string;
-  limits: string;
-} {
-  return {
-    requests: `cpu=${cpuToString(r.suggestedCpuRequest ?? 0)},memory=${memToString(
-      r.suggestedMemRequest ?? 0,
-    )}`,
-    limits: `cpu=${cpuToString(r.suggestedCpuLimit ?? 0)},memory=${memToString(
-      r.suggestedMemLimit ?? 0,
-    )}`,
+function quantities(values: { cpu?: number; memory?: number }): ResourceValues | undefined {
+  const out: ResourceValues = {
+    ...(values.cpu != null ? { cpu: cpuToString(values.cpu) } : {}),
+    ...(values.memory != null ? { memory: memToString(values.memory) } : {}),
   };
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** Build the YAML resource snippet for the Copy action. */
+/** Only the changed requests and limits, as kubectl quantities. */
+export function suggestionChanges(r: RightSizingResult): { requests?: ResourceValues; limits?: ResourceValues } {
+  const requests = quantities({ cpu: r.changes.cpuRequest, memory: r.changes.memRequest });
+  const limits = quantities({ cpu: r.changes.cpuLimit, memory: r.changes.memLimit });
+  return { ...(requests ? { requests } : {}), ...(limits ? { limits } : {}) };
+}
+
+/** `--requests` / `--limits` values for the changed fields; empty when untouched. */
+export function suggestionQuantities(r: RightSizingResult): { requests: string; limits: string } {
+  const flag = (v?: ResourceValues) => Object.entries(v ?? {}).map(([k, q]) => `${k}=${q}`).join(",");
+  const { requests, limits } = suggestionChanges(r);
+  return { requests: flag(requests), limits: flag(limits) };
+}
+
+export function hasChanges(r: RightSizingResult): boolean {
+  return Object.keys(r.changes).length > 0;
+}
+
+/** The container's resources block after the suggestion, for copying. */
 export function suggestionYaml(r: RightSizingResult): string {
+  const after = (field: ResourceField) => r.changes[field] ?? r[field];
+  const block = (label: string, cpu?: number, memory?: number) =>
+    cpu == null && memory == null
+      ? []
+      : [
+          `  ${label}:`,
+          ...(cpu != null ? [`    cpu: ${cpuToString(cpu)}`] : []),
+          ...(memory != null ? [`    memory: ${memToString(memory)}`] : []),
+        ];
   return [
     "resources:",
-    "  requests:",
-    `    cpu: ${cpuToString(r.suggestedCpuRequest ?? 0)}`,
-    `    memory: ${memToString(r.suggestedMemRequest ?? 0)}`,
-    "  limits:",
-    `    cpu: ${cpuToString(r.suggestedCpuLimit ?? 0)}`,
-    `    memory: ${memToString(r.suggestedMemLimit ?? 0)}`,
+    ...block("requests", after("cpuRequest"), after("memRequest")),
+    ...block("limits", after("cpuLimit"), after("memLimit")),
   ].join("\n");
 }
 

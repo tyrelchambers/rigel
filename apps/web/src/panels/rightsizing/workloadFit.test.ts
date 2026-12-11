@@ -6,15 +6,20 @@ import { resourceChange, summarizeFit } from "./workloadFit";
 const MiB = 1024 ** 2;
 const GiB = 1024 ** 3;
 
-function container(name: string, current: Partial<ContainerResources>, stats: Partial<WindowStats>) {
+function container(name: string, current: Partial<ContainerResources>, stats: Partial<WindowStats>, oomKilled = false) {
   return analyzeContainer(
     { container: name, ...current },
-    { container: name, cpuPeak: 0.1, cpuTypical: 0.05, memPeak: 100 * MiB, memTypical: 80 * MiB, hoursCovered: 48, ...stats },
+    { container: name, cpuPeak: 0.1, cpuTypical: 0.05, memPeak: 100 * MiB, memTypical: 80 * MiB, hoursCovered: 720, ...stats },
+    { margins: { cpu: 1.5, memory: 1.2 }, oomKilled },
   );
 }
 
 const sized = { cpuRequest: 0.05, cpuLimit: 0.5, memRequest: 100 * MiB, memLimit: 400 * MiB };
-const workload = (...containers: ReturnType<typeof container>[]) => summarizeWorkload("deployment", "web", "prod", containers);
+const workload = (...containers: ReturnType<typeof container>[]) =>
+  summarizeWorkload(
+    { kind: "deployment", name: "web", namespace: "prod", replicas: 1, margins: { cpu: 1.5, memory: 1.2 }, marginsSource: "default", linkedSource: null },
+    containers,
+  );
 
 describe("summarizeFit", () => {
   test("right size has nothing to say", () => {
@@ -24,7 +29,7 @@ describe("summarizeFit", () => {
   test("close to the memory limit is a problem with a way out", () => {
     const s = summarizeFit(workload(container("app", sized, { memPeak: 384 * MiB })));
     expect(s).toMatchObject({ group: "atRisk", tone: "failing", reason: "Memory peaks at 96% of its limit" });
-    expect(s.problem?.detail).toContain("Raising the limit to 461 MiB");
+    expect(s.problem?.detail).toContain("Raising the limit to 480 MiB");
   });
 
   test("at or over the limit says so instead of a percentage", () => {
@@ -49,6 +54,17 @@ describe("summarizeFit", () => {
     expect(summarizeFit(workload(container("app", sized, { hoursCovered: 6 }))).reason).toBe("6 of 24 hours collected");
   });
 
+  test("a possible saving waits for a week", () => {
+    const early = container("app", { ...sized, memRequest: 2 * GiB, memLimit: 4 * GiB }, { hoursCovered: 50 });
+    expect(summarizeFit(workload(early))).toMatchObject({ group: "insufficientData", reason: "Could reserve less, 2 of 7 days collected" });
+  });
+
+  test("an OOM kill says so", () => {
+    const s = summarizeFit(workload(container("app", sized, {}, true)));
+    expect(s).toMatchObject({ status: "Ran out of memory", reason: "Killed for running out of memory" });
+    expect(s.problem?.detail).toContain("Kubernetes stopped it for going over its 400 MiB limit. Raising the limit to 600 MiB");
+  });
+
   test("with several containers it names the one that matters", () => {
     const s = summarizeFit(workload(container("app", sized, {}), container("proxy", sized, { memPeak: 384 * MiB })));
     expect(s.reason).toBe("proxy: Memory peaks at 96% of its limit");
@@ -64,12 +80,17 @@ describe("resourceChange", () => {
 
   test("close to the limit shows the limit", () => {
     const w = workload(container("app", sized, { memPeak: 384 * MiB }));
-    expect(resourceChange(w, "memory")).toEqual({ label: "Memory limit", now: "400 MiB", suggested: "461 MiB" });
+    expect(resourceChange(w, "memory")).toEqual({ label: "Memory limit", now: "400 MiB", suggested: "480 MiB" });
   });
 
   test("missing values show as none", () => {
     const w = workload(container("app", { cpuLimit: 1, memLimit: 400 * MiB, cpuRequest: 0.1 }, {}));
     expect(resourceChange(w, "memory")).toEqual({ label: "Memory", now: "none", suggested: "80 MiB" });
+  });
+
+  test("a missing limit is shown as the limit", () => {
+    const w = workload(container("app", { ...sized, memLimit: undefined }, {}));
+    expect(resourceChange(w, "memory")).toEqual({ label: "Memory limit", now: "none", suggested: "120 MiB" });
   });
 
   test("right size suggests nothing", () => {

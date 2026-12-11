@@ -13,7 +13,13 @@ export type ManifestEdit =
   | { op: "annotate"; annotations: Record<string, string | null> }
   | { op: "label"; labels: Record<string, string | null> }
   | { op: "setImage"; container?: string; image: string }
-  | { op: "scale"; replicas: number };
+  | { op: "scale"; replicas: number }
+  | { op: "setResources"; container?: string; requests?: ResourceValues; limits?: ResourceValues };
+
+export interface ResourceValues {
+  cpu?: string;
+  memory?: string;
+}
 
 export interface ManifestFile {
   /** Path within the repo, used in messages and returned as the file to change. */
@@ -109,6 +115,8 @@ function applyEdit(doc: Document, edit: ManifestEdit, named: string): string | n
       return applyImage(doc, edit, named);
     case "scale":
       return applyReplicas(doc, edit.replicas, named);
+    case "setResources":
+      return applyResources(doc, edit, named);
   }
 }
 
@@ -143,31 +151,64 @@ function applyMetadata(
   return null;
 }
 
-function applyImage(doc: Document, edit: { container?: string; image: string }, named: string): string | null {
+function locateContainer(
+  doc: Document,
+  container: string | undefined,
+  named: string,
+  what: string,
+): { path: (string | number)[] } | string {
   const path = CONTAINER_PATHS.find((p) => isCollection(doc.getIn(p)));
-  if (!path) return `The ${named} declares no containers in its manifest, so its image cannot be set.`;
+  if (!path) return `The ${named} declares no containers in its manifest, so its ${what} cannot be set.`;
 
   const containers = doc.getIn(path) as { items: unknown[] };
   const names = containers.items.map((_, i) => doc.getIn([...path, i, "name"]));
   const readable = names.filter((n) => typeof n === "string").join(", ");
 
-  let index: number;
-  if (edit.container === undefined) {
+  if (container === undefined) {
     if (containers.items.length !== 1) {
-      return `The ${named} has more than one container (${readable}), so name the one whose image should change.`;
+      return `The ${named} has more than one container (${readable}), so name the one whose ${what} should change.`;
     }
-    index = 0;
-  } else {
-    index = names.indexOf(edit.container);
-    if (index === -1) {
-      return `The ${named} has no container called "${edit.container}", its containers are ${readable}.`;
-    }
+    return { path: [...path, 0] };
   }
+  const index = names.indexOf(container);
+  if (index === -1) return `The ${named} has no container called "${container}", its containers are ${readable}.`;
+  return { path: [...path, index] };
+}
 
-  if (doc.getIn([...path, index, "image"]) === edit.image) {
+function applyImage(doc: Document, edit: { container?: string; image: string }, named: string): string | null {
+  const found = locateContainer(doc, edit.container, named, "image");
+  if (typeof found === "string") return found;
+  const { path } = found;
+
+  if (doc.getIn([...path, "image"]) === edit.image) {
     return `That container already runs ${edit.image}, so there is nothing to change.`;
   }
-  doc.setIn([...path, index, "image"], edit.image);
+  doc.setIn([...path, "image"], edit.image);
+  return null;
+}
+
+function applyResources(
+  doc: Document,
+  edit: { container?: string; requests?: ResourceValues; limits?: ResourceValues },
+  named: string,
+): string | null {
+  const values = [
+    ...Object.entries(edit.requests ?? {}).map(([k, v]) => ["requests", k, v] as const),
+    ...Object.entries(edit.limits ?? {}).map(([k, v]) => ["limits", k, v] as const),
+  ].filter(([, , v]) => typeof v === "string" && v !== "");
+  if (values.length === 0) return "That edit names no requests or limits to change.";
+
+  const found = locateContainer(doc, edit.container, named, "resources");
+  if (typeof found === "string") return found;
+
+  let changed = false;
+  for (const [group, key, value] of values) {
+    const at = [...found.path, "resources", group, key];
+    if (String(doc.getIn(at)) === value) continue;
+    doc.setIn(at, value);
+    changed = true;
+  }
+  if (!changed) return "That container already has those requests and limits, so there is nothing to change.";
   return null;
 }
 

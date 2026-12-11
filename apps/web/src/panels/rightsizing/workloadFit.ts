@@ -1,6 +1,6 @@
 import type { HealthSummary, Tone } from "@/panels/components/health/tones";
-import { MIN_HOURS, formatCpuCores, formatMemBytes } from "./displayHelper";
-import type { RightSizingResult, Verdict, WorkloadRightSizing } from "./types";
+import { MIN_HOURS, MIN_HOURS_TO_LOWER, formatCpuCores, formatMemBytes } from "./displayHelper";
+import type { ResourceField, RightSizingResult, Verdict, WorkloadRightSizing } from "./types";
 
 export type FitSummary = HealthSummary<Verdict>;
 
@@ -40,6 +40,7 @@ function missingSettings(c: RightSizingResult): string {
 function reasonFor(c: RightSizingResult): string | null {
   switch (c.verdict) {
     case "atRisk":
+      if (c.oomKilled) return "Killed for running out of memory";
       return c.resource === "memory" ? `Memory ${percentOfLimit(c.memPeak, c.memLimit)}` : `CPU ${percentOfLimit(c.cpuPeak, c.cpuLimit)}`;
     case "unset":
       return missingSettings(c);
@@ -48,16 +49,22 @@ function reasonFor(c: RightSizingResult): string | null {
         ? `Uses ${formatMemBytes(c.memTypical)} of the ${formatMemBytes(c.memRequest ?? 0)} it reserves`
         : `Uses ${formatCpuCores(c.cpuTypical)} of the ${formatCpuCores(c.cpuRequest ?? 0)} CPU it reserves`;
     case "insufficientData":
-      return `${c.hoursCovered} of ${MIN_HOURS} hours collected`;
+      return c.waitingToLower
+        ? `Could reserve less, ${Math.floor(c.hoursCovered / 24)} of ${MIN_HOURS_TO_LOWER / 24} days collected`
+        : `${c.hoursCovered} of ${MIN_HOURS} hours collected`;
     case "ok":
       return null;
   }
 }
 
 function riskDetail(c: RightSizingResult): string {
-  return c.resource === "memory"
-    ? `If it goes over, Kubernetes kills the container. Raising the limit to ${formatMemBytes(c.suggestedMemLimit ?? 0)} gives it room.`
-    : `At its limit, Kubernetes slows the container down. Raising the limit to ${formatCpuCores(c.suggestedCpuLimit ?? 0)} gives it room.`;
+  if (c.resource === "memory") {
+    const room = `Raising the limit to ${formatMemBytes(c.changes.memLimit ?? 0)} gives it room.`;
+    return c.oomKilled
+      ? `Kubernetes stopped it for going over its ${formatMemBytes(c.memLimit ?? 0)} limit. ${room}`
+      : `If it goes over, Kubernetes kills the container. ${room}`;
+  }
+  return `At its limit, Kubernetes slows the container down. Raising the limit to ${formatCpuCores(c.changes.cpuLimit ?? 0)} gives it room.`;
 }
 
 export function summarizeFit(w: WorkloadRightSizing): FitSummary {
@@ -68,7 +75,7 @@ export function summarizeFit(w: WorkloadRightSizing): FitSummary {
   return {
     group,
     tone: FIT_TONE[group],
-    status: group === "ok" ? null : fitLabel(group),
+    status: group === "ok" ? null : lead?.oomKilled ? "Ran out of memory" : fitLabel(group),
     reason,
     problem: group === "atRisk" && lead && reason ? { headline: reason, detail: riskDetail(lead) } : null,
   };
@@ -85,29 +92,24 @@ function total(values: (number | undefined)[]): number | undefined {
   return set.length > 0 ? set.reduce((sum, v) => sum + v, 0) : undefined;
 }
 
+const FIELDS: Record<"cpu" | "memory", { request: ResourceField; limit: ResourceField; label: string }> = {
+  cpu: { request: "cpuRequest", limit: "cpuLimit", label: "CPU" },
+  memory: { request: "memRequest", limit: "memLimit", label: "Memory" },
+};
+
+/** The row's summary of one resource: the value being changed (request first), or the request as it is. */
 export function resourceChange(w: WorkloadRightSizing, resource: "cpu" | "memory"): ResourceChange {
-  const atRisk = w.worst === "atRisk";
+  const { request, limit, label } = FIELDS[resource];
+  const changed = (field: ResourceField) => w.containers.some((c) => c.changes[field] !== undefined);
+  const field = !changed(request) && changed(limit) ? limit : request;
   const format = resource === "cpu" ? formatCpuCores : formatMemBytes;
-  const pick = (c: RightSizingResult) =>
-    resource === "cpu"
-      ? atRisk
-        ? { now: c.cpuLimit, suggested: c.suggestedCpuLimit }
-        : { now: c.cpuRequest, suggested: c.suggestedCpuRequest }
-      : atRisk
-        ? { now: c.memLimit, suggested: c.suggestedMemLimit }
-        : { now: c.memRequest, suggested: c.suggestedMemRequest };
-  const now = total(w.containers.map((c) => pick(c).now));
-  const suggested = total(w.containers.map((c) => pick(c).suggested));
-  const worthChanging =
-    suggested !== undefined &&
-    ((w.worst === "unset" && now === undefined) ||
-      (w.worst === "overProvisioned" && now !== undefined && suggested < now) ||
-      (atRisk && now !== undefined && suggested > now));
+  const now = total(w.containers.map((c) => c[field]));
   const nowText = now === undefined ? "none" : format(now);
-  const suggestedText = worthChanging ? format(suggested) : null;
+  const after = changed(field) ? total(w.containers.map((c) => c.changes[field] ?? c[field])) : undefined;
+  const suggested = after === undefined ? null : format(after);
   return {
-    label: `${resource === "cpu" ? "CPU" : "Memory"}${atRisk ? " limit" : ""}`,
+    label: field === limit ? `${label} limit` : label,
     now: nowText,
-    suggested: suggestedText === nowText ? null : suggestedText,
+    suggested: suggested === nowText ? null : suggested,
   };
 }

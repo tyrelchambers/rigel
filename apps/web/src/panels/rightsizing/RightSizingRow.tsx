@@ -2,7 +2,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faArrowRight, faCheck } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import { cn } from "@/lib/utils";
 import { NamespaceChip, ResourceRow } from "@/panels/components/health/ResourceRow";
-import { formatMemBytes } from "./displayHelper";
+import { formatCpuCores, formatMemBytes } from "./displayHelper";
 import { rightSizingMenu, type RightSizingActions } from "./rightSizingMenu";
 import type { WorkloadKind, WorkloadRightSizing } from "./types";
 import { resourceChange, type FitSummary, type ResourceChange } from "./workloadFit";
@@ -31,13 +31,13 @@ export function RightSizingRow({ workload, rowKey, summary, selected, actions, o
       selected={selected}
       onSelect={onSelect}
       menu={rightSizingMenu(actions)}
-      quickActions={actions.applySole ? [{ icon: faCheck, label: "Apply suggestion", onClick: actions.applySole }] : []}
+      quickActions={actions.applySole ? [{ icon: faCheck, label: actions.applyLabel, onClick: actions.applySole }] : []}
     >
       <Change change={resourceChange(workload, "cpu")} className="hidden w-44 @5xl:flex" />
       <Change change={resourceChange(workload, "memory")} className="hidden w-56 @3xl:flex" />
 
-      <span className="hidden w-28 shrink-0 text-xs text-[var(--status-pending)] @4xl:block">
-        {workload.reclaimableMemBytes > 0 && `${formatMemBytes(workload.reclaimableMemBytes)} to free`}
+      <span className="hidden w-44 shrink-0 truncate text-xs text-[var(--status-pending)] @4xl:block" title={freeText(workload) ?? undefined}>
+        {freeText(workload)}
       </span>
 
       <span className="hidden w-20 shrink-0 text-xs text-muted-foreground @5xl:block">{KIND_LABEL[workload.kind]}</span>
@@ -47,6 +47,14 @@ export function RightSizingRow({ workload, rowKey, summary, selected, actions, o
       </span>
     </ResourceRow>
   );
+}
+
+export function freeText(w: Pick<WorkloadRightSizing, "reclaimableMemBytes" | "reclaimableCpuCores">): string | null {
+  const parts = [
+    ...(w.reclaimableMemBytes > 0 ? [formatMemBytes(w.reclaimableMemBytes)] : []),
+    ...(w.reclaimableCpuCores > 0 ? [`${formatCpuCores(w.reclaimableCpuCores)} CPU`] : []),
+  ];
+  return parts.length > 0 ? `${parts.join(", ")} to free` : null;
 }
 
 function Change({ change, className }: { change: ResourceChange; className: string }) {

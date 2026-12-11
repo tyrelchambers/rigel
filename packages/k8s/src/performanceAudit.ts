@@ -41,6 +41,7 @@ export interface PerfUsage {
 
 export type PerfUsageProvider = (
   namespace: string,
+  kind: AuditWorkloadKind,
   workload: string,
   container: string,
 ) => PerfUsage | undefined;
@@ -82,7 +83,7 @@ export function analyzePerformance(input: PerformanceAuditInput): PerformanceFin
       // Observed usage for this container, if a metrics backend supplied it with
       // enough history. This is the ONLY source of resource numbers; when absent,
       // fixes stay advisory (no fabricated values).
-      const u = input.usage?.(w.namespace, w.name, c.name);
+      const u = input.usage?.(w.namespace, w.kind, w.name, c.name);
       const evidence: PerfEvidence | undefined =
         u && u.hoursCovered >= MIN_HOURS
           ? { cpuPeak: u.cpuPeak, memPeak: u.memPeak, cpuLimit: c.cpuLimit, memLimit: c.memLimit, hoursCovered: u.hoursCovered }
