@@ -46912,19 +46912,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "NepOR6",
-          "x": 0,
-          "y": 7220,
-          "name": "Deployments redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Deployments redesign · A · List grouped by health",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "bM7Q1S",
           "x": 0,
@@ -49655,19 +49642,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "text",
-          "id": "rblrSW",
-          "x": 1380,
-          "y": 7220,
-          "name": "Deployments redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Deployments redesign · B · Row opens a detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
         },
         {
           "type": "frame",
@@ -54522,19 +54496,6 @@
           "content": "Deployments redesign. Today's page is one flat list sorted by namespace, and health is spread across four signals that disagree: name color (green means rolling out, not healthy), the ready badge (red for a deployment scaled to 0 on purpose), a gradient overlay and a progress bar. Paused never shows in the row, and every action is behind right-click or the kebab. This board fixes that with one rule: a row says its state in one dot and one word, and the list is grouped by what needs you. A · list grouped Needs attention → Rolling out → Paused or at 0 → Healthy, with counts as filter chips and fixed columns (status, name, namespace, image, replicas bar, restarts, deployed). Each problem row carries a one-line reason. B · clicking a row opens a drawer instead of an inline expand: the problem and its fix come first, then replicas, pods and release; labels, annotations and raw spec are collapsed at the bottom."
         },
         {
-          "type": "text",
-          "id": "hbVmh",
-          "x": 3380,
-          "y": 7220,
-          "name": "Deployments redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Deployments redesign · C · Detail drawer, crashing and healthy",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "v5S676",
           "x": 3380,
@@ -57286,32 +57247,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "text",
-          "id": "i9VQK",
-          "x": 0,
-          "y": 9420,
-          "name": "Pods redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Pods redesign · A · List grouped by health",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "wDna7",
-          "x": 1380,
-          "y": 9420,
-          "name": "Pods redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Pods redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
         },
         {
           "type": "frame",
@@ -61428,32 +61363,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "ROQUG",
-          "x": 0,
-          "y": 10480,
-          "name": "Ingresses redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Ingresses redesign · A · List grouped by health",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "y6xraE",
-          "x": 1380,
-          "y": 10480,
-          "name": "Ingresses redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Ingresses redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "iHodj",
           "x": 0,
@@ -64799,32 +64708,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "text",
-          "id": "DTzmo",
-          "x": 0,
-          "y": 11520,
-          "name": "Services redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Services redesign · A · List grouped by health",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "cMedX",
-          "x": 1380,
-          "y": 11520,
-          "name": "Services redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Services redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
         },
         {
           "type": "frame",
@@ -68352,32 +68235,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "text",
-          "id": "u6BK1E",
-          "x": 0,
-          "y": 12480,
-          "name": "Right-sizing redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Right-sizing redesign · A · List grouped by fit",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "KFxpb",
-          "x": 1380,
-          "y": 12480,
-          "name": "Right-sizing redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Right-sizing redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
         },
         {
           "type": "frame",
@@ -72424,32 +72281,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "qSxBT",
-          "x": 0,
-          "y": 13560,
-          "name": "Workloads redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Workloads redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "AtMS8",
-          "x": 1380,
-          "y": 13560,
-          "name": "Workloads redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Workloads redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "SrRqy",
           "x": 0,
@@ -75804,32 +75635,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "qLxak",
-          "x": 0,
-          "y": 14630,
-          "name": "Nodes redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Nodes redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "zqeR3",
-          "x": 1380,
-          "y": 14630,
-          "name": "Nodes redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Nodes redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "KLRMy",
           "x": 0,
@@ -78938,32 +78743,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "QhDWF",
-          "x": 0,
-          "y": 15949,
-          "name": "Namespaces redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Namespaces redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "Nh2wj",
-          "x": 1380,
-          "y": 15949,
-          "name": "Namespaces redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Namespaces redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "eu77v",
           "x": 0,
@@ -81950,32 +81729,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "PumA8",
-          "x": 0,
-          "y": 17131,
-          "name": "ConfigMaps redesign caption",
-          "fill": "$fg-secondary",
-          "content": "ConfigMaps redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "ypKxX",
-          "x": 1380,
-          "y": 17131,
-          "name": "ConfigMaps redesign caption",
-          "fill": "$fg-secondary",
-          "content": "ConfigMaps redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "aaWqR",
           "x": 0,
@@ -84780,32 +84533,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "cbFUu",
-          "x": 0,
-          "y": 18036,
-          "name": "Secrets redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Secrets redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "m0GSvc",
-          "x": 1380,
-          "y": 18036,
-          "name": "Secrets redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Secrets redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "vS3sm",
           "x": 0,
@@ -87410,32 +87137,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "text",
-          "id": "fYlbC",
-          "x": 0,
-          "y": 18895,
-          "name": "Storage redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Storage redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "Y9Qtd0",
-          "x": 1380,
-          "y": 18895,
-          "name": "Storage redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Storage redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
         },
         {
           "type": "frame",
@@ -90395,32 +90096,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "KMbmy",
-          "x": 0,
-          "y": 19846,
-          "name": "Certificates redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Certificates redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "iWznF",
-          "x": 1380,
-          "y": 19846,
-          "name": "Certificates redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Certificates redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "AQc5h",
           "x": 0,
@@ -93161,32 +92836,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "text",
-          "id": "n9zm7E",
-          "x": 0,
-          "y": 20823,
-          "name": "Helm redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Helm redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "igbtp",
-          "x": 1380,
-          "y": 20823,
-          "name": "Helm redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Helm redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
         },
         {
           "type": "frame",
@@ -96234,32 +95883,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "elPJ7",
-          "x": 0,
-          "y": 21926,
-          "name": "Databases redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Databases redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "PU4zP",
-          "x": 1380,
-          "y": 21926,
-          "name": "Databases redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Databases redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "Jzzal",
           "x": 0,
@@ -99164,32 +98787,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "YRx5S",
-          "x": 0,
-          "y": 23084,
-          "name": "Backups redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Backups redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "T8O4T",
-          "x": 1380,
-          "y": 23084,
-          "name": "Backups redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Backups redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "IffaH",
           "x": 0,
@@ -101632,32 +101229,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "rhMJE",
-          "x": 0,
-          "y": 23943,
-          "name": "Events redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Events redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "FzVEg",
-          "x": 1380,
-          "y": 23943,
-          "name": "Events redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Events redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "S81kFE",
           "x": 0,
@@ -103961,32 +103532,6 @@
           ]
         },
         {
-          "type": "text",
-          "id": "nNt6W",
-          "x": 0,
-          "y": 24739,
-          "name": "Connectivity redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Connectivity redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "P9tg95",
-          "x": 1380,
-          "y": 24739,
-          "name": "Connectivity redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Connectivity redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
           "type": "frame",
           "id": "r238do",
           "x": 0,
@@ -106266,32 +105811,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "text",
-          "id": "r9uM9",
-          "x": 0,
-          "y": 25533,
-          "name": "Access redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Access redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "iQIIu",
-          "x": 1380,
-          "y": 25533,
-          "name": "Access redesign caption",
-          "fill": "$fg-secondary",
-          "content": "Access redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
         },
         {
           "type": "frame",
@@ -108872,32 +108391,6 @@
               ]
             }
           ]
-        },
-        {
-          "type": "text",
-          "id": "FlLIi",
-          "x": 0,
-          "y": 26473,
-          "name": "GitOps redesign caption",
-          "fill": "$fg-secondary",
-          "content": "GitOps redesign · A · List",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
-        },
-        {
-          "type": "text",
-          "id": "cmVqm",
-          "x": 1380,
-          "y": 26473,
-          "name": "GitOps redesign caption",
-          "fill": "$fg-secondary",
-          "content": "GitOps redesign · B · Detail drawer",
-          "lineHeight": 1.3,
-          "fontFamily": "$font-sans",
-          "fontSize": 20,
-          "fontWeight": "600"
         },
         {
           "type": "frame",
