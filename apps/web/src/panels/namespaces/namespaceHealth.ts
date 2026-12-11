@@ -72,14 +72,19 @@ export function summarizeNamespace(ns: Namespace, deployments: Deployment[], pod
   const problems = [...appProblems, ...podProblems];
 
   if (problems.length > 0) {
-    const headline =
-      problems.length === 1 ? `${problems[0].name} needs attention` : `${problems.length} things in ${name} need attention`;
+    const headline = problems.length === 1 ? `${problems[0].name} needs attention` : `${problems.length} things in ${name} need attention`;
     return {
       group: "attention",
       tone: "failing",
       status: "Needs attention",
       reason: problems.length === 1 ? problems[0].reason : `${list(problems.map((p) => p.name))} need attention`,
-      problem: { headline, detail: problems.map((p) => `${p.name}: ${p.reason}.`).join(" ") },
+      problem: {
+        headline,
+        detail:
+          problems.length === 1
+            ? `${problems[0].reason}. Open it below for the details, or ask Rigel to look into it.`
+            : "Open one below for the details, or ask Rigel to look across all of them.",
+      },
       problems,
     };
   }

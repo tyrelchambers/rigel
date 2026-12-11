@@ -5,29 +5,34 @@ import { useCluster, filterByNamespace } from "@/store/cluster";
 import { subscribe, unsubscribe } from "@/lib/ws";
 import { handoffToChat } from "@/lib/chatHandoff";
 import { viewYaml, editYaml } from "@/store/yamlViewer";
+import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { KindAccessNotice } from "@/components/KindAccessNotice";
 import { Button } from "@/components/ui/button";
-import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
-import { ListRow } from "@/panels/components/ListRow";
-import { StatusBadge } from "@/panels/components/StatusBadge";
+import type { ActionBlock } from "@/lib/api";
 import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
+import { CONSUMER_KINDS, configConsumers, configKey } from "@/panels/components/health/configUsage";
+import { HealthGroupedList } from "@/panels/components/health/HealthGroupedList";
+import type { HealthEntry, HealthSummary } from "@/panels/components/health/tones";
+import { LoadingState } from "@/panels/components/LoadingState";
 import { PanelHeader } from "@/panels/components/PanelHeader";
 import { PanelSearch } from "@/panels/components/PanelSearch";
+import { PanelSort, applySort, type SortOption } from "@/panels/components/PanelSort";
 import { useFocusRow } from "@/panels/components/useFocusRow";
 import type { ConfigMap } from "./types";
 import { ConfigMapEditor } from "./ConfigMapEditor";
-import { ConfigMapDetail } from "./ConfigMapDetail";
-import { relativeAge, keyCount, matchesSearch, sortConfigMaps } from "./configmapsDisplay";
+import { ConfigMapDrawer } from "./ConfigMapDrawer";
+import { ConfigMapRow } from "./ConfigMapRow";
+import { CONFIGMAP_GROUPS, configMapItems, summarizeConfigMap, type ConfigMapGroup, type ConfigMapItem } from "./configMapHealth";
+import type { ConfigMapActions } from "./configMapMenu";
+import { keyCount, matchesSearch, totalBytes } from "./configmapsDisplay";
 
-// ---------------------------------------------------------------------------
-// CREATE + EDIT are implemented via ConfigMapEditor → POST /api/apply
-// (`kubectl apply -f -`); see docs/parity/configmap-secret-edit.md. The watch
-// auto-refreshes the list after a successful apply.
-// ---------------------------------------------------------------------------
+// CREATE + EDIT go through ConfigMapEditor → POST /api/apply (`kubectl apply -f -`);
+// see docs/parity/configmap-secret-edit.md. The watch refreshes the list afterwards.
 
-/** "0 keys" / "1 key" / "N keys" with correct pluralization. */
-function keysLabel(n: number): string {
-  return `${n} ${n === 1 ? "key" : "keys"}`;
+type Entry = HealthEntry<ConfigMapItem, HealthSummary<ConfigMapGroup>>;
+
+function itemKey(i: ConfigMapItem): string {
+  return i.configMap?.metadata.uid || `missing:${configKey(i.namespace, i.name)}`;
 }
 
 export default function ConfigMapsPanel() {
@@ -38,179 +43,142 @@ export default function ConfigMapsPanel() {
   const access = useCluster((s) => s.accessByKind["configmaps"]);
 
   const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [sortValue, setSortValue] = useState("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [groupFilter, setGroupFilter] = useState<ConfigMapGroup | "all">("all");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set(["system"]));
+  const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
 
-  // Editor sheet: `editorOpen` true; `editTarget` null = create, else edit.
+  // Editor sheet: `editTarget` null = create (optionally seeded), else edit.
   const [editorOpen, setEditorOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<ConfigMap | null>(null);
+  const [seed, setSeed] = useState<{ name: string; namespace: string } | null>(null);
 
-  function openCreate() {
-    setEditTarget(null);
-    setEditorOpen(true);
-  }
-  function openEdit(cm: ConfigMap) {
-    setEditTarget(cm);
+  function openEditor(target: ConfigMap | null, from: { name: string; namespace: string } | null = null) {
+    setEditTarget(target);
+    setSeed(from);
     setEditorOpen(true);
   }
 
   useEffect(() => {
-    subscribe("configmaps", "*");
-    return () => unsubscribe("configmaps", "*");
+    for (const k of ["configmaps", ...CONSUMER_KINDS]) subscribe(k, "*");
+    return () => {
+      for (const k of ["configmaps", ...CONSUMER_KINDS]) unsubscribe(k, "*");
+    };
   }, []);
 
-  const allConfigMaps = useMemo(
-    () =>
-      sortConfigMaps(
-        filterByNamespace(resources["configmaps"], namespaceFilter) as ConfigMap[],
-      ),
-    [resources, namespaceFilter],
-  );
-  const filtered = useMemo(
-    () => allConfigMaps.filter((c) => matchesSearch(c, search)),
-    [allConfigMaps, search],
-  );
+  const items = useMemo(() => {
+    const configMaps = filterByNamespace(resources["configmaps"], namespaceFilter) as ConfigMap[];
+    return configMapItems(configMaps, configConsumers("configmap", resources), namespaceFilter);
+  }, [resources, namespaceFilter]);
+  const summaries = useMemo(() => new Map(items.map((i) => [i, summarizeConfigMap(i)])), [items]);
 
-  const shown = filtered.length;
+  const sortOptions: SortOption<ConfigMapItem>[] = [
+    { value: "name", label: "Name", compare: (a, b) => a.name.localeCompare(b.name) },
+    { value: "namespace", label: "Namespace", compare: (a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name) },
+    { value: "size", label: "Largest", compare: (a, b) => (b.configMap ? totalBytes(b.configMap) : -1) - (a.configMap ? totalBytes(a.configMap) : -1) },
+    { value: "keys", label: "Most keys", compare: (a, b) => (b.configMap ? keyCount(b.configMap) : -1) - (a.configMap ? keyCount(a.configMap) : -1) },
+  ];
 
-  useFocusRow("configmap", allConfigMaps, (cm) => cm.metadata.uid, (k) => setExpanded((prev) => new Set(prev).add(k)));
+  const entries: Entry[] = applySort(
+    items.filter((i) => matchesSearch(i, search)),
+    sortOptions.find((o) => o.value === sortValue),
+    sortDir,
+  ).map((item) => ({ item, key: itemKey(item), summary: summaries.get(item)! }));
+  const shown = groupFilter === "all" ? entries : entries.filter((e) => e.summary.group === groupFilter);
+  const selected = items.find((i) => itemKey(i) === selectedKey);
 
-  function toggleExpand(uid: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
-      return next;
-    });
-  }
+  const existing = useMemo(() => items.flatMap((i) => (i.configMap ? [i.configMap] : [])), [items]);
+  useFocusRow("configmap", existing, (cm) => cm.metadata.uid, (k) => {
+    setSelectedKey(k);
+    setGroupFilter("all");
+    setSearch("");
+    setCollapsed(new Set());
+  });
 
-  function askClaude(cm: ConfigMap, topic: "Errors" | "Logs" | "Explain") {
-    handoffToChat(buildHandoffPrompt("configmap", cm.metadata.name, cm.metadata.namespace, topic));
+  function actionsFor(i: ConfigMapItem): ConfigMapActions {
+    const { name, namespace, configMap } = i;
+    return {
+      ask: () => handoffToChat(buildHandoffPrompt("configmap", name, namespace, configMap ? "Explain" : "Errors")),
+      edit: () => openEditor(configMap, configMap ? null : { name, namespace }),
+      viewYaml: () => viewYaml("configmap", name, namespace),
+      editYaml: () => editYaml("configmap", name, namespace),
+      remove: () => {
+        setPendingNotice(
+          i.consumers.length > 0
+            ? `${i.consumers.map((c) => c.name).join(", ")} ${i.consumers.length === 1 ? "reads" : "read"} it and won't start again without it.`
+            : null,
+        );
+        setPendingAction({ kind: "deleteResource", resourceKind: "configmap", name, namespace, destructive: true, label: `Delete ConfigMap ${name}` });
+      },
+    };
   }
 
   return (
     <div className="flex h-full flex-col">
-      <PanelHeader
-        title="ConfigMaps"
-        subtitle="Configuration data"
-        count={shown}
-        loading={isLoading}
-      >
-        <PanelSearch
-          value={search}
-          onValueChange={setSearch}
-          placeholder="Search configmaps…"
-          className="w-56"
-        />
-        <Button size="sm" onClick={openCreate}>
-          <FontAwesomeIcon icon={faPlus} className="size-4" aria-hidden /> New ConfigMap
+      <PanelHeader title="ConfigMaps" subtitle="Configuration data" count={shown.length} loading={isLoading}>
+        <PanelSearch value={search} onValueChange={setSearch} placeholder="Search name, key" className="w-56" />
+        <PanelSort options={sortOptions} value={sortValue} onValueChange={setSortValue} direction={sortDir} onDirectionChange={setSortDir} />
+        <Button size="sm" onClick={() => openEditor(null)}>
+          <FontAwesomeIcon icon={faPlus} className="size-3" aria-hidden /> New
         </Button>
       </PanelHeader>
 
-      <div className="flex-1 overflow-auto">
-        {/* Error banner */}
-        {error && (
-          <pre className="bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
-            {error}
-          </pre>
+      {error && (
+        <pre className="shrink-0 bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">{error}</pre>
+      )}
+
+      <HealthGroupedList
+        entries={entries}
+        groups={CONFIGMAP_GROUPS}
+        filter={groupFilter}
+        onFilterChange={setGroupFilter}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        renderRow={(entry) => (
+          <ConfigMapRow
+            item={entry.item}
+            rowKey={entry.key}
+            summary={entry.summary}
+            selected={entry.key === selectedKey}
+            actions={actionsFor(entry.item)}
+            onSelect={() => setSelectedKey(entry.key === selectedKey ? null : entry.key)}
+          />
         )}
-
-        {/* Row list */}
-        <div className="flex flex-col gap-0.5 px-3 py-2">
-        {filtered.map((cm) => {
-          const uid = cm.metadata.uid;
-          const isOpen = expanded.has(uid);
-          const keys = keyCount(cm);
-
-          const rowMenu = (
-            <>
-              <ContextMenuItem onClick={() => askClaude(cm, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(cm, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(cm, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => openEdit(cm)}>Edit…</ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => viewYaml("configmap", cm.metadata.name, cm.metadata.namespace)}>View YAML…</ContextMenuItem>
-              <ContextMenuItem onClick={() => editYaml("configmap", cm.metadata.name, cm.metadata.namespace)}>Edit YAML…</ContextMenuItem>
-              <ContextMenuItem onClick={() => toggleExpand(uid)}>{isOpen ? "Collapse" : "Manage…"}</ContextMenuItem>
-            </>
-          );
-
-          return (
-            <ListRow
-              key={uid}
-              rowKey={uid}
-              isOpen={isOpen}
-              onToggle={() => toggleExpand(uid)}
-              contextMenu={rowMenu}
-              expandedContent={
-                <ConfigMapDetail configMap={cm} onEdit={() => openEdit(cm)} />
-              }
-            >
-              {/* Name */}
-              <button
-                type="button"
-                onClick={() => toggleExpand(uid)}
-                className="shrink-0 font-mono text-xs font-medium leading-none hover:underline text-foreground"
-              >
-                {cm.metadata.name}
-              </button>
-
-              {/* Namespace chip */}
-              <span
-                className="text-3xs"
-                style={{
-                  fontFamily: "ui-monospace, monospace",
-                  color: "var(--fg-tertiary)",
-                  background: "var(--surface-sunken)",
-                  padding: "1px 5px",
-                  borderRadius: 4,
-                  border: "1px solid #26272B",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {cm.metadata.namespace ?? "—"}
-              </span>
-
-              {/* Key count — neutral pill */}
-              <StatusBadge label={keysLabel(keys)} variant="neutral" />
-
-              {/* Spacer */}
-              <span className="flex-1" />
-
-              {/* Age — dim */}
-              <span
-                className="text-3xs"
-                style={{
-                  fontFamily: "ui-monospace, monospace",
-                  color: "var(--fg-tertiary)",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {relativeAge(cm.metadata.creationTimestamp)}
-              </span>
-            </ListRow>
-          );
-        })}
-      </div>
-
-        {/* Empty / filtered-to-zero states */}
-        {allConfigMaps.length === 0 &&
+        drawer={
+          selected && (
+            <ConfigMapDrawer
+              key={selectedKey}
+              item={selected}
+              summary={summaries.get(selected)!}
+              actions={actionsFor(selected)}
+              onClose={() => setSelectedKey(null)}
+            />
+          )
+        }
+      >
+        {isLoading && items.length === 0 && <LoadingState message="Loading configmaps…" />}
+        {items.length === 0 &&
           (access && access.status !== "ok" ? (
             <KindAccessNotice kind="configmaps" access={access} />
           ) : (
             !isLoading && <p className="px-4 py-4 text-sm text-muted-foreground">No configmaps found</p>
           ))}
-        {!isLoading && allConfigMaps.length > 0 && filtered.length === 0 && (
-          <p className="px-4 py-4 text-sm text-muted-foreground">No configmaps match search</p>
+        {!isLoading && items.length > 0 && shown.length === 0 && (
+          <p className="px-5 py-4 text-sm text-muted-foreground">No configmaps match your filters</p>
         )}
-      </div>
+      </HealthGroupedList>
 
       <ConfigMapEditor
         target={editTarget}
+        seed={seed}
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         onApplied={() => setEditorOpen(false)}
       />
+      <ConfirmSheet action={pendingAction} notice={pendingNotice} open={!!pendingAction} onClose={() => setPendingAction(null)} />
     </div>
   );
 }

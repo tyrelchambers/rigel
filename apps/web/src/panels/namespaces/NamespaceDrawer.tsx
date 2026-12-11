@@ -48,7 +48,7 @@ export function NamespaceDrawer({ namespace, summary, quota, contents, actions, 
       name={name}
       namespace="namespace"
       summary={summary}
-      subtitle={[creationTimestamp && `Created ${formatDistanceToNow(creationTimestamp, { addSuffix: true })}`, `${apps} apps and ${pods} pods`]
+      subtitle={[creationTimestamp && `Created ${formatDistanceToNow(creationTimestamp, { addSuffix: true })}`, `${apps} ${apps === 1 ? "app" : "apps"} and ${pods} ${pods === 1 ? "pod" : "pods"}`]
         .filter(Boolean)
         .join(", ")}
       menu={namespaceMenu(actions, { omitToolbar: true })}

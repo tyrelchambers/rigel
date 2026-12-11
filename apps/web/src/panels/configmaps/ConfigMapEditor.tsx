@@ -61,13 +61,15 @@ interface ApplyResult {
 export interface ConfigMapEditorProps {
   /** `null` = create; a ConfigMap = edit. */
   target: ConfigMap | null;
+  /** Name and namespace to start a create from, e.g. a ConfigMap pods need but can't find. */
+  seed?: { name: string; namespace: string } | null;
   open: boolean;
   onClose: () => void;
   /** Called after a successful apply so the panel can close + reset. */
   onApplied?: () => void;
 }
 
-export function ConfigMapEditor({ target, open, onClose, onApplied }: ConfigMapEditorProps) {
+export function ConfigMapEditor({ target, seed, open, onClose, onApplied }: ConfigMapEditorProps) {
   const isEdit = target != null;
   const [name, setName] = useState("");
   const [namespace, setNamespace] = useState("default");
@@ -92,13 +94,13 @@ export function ConfigMapEditor({ target, open, onClose, onApplied }: ConfigMapE
       setNamespace(target.metadata.namespace ?? "default");
       setRows(seedConfigMapRows(target));
     } else {
-      setName("");
+      setName(seed?.name ?? "");
       // Default to the namespace currently selected in the namespace bar
       // (null = "All namespaces" → fall back to "default").
-      setNamespace(useCluster.getState().namespaceFilter ?? "default");
+      setNamespace(seed?.namespace ?? useCluster.getState().namespaceFilter ?? "default");
       setRows([blankRow()]);
     }
-  }, [open, target]);
+  }, [open, target, seed]);
 
   const valid = canSubmitConfigMap(name, namespace, rows);
 
