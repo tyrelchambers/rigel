@@ -63920,32 +63920,39 @@
                 },
                 {
                   "type": "frame",
-                  "id": "ZXlnl",
+                  "id": "OUtFi",
                   "name": "Host billing.acme.dev",
+                  "clip": true,
                   "width": "fill_container",
+                  "fill": "#FFFFFF08",
+                  "cornerRadius": 8,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
                   "layout": "vertical",
-                  "gap": 4,
                   "children": [
                     {
                       "type": "frame",
-                      "id": "XWLAy",
-                      "name": "Link billing.acme.dev",
-                      "fill": "#FFFFFF0A",
-                      "cornerRadius": 6,
+                      "id": "r3Ril",
+                      "name": "Host header",
+                      "width": "fill_container",
+                      "fill": "#FFFFFF08",
                       "stroke": "$border-strong",
-                      "strokeWidth": 1,
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
                       "strokeAlignment": "inner",
-                      "gap": 6,
+                      "gap": 8,
                       "padding": [
-                        4,
-                        8
+                        9,
+                        12
                       ],
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "icon",
-                          "id": "n8CqHC",
-                          "name": "Leading icon",
+                          "id": "NvanO",
+                          "name": "globe icon",
                           "width": 12,
                           "height": 12,
                           "icon": "globe",
@@ -63954,19 +63961,21 @@
                         },
                         {
                           "type": "text",
-                          "id": "SL7Ma",
-                          "name": "Link label",
+                          "id": "Yui2m",
+                          "name": "Host name",
                           "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
                           "content": "billing.acme.dev",
                           "lineHeight": 1.3,
                           "fontFamily": "$font-mono",
                           "fontSize": 11.5,
-                          "fontWeight": "500"
+                          "fontWeight": "600"
                         },
                         {
                           "type": "icon",
-                          "id": "Fhnco",
-                          "name": "Arrow icon",
+                          "id": "UeIcU",
+                          "name": "arrow-up-right icon",
                           "width": 12,
                           "height": 12,
                           "icon": "arrow-up-right",
@@ -63977,19 +63986,24 @@
                     },
                     {
                       "type": "frame",
-                      "id": "IOfHV",
+                      "id": "J93vR",
                       "name": "Route /",
                       "width": "fill_container",
+                      "stroke": "$border-strong",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
                       "gap": 10,
                       "padding": [
-                        6,
-                        0
+                        10,
+                        12
                       ],
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "ellipse",
-                          "id": "i8gjo",
+                          "id": "vIx4E",
                           "name": "Dot",
                           "fill": "$status-failed",
                           "width": 7,
@@ -63997,11 +64011,11 @@
                         },
                         {
                           "type": "text",
-                          "id": "Splp6",
+                          "id": "C4RdB",
                           "name": "Path",
                           "fill": "$fg-primary",
                           "textGrowth": "fixed-width",
-                          "width": 84,
+                          "width": 92,
                           "content": "/",
                           "lineHeight": 1.3,
                           "fontFamily": "$font-mono",
@@ -64009,54 +64023,54 @@
                           "fontWeight": "500"
                         },
                         {
-                          "type": "frame",
-                          "id": "EqZ4L",
-                          "name": "Target",
+                          "type": "text",
+                          "id": "va63p",
+                          "name": "Service",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "layout": "vertical",
-                          "gap": 2,
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "I4y8V",
-                              "name": "Service",
-                              "fill": "$fg-primary",
-                              "content": "billing-api:8080",
-                              "lineHeight": 1.3,
-                              "fontFamily": "$font-mono",
-                              "fontSize": 11.5,
-                              "fontWeight": "500"
-                            },
-                            {
-                              "type": "text",
-                              "id": "iuYy5",
-                              "name": "Service state",
-                              "fill": "$status-failed",
-                              "content": "Doesn't exist",
-                              "lineHeight": 1.3,
-                              "fontFamily": "$font-sans",
-                              "fontSize": 10.5,
-                              "fontWeight": "normal"
-                            }
-                          ]
+                          "content": "billing-api:8080",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "tX4Pr",
+                          "name": "Service state",
+                          "fill": "$status-failed",
+                          "content": "Doesn't exist",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ybcxK",
+                          "name": "Arrow space",
+                          "width": 12,
+                          "height": 12,
+                          "alignItems": "center"
                         }
                       ]
                     },
                     {
                       "type": "frame",
-                      "id": "L3M0JG",
+                      "id": "g5oI1",
                       "name": "Route /webhooks",
                       "width": "fill_container",
                       "gap": 10,
                       "padding": [
-                        6,
-                        0
+                        10,
+                        12
                       ],
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "ellipse",
-                          "id": "ORC8y",
+                          "id": "tGBWA",
                           "name": "Dot",
                           "fill": "$status-running",
                           "width": 7,
@@ -64064,11 +64078,11 @@
                         },
                         {
                           "type": "text",
-                          "id": "reUuM",
+                          "id": "MW899",
                           "name": "Path",
                           "fill": "$fg-primary",
                           "textGrowth": "fixed-width",
-                          "width": 84,
+                          "width": 92,
                           "content": "/webhooks",
                           "lineHeight": 1.3,
                           "fontFamily": "$font-mono",
@@ -64076,46 +64090,175 @@
                           "fontWeight": "500"
                         },
                         {
-                          "type": "frame",
-                          "id": "KqYu6",
-                          "name": "Target",
+                          "type": "text",
+                          "id": "d9RcF",
+                          "name": "Service",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "layout": "vertical",
-                          "gap": 2,
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "EG6yz",
-                              "name": "Service",
-                              "fill": "$fg-primary",
-                              "content": "billing-hooks:80",
-                              "lineHeight": 1.3,
-                              "fontFamily": "$font-mono",
-                              "fontSize": 11.5,
-                              "fontWeight": "500"
-                            },
-                            {
-                              "type": "text",
-                              "id": "vo4GH",
-                              "name": "Service state",
-                              "fill": "$fg-secondary",
-                              "content": "2 of 2 pods ready",
-                              "lineHeight": 1.3,
-                              "fontFamily": "$font-sans",
-                              "fontSize": 10.5,
-                              "fontWeight": "normal"
-                            }
-                          ]
+                          "content": "billing-hooks:80",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "jN6pW",
+                          "name": "Service state",
+                          "fill": "$fg-secondary",
+                          "content": "2 of 2 ready",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
                         },
                         {
                           "type": "icon",
-                          "id": "N9TPkv",
+                          "id": "uNlLF",
                           "name": "arrow-right icon",
                           "width": 12,
                           "height": 12,
                           "icon": "arrow-right",
                           "library": "lucide",
-                          "fill": "$fg-tertiary"
+                          "fill": "$fg-secondary"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "v6JQF",
+                  "name": "Host pay.acme.dev",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "#FFFFFF08",
+                  "cornerRadius": 8,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "fYIpv",
+                      "name": "Host header",
+                      "width": "fill_container",
+                      "fill": "#FFFFFF08",
+                      "stroke": "$border-strong",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        9,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "K8egq",
+                          "name": "globe icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "globe",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Wf71k",
+                          "name": "Host name",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "pay.acme.dev",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "liWTE",
+                          "name": "arrow-up-right icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "arrow-up-right",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "r6gnK",
+                      "name": "Route /",
+                      "width": "fill_container",
+                      "gap": 10,
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "UYb9D",
+                          "name": "Dot",
+                          "fill": "$status-running",
+                          "width": 7,
+                          "height": 7
+                        },
+                        {
+                          "type": "text",
+                          "id": "HO09R",
+                          "name": "Path",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": 92,
+                          "content": "/",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "LUsAU",
+                          "name": "Service",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "checkout:3000",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "t8GYQM",
+                          "name": "Service state",
+                          "fill": "$fg-secondary",
+                          "content": "3 of 3 ready",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "R55t16",
+                          "name": "arrow-right icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "arrow-right",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
                         }
                       ]
                     }
