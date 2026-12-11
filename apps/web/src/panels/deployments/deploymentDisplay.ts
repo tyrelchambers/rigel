@@ -4,7 +4,7 @@ import type { ActionBlock } from "@/lib/api";
 import type { SortOption } from "@/panels/components/PanelSort";
 import { restartCount } from "../pods/podDisplay";
 import { selectorMatches } from "@/lib/relatedResources";
-import { flattenRoutes } from "../ingresses/ingressesDisplay";
+import { flattenRoutes, hostUrl } from "../ingresses/ingressesDisplay";
 import { compactAge } from "@/lib/time";
 
 const REVISION_ANNOTATION = "deployment.kubernetes.io/revision";
@@ -161,11 +161,10 @@ export function deploymentEndpoints(
   const byHost = new Map<string, Endpoint>();
   for (const ing of Object.values(ingresses)) {
     if ((ing?.metadata?.namespace ?? "default") !== ns) continue;
-    const tlsHosts = new Set<string>((ing?.spec?.tls ?? []).flatMap((t: any) => (t?.hosts ?? []) as string[]));
     for (const route of flattenRoutes(ing)) {
-      if (route.host === "*" || !serviceNames.has(route.service) || byHost.has(route.host)) continue;
-      const scheme = tlsHosts.has(route.host) ? "https" : "http";
-      byHost.set(route.host, { host: route.host, url: `${scheme}://${route.host}/` });
+      if (!serviceNames.has(route.service) || byHost.has(route.host)) continue;
+      const url = hostUrl(ing, route.host);
+      if (url) byHost.set(route.host, { host: route.host, url });
     }
   }
   return [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host));

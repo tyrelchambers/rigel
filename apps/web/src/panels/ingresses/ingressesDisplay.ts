@@ -1,3 +1,4 @@
+import type { SortOption } from "@/panels/components/PanelSort";
 import type { Ingress, IngressRoute, ServiceBackendPort } from "./types";
 
 /**
@@ -5,9 +6,6 @@ import type { Ingress, IngressRoute, ServiceBackendPort } from "./types";
  * computed properties (`className`, `isTLS`, `hosts`, `routes`, `address`,
  * `portLabel`) and `IngressesViewModel` filtering. See `docs/parity/ingresses.md`.
  */
-
-// Re-export the shared relativeAge so the panel imports one age formatter.
-export { relativeAge } from "../pods/podDisplay";
 
 /** `spec.ingressClassName` or "—" when nil/empty. Mirrors `Ingress.className`. */
 export function className(ingress: Ingress): string {
@@ -97,11 +95,37 @@ export function matchesSearch(ingress: Ingress, query: string): boolean {
   return fields.some((f) => f.toLowerCase().includes(q));
 }
 
-/** Stable display sort: namespace, then name. */
-export function sortIngresses(ingresses: Ingress[]): Ingress[] {
-  return [...ingresses].sort((a, b) => {
-    const ns = (a.metadata.namespace ?? "").localeCompare(b.metadata.namespace ?? "");
-    if (ns !== 0) return ns;
-    return a.metadata.name.localeCompare(b.metadata.name);
-  });
+export function tlsCoversHost(tlsHost: string, host: string): boolean {
+  if (tlsHost === host) return true;
+  if (!tlsHost.startsWith("*.")) return false;
+  return host.endsWith(tlsHost.slice(1)) && !host.slice(0, -(tlsHost.length - 1)).includes(".");
 }
+
+export function hostUrl(ingress: Ingress, host: string): string | null {
+  if (host.startsWith("*")) return null;
+  const secure = (ingress.spec?.tls ?? []).some((t) => (t.hosts ?? []).some((h) => tlsCoversHost(h, host)));
+  return `${secure ? "https" : "http"}://${host}/`;
+}
+
+export function siteUrl(ingress: Ingress): string | null {
+  for (const { host } of flattenRoutes(ingress)) {
+    const url = hostUrl(ingress, host);
+    if (url) return url;
+  }
+  return null;
+}
+
+const byName = (a: Ingress, b: Ingress) => a.metadata.name.localeCompare(b.metadata.name);
+
+const createdAt = (i: Ingress) => Date.parse(i.metadata.creationTimestamp ?? "") || 0;
+
+export const INGRESS_SORT_OPTIONS: SortOption<Ingress>[] = [
+  { value: "name", label: "Name", compare: byName },
+  {
+    value: "namespace",
+    label: "Namespace",
+    compare: (a, b) => (a.metadata.namespace ?? "").localeCompare(b.metadata.namespace ?? "") || byName(a, b),
+  },
+  { value: "host", label: "Host", compare: (a, b) => (hosts(a)[0] ?? "").localeCompare(hosts(b)[0] ?? "") || byName(a, b) },
+  { value: "age", label: "Age", compare: (a, b) => createdAt(a) - createdAt(b) || byName(a, b) },
+];

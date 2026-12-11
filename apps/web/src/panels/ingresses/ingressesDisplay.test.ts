@@ -8,7 +8,9 @@ import {
   flattenRoutes,
   externalAddress,
   matchesSearch,
-  sortIngresses,
+  hostUrl,
+  siteUrl,
+  INGRESS_SORT_OPTIONS,
 } from "./ingressesDisplay";
 
 function ingress(overrides: Partial<Ingress> = {}): Ingress {
@@ -205,17 +207,41 @@ describe("matchesSearch", () => {
   });
 });
 
-describe("sortIngresses", () => {
-  test("by namespace then name, stable", () => {
+describe("hostUrl", () => {
+  const secured = (hosts: string[]) => ingress({ spec: { tls: [{ hosts, secretName: "s" }] } });
+  test("https when TLS covers the host", () => {
+    expect(hostUrl(secured(["a.dev"]), "a.dev")).toBe("https://a.dev/");
+    expect(hostUrl(secured(["*.a.dev"]), "x.a.dev")).toBe("https://x.a.dev/");
+  });
+  test("http otherwise, including subdomains a wildcard doesn't reach", () => {
+    expect(hostUrl(secured(["b.dev"]), "a.dev")).toBe("http://a.dev/");
+    expect(hostUrl(secured(["*.a.dev"]), "x.y.a.dev")).toBe("http://x.y.a.dev/");
+    expect(hostUrl(secured(["*.a.dev"]), "a.dev")).toBe("http://a.dev/");
+  });
+  test("wildcard hosts have no address", () => {
+    expect(hostUrl(ingress(), "*")).toBeNull();
+    expect(hostUrl(ingress(), "*.a.dev")).toBeNull();
+  });
+});
+
+describe("siteUrl", () => {
+  const rule = (host?: string) => ({ host, http: { paths: [{ backend: { service: { name: "s" } } }] } });
+  test("first host that can be opened", () => {
+    expect(siteUrl(ingress({ spec: { rules: [rule("*.a.dev"), rule("a.dev")] } }))).toBe("http://a.dev/");
+  });
+  test("null without one", () => {
+    expect(siteUrl(ingress({ spec: { rules: [rule()] } }))).toBeNull();
+  });
+});
+
+describe("INGRESS_SORT_OPTIONS", () => {
+  test("namespace sorts by namespace then name", () => {
     const list = [
       ingress({ metadata: { name: "b", namespace: "ns2", uid: "1" } }),
       ingress({ metadata: { name: "a", namespace: "ns2", uid: "2" } }),
       ingress({ metadata: { name: "z", namespace: "ns1", uid: "3" } }),
     ];
-    expect(sortIngresses(list).map((i) => `${i.metadata.namespace}/${i.metadata.name}`)).toEqual([
-      "ns1/z",
-      "ns2/a",
-      "ns2/b",
-    ]);
+    const { compare } = INGRESS_SORT_OPTIONS.find((o) => o.value === "namespace")!;
+    expect(list.sort(compare).map((i) => i.metadata.name)).toEqual(["z", "a", "b"]);
   });
 });

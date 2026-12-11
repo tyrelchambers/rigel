@@ -61,7 +61,7 @@ export function RelatedSection({ groups }: { groups: RelatedGroup[] }) {
   );
 }
 
-export function LabelsSection({ labels }: { labels: Record<string, string> | undefined }) {
+export function LabelsSection({ labels }: { labels: Record<string, string> | null | undefined }) {
   const entries = Object.entries(labels ?? {});
   if (entries.length === 0) return null;
   return (
@@ -78,7 +78,7 @@ export function LabelsSection({ labels }: { labels: Record<string, string> | und
   );
 }
 
-export function AnnotationsSection({ annotations }: { annotations: Record<string, string> | undefined }) {
+export function AnnotationsSection({ annotations }: { annotations: Record<string, string> | null | undefined }) {
   const entries = Object.entries(annotations ?? {});
   if (entries.length === 0) return null;
   return (
