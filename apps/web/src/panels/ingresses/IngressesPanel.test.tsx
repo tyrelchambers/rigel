@@ -127,7 +127,7 @@ describe("IngressesPanel drawer", () => {
   it("links each route to its service", () => {
     renderPanel();
     const drawer = openDrawer("api");
-    expect(drawer.getByText("1 of 1 pods ready")).toBeTruthy();
+    expect(drawer.getByText("1 of 1 ready")).toBeTruthy();
     fireEvent.click(drawer.getByRole("button", { name: /api-svc:80/ }));
     expect(goToResource).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "services", uid: "uid-svc" }));
   });

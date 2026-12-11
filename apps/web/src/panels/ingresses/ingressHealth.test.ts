@@ -44,7 +44,7 @@ describe("summarizeIngress routes", () => {
   test("working when its service has ready pods", () => {
     const s = run(ingress(), healthy);
     expect(s).toMatchObject({ group: "working", tone: "ok", problem: null });
-    expect(s.routes[0]).toMatchObject({ state: "1 of 1 pods ready", serviceUid: "uid-api" });
+    expect(s.routes[0]).toMatchObject({ state: "1 of 1 ready", serviceUid: "uid-api" });
   });
 
   test("a missing service needs attention", () => {

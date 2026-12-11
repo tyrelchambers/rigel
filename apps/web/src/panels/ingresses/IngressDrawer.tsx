@@ -70,7 +70,7 @@ export function IngressDrawer({ ingress, summary, actions, onClose }: IngressDra
     >
       <DrawerSection title="Routes">
         {routeHosts.length === 0 && <p className="text-2xs text-muted-foreground">No routes yet</p>}
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-2.5">
           {routeHosts.map((host) => (
             <HostRoutes
               key={host}
@@ -126,52 +126,64 @@ interface HostRoutesProps {
 function HostRoutes({ host, url, namespace, routes }: HostRoutesProps) {
   const navigate = useNavigate();
   const label = host === "*" ? "Any host" : host;
+  const header = (
+    <>
+      <FontAwesomeIcon icon={faGlobe} className="size-3 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate font-mono font-semibold" title={label}>
+        {label}
+      </span>
+    </>
+  );
+  const headerClass = "flex items-center gap-2 bg-white/[0.03] px-3 py-2 text-2xs";
   return (
-    <div>
+    <div className="divide-y divide-[var(--border-strong)] overflow-hidden rounded-lg border border-[var(--border-strong)] bg-white/[0.03]">
       {url ? (
-        <DrawerPill icon={faGlobe} mono href={url}>
-          {label}
-        </DrawerPill>
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className={cn(headerClass, "group/host outline-none hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset")}
+        >
+          {header}
+          <FontAwesomeIcon icon={faArrowUpRight} className="size-3 shrink-0 text-muted-foreground group-hover/host:text-foreground" />
+        </a>
       ) : (
-        <p className="font-mono text-2xs font-medium">{label}</p>
+        <div className={headerClass}>{header}</div>
       )}
-      <ul className="-mx-2 mt-1">
-        {routes.map((r, i) => {
-          const target = r.port ? `${r.service}:${r.port}` : r.service;
-          return (
-            <li key={`${r.path}-${i}`}>
-              <button
-                type="button"
-                disabled={!r.serviceUid}
-                onClick={() => goToResource(navigate, { kind: "services", name: r.service, namespace, uid: r.serviceUid })}
-                className="group/route flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-2xs outline-none hover:enabled:bg-white/[0.06] focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                <span
-                  role="img"
-                  aria-label={r.tone === "ok" ? "Working" : TONE_LABEL[r.tone]}
-                  className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[r.tone])}
-                />
-                <span className="w-28 shrink-0 truncate font-mono font-medium" title={r.path}>
-                  {r.path}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-mono font-medium" title={target}>
-                    {target}
-                  </span>
-                  {r.state && (
-                    <span className={cn("block text-3xs", r.tone === "ok" ? "text-muted-foreground" : TONE_TEXT[r.tone])}>
-                      {r.state}
-                    </span>
-                  )}
-                </span>
-                {r.serviceUid && (
-                  <FontAwesomeIcon icon={faArrowRight} className="size-3 shrink-0 text-[var(--fg-tertiary)] group-hover/route:text-foreground" />
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      {routes.map((r, i) => {
+        const target = r.port ? `${r.service}:${r.port}` : r.service;
+        return (
+          <button
+            key={`${r.path}-${i}`}
+            type="button"
+            disabled={!r.serviceUid}
+            onClick={() => goToResource(navigate, { kind: "services", name: r.service, namespace, uid: r.serviceUid })}
+            className="group/route flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-2xs outline-none hover:enabled:bg-white/[0.06] focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+          >
+            <span
+              role="img"
+              aria-label={r.tone === "ok" ? "Working" : TONE_LABEL[r.tone]}
+              className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[r.tone])}
+            />
+            <span className="w-24 shrink-0 truncate font-mono font-medium" title={r.path}>
+              {r.path}
+            </span>
+            <span className="min-w-0 flex-1 truncate font-mono font-medium" title={target}>
+              {target}
+            </span>
+            {r.state && (
+              <span className={cn("shrink-0", r.tone === "ok" ? "text-muted-foreground" : TONE_TEXT[r.tone])}>{r.state}</span>
+            )}
+            <FontAwesomeIcon
+              icon={faArrowRight}
+              className={cn(
+                "size-3 shrink-0 text-[var(--fg-tertiary)] group-hover/route:text-foreground",
+                !r.serviceUid && "invisible",
+              )}
+            />
+          </button>
+        );
+      })}
     </div>
   );
 }

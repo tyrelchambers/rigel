@@ -79,7 +79,7 @@ function routeHealth(
   );
   if (backing.length === 0) return { ...found, tone: "failing", state: "No pods", fault: "pods" };
   const ready = backing.filter(podReady).length;
-  const state = `${ready} of ${backing.length} pods ready`;
+  const state = `${ready} of ${backing.length} ready`;
   return ready === 0 ? { ...found, tone: "failing", state, fault: "pods" } : { ...found, state };
 }
 
