@@ -47,12 +47,6 @@ export function pressureConditions(node: Node): NodeCondition[] {
   );
 }
 
-/** CPU quantity as-is ("2", "500m"), or "—" when missing. */
-export function formatCpu(quantity: string | undefined): string {
-  if (!quantity) return "—";
-  return quantity;
-}
-
 const BINARY_SUFFIX: Record<string, number> = {
   Ki: 2 ** 10,
   Mi: 2 ** 20,
@@ -61,39 +55,6 @@ const BINARY_SUFFIX: Record<string, number> = {
   Pi: 2 ** 50,
   Ei: 2 ** 60,
 };
-
-/**
- * Format a Kubernetes binary-SI quantity (e.g. "8192Mi", "1048576Ki") or a
- * raw byte count into the largest clean binary unit ("8Gi", "512Mi"). Returns
- * "—" for missing or unparseable input.
- */
-export function formatBytes(quantity: string | undefined): string {
-  if (!quantity) return "—";
-  const m = /^(\d+(?:\.\d+)?)([A-Za-z]+)?$/.exec(quantity.trim());
-  if (!m) return "—";
-  const value = Number(m[1]);
-  if (Number.isNaN(value)) return "—";
-  const suffix = m[2];
-  let bytes: number;
-  if (!suffix) {
-    bytes = value;
-  } else if (suffix in BINARY_SUFFIX) {
-    bytes = value * BINARY_SUFFIX[suffix];
-  } else {
-    return "—";
-  }
-  const units = ["Ei", "Pi", "Ti", "Gi", "Mi", "Ki"] as const;
-  for (const u of units) {
-    const factor = BINARY_SUFFIX[u];
-    if (bytes >= factor) {
-      const n = bytes / factor;
-      // Trim to a clean integer when exact, else one decimal place.
-      const rounded = Number.isInteger(n) ? n : Math.round(n * 10) / 10;
-      return `${rounded}${u}`;
-    }
-  }
-  return `${bytes}`;
-}
 
 /** Raw capacity quantity string for a resource key, or undefined. */
 export function capacityValue(node: Node, key: string): string | undefined {
@@ -163,14 +124,6 @@ export function formatBytesValue(b: number): string {
   return `${Math.round(b)} B`;
 }
 
-/** Usage-bar color by fraction: <0.7 green, <0.9 amber, else red; grey when no data. */
-export function usageColor(percent: number, hasMetrics: boolean): string {
-  if (!hasMetrics) return "#34353A";
-  if (percent < 0.7) return "#10B981";
-  if (percent < 0.9) return "#F59E0B";
-  return "#EF4444";
-}
-
 /**
  * Case-insensitive substring match against node name and label keys/values.
  * Empty/blank query matches everything. Mirrors the Pods panel search.
@@ -186,15 +139,3 @@ export function matchesSearch(node: Node, query: string): boolean {
   return false;
 }
 
-/**
- * Display sort: control-plane nodes first, then by name (lexicographic,
- * case-sensitive). Mirrors `NodesViewModel.sortedNodes`.
- */
-export function sortNodes(nodes: Node[]): Node[] {
-  return [...nodes].sort((a, b) => {
-    const aCp = role(a) === "control-plane";
-    const bCp = role(b) === "control-plane";
-    if (aCp !== bCp) return aCp ? -1 : 1;
-    return a.metadata.name.localeCompare(b.metadata.name);
-  });
-}
