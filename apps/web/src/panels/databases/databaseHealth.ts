@@ -1,4 +1,4 @@
-import { differenceInMinutes, formatDistanceStrict } from "date-fns";
+import { differenceInMinutes, format, formatDistanceStrict, isToday, isYesterday } from "date-fns";
 import { CronExpressionParser } from "cron-parser";
 import type { HealthSummary } from "@/panels/components/health/tones";
 import type { BackupRow } from "@/panels/backups/types";
@@ -44,6 +44,14 @@ export function engineLabel(inst: DatabaseInstance): string {
   return inst.source === "cnpg" ? `${engineName(inst)}, CloudNativePG` : engineName(inst);
 }
 
+/** "Today 1:00", "Yesterday 1:00", "Dec 8, 1:00" */
+export function whenText(iso: string | undefined): string {
+  if (!iso) return "—";
+  if (isToday(iso)) return `Today ${format(iso, "H:mm")}`;
+  if (isYesterday(iso)) return `Yesterday ${format(iso, "H:mm")}`;
+  return format(iso, "MMM d, H:mm");
+}
+
 /** How often a cron schedule fires, in minutes, or null when it can't be read. */
 export function scheduleIntervalMinutes(schedule: string | undefined, now: Date): number | null {
   if (!schedule) return null;
@@ -60,7 +68,7 @@ export function scheduleIntervalMinutes(schedule: string | undefined, now: Date)
 }
 
 /** The plain-words cause behind a failed backup. */
-function backupError(b: BackupRow): string {
+export function backupError(b: BackupRow): string {
   const e = b.error ?? "";
   if (/access ?denied|403|forbidden/i.test(e)) return "access denied";
   if (/no ?such ?bucket|404/i.test(e)) return "the bucket doesn't exist";

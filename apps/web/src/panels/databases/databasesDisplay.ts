@@ -21,20 +21,6 @@ import type {
   WorkloadDB,
 } from "./types";
 import type { ActionBlock } from "@/lib/api";
-import type { StatusBadgeVariant } from "@/panels/components/StatusBadge";
-import { compactAge } from "@/lib/time";
-
-// ---------------------------------------------------------------------------
-// Age
-// ---------------------------------------------------------------------------
-
-/**
- * Compact relative age of an ISO timestamp ("5s" / "3m" / "2h" / "1d"), or
- * "—" when missing. Pass `now` for determinism in tests.
- */
-export function relativeAge(iso: string | undefined, now: number = Date.now()): string {
-  return compactAge(iso, { now, clampFuture: true });
-}
 
 // ---------------------------------------------------------------------------
 // Image detection
@@ -332,22 +318,6 @@ export function sortInstances(instances: DatabaseInstance[]): DatabaseInstance[]
 // ---------------------------------------------------------------------------
 // Connection string
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Color helpers
-// ---------------------------------------------------------------------------
-
-/** WAL archiving status -> StatusBadge variant. */
-export function walBadgeVariant(status: WalArchivingStatus): StatusBadgeVariant {
-  switch (status) {
-    case "healthy":
-      return "healthy";
-    case "failing":
-      return "error";
-    case "unknown":
-      return "neutral";
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Capabilities (action bar + connection + backup info)

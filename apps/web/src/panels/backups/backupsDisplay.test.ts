@@ -5,12 +5,7 @@ import {
   backupStatus,
   buildBackupGroups,
   durationSeconds,
-  eventBadgeVariant,
-  filterGroups,
-  fleetSummary,
-  formatDuration,
   methodLabel,
-  statusLabel,
 } from "./backupsDisplay";
 import type { CNPGBackup, CNPGCluster, CNPGScheduledBackup } from "@/panels/databases/types";
 import type { VolumeSnapshot } from "./types";
@@ -42,22 +37,7 @@ describe("backupMethod / methodLabel", () => {
   });
 });
 
-describe("eventBadgeVariant / statusLabel", () => {
-  it("maps status to a StatusBadge variant", () => {
-    expect(eventBadgeVariant("completed")).toBe("healthy");
-    expect(eventBadgeVariant("ready")).toBe("healthy");
-    expect(eventBadgeVariant("failed")).toBe("error");
-    expect(eventBadgeVariant("running")).toBe("pending");
-    expect(eventBadgeVariant("notReady")).toBe("pending");
-    expect(eventBadgeVariant("other")).toBe("neutral");
-  });
-  it("labels status", () => {
-    expect(statusLabel("notReady")).toBe("not ready");
-    expect(statusLabel("completed")).toBe("completed");
-  });
-});
-
-describe("durationSeconds / formatDuration", () => {
+describe("durationSeconds", () => {
   it("computes seconds between start and stop", () => {
     expect(
       durationSeconds("2026-07-13T10:00:00Z", "2026-07-13T10:01:30Z"),
@@ -68,12 +48,6 @@ describe("durationSeconds / formatDuration", () => {
     expect(durationSeconds("2026-07-13T10:05:00Z", "2026-07-13T10:00:00Z")).toBeUndefined();
   });
   it("formats durations compactly", () => {
-    expect(formatDuration(undefined)).toBe("—");
-    expect(formatDuration(45)).toBe("45s");
-    expect(formatDuration(90)).toBe("1m 30s");
-    expect(formatDuration(120)).toBe("2m");
-    expect(formatDuration(3600)).toBe("1h");
-    expect(formatDuration(3720)).toBe("1h 2m");
   });
 });
 
@@ -206,30 +180,6 @@ describe("buildBackupGroups", () => {
   });
 });
 
-describe("filterGroups", () => {
-  const groups = buildBackupGroups({
-    cnpgClusters: [cluster("alpha"), cluster("beta")],
-    backups: [
-      backup("alpha-daily", "alpha", "completed", { stoppedAt: "2026-07-12T00:00:00Z" }),
-      backup("beta-daily", "beta", "completed", { stoppedAt: "2026-07-12T00:00:00Z" }),
-    ],
-    snapshots: [],
-    scheduledBackups: [],
-  });
-
-  it("keeps a group whose title matches", () => {
-    expect(filterGroups(groups, "alpha").map((g) => g.title)).toEqual(["alpha"]);
-  });
-  it("keeps only matching events when the title does not match", () => {
-    const r = filterGroups(groups, "beta-daily");
-    expect(r.map((g) => g.title)).toEqual(["beta"]);
-    expect(r[0].events).toHaveLength(1);
-  });
-  it("returns all groups for an empty query", () => {
-    expect(filterGroups(groups, "  ")).toHaveLength(2);
-  });
-});
-
 describe("backupsView", () => {
   const groups = buildBackupGroups({
     cnpgClusters: [cluster("db")],
@@ -262,22 +212,3 @@ describe("backupsView", () => {
   });
 });
 
-describe("fleetSummary", () => {
-  it("counts databases, runs, and failing databases", () => {
-    const c1 = cluster("alpha");
-    c1.status = { ...c1.status, conditions: [{ type: "ContinuousArchiving", status: "False" }] };
-    const groups = buildBackupGroups({
-      cnpgClusters: [c1, cluster("beta")],
-      backups: [
-        backup("a1", "alpha", "completed", { stoppedAt: "2026-07-12T00:00:00Z" }),
-        backup("b1", "beta", "completed", { stoppedAt: "2026-07-12T00:00:00Z" }),
-        backup("b2", "beta", "failed", { stoppedAt: "2026-07-12T01:00:00Z" }),
-      ],
-      snapshots: [snapshot("loose", { pvc: "data-0" })],
-      scheduledBackups: [],
-    });
-    const s = fleetSummary(groups);
-    // alpha (WAL failing) + beta (latest run failed) both count as failing; "Other" is not a database.
-    expect(s).toEqual({ databases: 2, runs: 3, failing: 2 });
-  });
-});

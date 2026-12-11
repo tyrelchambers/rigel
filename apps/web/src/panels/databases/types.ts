@@ -26,6 +26,8 @@ export interface CNPGClusterSpec {
   instances?: number;
   imageName?: string;
   postgresql?: { parameters?: Record<string, string> };
+  storage?: { size?: string; storageClass?: string };
+  backup?: { retentionPolicy?: string };
 }
 
 export interface CNPGClusterStatus {

@@ -20,10 +20,8 @@ import {
   latestCompletedBackup,
   matchPods,
   matchesDatabase,
-  relativeAge,
   sortInstances,
   walArchivingStatus,
-  walBadgeVariant,
 } from "./databasesDisplay";
 import type { DatabaseSecret } from "./types";
 
@@ -62,20 +60,6 @@ function workload(overrides: Partial<WorkloadDB> = {}): WorkloadDB {
 }
 
 // --- relativeAge -----------------------------------------------------------
-
-describe("relativeAge", () => {
-  const now = Date.parse("2026-06-09T00:00:00Z");
-  test("formats seconds/minutes/hours/days", () => {
-    expect(relativeAge("2026-06-08T23:59:55Z", now)).toBe("5s");
-    expect(relativeAge("2026-06-08T23:57:00Z", now)).toBe("3m");
-    expect(relativeAge("2026-06-08T22:00:00Z", now)).toBe("2h");
-    expect(relativeAge("2026-06-07T00:00:00Z", now)).toBe("2d");
-  });
-  test("missing/invalid → em dash", () => {
-    expect(relativeAge(undefined, now)).toBe("—");
-    expect(relativeAge("not-a-date", now)).toBe("—");
-  });
-});
 
 // --- detectKindFromImage ---------------------------------------------------
 
@@ -393,14 +377,6 @@ describe("matchesDatabase", () => {
 });
 
 // --- connectionString ------------------------------------------------------
-
-describe("walBadgeVariant", () => {
-  test("maps WAL archiving status to StatusBadge variants", () => {
-    expect(walBadgeVariant("healthy")).toBe("healthy");
-    expect(walBadgeVariant("failing")).toBe("error");
-    expect(walBadgeVariant("unknown")).toBe("neutral");
-  });
-});
 
 // ---------------------------------------------------------------------------
 // Capabilities + action bar

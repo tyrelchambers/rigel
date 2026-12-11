@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { formatDistanceToNow, isToday, isYesterday, format } from "date-fns";
+import { formatDistanceToNow } from "date-fns";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faArrowRight, faEye, faEyeSlash, faKey, faLayerGroup, faPlay } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { LabelsSection, SpecSection } from "@/panels/components/health/ResourceS
 import { TONE_DOT, type HealthSummary, type Tone } from "@/panels/components/health/tones";
 import { formatBytesValue } from "@/panels/nodes/nodeDisplay";
 import type { ConnectionInfo, DatabaseInstance, DatabasePod, DatabaseSecret } from "./types";
-import { backupResult, engineName, type DatabaseGroup } from "./databaseHealth";
+import { backupResult, engineName, whenText, type DatabaseGroup } from "./databaseHealth";
 import { ACTION_ICON, TOOLBAR_ACTIONS, databaseActionLabel, databaseMenu, enabledAction, type DatabaseActions } from "./databaseMenu";
 
 export interface DatabaseVolume {
@@ -39,13 +39,6 @@ interface DatabaseDrawerProps {
 }
 
 const BACKUP_TONE: Record<string, Tone> = { completed: "ok", failed: "failing", running: "progressing" };
-
-export function whenText(iso: string | undefined): string {
-  if (!iso) return "—";
-  if (isToday(iso)) return `Today ${format(iso, "H:mm")}`;
-  if (isYesterday(iso)) return `Yesterday ${format(iso, "H:mm")}`;
-  return format(iso, "MMM d, H:mm");
-}
 
 function decode(b64: string): string | null {
   try {

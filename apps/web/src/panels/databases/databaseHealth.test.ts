@@ -35,6 +35,7 @@ const backup = (startedAt: string, status: BackupRow["status"], error?: string):
   startedAt,
   finishedAt: startedAt,
   durationSec: status === "completed" ? 360 : undefined,
+  scheduled: true,
   snapshots: [],
 });
 

@@ -63,6 +63,8 @@ export interface BackupRow {
   location?: string;
   /** The instance it was taken from. */
   takenFrom?: string;
+  /** Created by a ScheduledBackup rather than by hand. */
+  scheduled: boolean;
   finishedAt?: string; // status.stoppedAt ?? creationTimestamp
   startedAt?: string;
   durationSec?: number;
