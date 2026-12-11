@@ -68352,6 +68352,4076 @@
               ]
             }
           ]
+        },
+        {
+          "type": "text",
+          "id": "u6BK1E",
+          "x": 0,
+          "y": 12480,
+          "name": "Right-sizing redesign caption",
+          "fill": "$fg-secondary",
+          "content": "Right-sizing redesign · A · List grouped by fit",
+          "lineHeight": 1.3,
+          "fontFamily": "$font-sans",
+          "fontSize": 20,
+          "fontWeight": "600"
+        },
+        {
+          "type": "text",
+          "id": "KFxpb",
+          "x": 1380,
+          "y": 12480,
+          "name": "Right-sizing redesign caption",
+          "fill": "$fg-secondary",
+          "content": "Right-sizing redesign · B · Detail drawer",
+          "lineHeight": 1.3,
+          "fontFamily": "$font-sans",
+          "fontSize": 20,
+          "fontWeight": "600"
+        },
+        {
+          "type": "frame",
+          "id": "jTKH1",
+          "x": 0,
+          "y": 12551,
+          "name": "Right-sizing redesign · A · List grouped by fit",
+          "clip": true,
+          "width": 1280,
+          "fill": "$surface-primary",
+          "cornerRadius": 12,
+          "stroke": "$border-subtle",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "FdUOk",
+              "name": "Panel Header",
+              "width": "fill_container",
+              "fill": "$surface-elevated",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 9,
+              "padding": [
+                12,
+                20
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "c3l7rP",
+                  "name": "Deployments",
+                  "fill": "$fg-primary",
+                  "content": "Right-sizing",
+                  "lineHeight": 1.15,
+                  "fontFamily": "$font-sans",
+                  "fontSize": 18,
+                  "fontWeight": "700",
+                  "letterSpacing": -0.3
+                },
+                {
+                  "type": "frame",
+                  "id": "S9Eiib",
+                  "name": "Count Pill",
+                  "fill": "#FFFFFF0D",
+                  "cornerRadius": 4,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "padding": [
+                    2,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "RsBMP",
+                      "name": "11",
+                      "fill": "$fg-secondary",
+                      "content": "9",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-mono",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "D0IDLe",
+                  "name": "Spacer",
+                  "width": "fill_container",
+                  "height": 1
+                },
+                {
+                  "type": "frame",
+                  "id": "vQNZD",
+                  "name": "Search",
+                  "width": 260,
+                  "fill": "$surface-sunken",
+                  "cornerRadius": 6,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 9,
+                  "padding": [
+                    8,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "K7NQj",
+                      "name": "search",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "search",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "tIZ9X",
+                      "name": "Search name, image, namespace",
+                      "fill": "$fg-tertiary",
+                      "content": "Search name or namespace",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "pTkQP",
+                  "name": "Data source",
+                  "fill": "$surface-sunken",
+                  "cornerRadius": 6,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "ZCEEs",
+                      "name": "Group: Health",
+                      "fill": "$fg-secondary",
+                      "content": "VictoriaMetrics",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "iy7JQ",
+                      "name": "chevron-down",
+                      "width": 12,
+                      "height": 12,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "YORyi",
+                  "name": "Group by",
+                  "fill": "$surface-sunken",
+                  "cornerRadius": 6,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "LhgTs",
+                      "name": "Group: Health",
+                      "fill": "$fg-secondary",
+                      "content": "Group: Fit",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "EXNMb",
+                      "name": "chevron-down",
+                      "width": 12,
+                      "height": 12,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "m2eOeI",
+                  "name": "Sort",
+                  "fill": "$surface-sunken",
+                  "cornerRadius": 6,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "k2grt",
+                      "name": "arrow-up-down",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "arrow-up-down",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "DfYj2",
+                      "name": "Name",
+                      "fill": "$fg-secondary",
+                      "content": "Most to free",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "Gtgzt",
+              "name": "Summary Strip",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 4,
+              "padding": [
+                10,
+                20
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "HoIAe",
+                  "name": "Filter All",
+                  "fill": "$surface-elevated",
+                  "cornerRadius": 6,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "jtMTR",
+                      "name": "All",
+                      "fill": "$fg-primary",
+                      "content": "All",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "RNltD",
+                  "name": "Filter Needs attention",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "HAii8",
+                      "name": "Needs attention",
+                      "fill": "$fg-secondary",
+                      "content": "Close to the limit",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "s8vOYH",
+                      "name": "2",
+                      "fill": "$fg-secondary",
+                      "content": "1",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "XjEmr",
+                  "name": "Filter Starting up",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "klQvo",
+                      "name": "Rolling out",
+                      "fill": "$fg-secondary",
+                      "content": "Missing limits",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "vY2Zj",
+                      "name": "1",
+                      "fill": "$fg-secondary",
+                      "content": "2",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ibXeC",
+                  "name": "Filter Rolling out",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "cBF8h",
+                      "name": "Rolling out",
+                      "fill": "$fg-secondary",
+                      "content": "Reserving too much",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "BD1U6",
+                      "name": "1",
+                      "fill": "$fg-secondary",
+                      "content": "2",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "xN7Tk",
+                  "name": "Filter Paused or scaled to 0",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "WsWHx",
+                      "name": "Paused or scaled to 0",
+                      "fill": "$fg-secondary",
+                      "content": "Gathering data",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "pnmZT",
+                      "name": "2",
+                      "fill": "$fg-secondary",
+                      "content": "1",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Hqy6b",
+                  "name": "Filter Right size",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "hgulG",
+                      "name": "Paused or scaled to 0",
+                      "fill": "$fg-secondary",
+                      "content": "Right size",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "LUj0K",
+                      "name": "2",
+                      "fill": "$fg-secondary",
+                      "content": "3",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "jPzW3",
+                  "name": "Spacer",
+                  "width": "fill_container",
+                  "height": 1,
+                  "alignItems": "center"
+                },
+                {
+                  "type": "text",
+                  "id": "VNGfc",
+                  "name": "Reclaimable",
+                  "fill": "$fg-secondary",
+                  "content": "About 3.1 GiB of memory to free",
+                  "lineHeight": 1.3,
+                  "fontFamily": "$font-sans",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "sDW3t",
+              "name": "List",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 14,
+              "padding": 20,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "kDKwc",
+                  "name": "Group — Close to the limit",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "F8w8e",
+                      "name": "Group header — Close to the limit",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "n6RcB",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "d7miq",
+                          "name": "Close to the limit",
+                          "fill": "$fg-primary",
+                          "content": "Close to the limit",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "SMEPW",
+                          "name": "2",
+                          "fill": "$fg-secondary",
+                          "content": "1",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "YOM9M",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "jmI2d",
+                          "name": "Row — postgres",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "Ej7xG",
+                              "name": "Dot",
+                              "fill": "$status-failed",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "VzhMK",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "xyIZR",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "postgres",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "bYOsO",
+                                  "name": "Reason",
+                                  "fill": "$status-failed",
+                                  "content": "Memory peaks at 96% of its limit",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "orKIZ",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "frxNv",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "P3tP6g",
+                                  "name": "CPU now",
+                                  "fill": "$fg-primary",
+                                  "content": "100m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "ifsct",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "L6kqD6",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "LFGhj",
+                                  "name": "Memory now",
+                                  "fill": "$fg-secondary",
+                                  "content": "512 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "w4lpZt",
+                                  "name": "arrow-right icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "xW07C",
+                                  "name": "Memory suggested",
+                                  "fill": "$fg-primary",
+                                  "content": "680 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "MmhSx",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "xUWG3",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "StatefulSet",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "dKmsv",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "saTSB",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "ZJQgl",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "data",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ISIbm",
+                  "name": "Group — Missing limits",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "uwTHV",
+                      "name": "Group header — Missing limits",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "XU4jI",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "VKcMy",
+                          "name": "Missing limits",
+                          "fill": "$fg-primary",
+                          "content": "Missing limits",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "M1csH",
+                          "name": "1",
+                          "fill": "$fg-secondary",
+                          "content": "2",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "HFXwb",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "KlmY5",
+                          "name": "Row — plausible",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "BtTeC",
+                              "name": "Dot",
+                              "fill": "$status-pending",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "v5RURF",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "KMjMG",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "plausible",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "s65Eg",
+                                  "name": "Reason",
+                                  "fill": "$status-pending",
+                                  "content": "No memory limit",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "pdz2f",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "DKwXn",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "fkjIg",
+                                  "name": "CPU now",
+                                  "fill": "$fg-primary",
+                                  "content": "50m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Fia2j",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "W066Hv",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "YkOJl",
+                                  "name": "Memory now",
+                                  "fill": "$fg-secondary",
+                                  "content": "256 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "cIJAu",
+                                  "name": "arrow-right icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "g32Pu",
+                                  "name": "Memory suggested",
+                                  "fill": "$fg-primary",
+                                  "content": "340 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "asvXM",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ZiGbA",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "Deployment",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "LDrSL",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "WSbsl",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "Z0lCJx",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "analytics",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "EBFqs",
+                          "name": "Row — worker-billing",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "l2suix",
+                              "name": "Dot",
+                              "fill": "$status-pending",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "J9UV4",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "ZD3Og",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "worker-billing",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "a5pWF",
+                                  "name": "Reason",
+                                  "fill": "$status-pending",
+                                  "content": "No requests or limits set",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "a7bab",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "p1T3Y8",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "gAx4U",
+                                  "name": "CPU now",
+                                  "fill": "$fg-secondary",
+                                  "content": "none",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "Uocpb",
+                                  "name": "arrow-right icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "g7MWUC",
+                                  "name": "CPU suggested",
+                                  "fill": "$fg-primary",
+                                  "content": "60m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "E5UdU",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "ypQ15",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "q0SBZ",
+                                  "name": "Memory now",
+                                  "fill": "$fg-secondary",
+                                  "content": "none",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "qa83h",
+                                  "name": "arrow-right icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "bxKre",
+                                  "name": "Memory suggested",
+                                  "fill": "$fg-primary",
+                                  "content": "210 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "eSBka",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "v0vgm",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "Deployment",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "N7JbJ",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "omdi0",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "piqD0",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "prod",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "HJ1KG",
+                  "name": "Group — Reserving too much",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "onVFi",
+                      "name": "Group header — Reserving too much",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "PxzRr",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "MvgCU",
+                          "name": "Reserving too much",
+                          "fill": "$fg-primary",
+                          "content": "Reserving too much",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "BEpps",
+                          "name": "2",
+                          "fill": "$fg-secondary",
+                          "content": "2",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "OEiqs",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "NN6Nh",
+                          "name": "Row — api-gateway",
+                          "width": "fill_container",
+                          "fill": "$surface-elevated",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "xvXbr",
+                              "name": "Dot",
+                              "fill": "$status-pending",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "B1JVRv",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "J3O2D",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "api-gateway",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "wQZnZ",
+                                  "name": "Reason",
+                                  "fill": "$status-pending",
+                                  "content": "Uses 240 MiB of the 2.0 GiB it reserves",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "iwWyn",
+                              "name": "Actions",
+                              "gap": 10,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "tqstV",
+                                  "name": "check icon",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "check",
+                                  "library": "lucide",
+                                  "fill": "$fg-secondary"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "FcTZk",
+                                  "name": "ellipsis icon",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "ellipsis",
+                                  "library": "lucide",
+                                  "fill": "$fg-secondary"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "M178Qm",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "F9FTYh",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "W3aJY",
+                                  "name": "CPU now",
+                                  "fill": "$fg-secondary",
+                                  "content": "500m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "TDWOu",
+                                  "name": "arrow-right icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "p5V7s",
+                                  "name": "CPU suggested",
+                                  "fill": "$fg-primary",
+                                  "content": "60m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "gSKx1",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "HTLuN",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "k5EUYo",
+                                  "name": "Memory now",
+                                  "fill": "$fg-secondary",
+                                  "content": "2.0 GiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "xqBDU",
+                                  "name": "arrow-right icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "H9qK6",
+                                  "name": "Memory suggested",
+                                  "fill": "$fg-primary",
+                                  "content": "240 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "e1yhQa",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "content": "1.8 GiB to free",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "gRYm3",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "Deployment",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "q3fGAf",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "ase6a",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "YTSLY",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "prod",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "nVUOQ",
+                          "name": "Row — grafana",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "VoyZU",
+                              "name": "Dot",
+                              "fill": "$status-pending",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "w0Xhi",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "ZdE0G",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "grafana",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "eD94n",
+                                  "name": "Reason",
+                                  "fill": "$status-pending",
+                                  "content": "Uses 190 MiB of the 1.5 GiB it reserves",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "dWzsv",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "IqziS",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "X4PGyI",
+                                  "name": "CPU now",
+                                  "fill": "$fg-primary",
+                                  "content": "100m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "pzdsg",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "R6UQYn",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "J1v7GE",
+                                  "name": "Memory now",
+                                  "fill": "$fg-secondary",
+                                  "content": "1.5 GiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "Lc7fU",
+                                  "name": "arrow-right icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "AFH3x",
+                                  "name": "Memory suggested",
+                                  "fill": "$fg-primary",
+                                  "content": "190 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "B96RY",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "content": "1.3 GiB to free",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "D50OxA",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "Deployment",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "U52jTj",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "eKL7Z",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "x3tleX",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "monitoring",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "m5MAfe",
+                  "name": "Group — Gathering data",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "L0Dv1C",
+                      "name": "Group header — Gathering data",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "XNZRI",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "XelwD",
+                          "name": "Gathering data",
+                          "fill": "$fg-primary",
+                          "content": "Gathering data",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "oblVY",
+                          "name": "2",
+                          "fill": "$fg-secondary",
+                          "content": "1",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "K0DLN",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "yFwv9",
+                          "name": "Row — web-frontend",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "DUp0N",
+                              "name": "Dot",
+                              "fill": "$accent-primary",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "XbRIT",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "HhsAA",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "web-frontend",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "v7KrNL",
+                                  "name": "Reason",
+                                  "fill": "$accent-primary",
+                                  "content": "6 of 24 hours collected",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Q2eVHB",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "EteNu",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "D5Ko2",
+                                  "name": "CPU now",
+                                  "fill": "$fg-primary",
+                                  "content": "100m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "l4vCrC",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "SUoe4",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "DxYZY",
+                                  "name": "Memory now",
+                                  "fill": "$fg-primary",
+                                  "content": "256 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "a8U7h",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "kk3CJ",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "Deployment",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "eo2bc",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "E6lCW",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "OIvZm",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "prod",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "sLWTt",
+                  "name": "Group — Right size",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "QuofQ",
+                      "name": "Group header — Right size",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "lA4eM",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "yhxvX",
+                          "name": "Right size",
+                          "fill": "$fg-primary",
+                          "content": "Right size",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "qszBN",
+                          "name": "2",
+                          "fill": "$fg-secondary",
+                          "content": "3",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "AcWCK",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "aDKtB",
+                          "name": "Row — cert-manager",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "tBmAi",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "e83yq",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "y7QqLs",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "cert-manager",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "m40ugo",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "gBL3t",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "i5uHaO",
+                                  "name": "CPU now",
+                                  "fill": "$fg-primary",
+                                  "content": "10m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "F1NQA",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "DUAkG",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "xjwGQ",
+                                  "name": "Memory now",
+                                  "fill": "$fg-primary",
+                                  "content": "64 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "JDdx6",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "ffS1L",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "Deployment",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "NDb1y",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "Gu4TS",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "e2JK7",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "cert-manager",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ONSGx",
+                          "name": "Row — redis",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "aCdXQ",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "zLqjV",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "Xjpg7",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "redis",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "m4d00W",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "REaOV",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "suLpV",
+                                  "name": "CPU now",
+                                  "fill": "$fg-primary",
+                                  "content": "50m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "zLMmd",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "HsHlU",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "C7NhWZ",
+                                  "name": "Memory now",
+                                  "fill": "$fg-primary",
+                                  "content": "128 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "E8obvP",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "b9uu1Z",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "StatefulSet",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "u6h7bd",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "XFCf5",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "GCOlf",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "data",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ku8Nx",
+                          "name": "Row — traefik",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "YBxWm",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "qb9qf",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "iNJKC",
+                                  "name": "Workload name",
+                                  "fill": "$fg-primary",
+                                  "content": "traefik",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "aYjl2",
+                              "name": "CPU",
+                              "width": 150,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "XJOhZ",
+                                  "name": "CPU label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "CPU",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "aowNP",
+                                  "name": "CPU now",
+                                  "fill": "$fg-primary",
+                                  "content": "100m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "OIfx2",
+                              "name": "Memory",
+                              "width": 196,
+                              "gap": 6,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "c4TF4",
+                                  "name": "Memory label",
+                                  "fill": "$fg-tertiary",
+                                  "content": "Memory",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "C3oTW",
+                                  "name": "Memory now",
+                                  "fill": "$fg-primary",
+                                  "content": "128 MiB",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "X7e5iS",
+                              "name": "To free",
+                              "fill": "$status-pending",
+                              "textGrowth": "fixed-width",
+                              "width": 100,
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "A7iAFe",
+                              "name": "Kind",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 80,
+                              "content": "DaemonSet",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "F8N8K",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "Z7CdXg",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "Z9UUtJ",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "ingress",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "I6dzr2",
+          "x": 1380,
+          "y": 12551,
+          "name": "Right-sizing redesign · B · Detail drawer",
+          "clip": true,
+          "width": 480,
+          "fill": "$surface-elevated",
+          "cornerRadius": 12,
+          "stroke": "$border-subtle",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "CvWtO",
+              "name": "Drawer header",
+              "width": "fill_container",
+              "gap": 10,
+              "padding": [
+                16,
+                18,
+                12,
+                18
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "j5fjFi",
+                  "name": "Title block",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "O9hXMJ",
+                      "name": "Title line",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "z8hHN",
+                          "name": "Dot",
+                          "fill": "$status-pending",
+                          "width": 9,
+                          "height": 9
+                        },
+                        {
+                          "type": "text",
+                          "id": "pJGLD",
+                          "name": "api-gateway",
+                          "fill": "$fg-primary",
+                          "content": "api-gateway",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 16,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "U0dvUb",
+                          "name": "Chip prod",
+                          "fill": "$surface-sunken",
+                          "cornerRadius": 4,
+                          "stroke": "$border-subtle",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "gap": 4,
+                          "padding": [
+                            2,
+                            6
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "q1hViY",
+                              "name": "prod",
+                              "fill": "$fg-secondary",
+                              "content": "prod",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 10.5,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "s06Ik",
+                          "name": "Chip status",
+                          "fill": "#F59E0B1A",
+                          "cornerRadius": 4,
+                          "stroke": "#F59E0B40",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "padding": [
+                            2,
+                            6
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "WIHnt",
+                              "name": "Status label",
+                              "fill": "$status-pending",
+                              "content": "Reserving too much",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 10.5,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "hsq5A",
+                      "name": "Deployed line",
+                      "fill": "$fg-secondary",
+                      "content": "Deployment, based on 30 days of usage",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "icon",
+                  "id": "DQ7He",
+                  "name": "x",
+                  "width": 16,
+                  "height": 16,
+                  "icon": "x",
+                  "library": "lucide",
+                  "fill": "$fg-tertiary"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "j18XN",
+              "name": "Action bar",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 6,
+              "padding": [
+                0,
+                18,
+                14,
+                18
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "Q9suvC",
+                  "name": "Button Logs",
+                  "fill": "$surface-elevated",
+                  "cornerRadius": 6,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 6,
+                  "padding": [
+                    7,
+                    11
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "TuWsM",
+                      "name": "scroll-text",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "sparkles",
+                      "library": "lucide",
+                      "fill": "$fg-primary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "om8WB",
+                      "name": "Logs",
+                      "fill": "$fg-primary",
+                      "content": "Ask Rigel",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "JfUNp",
+                  "name": "Button View YAML",
+                  "fill": "$surface-elevated",
+                  "cornerRadius": 6,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 6,
+                  "padding": [
+                    7,
+                    11
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "NiETR",
+                      "name": "scroll-text",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "file-code",
+                      "library": "lucide",
+                      "fill": "$fg-primary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "lJDHx",
+                      "name": "Logs",
+                      "fill": "$fg-primary",
+                      "content": "View YAML",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "mm7yT",
+                  "name": "Spacer",
+                  "width": "fill_container",
+                  "height": 1
+                },
+                {
+                  "type": "frame",
+                  "id": "Kr6bI",
+                  "name": "Button ellipsis",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    7,
+                    11
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "X4rJIl",
+                      "name": "ellipsis",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "ellipsis",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "B5ilLZ",
+              "name": "Section — Usage",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 14,
+              "padding": [
+                14,
+                18
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "WMLHS",
+                  "name": "USAGE title",
+                  "fill": "$fg-tertiary",
+                  "content": "USAGE",
+                  "lineHeight": 1.3,
+                  "fontFamily": "$font-sans",
+                  "fontSize": 10,
+                  "fontWeight": "700",
+                  "letterSpacing": 0.6
+                },
+                {
+                  "type": "frame",
+                  "id": "O8rRlv",
+                  "name": "CPU usage",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "n48r4p",
+                      "name": "CPU name",
+                      "fill": "$fg-primary",
+                      "content": "CPU",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "FWv7b",
+                      "name": "CPU bar",
+                      "width": 444,
+                      "height": 14,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "OhlXN",
+                          "x": 0,
+                          "y": 3,
+                          "name": "Track",
+                          "fill": "$border-subtle",
+                          "width": 444,
+                          "height": 8
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "HGyiv",
+                          "x": 0,
+                          "y": 3,
+                          "name": "Reserved",
+                          "fill": "#F59E0B40",
+                          "width": 222,
+                          "height": 8
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "y94Of",
+                          "x": 0,
+                          "y": 3,
+                          "name": "Peak",
+                          "fill": "#38BDF873",
+                          "width": 88.80000000000001,
+                          "height": 8
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "zmr3C",
+                          "x": 0,
+                          "y": 3,
+                          "name": "Typical",
+                          "fill": "$accent-primary",
+                          "width": 26.64,
+                          "height": 8
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "h0fFBt",
+                      "name": "CPU legend",
+                      "width": "fill_container",
+                      "gap": 14,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "eiQSc",
+                          "name": "Typical",
+                          "gap": 5,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "BI17L",
+                              "name": "Dot",
+                              "fill": "$accent-primary",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "uHKNT",
+                              "name": "Typical label",
+                              "fill": "$fg-secondary",
+                              "content": "Typical",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "N2ej1I",
+                              "name": "Typical value",
+                              "fill": "$fg-primary",
+                              "content": "60m",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "DTdgY",
+                          "name": "Peak",
+                          "gap": 5,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "qZ5To",
+                              "name": "Dot",
+                              "fill": "#38BDF873",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "hVGnP",
+                              "name": "Peak label",
+                              "fill": "$fg-secondary",
+                              "content": "Peak",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "iaihA",
+                              "name": "Peak value",
+                              "fill": "$fg-primary",
+                              "content": "200m",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "gZpwk",
+                          "name": "Reserved",
+                          "gap": 5,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "YZMAa",
+                              "name": "Dot",
+                              "fill": "#F59E0B80",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "ZmiRk",
+                              "name": "Reserved label",
+                              "fill": "$fg-secondary",
+                              "content": "Reserved",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "EcoqA",
+                              "name": "Reserved value",
+                              "fill": "$fg-primary",
+                              "content": "500m",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "tioSG",
+                          "name": "Limit",
+                          "gap": 5,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "yDwDu",
+                              "name": "Dot",
+                              "fill": "$border-strong",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "byNRm",
+                              "name": "Limit label",
+                              "fill": "$fg-secondary",
+                              "content": "Limit",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "yWNxe",
+                              "name": "Limit value",
+                              "fill": "$fg-primary",
+                              "content": "1.00",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "hbw3O",
+                  "name": "Memory usage",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "sZO3D",
+                      "name": "Memory name",
+                      "fill": "$fg-primary",
+                      "content": "Memory",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "U5CGa",
+                      "name": "Memory bar",
+                      "width": 444,
+                      "height": 14,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "EeZsq",
+                          "x": 0,
+                          "y": 3,
+                          "name": "Track",
+                          "fill": "$border-subtle",
+                          "width": 444,
+                          "height": 8
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "W8v8W",
+                          "x": 0,
+                          "y": 3,
+                          "name": "Reserved",
+                          "fill": "#F59E0B40",
+                          "width": 222,
+                          "height": 8
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "AIpok",
+                          "x": 0,
+                          "y": 3,
+                          "name": "Peak",
+                          "fill": "#38BDF873",
+                          "width": 39.96,
+                          "height": 8
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "g76x3",
+                          "x": 0,
+                          "y": 3,
+                          "name": "Typical",
+                          "fill": "$accent-primary",
+                          "width": 26.64,
+                          "height": 8
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ld4xY",
+                      "name": "Memory legend",
+                      "width": "fill_container",
+                      "gap": 14,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "wgQwt",
+                          "name": "Typical",
+                          "gap": 5,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "tdrU8",
+                              "name": "Dot",
+                              "fill": "$accent-primary",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "pW3Ev",
+                              "name": "Typical label",
+                              "fill": "$fg-secondary",
+                              "content": "Typical",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Qtcmn",
+                              "name": "Typical value",
+                              "fill": "$fg-primary",
+                              "content": "240 MiB",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "FUiW9",
+                          "name": "Peak",
+                          "gap": 5,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "ZWS8b",
+                              "name": "Dot",
+                              "fill": "#38BDF873",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "PGzWf",
+                              "name": "Peak label",
+                              "fill": "$fg-secondary",
+                              "content": "Peak",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Qmh2z",
+                              "name": "Peak value",
+                              "fill": "$fg-primary",
+                              "content": "380 MiB",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "z6yrTy",
+                          "name": "Reserved",
+                          "gap": 5,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "tVGfj",
+                              "name": "Dot",
+                              "fill": "#F59E0B80",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "Psu0N",
+                              "name": "Reserved label",
+                              "fill": "$fg-secondary",
+                              "content": "Reserved",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "W4Gpwy",
+                              "name": "Reserved value",
+                              "fill": "$fg-primary",
+                              "content": "2.0 GiB",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "htHJl",
+                          "name": "Limit",
+                          "gap": 5,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "BCjnK",
+                              "name": "Dot",
+                              "fill": "$border-strong",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "D9I4u",
+                              "name": "Limit label",
+                              "fill": "$fg-secondary",
+                              "content": "Limit",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "LGTwf",
+                              "name": "Limit value",
+                              "fill": "$fg-primary",
+                              "content": "4.0 GiB",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "CphLv",
+              "name": "Section — Suggestion",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 14,
+              "padding": [
+                14,
+                18
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "xZodQ",
+                  "name": "SUGGESTION title",
+                  "fill": "$fg-tertiary",
+                  "content": "SUGGESTION",
+                  "lineHeight": 1.3,
+                  "fontFamily": "$font-sans",
+                  "fontSize": 10,
+                  "fontWeight": "700",
+                  "letterSpacing": 0.6
+                },
+                {
+                  "type": "frame",
+                  "id": "l4Aqs",
+                  "name": "Suggestion card",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "#FFFFFF08",
+                  "cornerRadius": 8,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "K3X1t",
+                      "name": "Line header",
+                      "width": "fill_container",
+                      "fill": "#FFFFFF08",
+                      "stroke": "$border-strong",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 10,
+                      "padding": [
+                        9,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "kFpzQ",
+                          "name": "Label",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": " ",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Nt6F0",
+                          "name": "Now",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "Now",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "DDoRx",
+                          "name": "Suggested",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "Suggested",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "P1Qjsm",
+                      "name": "Line CPU reserved",
+                      "width": "fill_container",
+                      "stroke": "$border-strong",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 10,
+                      "padding": [
+                        9,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "w5OyL",
+                          "name": "Label",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "CPU reserved",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "k6LBNV",
+                          "name": "Now",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "500m",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "e4sKsF",
+                          "name": "Suggested",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "60m",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Ccboc",
+                      "name": "Line CPU limit",
+                      "width": "fill_container",
+                      "stroke": "$border-strong",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 10,
+                      "padding": [
+                        9,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "gQDhL",
+                          "name": "Label",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "CPU limit",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "FkVnH",
+                          "name": "Now",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "1.00",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "pDlq1",
+                          "name": "Suggested",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "500m",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "JIwqM",
+                      "name": "Line Memory reserved",
+                      "width": "fill_container",
+                      "stroke": "$border-strong",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 10,
+                      "padding": [
+                        9,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "sIFux",
+                          "name": "Label",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "Memory reserved",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "GAuwH",
+                          "name": "Now",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "2.0 GiB",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "tDmAc",
+                          "name": "Suggested",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "240 MiB",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "IJkFX",
+                      "name": "Line Memory limit",
+                      "width": "fill_container",
+                      "gap": 10,
+                      "padding": [
+                        9,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "jwSPc",
+                          "name": "Label",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "Memory limit",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "y1LHl",
+                          "name": "Now",
+                          "fill": "$fg-secondary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "4.0 GiB",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "text",
+                          "id": "s9UMW",
+                          "name": "Suggested",
+                          "fill": "$fg-primary",
+                          "textGrowth": "fixed-width",
+                          "width": 100,
+                          "content": "2.0 GiB",
+                          "lineHeight": 1.3,
+                          "textAlign": "right",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "vfsC5",
+                  "name": "Suggestion actions",
+                  "gap": 8,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "bVshq",
+                      "name": "Button Apply",
+                      "fill": "$accent-primary",
+                      "cornerRadius": 6,
+                      "gap": 6,
+                      "padding": [
+                        7,
+                        11
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "c0g1jM",
+                          "name": "check icon",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "check",
+                          "library": "lucide",
+                          "fill": "$fg-inverse"
+                        },
+                        {
+                          "type": "text",
+                          "id": "z0P2r",
+                          "name": "Apply label",
+                          "fill": "$fg-inverse",
+                          "content": "Apply",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 12,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "tc8Oh",
+                      "name": "Link Copy YAML",
+                      "fill": "#FFFFFF0A",
+                      "cornerRadius": 6,
+                      "stroke": "$border-strong",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "gap": 6,
+                      "padding": [
+                        4,
+                        8
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "VJ4Us",
+                          "name": "copy icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "copy",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Y7AUj",
+                          "name": "Link label",
+                          "fill": "$fg-primary",
+                          "content": "Copy YAML",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "p5rA0r",
+              "name": "Section — Details",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 10,
+              "padding": [
+                14,
+                18
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "J2atz",
+                  "name": "Section head",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "nLlPF",
+                      "name": "RELEASE",
+                      "fill": "$fg-tertiary",
+                      "content": "DETAILS",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 10,
+                      "fontWeight": "700",
+                      "letterSpacing": 0.6
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "x9hOUQ",
+                  "name": "KV Deployment",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "CNwGt",
+                      "name": "Label",
+                      "fill": "$fg-tertiary",
+                      "textGrowth": "fixed-width",
+                      "width": 110,
+                      "content": "Deployment",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 11.5,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "h5Y9b",
+                      "name": "Link api-gateway",
+                      "fill": "#FFFFFF0A",
+                      "cornerRadius": 6,
+                      "stroke": "$border-strong",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "gap": 6,
+                      "padding": [
+                        4,
+                        8
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "prmFM",
+                          "name": "layers icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "layers",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "J34igJ",
+                          "name": "Link label",
+                          "fill": "$fg-primary",
+                          "content": "api-gateway",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "a0sAf",
+                          "name": "arrow-right icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "arrow-right",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "cgy3C",
+              "name": "Section — Raw spec",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "lhBzf",
+                  "name": "Header — Selector & raw spec",
+                  "width": "fill_container",
+                  "stroke": "$border-subtle",
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    11,
+                    18
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "YpCIJ",
+                      "name": "chevron-down",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "J5bra",
+                      "name": "Selector & raw spec",
+                      "fill": "$fg-secondary",
+                      "content": "Raw spec",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     }
