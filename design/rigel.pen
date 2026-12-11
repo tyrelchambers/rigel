@@ -57286,6 +57286,4146 @@
               ]
             }
           ]
+        },
+        {
+          "type": "text",
+          "id": "i9VQK",
+          "x": 0,
+          "y": 9420,
+          "name": "Pods redesign caption",
+          "fill": "$fg-secondary",
+          "content": "Pods redesign · A · List grouped by health",
+          "lineHeight": 1.3,
+          "fontFamily": "$font-sans",
+          "fontSize": 20,
+          "fontWeight": "600"
+        },
+        {
+          "type": "text",
+          "id": "wDna7",
+          "x": 1380,
+          "y": 9420,
+          "name": "Pods redesign caption",
+          "fill": "$fg-secondary",
+          "content": "Pods redesign · B · Detail drawer",
+          "lineHeight": 1.3,
+          "fontFamily": "$font-sans",
+          "fontSize": 20,
+          "fontWeight": "600"
+        },
+        {
+          "type": "frame",
+          "id": "yTlsn",
+          "x": 0,
+          "y": 9491,
+          "name": "Pods redesign · A · List grouped by health",
+          "clip": true,
+          "width": 1280,
+          "fill": "$surface-primary",
+          "cornerRadius": 12,
+          "stroke": "$border-subtle",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "q0Aq7P",
+              "name": "Panel Header",
+              "width": "fill_container",
+              "fill": "$surface-elevated",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 9,
+              "padding": [
+                12,
+                20
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "vfkw6",
+                  "name": "Deployments",
+                  "fill": "$fg-primary",
+                  "content": "Pods",
+                  "lineHeight": 1.15,
+                  "fontFamily": "$font-sans",
+                  "fontSize": 18,
+                  "fontWeight": "700",
+                  "letterSpacing": -0.3
+                },
+                {
+                  "type": "frame",
+                  "id": "I2Yu8u",
+                  "name": "Count Pill",
+                  "fill": "#FFFFFF0D",
+                  "cornerRadius": 4,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "padding": [
+                    2,
+                    9
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "R9gYw",
+                      "name": "11",
+                      "fill": "$fg-secondary",
+                      "content": "10",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-mono",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ioIy4",
+                  "name": "Spacer",
+                  "width": "fill_container",
+                  "height": 1
+                },
+                {
+                  "type": "frame",
+                  "id": "iAYT6",
+                  "name": "Search",
+                  "width": 260,
+                  "fill": "$surface-sunken",
+                  "cornerRadius": 6,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 9,
+                  "padding": [
+                    8,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "U32b9Y",
+                      "name": "search",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "search",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "N5Qb9a",
+                      "name": "Search name, image, namespace",
+                      "fill": "$fg-tertiary",
+                      "content": "Search name, namespace, label",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "MLYLT",
+                  "name": "Node filter",
+                  "fill": "$surface-sunken",
+                  "cornerRadius": 6,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "mptLg",
+                      "name": "Group: Health",
+                      "fill": "$fg-secondary",
+                      "content": "All nodes",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "Wjffy",
+                      "name": "chevron-down",
+                      "width": 12,
+                      "height": 12,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Z6LrjL",
+                  "name": "Group by",
+                  "fill": "$surface-sunken",
+                  "cornerRadius": 6,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "F3CcBV",
+                      "name": "Group: Health",
+                      "fill": "$fg-secondary",
+                      "content": "Group: Health",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "icon",
+                      "id": "uhCDe",
+                      "name": "chevron-down",
+                      "width": 12,
+                      "height": 12,
+                      "icon": "chevron-down",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "wyJBU",
+                  "name": "Sort",
+                  "fill": "$surface-sunken",
+                  "cornerRadius": 6,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "LIOQk",
+                      "name": "arrow-up-down",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "arrow-up-down",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "QzRTu",
+                      "name": "Name",
+                      "fill": "$fg-secondary",
+                      "content": "Name",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "tZhVS",
+              "name": "Summary Strip",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 4,
+              "padding": [
+                10,
+                20
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "X1HY2R",
+                  "name": "Filter All",
+                  "fill": "$surface-elevated",
+                  "cornerRadius": 6,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "sdXiG",
+                      "name": "All",
+                      "fill": "$fg-primary",
+                      "content": "All",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "vScZl",
+                  "name": "Filter Needs attention",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "vk2do",
+                      "name": "Needs attention",
+                      "fill": "$fg-secondary",
+                      "content": "Needs attention",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "LyKoi",
+                      "name": "2",
+                      "fill": "$fg-secondary",
+                      "content": "2",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "z5EmOl",
+                  "name": "Filter Rolling out",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "CCrjy",
+                      "name": "Rolling out",
+                      "fill": "$fg-secondary",
+                      "content": "Starting or stopping",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "e9NFYd",
+                      "name": "1",
+                      "fill": "$fg-secondary",
+                      "content": "1",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "YVU4B",
+                  "name": "Filter Paused or scaled to 0",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "z9KbVv",
+                      "name": "Paused or scaled to 0",
+                      "fill": "$fg-secondary",
+                      "content": "Running",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "q4FIH",
+                      "name": "2",
+                      "fill": "$fg-secondary",
+                      "content": "6",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "UlU1R",
+                  "name": "Filter Healthy",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    5,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "kYeF4",
+                      "name": "Healthy",
+                      "fill": "$fg-secondary",
+                      "content": "Finished",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "spsph",
+                      "name": "6",
+                      "fill": "$fg-secondary",
+                      "content": "1",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "500"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "eDSaA",
+              "name": "List",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 14,
+              "padding": 20,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "DQmuk",
+                  "name": "Group — Needs attention",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "Y5rnXf",
+                      "name": "Group header — Needs attention",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "N0tW1",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "uLBkC",
+                          "name": "Needs attention",
+                          "fill": "$fg-primary",
+                          "content": "Needs attention",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "tzmS8",
+                          "name": "2",
+                          "fill": "$fg-secondary",
+                          "content": "2",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "eIDOk",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "vn6sE",
+                          "name": "Row — api-gateway-7c9fd8b6-x2kq",
+                          "width": "fill_container",
+                          "fill": "$surface-elevated",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "JCohX",
+                              "name": "Dot",
+                              "fill": "$status-failed",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "CIsQk",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "vNOcz",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "api-gateway-7c9fd8b6-x2kq",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "aHnkT",
+                                  "name": "Reason",
+                                  "fill": "$status-failed",
+                                  "content": "Keeps crashing, last exit OOMKilled",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "DqasN",
+                              "name": "Actions",
+                              "gap": 10,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "Wk6WF",
+                                  "name": "scroll-text icon",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "scroll-text",
+                                  "library": "lucide",
+                                  "fill": "$fg-secondary"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "ONgg8",
+                                  "name": "ellipsis icon",
+                                  "width": 14,
+                                  "height": 14,
+                                  "icon": "ellipsis",
+                                  "library": "lucide",
+                                  "fill": "$fg-secondary"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "d8b81",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "EfWyt",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 10.9l5.7-9.3 5.7-1.6 5.7 12.4 5.8-9.3 5.7-3.1 5.7 10.9 5.7-9.3",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#60A5FA",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "kCGlf",
+                                  "name": "CPU value",
+                                  "fill": "$fg-secondary",
+                                  "content": "41m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "BHa1Q",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "mRcLo",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 10.9l5.7-4.7 5.7-4.6 5.7-1.6 5.8 9.3 5.7-4.6 5.7-4.7 5.7 0",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#34D399",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "i7a7OS",
+                                  "name": "Memory value",
+                                  "fill": "$fg-secondary",
+                                  "content": "251Mi",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "aYFgS",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "eRzoD",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$status-pending"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "FQWmV",
+                                  "name": "Restarts count",
+                                  "fill": "$status-pending",
+                                  "content": "7",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "y2MMX",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-a",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "iwaES",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "12m",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "hqBmM",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "FfnPy",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "zyjDO",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "prod",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "eTYXv",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "0/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "pHlzh",
+                          "name": "Row — worker-billing-5d8c7f9-q8wn",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "atutG",
+                              "name": "Dot",
+                              "fill": "$status-failed",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "s8T9T",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "oYY3o",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "worker-billing-5d8c7f9-q8wn",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "STWS6",
+                                  "name": "Reason",
+                                  "fill": "$status-failed",
+                                  "content": "Can't pull its image",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "OlcyO",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "ekGUw",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "apy7g",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "UPF7Q",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "xw1Sy",
+                                  "name": "Restarts count",
+                                  "fill": "$fg-tertiary",
+                                  "content": "0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "m2gOry",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-b",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "wk4I2",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "3m",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "tTjDx",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "Pz1ii",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "Qx0Eg",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "prod",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "f5htS",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "0/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "j1AL7",
+                  "name": "Group — Starting or stopping",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "peqIo",
+                      "name": "Group header — Starting or stopping",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "s3Nyl",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "gqMyZ",
+                          "name": "Starting or stopping",
+                          "fill": "$fg-primary",
+                          "content": "Starting or stopping",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "axdAC",
+                          "name": "1",
+                          "fill": "$fg-secondary",
+                          "content": "1",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "em1Kz",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "iFgp4",
+                          "name": "Row — web-frontend-6f4b9c7-t5zd",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "yPs2U",
+                              "name": "Dot",
+                              "fill": "$accent-primary",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "WO55X",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "j2GHZ",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "web-frontend-6f4b9c7-t5zd",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "O10xH",
+                                  "name": "Reason",
+                                  "fill": "$accent-primary",
+                                  "content": "Starting up",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "XAe3X",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "eLR0W",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "KOg86",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "d6zSW",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "lfvS8",
+                                  "name": "Restarts count",
+                                  "fill": "$fg-tertiary",
+                                  "content": "0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "EXPwe",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-b",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Y3mIF",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "40s",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "GVmHI",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "WdSRy",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "Z1jV35",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "prod",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "aoKVt",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "0/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "umOL6",
+                  "name": "Group — Running",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "kv8zu",
+                      "name": "Group header — Running",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "UB14t",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "IP34O",
+                          "name": "Running",
+                          "fill": "$fg-primary",
+                          "content": "Running",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "rLL93",
+                          "name": "2",
+                          "fill": "$fg-secondary",
+                          "content": "6",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "bMqhy",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "e7ePX",
+                          "name": "Row — cert-manager-59d4b8c-h2vf",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "J0pth",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "JBqNB",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "E46Qrk",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "cert-manager-59d4b8c-h2vf",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "tHHz5",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "OYyPL",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 3.5l5.7 0 5.7 3.5 5.7-7 5.8 3.5 5.7 0 5.7 3.5 5.7-3.5",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#60A5FA",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "vuSiE",
+                                  "name": "CPU value",
+                                  "fill": "$fg-secondary",
+                                  "content": "3m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Q5BFav",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "idDNp",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 2.3l5.7 0 5.7 0 5.7-2.3 5.8 2.3 5.7 0 5.7 0 5.7 0",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#34D399",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "OeaYJ",
+                                  "name": "Memory value",
+                                  "fill": "$fg-secondary",
+                                  "content": "48Mi",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "gdFY6",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "uxbUe",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$status-pending"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "rM91v",
+                                  "name": "Restarts count",
+                                  "fill": "$status-pending",
+                                  "content": "1",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "omV8o",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-c",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "qwQnm",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "9d",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "LM5gh",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "MDKtD",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "piJ33",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "cert-manager",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "cgt5M",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "1/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "e4IIIq",
+                          "name": "Row — grafana-6b8d7c5f-k9ws",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "NhrwA",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "sQh2M",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "MWUTs",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "grafana-6b8d7c5f-k9ws",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "f2o4a",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "WdDPI",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 7.8l5.7-3.1 5.7 1.5 5.7-3.1 5.8-3.1 5.7 6.2 5.7-1.5 5.7 1.5",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#60A5FA",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "a7b0o",
+                                  "name": "CPU value",
+                                  "fill": "$fg-secondary",
+                                  "content": "22m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "QlyND",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "Q4nUGZ",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 3.5l5.7 0 5.7-1.7 5.7 0 5.8 0 5.7-1.8 5.7 0 5.7 0",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#34D399",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "laCbO",
+                                  "name": "Memory value",
+                                  "fill": "$fg-secondary",
+                                  "content": "184Mi",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "c1GY5C",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "OqBEw",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "qfqk9",
+                                  "name": "Restarts count",
+                                  "fill": "$fg-tertiary",
+                                  "content": "0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "T6cgCZ",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-b",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "FJMAr",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "4d",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "DMti3",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "J3WX0D",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "h4AwY",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "monitoring",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "I8eZLs",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "1/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "gl16N",
+                          "name": "Row — ingress-nginx-controller-7d5f-m4hd",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "hQbh2",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "F9Wg3C",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "H3AUv",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "ingress-nginx-controller-7d5f-m4hd",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "pm9BZ",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "SeyPo",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 6.2l5.7-3.1 5.7 1.6 5.7-3.1 5.8-1.6 5.7 3.1 5.7-1.5 5.7 3.1",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#60A5FA",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "b1u8W",
+                                  "name": "CPU value",
+                                  "fill": "$fg-secondary",
+                                  "content": "64m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "mJ6Zt",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "e3a5Ks",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 2l5.7 0 5.7 0 5.7-2 5.8 0 5.7 0 5.7 0 5.7 0",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#34D399",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "YrWuU",
+                                  "name": "Memory value",
+                                  "fill": "$fg-secondary",
+                                  "content": "132Mi",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "pGHW3",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "Bfq3t",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "xX9p6",
+                                  "name": "Restarts count",
+                                  "fill": "$fg-tertiary",
+                                  "content": "0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "d2OF31",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-a",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Twkec",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "9d",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Fy5b7",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "PONfd",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "l58lh",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "ingress",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "goPdW",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "1/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "k1CLDn",
+                          "name": "Row — plausible-84c6d9b-r7xp",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "bmdID",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "QmRHT",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "za1mp",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "plausible-84c6d9b-r7xp",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "fvqic",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "Lkari",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 9.3l5.7-2.3 5.7-7 5.7 4.7 5.8 2.3 5.7-4.7 5.7 4.7 5.7-2.3",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#60A5FA",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "M8LF5f",
+                                  "name": "CPU value",
+                                  "fill": "$fg-secondary",
+                                  "content": "18m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "o9HxJV",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "P921k",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 3.1l5.7 0 5.7-1.5 5.7 0 5.8 0 5.7 0 5.7-1.6 5.7 0",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#34D399",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "p8ojnJ",
+                                  "name": "Memory value",
+                                  "fill": "$fg-secondary",
+                                  "content": "312Mi",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "JuiZ0",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "TuQhG",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "v2LbKP",
+                                  "name": "Restarts count",
+                                  "fill": "$fg-tertiary",
+                                  "content": "0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "uvR5K",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-c",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "FYweH",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "12d",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "vk2ga",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "Zif8j",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "vukV1",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "analytics",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "Lj2zg",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "1/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "TQpFV",
+                          "name": "Row — redis-0",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "hueCf",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "W6T8Q",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "Z6sq8J",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "redis-0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "uSUjo",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "eO86Q",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 3.5l5.7-3.5 5.7 3.5 5.7-3.5 5.8 0 5.7 3.5 5.7-3.5 5.7 3.5",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#60A5FA",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "lM8NA",
+                                  "name": "CPU value",
+                                  "fill": "$fg-secondary",
+                                  "content": "9m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "o6FUf",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "JHwGX",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 2.8l5.7 0 5.7 0 5.7 0 5.8-2.8 5.7 0 5.7 0 5.7 0",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#34D399",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "RPdR7",
+                                  "name": "Memory value",
+                                  "fill": "$fg-secondary",
+                                  "content": "61Mi",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "E1sFcy",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "tIFY2",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "Qt8nN",
+                                  "name": "Restarts count",
+                                  "fill": "$fg-tertiary",
+                                  "content": "0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "ePPcW",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-b",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "c0MO67",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "20d",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "MjWgA",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "dReWh",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "Ccg9R",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "data",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "hOx3X",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "1/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ryF3u",
+                          "name": "Row — web-frontend-6f4b9c7-b2lk",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            11,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "YgShZ",
+                              "name": "Dot",
+                              "fill": "$status-running",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "gFsUg",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "CUigk",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "web-frontend-6f4b9c7-b2lk",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "X91zmb",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "Znxw3",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 7.8l5.7-1.6 5.7-4.6 5.7 3.1 5.8-1.6 5.7-3.1 5.7 1.6 5.7 1.5",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#60A5FA",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "b7mG3L",
+                                  "name": "CPU value",
+                                  "fill": "$fg-secondary",
+                                  "content": "86m",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "rMR9y",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "path",
+                                  "id": "NLkOi",
+                                  "name": "Sparkline",
+                                  "geometry": "M0 5.3l5.7-1.8 5.7 0 5.7-1.7 5.8 0 5.7 0 5.7-1.8 5.7 0",
+                                  "viewBox": [
+                                    0,
+                                    0,
+                                    40,
+                                    14
+                                  ],
+                                  "width": 40,
+                                  "height": 14,
+                                  "stroke": "#34D399",
+                                  "strokeWidth": 1.25,
+                                  "strokeLinejoin": "round"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "oA32G",
+                                  "name": "Memory value",
+                                  "fill": "$fg-secondary",
+                                  "content": "143Mi",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "K9M69Q",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "IlNKa",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "bR8w6",
+                                  "name": "Restarts count",
+                                  "fill": "$fg-tertiary",
+                                  "content": "0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "J1kJJ6",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-a",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "h43om",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "2m",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "oqBKg",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "v4XHz4",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "BrZm9",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "prod",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "JkR9A",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "2/2",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "S5T9d",
+                  "name": "Group — Finished",
+                  "clip": true,
+                  "width": "fill_container",
+                  "fill": "$surface-primary",
+                  "cornerRadius": 10,
+                  "stroke": "$border-subtle",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "LWxgs",
+                      "name": "Group header — Finished",
+                      "width": "fill_container",
+                      "fill": "$surface-elevated",
+                      "stroke": "$border-subtle",
+                      "strokeWidth": {
+                        "bottom": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        12,
+                        16
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "OUD5C",
+                          "name": "chevron-down",
+                          "width": 13,
+                          "height": 13,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "mBuPj",
+                          "name": "Finished",
+                          "fill": "$fg-primary",
+                          "content": "Finished",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "hr5DX",
+                          "name": "6",
+                          "fill": "$fg-secondary",
+                          "content": "1",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "NkhdF",
+                      "name": "Rows",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "d5lvh",
+                          "name": "Row — backup-nightly-29104-j8rc",
+                          "width": "fill_container",
+                          "cornerRadius": 6,
+                          "gap": 12,
+                          "padding": [
+                            9,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "dwFAx",
+                              "name": "Dot",
+                              "innerRadius": 0.55,
+                              "fill": "$fg-tertiary",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "frame",
+                              "id": "noJN4",
+                              "name": "Name col",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 2,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "dW0Ht",
+                                  "name": "Pod name",
+                                  "fill": "$fg-primary",
+                                  "content": "backup-nightly-29104-j8rc",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "umuCD",
+                                  "name": "Reason",
+                                  "fill": "$fg-secondary",
+                                  "content": "Completed",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "CbWH3",
+                              "name": "CPU",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "tIaTK",
+                              "name": "Memory",
+                              "width": 88,
+                              "height": 16,
+                              "gap": 8,
+                              "alignItems": "center"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "ngioN",
+                              "name": "Restarts",
+                              "width": 34,
+                              "gap": 4,
+                              "justifyContent": "end",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "fWzwf",
+                                  "name": "rotate-cw icon",
+                                  "width": 11,
+                                  "height": 11,
+                                  "icon": "rotate-cw",
+                                  "library": "lucide",
+                                  "fill": "$fg-tertiary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "TouyR",
+                                  "name": "Restarts count",
+                                  "fill": "$fg-tertiary",
+                                  "content": "0",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "D1I93",
+                              "name": "Node",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 64,
+                              "content": "node-c",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "WBmTG",
+                              "name": "Age",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 36,
+                              "content": "9h",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "BVxhN",
+                              "name": "Namespace",
+                              "width": 100,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "oXpjj",
+                                  "name": "Namespace chip",
+                                  "fill": "$surface-sunken",
+                                  "cornerRadius": 4,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    6
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "UmE5O",
+                                      "name": "Namespace label",
+                                      "fill": "$fg-secondary",
+                                      "content": "data",
+                                      "lineHeight": 1.3,
+                                      "fontFamily": "$font-mono",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "500"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "wsmRF",
+                              "name": "Ready",
+                              "fill": "$fg-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": 24,
+                              "content": "0/1",
+                              "lineHeight": 1.3,
+                              "textAlign": "right",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "bBTOY",
+          "x": 1380,
+          "y": 9491,
+          "name": "Pods redesign · B · Detail drawer",
+          "clip": true,
+          "width": 480,
+          "fill": "$surface-elevated",
+          "cornerRadius": 12,
+          "stroke": "$border-subtle",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "YcuV8",
+              "name": "Drawer header",
+              "width": "fill_container",
+              "gap": 10,
+              "padding": [
+                16,
+                18,
+                12,
+                18
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "y1u64J",
+                  "name": "Title block",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "Arc6l",
+                      "name": "Title line",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "GUtUh",
+                          "name": "Dot",
+                          "fill": "$status-failed",
+                          "width": 9,
+                          "height": 9
+                        },
+                        {
+                          "type": "text",
+                          "id": "W3gBld",
+                          "name": "api-gateway",
+                          "fill": "$fg-primary",
+                          "content": "api-gateway-7c9fd8b6-x2kq",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 16,
+                          "fontWeight": "700"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "d6VPq",
+                          "name": "Chip prod",
+                          "fill": "$surface-sunken",
+                          "cornerRadius": 4,
+                          "stroke": "$border-subtle",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "gap": 4,
+                          "padding": [
+                            2,
+                            6
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "H2e76",
+                              "name": "prod",
+                              "fill": "$fg-secondary",
+                              "content": "prod",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 10.5,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "xai0z",
+                          "name": "Chip Crashing",
+                          "fill": "#EF44441A",
+                          "cornerRadius": 4,
+                          "stroke": "#EF444440",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "gap": 4,
+                          "padding": [
+                            2,
+                            6
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "vFksK",
+                              "name": "Crashing",
+                              "fill": "$status-failed",
+                              "content": "Crash loop",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 10.5,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "le1Wc",
+                      "name": "Deployed line",
+                      "fill": "$fg-secondary",
+                      "content": "Created 12 minutes ago on node-a",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "icon",
+                  "id": "Sqd4c",
+                  "name": "x",
+                  "width": 16,
+                  "height": 16,
+                  "icon": "x",
+                  "library": "lucide",
+                  "fill": "$fg-tertiary"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "BeatS",
+              "name": "Action bar",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 6,
+              "padding": [
+                0,
+                18,
+                14,
+                18
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "X2o2hX",
+                  "name": "Button Logs",
+                  "fill": "$surface-elevated",
+                  "cornerRadius": 6,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 6,
+                  "padding": [
+                    7,
+                    11
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "bUPVZ",
+                      "name": "scroll-text",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "scroll-text",
+                      "library": "lucide",
+                      "fill": "$fg-primary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "O8dQ1U",
+                      "name": "Logs",
+                      "fill": "$fg-primary",
+                      "content": "Logs",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "b5dfpJ",
+                  "name": "Button View YAML",
+                  "fill": "$surface-elevated",
+                  "cornerRadius": 6,
+                  "stroke": "$border-strong",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "gap": 6,
+                  "padding": [
+                    7,
+                    11
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "H6xjH",
+                      "name": "scroll-text",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "file-code",
+                      "library": "lucide",
+                      "fill": "$fg-primary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "bbdde",
+                      "name": "Logs",
+                      "fill": "$fg-primary",
+                      "content": "View YAML",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "a5XRiq",
+                  "name": "Spacer",
+                  "width": "fill_container",
+                  "height": 1
+                },
+                {
+                  "type": "frame",
+                  "id": "XAT79",
+                  "name": "Button ellipsis",
+                  "cornerRadius": 6,
+                  "gap": 6,
+                  "padding": [
+                    7,
+                    11
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "kEHkE",
+                      "name": "ellipsis",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "ellipsis",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "dMOKE",
+              "name": "Problem wrap",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "padding": [
+                14,
+                18
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "H1Hj5s",
+                  "name": "Problem callout",
+                  "width": "fill_container",
+                  "fill": "#EF444414",
+                  "cornerRadius": 8,
+                  "stroke": "#EF444440",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "padding": 14,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "ldGqW",
+                      "name": "Problem head",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "Rm3LY",
+                          "name": "circle-alert",
+                          "width": 15,
+                          "height": 15,
+                          "icon": "circle-alert",
+                          "library": "lucide",
+                          "fill": "$status-failed"
+                        },
+                        {
+                          "type": "text",
+                          "id": "geaIp",
+                          "name": "2 of 3 pods keep crashing",
+                          "fill": "$fg-primary",
+                          "content": "Keeps crashing",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-sans",
+                          "fontSize": 13,
+                          "fontWeight": "700"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "VfN53",
+                      "name": "Containers exit with OOMKilled (exit 137",
+                      "fill": "$fg-secondary",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "Last exit was OOMKilled (code 137). 7 restarts so far. Read the container logs for the exit reason and fix the crash before restarting the workload.",
+                      "lineHeight": 1.45,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "yISMe",
+                      "name": "Problem actions",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "r3NBtS",
+                          "name": "Button Ask Claude why",
+                          "fill": "$accent-primary",
+                          "cornerRadius": 6,
+                          "gap": 6,
+                          "padding": [
+                            7,
+                            11
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "K7U8sS",
+                              "name": "sparkles",
+                              "width": 13,
+                              "height": 13,
+                              "icon": "sparkles",
+                              "library": "lucide",
+                              "fill": "$fg-inverse"
+                            },
+                            {
+                              "type": "text",
+                              "id": "pWKWK",
+                              "name": "Ask Claude why",
+                              "fill": "$fg-inverse",
+                              "content": "Ask Rigel why",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 12,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "v4BuSQ",
+              "name": "Section — Usage",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 12,
+              "padding": [
+                14,
+                18
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "YsNSx",
+                  "name": "Usage title",
+                  "fill": "$fg-tertiary",
+                  "content": "USAGE",
+                  "lineHeight": 1.3,
+                  "fontFamily": "$font-sans",
+                  "fontSize": 10,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "MSIUy",
+                  "name": "Usage row",
+                  "width": "fill_container",
+                  "gap": 24,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "YVZwT",
+                      "name": "CPU",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "j0YqK",
+                          "name": "CPU head",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "z65XKC",
+                              "name": "CPU label",
+                              "fill": "$fg-secondary",
+                              "content": "CPU",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11.5,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "otl12",
+                              "name": "CPU value",
+                              "fill": "$fg-primary",
+                              "content": "41m",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "path",
+                          "id": "nQUFg",
+                          "name": "Sparkline",
+                          "geometry": "M0 21.8l18.2-18.7 18.2-3.1 18.1 24.9 18.2-18.7 18.2-6.2 18.2 21.8 18.2-18.7 18.2-3.1 18.1 24.9 18.2-15.6 18.2-6.2",
+                          "viewBox": [
+                            0,
+                            0,
+                            200,
+                            28
+                          ],
+                          "width": 200,
+                          "height": 28,
+                          "stroke": "#60A5FA",
+                          "strokeWidth": 1.5,
+                          "strokeLinejoin": "round"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "aWJSd",
+                      "name": "Memory",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "o9YNiI",
+                          "name": "Memory head",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "jLIcn",
+                              "name": "Memory label",
+                              "fill": "$fg-secondary",
+                              "content": "Memory",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11.5,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "NCqVs",
+                              "name": "Memory value",
+                              "fill": "$fg-primary",
+                              "content": "251Mi of 256Mi",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "path",
+                          "id": "d26B2k",
+                          "name": "Sparkline",
+                          "geometry": "M0 21.8l18.2-9.4 18.2-9.3 18.1-3.1 18.2 18.7 18.2-9.4 18.2-9.3 18.2 0 18.2 21.8 18.1-9.4 18.2-9.3 18.2-3.1",
+                          "viewBox": [
+                            0,
+                            0,
+                            200,
+                            28
+                          ],
+                          "width": 200,
+                          "height": 28,
+                          "stroke": "#34D399",
+                          "strokeWidth": 1.5,
+                          "strokeLinejoin": "round"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "m7ZCzN",
+              "name": "Section — Containers",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 4,
+              "padding": [
+                14,
+                10,
+                10,
+                10
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "d7B0I",
+                  "name": "Section head",
+                  "width": "fill_container",
+                  "padding": [
+                    0,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "sKTVP",
+                      "name": "PODS",
+                      "fill": "$fg-tertiary",
+                      "content": "CONTAINERS",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 10,
+                      "fontWeight": "700",
+                      "letterSpacing": 0.6
+                    },
+                    {
+                      "type": "frame",
+                      "id": "XnD0s",
+                      "name": "Spacer",
+                      "width": "fill_container",
+                      "height": 1
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "LB6nP",
+                  "name": "Container api-gateway",
+                  "width": "fill_container",
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "gap": 8,
+                  "padding": [
+                    6,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "vwK6R",
+                      "name": "Dot",
+                      "fill": "$status-failed",
+                      "width": 7,
+                      "height": 7
+                    },
+                    {
+                      "type": "frame",
+                      "id": "phqrv",
+                      "name": "Container text",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "mAyDf",
+                          "name": "api-gateway-7c9f…x2kq",
+                          "fill": "$fg-primary",
+                          "content": "api-gateway",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "TFjBx",
+                          "name": "Container image",
+                          "fill": "$fg-secondary",
+                          "content": "ghcr.io/acme/api-gateway:v2.14.0",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 10.5,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "buprE",
+                      "name": "Restarts",
+                      "width": 28,
+                      "gap": 4,
+                      "justifyContent": "end",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "IKR9Q",
+                          "name": "Restarts icon",
+                          "width": 11,
+                          "height": 11,
+                          "icon": "rotate-cw",
+                          "library": "lucide",
+                          "fill": "$status-pending"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Z7WUK",
+                          "name": "Restarts count",
+                          "fill": "$status-pending",
+                          "content": "7",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "U9A6fv",
+              "name": "Section — Details",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 10,
+              "padding": [
+                14,
+                18
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "yIv71",
+                  "name": "Section head",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "CjSju",
+                      "name": "RELEASE",
+                      "fill": "$fg-tertiary",
+                      "content": "DETAILS",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 10,
+                      "fontWeight": "700",
+                      "letterSpacing": 0.6
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "uDHyI",
+                  "name": "KV Source",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "uHSdA",
+                      "name": "Source",
+                      "fill": "$fg-tertiary",
+                      "textGrowth": "fixed-width",
+                      "width": 110,
+                      "content": "Deployment",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 11.5,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "qmZ4H",
+                      "name": "Link acme/infra/apps/api-gateway",
+                      "fill": "#FFFFFF0A",
+                      "cornerRadius": 6,
+                      "stroke": "$border-strong",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "gap": 6,
+                      "padding": [
+                        4,
+                        8
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "JmBYZ",
+                          "name": "Leading icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "layers",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "V94EKT",
+                          "name": "Link label",
+                          "fill": "$fg-primary",
+                          "content": "api-gateway",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "b2lYq",
+                          "name": "Arrow icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "arrow-right",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "zZKH0",
+                  "name": "KV Endpoint",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "Fke0L",
+                      "name": "Endpoint",
+                      "fill": "$fg-tertiary",
+                      "textGrowth": "fixed-width",
+                      "width": 110,
+                      "content": "Node",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 11.5,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "m7hRq",
+                      "name": "Link api.acme.dev",
+                      "fill": "#FFFFFF0A",
+                      "cornerRadius": 6,
+                      "stroke": "$border-strong",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "gap": 6,
+                      "padding": [
+                        4,
+                        8
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "X5Oi9",
+                          "name": "Leading icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "server",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "JoU0o",
+                          "name": "Link label",
+                          "fill": "$fg-primary",
+                          "content": "node-a",
+                          "lineHeight": 1.3,
+                          "fontFamily": "$font-mono",
+                          "fontSize": 11.5,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "S6RwhQ",
+                          "name": "Arrow icon",
+                          "width": 12,
+                          "height": 12,
+                          "icon": "arrow-right",
+                          "library": "lucide",
+                          "fill": "$fg-secondary"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "h5YVBk",
+                  "name": "KV Previous",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "sQHvd",
+                      "name": "Previous",
+                      "fill": "$fg-tertiary",
+                      "textGrowth": "fixed-width",
+                      "width": 110,
+                      "content": "Pod IP",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 11.5,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "d7Gs7",
+                      "name": "v2.13.2 · revision 17",
+                      "fill": "$fg-primary",
+                      "content": "10.42.1.118",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-mono",
+                      "fontSize": 11.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "ND1Vp",
+              "name": "Section — Related resources",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "oeXj6",
+                  "name": "Header — Related resources",
+                  "width": "fill_container",
+                  "stroke": "$border-subtle",
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    11,
+                    18
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "u2g2Su",
+                      "name": "chevron-down",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "t6Npfg",
+                      "name": "Related resources",
+                      "fill": "$fg-secondary",
+                      "content": "Related resources",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "uEx16",
+                      "name": "5",
+                      "fill": "$fg-tertiary",
+                      "content": "3",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-mono",
+                      "fontSize": 11,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "lqAjR",
+              "name": "Section — Labels",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "R0DOa",
+                  "name": "Header — Labels",
+                  "width": "fill_container",
+                  "stroke": "$border-subtle",
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    11,
+                    18
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "rstWb",
+                      "name": "chevron-down",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "TrtkH",
+                      "name": "Labels",
+                      "fill": "$fg-secondary",
+                      "content": "Labels",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "Q6gGl",
+                      "name": "6",
+                      "fill": "$fg-tertiary",
+                      "content": "6",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-mono",
+                      "fontSize": 11,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "gVefE",
+              "name": "Section — Annotations",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "xEbgN",
+                  "name": "Header — Annotations",
+                  "width": "fill_container",
+                  "stroke": "$border-subtle",
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    11,
+                    18
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "CmQWF",
+                      "name": "chevron-down",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "NNYwZ",
+                      "name": "Annotations",
+                      "fill": "$fg-secondary",
+                      "content": "Annotations",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "FVMQf",
+                      "name": "4",
+                      "fill": "$fg-tertiary",
+                      "content": "4",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-mono",
+                      "fontSize": 11,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "vUeQa",
+              "name": "Section — Raw spec",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "x3MhPi",
+                  "name": "Header — Selector & raw spec",
+                  "width": "fill_container",
+                  "stroke": "$border-subtle",
+                  "strokeAlignment": "inner",
+                  "gap": 8,
+                  "padding": [
+                    11,
+                    18
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "eHwWc",
+                      "name": "chevron-down",
+                      "width": 13,
+                      "height": 13,
+                      "icon": "chevron-right",
+                      "library": "lucide",
+                      "fill": "$fg-tertiary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "bFaSS",
+                      "name": "Selector & raw spec",
+                      "fill": "$fg-secondary",
+                      "content": "Raw spec",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     }
