@@ -1,251 +1,130 @@
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faArrowUp, faArrowDown, faCodeBranch } from "@awesome.me/kit-6050953220/icons/classic/solid";
-import { useNavigate } from "react-router";
-import { ListRow } from "@/panels/components/ListRow";
-import { TagPill } from "@/panels/components/TagPill";
-import { StatusBadge } from "@/panels/components/StatusBadge";
-import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
-import { goToLogs } from "@/lib/resourceNav";
-import { viewYaml, editYaml } from "@/store/yamlViewer";
-import type { ActionBlock } from "@/lib/api";
-import type { GitDeployment } from "@/panels/gitops/gitApi";
-import { buildUnlinkAction, linkedSourceName, type WorkloadRef } from "@/panels/gitops/linkSource";
-import type { Deployment } from "./types";
-import type { Pod } from "../pods/types";
+import { faCodeBranch, faEllipsis, faRotateRight, faSliders } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import {
-  readyText,
-  isReady,
-  statusColor,
-  imageRepo,
-  imageTag,
-  firstImage,
-  isRedeploying,
-  rolloutProgress,
-  totalReplicas,
-} from "./deploymentDisplay";
-import { DeploymentDetail } from "./DeploymentDetail";
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { Button } from "@/components/ui/button";
+import { compactAge } from "@/lib/time";
+import { cn } from "@/lib/utils";
+import type { Deployment } from "./types";
+import { desiredReplicas, firstImage, imageRepo, imageTag } from "./deploymentDisplay";
+import type { DeploymentSummary } from "./deploymentHealth";
+import { DeploymentMenuItems, type DeploymentActions } from "./DeploymentMenuItems";
+import { HEALTH_DOT, HEALTH_TEXT } from "./healthStyles";
+import { ReplicaBar } from "./ReplicaBar";
 
 interface DeploymentRowProps {
   d: Deployment;
-  k: string;
-  allPods: Pod[];
-  isOpen: boolean;
-  linkTargets: { repo: string; dep: GitDeployment }[];
-  askClaude: (d: Deployment, topic: "Errors" | "Logs" | "Explain" | "Rollout") => void;
-  restart: (d: Deployment) => void;
-  openScale: (d: Deployment) => void;
-  openEdit: (d: Deployment) => void;
-  rollback: (d: Deployment) => void;
-  togglePause: (d: Deployment) => void;
-  toggleExpand: (d: Deployment) => void;
-  setPendingAction: (a: ActionBlock) => void;
-  setMoveTarget: (d: Deployment) => void;
+  rowKey: string;
+  summary: DeploymentSummary;
+  selected: boolean;
+  actions: DeploymentActions;
+  onSelect: () => void;
 }
 
-/** One Deployment row + its expanded detail. Extracted verbatim from DeploymentsPanel. */
-export function DeploymentRow({
-  d,
-  k,
-  allPods,
-  isOpen,
-  linkTargets,
-  askClaude,
-  restart,
-  openScale,
-  openEdit,
-  rollback,
-  togglePause,
-  toggleExpand,
-  setPendingAction,
-  setMoveTarget,
-}: DeploymentRowProps) {
+export function DeploymentRow({ d, rowKey, summary, selected, actions, onSelect }: DeploymentRowProps) {
   const image = firstImage(d);
-  const redeploying = isRedeploying(d, allPods);
-  const total = totalReplicas(d);
-  const updated = d.status?.updatedReplicas ?? 0;
-  const paused = d.spec?.paused === true;
-  const progress = rolloutProgress(d);
-  const linkedSrc = linkedSourceName(d);
-  const ctxRef: WorkloadRef = { name: d.metadata.name, namespace: d.metadata.namespace ?? "default", kind: "deployment" };
-  const navigate = useNavigate();
+  const scaledToZero = desiredReplicas(d) === 0;
 
-  function handleDelete(d: Deployment) {
-    setPendingAction({
-      kind: "deleteWorkload",
-      name: d.metadata.name,
-      namespace: d.metadata.namespace ?? "default",
-      resourceKind: "deployment",
-      destructive: true,
-      label: `Delete deployment ${d.metadata.name}`,
-    });
+  function openContextMenu(e: React.MouseEvent<HTMLButtonElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    e.currentTarget
+      .closest('[data-slot="context-menu-trigger"]')
+      ?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.right, clientY: r.bottom }),
+      );
   }
 
-  const rowMenu = (
-    <>
-      <ContextMenuItem onClick={() => goToLogs(navigate, { kind: "deployment", namespace: d.metadata.namespace, name: d.metadata.name })}>View Logs</ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem onClick={() => askClaude(d, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-      <ContextMenuItem onClick={() => askClaude(d, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-      <ContextMenuItem onClick={() => askClaude(d, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-      <ContextMenuItem onClick={() => askClaude(d, "Rollout")}>Ask Claude: Rollout</ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem onClick={() => restart(d)}>Rollout…</ContextMenuItem>
-      <ContextMenuItem onClick={() => openScale(d)}>Scale…</ContextMenuItem>
-      <ContextMenuItem onClick={() => openEdit(d)}>Edit config…</ContextMenuItem>
-      <ContextMenuItem onClick={() => rollback(d)}>Rollback…</ContextMenuItem>
-      <ContextMenuItem onClick={() => togglePause(d)}>{paused ? "Resume rollout" : "Pause rollout"}</ContextMenuItem>
-      {linkedSrc && (
-        <>
-          <ContextMenuSeparator />
-          <ContextMenuItem onClick={() => setPendingAction(buildUnlinkAction(ctxRef))}>Unlink from {linkedSrc}</ContextMenuItem>
-        </>
-      )}
-      <ContextMenuSeparator />
-      <ContextMenuItem onClick={() => viewYaml("deployment", d.metadata.name, d.metadata.namespace)}>View YAML…</ContextMenuItem>
-      <ContextMenuItem onClick={() => editYaml("deployment", d.metadata.name, d.metadata.namespace)}>Edit YAML…</ContextMenuItem>
-      <ContextMenuItem onClick={() => setMoveTarget(d)}>Move to namespace…</ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem variant="destructive" onClick={() => handleDelete(d)}>
-        Delete…
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem onClick={() => toggleExpand(d)}>{isOpen ? "Collapse" : "Manage…"}</ContextMenuItem>
-    </>
-  );
-
   return (
-    <ListRow
-      rowKey={k}
-      isOpen={isOpen}
-      onToggle={() => toggleExpand(d)}
-      contextMenu={rowMenu}
-      progress={redeploying ? progress : undefined}
-      overlay={
-        redeploying ? (
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(to right, rgba(16,185,129,0.18) 0%, transparent 55%)",
-            }}
-          />
-        ) : undefined
-      }
-      expandedContent={
-        <DeploymentDetail
-          deployment={d}
-          linkTargets={linkTargets}
-          onAction={setPendingAction}
+    <ContextMenu>
+      <ContextMenuTrigger
+        data-row-key={rowKey}
+        className={cn(
+          "group/row relative flex items-center gap-3 rounded-md px-3 hover:bg-card",
+          summary.reason ? "py-2" : "py-2.5",
+          selected && "bg-[var(--accent-dim)] ring-1 ring-[var(--accent-primary)] ring-inset hover:bg-[var(--accent-dim)]",
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "size-2 shrink-0 rounded-full",
+            scaledToZero ? "border-2 border-[var(--fg-tertiary)]" : HEALTH_DOT[summary.group],
+          )}
         />
-      }
-    >
-      {/* Name — health-colored */}
-      <button
-        type="button"
-        onClick={() => toggleExpand(d)}
-        className={`shrink-0 font-mono text-xs font-medium leading-none hover:underline ${statusColor(d, allPods)}`}
-      >
-        {d.metadata.name}
-      </button>
 
-      {/* Namespace — dim tertiary chip */}
-      <span
-        className="text-3xs"
-        style={{
-          fontFamily: "ui-monospace, monospace",
-          color: "var(--fg-tertiary)",
-          background: "var(--surface-sunken)",
-          padding: "1px 5px",
-          borderRadius: 4,
-          border: "1px solid #26272B",
-          whiteSpace: "nowrap",
-        }}
-      >
-        {d.metadata.namespace ?? "—"}
-      </span>
-
-      {/* Image repo — dim, truncated */}
-      {image && imageRepo(image) !== "—" && (
-        <span
-          title={image}
-          className="text-3xs"
-          style={{
-            fontFamily: "ui-monospace, monospace",
-            color: "var(--fg-secondary)",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            minWidth: 0,
-            flexShrink: 1,
-          }}
-        >
-          {imageRepo(image)}
-        </span>
-      )}
-
-      {/* Tag pill — shared accent purple */}
-      {image && <TagPill label={imageTag(image)} title={image} />}
-
-      {/* Linked GitOps source — at-a-glance badge (only when linked) */}
-      {linkedSrc && (
-        <span
-          title={`Linked to GitOps source: ${linkedSrc}`}
-          className="text-3xs"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 3,
-            fontFamily: "ui-monospace, monospace",
-            color: "var(--accent-primary)",
-            background: "var(--surface-sunken)",
-            padding: "1px 5px",
-            borderRadius: 4,
-            border: "1px solid #26272B",
-            whiteSpace: "nowrap",
-            maxWidth: 160,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-        >
-          <FontAwesomeIcon icon={faCodeBranch} className="size-2.5 shrink-0" />
-          {linkedSrc}
-        </span>
-      )}
-
-      {/* Spacer */}
-      <span className="flex-1" />
-
-      {/* Rollout churn chips — only while live */}
-      {redeploying && (
-        <span className="inline-flex items-center gap-1.5 text-3xs">
-          {updated > 0 && (
-            <span
-              className="inline-flex items-center gap-0.5"
-              style={{ color: "var(--status-running)" }}
-              title={`${updated} new pod(s) up`}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onSelect}
+              aria-pressed={selected}
+              className="min-w-0 truncate text-left font-mono text-xs font-semibold outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/50"
             >
-              <FontAwesomeIcon icon={faArrowUp} className="size-2.5" />
-              {updated}
-            </span>
-          )}
-          {Math.max(0, total - updated) > 0 && (
-            <span
-              className="inline-flex items-center gap-0.5"
-              style={{ color: "var(--status-pending)" }}
-              title={`${Math.max(0, total - updated)} old terminating`}
+              {d.metadata.name}
+            </button>
+            {actions.linkedSource && (
+              <span title={`Linked to GitOps source: ${actions.linkedSource}`} className="relative shrink-0">
+                <FontAwesomeIcon icon={faCodeBranch} className="size-3 text-muted-foreground" />
+              </span>
+            )}
+          </div>
+          {summary.reason && (
+            <p
+              title={summary.reason}
+              className={cn(
+                "mt-0.5 truncate text-2xs",
+                scaledToZero ? "text-muted-foreground" : HEALTH_TEXT[summary.group],
+              )}
             >
-              <FontAwesomeIcon icon={faArrowDown} className="size-2.5" />
-              {Math.max(0, total - updated)}
-            </span>
+              {summary.reason}
+            </p>
           )}
-        </span>
-      )}
+        </div>
 
-      {/* Ready badge — shared StatusBadge */}
-      <StatusBadge
-        label={readyText(d)}
-        variant={isReady(d) ? "healthy" : redeploying ? "pending" : "error"}
-      />
-    </ListRow>
+        <div className="relative hidden shrink-0 items-center opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 @2xl:flex">
+          <Button variant="ghost" size="icon-xs" aria-label={`Restart ${d.metadata.name}`} title="Restart" onClick={actions.restart}>
+            <FontAwesomeIcon icon={faRotateRight} />
+          </Button>
+          <Button variant="ghost" size="icon-xs" aria-label={`Scale ${d.metadata.name}`} title="Scale" onClick={actions.scale}>
+            <FontAwesomeIcon icon={faSliders} />
+          </Button>
+          <Button variant="ghost" size="icon-xs" aria-label={`More actions for ${d.metadata.name}`} title="More" onClick={openContextMenu}>
+            <FontAwesomeIcon icon={faEllipsis} />
+          </Button>
+        </div>
+
+        <div className="hidden w-72 shrink-0 font-mono text-2xs @5xl:flex" title={image}>
+          {image && (
+            <>
+              <span className="truncate text-muted-foreground">{imageRepo(image)}</span>
+              <span className="max-w-32 shrink-0 truncate">:{imageTag(image)}</span>
+            </>
+          )}
+        </div>
+
+        <span className="hidden w-16 shrink-0 text-xs text-muted-foreground @3xl:block">
+          {compactAge(summary.deployedAt, { suffix: true, clampFuture: true })}
+        </span>
+
+        <span className="flex w-28 shrink-0 justify-end @3xl:justify-start">
+          <span className="max-w-full truncate rounded-sm border border-[var(--border-subtle)] bg-[var(--surface-sunken)] px-1.5 py-px font-mono text-3xs font-medium text-muted-foreground">
+            {d.metadata.namespace ?? "default"}
+          </span>
+        </span>
+
+        <ReplicaBar summary={summary} className="h-1.5 w-12" />
+        <span className="w-8 shrink-0 text-right font-mono text-2xs font-semibold text-muted-foreground tabular-nums">
+          {summary.ready}/{summary.desired}
+        </span>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <DeploymentMenuItems actions={actions} Item={ContextMenuItem} Separator={ContextMenuSeparator} />
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

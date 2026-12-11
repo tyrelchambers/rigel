@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 import { useCluster } from "@/store/cluster";
 import { subscribe, unsubscribe } from "@/lib/ws";
 import { useFocusRow } from "@/panels/components/useFocusRow";
 import { handoffToChat } from "@/lib/chatHandoff";
+import { goToLogs } from "@/lib/resourceNav";
+import { cn } from "@/lib/utils";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { KindAccessNotice } from "@/components/KindAccessNotice";
 import { PanelHeader } from "@/panels/components/PanelHeader";
@@ -12,33 +15,48 @@ import { PanelSelect } from "@/panels/components/PanelSelect";
 import { LoadingState } from "@/panels/components/LoadingState";
 import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
 import type { ActionBlock } from "@/lib/api";
+import { editYaml, viewYaml } from "@/store/yamlViewer";
 import { useGitSources } from "@/panels/gitops/gitApi";
+import { buildLinkAction, buildUnlinkAction, linkedSourceName, type WorkloadRef } from "@/panels/gitops/linkSource";
 import { DeploymentEditor } from "./DeploymentEditor";
 import type { Deployment } from "./types";
 import type { Pod } from "../pods/types";
-import {
-  desiredReplicas,
-  matchesSearch,
-  matchesStatus,
-  deploymentSortOptions,
-  namespaceOptions,
-} from "./deploymentDisplay";
+import { desiredReplicas, matchesSearch, deploymentSortOptions, namespaceOptions } from "./deploymentDisplay";
+import { HEALTH_GROUPS, summarizeDeployment, type DeploymentSummary, type HealthGroup } from "./deploymentHealth";
+import { DeploymentDrawer } from "./DeploymentDrawer";
+import type { DeploymentActions } from "./DeploymentMenuItems";
 import { DeploymentRow } from "./DeploymentRow";
 import { DeploymentScaleDialog } from "./DeploymentScaleDialog";
+import { DeploymentSection } from "./DeploymentSection";
 import { MoveToNamespaceDialog } from "./MoveToNamespaceDialog";
 
+type GroupBy = "health" | "namespace";
+
+interface Entry {
+  d: Deployment;
+  key: string;
+  summary: DeploymentSummary;
+}
+
+function workloadRef(d: Deployment): WorkloadRef {
+  return { name: d.metadata.name, namespace: d.metadata.namespace ?? "default", kind: "deployment" };
+}
+
 export default function DeploymentsPanel() {
+  const navigate = useNavigate();
   const resources = useCluster((s) => s.resources);
   const isLoading = useCluster((s) => s.isLoading);
   const error = useCluster((s) => s.error);
   const namespaceFilter = useCluster((s) => s.namespaceFilter);
   const access = useCluster((s) => s.accessByKind["deployments"]);
   const [search, setSearch] = useState("");
-  const [sortValue, setSortValue] = useState("namespace");
+  const [sortValue, setSortValue] = useState("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [groupFilter, setGroupFilter] = useState<HealthGroup | "all">("all");
+  const [groupBy, setGroupBy] = useState<GroupBy>("health");
   const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [scaleTarget, setScaleTarget] = useState<Deployment | null>(null);
   const [editTarget, setEditTarget] = useState<Deployment | null>(null);
   const [moveTarget, setMoveTarget] = useState<Deployment | null>(null);
@@ -75,20 +93,51 @@ export default function DeploymentsPanel() {
     () => namespaceOptions(allDeployments, resources["namespaces"] ?? {}),
     [allDeployments, resources],
   );
+  const entries = useMemo<Entry[]>(
+    () => allDeployments.map((d) => ({ d, key: key(d), summary: summarizeDeployment(d, allPods) })),
+    [allDeployments, allPods],
+  );
   // Namespace is a client-side view filter: the watch is cluster-wide, so the
   // store holds all namespaces and we scope to the selected one here.
+  const inScope = useMemo(
+    () =>
+      entries.filter(
+        ({ d }) => (!namespaceFilter || d.metadata.namespace === namespaceFilter) && matchesSearch(d, search),
+      ),
+    [entries, search, namespaceFilter],
+  );
   const filtered = useMemo(() => {
-    const matched = allDeployments.filter(
-      (d) =>
-        (!namespaceFilter || d.metadata.namespace === namespaceFilter) &&
-        matchesSearch(d, search) &&
-        matchesStatus(d, allPods, statusFilter),
-    );
-    return applySort(matched, sortOptions.find((o) => o.value === sortValue), sortDir);
-  }, [allDeployments, allPods, search, namespaceFilter, statusFilter, sortOptions, sortValue, sortDir]);
+    const matched = groupFilter === "all" ? inScope : inScope.filter((e) => e.summary.group === groupFilter);
+    const byDeployment = new Map(matched.map((e) => [e.d, e]));
+    const option = sortOptions.find((o) => o.value === sortValue);
+    return applySort([...byDeployment.keys()], option, sortDir).map((d) => byDeployment.get(d)!);
+  }, [inScope, groupFilter, sortOptions, sortValue, sortDir]);
+  const sections = useMemo(() => {
+    const groups =
+      groupBy === "health"
+        ? HEALTH_GROUPS.map((g) => ({ id: g.value as string, title: g.label }))
+        : [...new Set(filtered.map((e) => e.d.metadata.namespace ?? "default"))].sort().map((ns) => ({ id: ns, title: ns }));
+    return groups
+      .map((g) => ({
+        ...g,
+        items: filtered.filter((e) => (groupBy === "health" ? e.summary.group : (e.d.metadata.namespace ?? "default")) === g.id),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [filtered, groupBy]);
+  const selected = entries.find((e) => e.key === selectedKey);
 
-  // Cmd-K / related-resources focus: expand + scroll to a deployment.
-  useFocusRow("deployment", allDeployments, key, (k) => setExpanded((prev) => new Set(prev).add(k)), setSearch);
+  // Cmd-K / related-resources focus: open + scroll to a deployment.
+  useFocusRow(
+    "deployment",
+    allDeployments,
+    key,
+    (k) => {
+      setSelectedKey(k);
+      setGroupFilter("all");
+      setCollapsed(new Set());
+    },
+    setSearch,
+  );
 
   // Drop a stale deployment focus request if we leave before it resolves.
   useEffect(() => {
@@ -103,12 +152,11 @@ export default function DeploymentsPanel() {
     return d.metadata.uid || `${d.metadata.namespace}/${d.metadata.name}`;
   }
 
-  function toggleExpand(d: Deployment) {
-    const k = key(d);
-    setExpanded((prev) => {
+  function setSectionOpen(id: string, open: boolean) {
+    setCollapsed((prev) => {
       const next = new Set(prev);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
+      if (open) next.delete(id);
+      else next.add(id);
       return next;
     });
   }
@@ -150,8 +198,15 @@ export default function DeploymentsPanel() {
     setScaleTarget(d);
   }
 
-  function openEdit(d: Deployment) {
-    setEditTarget(d);
+  function remove(d: Deployment) {
+    setPendingAction({
+      kind: "deleteWorkload",
+      name: d.metadata.name,
+      namespace: d.metadata.namespace ?? "default",
+      resourceKind: "deployment",
+      destructive: true,
+      label: `Delete deployment ${d.metadata.name}`,
+    });
   }
 
   function confirmScale() {
@@ -167,10 +222,25 @@ export default function DeploymentsPanel() {
     setScaleTarget(null);
   }
 
-  // --- Chat handoff -------------------------------------------------------
-
-  function askClaude(d: Deployment, topic: "Errors" | "Logs" | "Explain" | "Rollout") {
-    handoffToChat(buildHandoffPrompt("deployment", d.metadata.name, d.metadata.namespace, topic));
+  function actionsFor({ d, summary }: Entry): DeploymentActions {
+    const { name, namespace } = d.metadata;
+    return {
+      paused: d.spec?.paused === true,
+      linkedSource: linkedSourceName(d),
+      ask: () =>
+        handoffToChat(buildHandoffPrompt("deployment", name, namespace, summary.group === "attention" ? "Errors" : "Explain")),
+      logs: () => goToLogs(navigate, { kind: "deployment", namespace, name }),
+      restart: () => restart(d),
+      scale: () => openScale(d),
+      rollback: () => rollback(d),
+      togglePause: () => togglePause(d),
+      edit: () => setEditTarget(d),
+      editYaml: () => editYaml("deployment", name, namespace),
+      viewYaml: () => viewYaml("deployment", name, namespace),
+      move: () => setMoveTarget(d),
+      unlink: () => setPendingAction(buildUnlinkAction(workloadRef(d))),
+      remove: () => remove(d),
+    };
   }
 
   const scaleN = Math.max(0, Math.min(50, Math.floor(Number(scaleValue) || 0)));
@@ -186,15 +256,12 @@ export default function DeploymentsPanel() {
         <PanelSearch
           value={search}
           onValueChange={setSearch}
-          placeholder="Search deployments…"
+          placeholder="Search name, image, namespace"
           className="w-56"
         />
-        <PanelSelect value={statusFilter} onValueChange={setStatusFilter} ariaLabel="Filter by status" className="max-w-44">
-          <option value="all">All statuses</option>
-          <option value="unhealthy">Unhealthy</option>
-          <option value="paused">Paused</option>
-          <option value="zero">Scaled to zero</option>
-          <option value="rollingOut">Rolling out</option>
+        <PanelSelect value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)} ariaLabel="Group by" className="max-w-44">
+          <option value="health">Group: Health</option>
+          <option value="namespace">Group: Namespace</option>
         </PanelSelect>
         <PanelSort
           options={sortOptions}
@@ -205,53 +272,87 @@ export default function DeploymentsPanel() {
         />
       </PanelHeader>
 
-      <div className="flex-1 overflow-auto">
-        {/* Error banner */}
-        {error && (
-          <pre className="bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
-            {error}
-          </pre>
-        )}
-
-        {/* Loading state — first load, before any deployments have streamed in */}
-        {isLoading && allDeployments.length === 0 && <LoadingState message="Loading deployments…" />}
-
-        {/* Row list */}
-        <div className="flex flex-col gap-0.5 px-3 py-2">
-        {filtered.map((d) => {
-          const k = key(d);
+      <div role="group" aria-label="Filter by health" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--border-subtle)] px-5 py-2.5">
+        {[{ value: "all" as const, label: "All" }, ...HEALTH_GROUPS].map((g) => {
+          const active = groupFilter === g.value;
           return (
-            <DeploymentRow
-              key={k}
-              d={d}
-              k={k}
-              allPods={allPods}
-              isOpen={expanded.has(k)}
-              linkTargets={linkTargets}
-              askClaude={askClaude}
-              restart={restart}
-              openScale={openScale}
-              openEdit={openEdit}
-              rollback={rollback}
-              togglePause={togglePause}
-              toggleExpand={toggleExpand}
-              setPendingAction={setPendingAction}
-              setMoveTarget={setMoveTarget}
-            />
+            <button
+              key={g.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setGroupFilter(g.value)}
+              className={cn(
+                "flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                active
+                  ? "border-[var(--border-strong)] bg-card font-semibold text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {g.label}
+              {g.value !== "all" && (
+                <span className="tabular-nums">{inScope.filter((e) => e.summary.group === g.value).length}</span>
+              )}
+            </button>
           );
         })}
       </div>
 
-      {/* Empty / filtered-to-zero states */}
-      {allDeployments.length === 0 &&
-        (access && access.status !== "ok" ? (
-          <KindAccessNotice kind="deployments" access={access} />
-        ) : (
-          !isLoading && <p className="px-4 py-4 text-sm text-muted-foreground">No deployments found</p>
-        ))}
-      {!isLoading && allDeployments.length > 0 && filtered.length === 0 && (
-        <p className="px-4 py-4 text-sm text-muted-foreground">No deployments match your filters</p>
-      )}
+      <div className="@container relative flex min-h-0 flex-1">
+        <div className="@container min-w-0 flex-1 overflow-auto">
+          {error && (
+            <pre className="bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
+              {error}
+            </pre>
+          )}
+
+          {isLoading && allDeployments.length === 0 && <LoadingState message="Loading deployments…" />}
+
+          <div className="flex flex-col gap-3.5 p-5">
+            {sections.map((section) => (
+              <DeploymentSection
+                key={section.id}
+                title={section.title}
+                count={section.items.length}
+                open={!collapsed.has(section.id)}
+                onOpenChange={(open) => setSectionOpen(section.id, open)}
+              >
+                {section.items.map((entry) => (
+                  <DeploymentRow
+                    key={entry.key}
+                    d={entry.d}
+                    rowKey={entry.key}
+                    summary={entry.summary}
+                    selected={entry.key === selectedKey}
+                    actions={actionsFor(entry)}
+                    onSelect={() => setSelectedKey(entry.key === selectedKey ? null : entry.key)}
+                  />
+                ))}
+              </DeploymentSection>
+            ))}
+          </div>
+
+          {allDeployments.length === 0 &&
+            (access && access.status !== "ok" ? (
+              <KindAccessNotice kind="deployments" access={access} />
+            ) : (
+              !isLoading && <p className="px-4 py-4 text-sm text-muted-foreground">No deployments found</p>
+            ))}
+          {!isLoading && allDeployments.length > 0 && filtered.length === 0 && (
+            <p className="px-5 text-sm text-muted-foreground">No deployments match your filters</p>
+          )}
+        </div>
+
+        {selected && (
+          <DeploymentDrawer
+            key={selected.key}
+            d={selected.d}
+            summary={selected.summary}
+            actions={actionsFor(selected)}
+            linkTargets={linkTargets}
+            onLink={(dep) => setPendingAction(buildLinkAction(workloadRef(selected.d), dep))}
+            onClose={() => setSelectedKey(null)}
+          />
+        )}
       </div>
 
       {/* Scale prompt */}

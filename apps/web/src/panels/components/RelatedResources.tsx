@@ -7,14 +7,12 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } 
 import { useCluster, filterByNamespace } from "@/store/cluster";
 import { subscribe, unsubscribe } from "@/lib/ws";
 import { goToResource, goToLogs } from "@/lib/resourceNav";
-import { computeRelated, relatedKindsFor, type RelatedRef } from "@/lib/relatedResources";
+import { computeRelated, relatedKindsFor, type RelatedGroup, type RelatedRef } from "@/lib/relatedResources";
 
-export function RelatedResources({ sourceKind, source }: { sourceKind: string; source: Record<string, any> }) {
-  const navigate = useNavigate();
+export function useRelatedGroups(sourceKind: string, source: Record<string, any>): RelatedGroup[] {
   const resources = useCluster((s) => s.resources);
   const namespace = source?.metadata?.namespace ?? "default";
   const kinds = relatedKindsFor(sourceKind);
-  const [active, setActive] = useState("");
 
   useEffect(() => {
     for (const k of kinds) subscribe(k, "*");
@@ -30,7 +28,13 @@ export function RelatedResources({ sourceKind, source }: { sourceKind: string; s
         o,
       ]),
     );
-  const groups = computeRelated(sourceKind, source, scoped);
+  return computeRelated(sourceKind, source, scoped);
+}
+
+export function RelatedResources({ sourceKind, source }: { sourceKind: string; source: Record<string, any> }) {
+  const navigate = useNavigate();
+  const groups = useRelatedGroups(sourceKind, source);
+  const [active, setActive] = useState("");
   if (groups.length === 0) {
     return <div className="text-xs" style={{ color: "#8C8C95", padding: "8px 0" }}>No related resources.</div>;
   }

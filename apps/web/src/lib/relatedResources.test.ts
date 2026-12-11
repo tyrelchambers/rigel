@@ -135,6 +135,20 @@ describe("computeRelated", () => {
   });
 });
 
+describe("computeRelated — workload ingresses", () => {
+  const ingress = (name: string, service: string) => ({
+    metadata: { name, namespace: "prod" },
+    spec: { rules: [{ http: { paths: [{ backend: { service: { name: service } } }] } }] },
+  });
+  it("finds ingresses through the services that front the pods", () => {
+    const groups = computeRelated("deployment", deploy, {
+      services: { "prod/backend": { metadata: { name: "backend", namespace: "prod" }, spec: { selector: { app: "backend" } } } },
+      ingresses: { "prod/a": ingress("a", "backend"), "prod/b": ingress("b", "other") },
+    });
+    expect(groups.find((g) => g.kind === "ingresses")?.items.map((i) => i.name)).toEqual(["a"]);
+  });
+});
+
 describe("relatedKindsFor — jobs & cronjobs", () => {
   it("job resolves pods + config kinds", () => {
     expect(relatedKindsFor("job")).toEqual(["pods", "configmaps", "secrets", "persistentvolumeclaims"]);

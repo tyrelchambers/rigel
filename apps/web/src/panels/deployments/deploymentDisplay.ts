@@ -1,12 +1,13 @@
-import type { Deployment, ContainerSummary } from "./types";
+import type { Deployment, PodTemplate } from "./types";
 import type { Pod } from "../pods/types";
 import type { ActionBlock } from "@/lib/api";
 import type { SortOption } from "@/panels/components/PanelSort";
-import { restartCount, podHasError } from "../pods/podDisplay";
+import { restartCount } from "../pods/podDisplay";
 import { selectorMatches } from "@/lib/relatedResources";
 import { flattenRoutes } from "../ingresses/ingressesDisplay";
-import { summarizeContainers } from "@/panels/components/ContainerCards";
 import { compactAge } from "@/lib/time";
+
+const REVISION_ANNOTATION = "deployment.kubernetes.io/revision";
 
 /**
  * Compact relative age of an ISO timestamp ("5s" / "3m" / "2h" / "1d"), or
@@ -27,24 +28,6 @@ export function totalReplicas(d: Deployment): number {
   return d.status?.replicas ?? d.spec?.replicas ?? 0;
 }
 
-/** "{readyReplicas}/{total}" — total = status.replicas ?? spec.replicas ?? 0. */
-export function readyText(d: Deployment): string {
-  return `${d.status?.readyReplicas ?? 0}/${totalReplicas(d)}`;
-}
-
-/** True when readyReplicas equals the total (health for the Ready badge). */
-export function isReady(d: Deployment): boolean {
-  const total = totalReplicas(d);
-  return total > 0 && (d.status?.readyReplicas ?? 0) === total;
-}
-
-/** Ready badge color class: green when fully ready, red otherwise. */
-export function readyColorClass(d: Deployment): string {
-  return isReady(d)
-    ? "bg-green-500/15 text-green-600 dark:text-green-400"
-    : "bg-red-500/15 text-red-600 dark:text-red-400";
-}
-
 /**
  * Child pods of a deployment: pods in the same namespace whose labels are a
  * superset of `spec.selector.matchLabels`. Empty selector matches nothing.
@@ -59,49 +42,6 @@ export function childPods(d: Deployment, pods: Pod[]): Pod[] {
     const labels = p.metadata.labels ?? {};
     return keys.every((k) => labels[k] === selector[k]);
   });
-}
-
-/** True when any child pod has an error reason. */
-export function hasErrorPods(d: Deployment, pods: Pod[]): boolean {
-  return childPods(d, pods).some(podHasError);
-}
-
-/**
- * Actively rolling out: desired > 0, no error pods, and updated/ready does
- * not yet match desired.
- */
-export function isRedeploying(d: Deployment, pods: Pod[] = []): boolean {
-  const desired = desiredReplicas(d);
-  if (desired <= 0) return false;
-  if (hasErrorPods(d, pods)) return false;
-  const updated = d.status?.updatedReplicas ?? 0;
-  const ready = d.status?.readyReplicas ?? 0;
-  return updated !== desired || ready !== desired;
-}
-
-/**
- * Class name for the Name field color:
- * - red   → any child pod has an error reason
- * - amber → desired == 0 (scaled to zero)
- * - green → actively redeploying (no errors)
- * - default foreground otherwise
- */
-export function statusColor(d: Deployment, pods: Pod[]): string {
-  if (hasErrorPods(d, pods)) return "text-red-600 dark:text-red-400";
-  if (desiredReplicas(d) === 0) return "text-yellow-600 dark:text-yellow-400";
-  if (isRedeploying(d, pods)) return "text-green-600 dark:text-green-400";
-  return "text-foreground";
-}
-
-/** Rollout progress fraction (0…1): updatedReplicas / desired. */
-export function rolloutProgress(d: Deployment): number {
-  const desired = desiredReplicas(d);
-  if (desired <= 0) return 0;
-  const updated = d.status?.updatedReplicas ?? 0;
-  const frac = updated / desired;
-  if (frac < 0) return 0;
-  if (frac > 1) return 1;
-  return frac;
 }
 
 /** First-container image repo (path without tag/digest). "—" when absent. */
@@ -143,30 +83,17 @@ export function imageTag(image: string | undefined): string {
   return "latest";
 }
 
-/** Per-container summaries for the expanded SPEC block. */
-export function containerSummaries(d: Deployment): ContainerSummary[] {
-  return summarizeContainers(d.spec?.template?.spec?.containers);
-}
-
-/** "RollingUpdate · maxSurge 25% · maxUnavailable 25%" (or just the type). */
+/** "Rolling update · 25% surge · 25% unavailable" (or just the type). */
 export function strategyDescription(d: Deployment): string {
   const strat = d.spec?.strategy;
   const type = strat?.type ?? "RollingUpdate";
-  const parts = [type];
+  const parts = [type === "RollingUpdate" ? "Rolling update" : type];
   const ru = strat?.rollingUpdate;
   if (type === "RollingUpdate" && ru) {
-    if (ru.maxSurge !== undefined) parts.push(`maxSurge ${ru.maxSurge}`);
-    if (ru.maxUnavailable !== undefined) parts.push(`maxUnavailable ${ru.maxUnavailable}`);
+    if (ru.maxSurge !== undefined) parts.push(`${ru.maxSurge} surge`);
+    if (ru.maxUnavailable !== undefined) parts.push(`${ru.maxUnavailable} unavailable`);
   }
   return parts.join(" · ");
-}
-
-/** "app=web,tier=frontend" — matchLabels sorted by key. "—" when empty. */
-export function selectorString(d: Deployment): string {
-  const labels = d.spec?.selector?.matchLabels ?? {};
-  const keys = Object.keys(labels).sort();
-  if (keys.length === 0) return "—";
-  return keys.map((k) => `${k}=${labels[k]}`).join(",");
 }
 
 /** Total container restarts summed across a deployment's child pods. */
@@ -176,7 +103,60 @@ export function totalRestarts(d: Deployment, pods: Pod[]): number {
 
 /** Rollout revision from the standard annotation, or null when absent. */
 export function deploymentRevision(d: Deployment): string | null {
-  return d.metadata.annotations?.["deployment.kubernetes.io/revision"] ?? null;
+  return d.metadata.annotations?.[REVISION_ANNOTATION] ?? null;
+}
+
+export interface PreviousRelease {
+  revision: string;
+  tag: string;
+}
+
+export interface ReplicaSet {
+  metadata?: {
+    annotations?: Record<string, string>;
+    ownerReferences?: { uid?: string }[];
+  };
+  spec?: { template?: PodTemplate };
+}
+
+export function previousRelease(d: Deployment, replicaSets: ReplicaSet[]): PreviousRelease | null {
+  const current = Number(deploymentRevision(d));
+  if (!d.metadata.uid || !current) return null;
+  const [latest] = replicaSets
+    .filter((rs) => rs.metadata?.ownerReferences?.some((o) => o.uid === d.metadata.uid))
+    .map((rs) => ({ rs, revision: Number(rs.metadata?.annotations?.[REVISION_ANNOTATION]) }))
+    .filter(({ revision }) => revision > 0 && revision < current)
+    .sort((a, b) => b.revision - a.revision);
+  if (!latest) return null;
+  return { revision: String(latest.revision), tag: imageTag(latest.rs.spec?.template?.spec?.containers?.[0]?.image) };
+}
+
+const ANNOTATION_LABELS: Record<string, string> = {
+  [REVISION_ANNOTATION]: "Revision",
+  "kubectl.kubernetes.io/last-applied-configuration": "Last applied configuration",
+  "kubernetes.io/change-cause": "Change cause",
+  "meta.helm.sh/release-name": "Helm release",
+  "meta.helm.sh/release-namespace": "Helm release namespace",
+  "prometheus.io/path": "Prometheus path",
+  "prometheus.io/port": "Prometheus port",
+  "prometheus.io/scrape": "Prometheus scraping",
+  "rigel.dev/source-path": "GitOps source path",
+  "rigel.dev/source-repo": "GitOps source",
+};
+
+export function annotationLabel(key: string): string | undefined {
+  return ANNOTATION_LABELS[key];
+}
+
+export function specFromManifest(yaml: string): string[] {
+  const lines = yaml.split("\n");
+  const start = lines.indexOf("spec:");
+  if (start < 0) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line !== "" && !line.startsWith(" "));
+  const body = end < 0 ? rest : rest.slice(0, end);
+  while (body[body.length - 1] === "") body.pop();
+  return body.map((line) => line.replace(/^ {2}/, ""));
 }
 
 /** One external HTTP endpoint resolved for a deployment. */
@@ -258,17 +238,6 @@ export function deploymentSortOptions(pods: Pod[]): SortOption<Deployment>[] {
     { value: "restarts", label: "Restarts", compare: (a, b) => totalRestarts(a, pods) - totalRestarts(b, pods) || byName(a, b) },
     { value: "age", label: "Age", compare: (a, b) => ageMs(a) - ageMs(b) || byName(a, b) },
   ];
-}
-
-/** Status filter predicate. `status` is a value from the filter dropdown. */
-export function matchesStatus(d: Deployment, pods: Pod[], status: string): boolean {
-  switch (status) {
-    case "unhealthy": return !isReady(d) && desiredReplicas(d) > 0;
-    case "paused": return d.spec?.paused === true;
-    case "zero": return desiredReplicas(d) === 0;
-    case "rollingOut": return isRedeploying(d, pods);
-    default: return true;
-  }
 }
 
 // ---------------------------------------------------------------------------

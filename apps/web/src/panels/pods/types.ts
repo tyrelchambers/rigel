@@ -12,6 +12,9 @@ export interface ContainerStatus {
     waiting?: { reason?: string; message?: string };
     terminated?: { reason?: string; exitCode?: number };
   };
+  lastState?: {
+    terminated?: { reason?: string; exitCode?: number };
+  };
 }
 
 export interface Pod {
@@ -20,6 +23,7 @@ export interface Pod {
     namespace?: string;
     uid: string;
     creationTimestamp?: string; // ISO 8601
+    deletionTimestamp?: string;
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
   };

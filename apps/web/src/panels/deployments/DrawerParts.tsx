@@ -1,0 +1,70 @@
+import type { ReactNode } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
+import { faArrowRight, faArrowUpRight, faChevronDown } from "@awesome.me/kit-6050953220/icons/classic/solid";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
+
+export function DrawerSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="border-b border-[var(--border-subtle)] px-4.5 py-3.5">
+      <div className="mb-2 flex min-h-6 items-center justify-between gap-2">
+        <h3 className="text-3xs font-bold tracking-wider text-[var(--fg-tertiary)] uppercase">{title}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function DrawerCollapsible({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  return (
+    <Collapsible className="border-b border-[var(--border-subtle)]">
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-4.5 py-2.5 text-left text-xs font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset data-[panel-open]:text-foreground">
+        <FontAwesomeIcon
+          icon={faChevronDown}
+          className="size-3 -rotate-90 transition-transform group-data-[panel-open]:rotate-0"
+        />
+        {title}
+        <span className="font-mono text-2xs text-[var(--fg-tertiary)]">{count}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="px-4.5 pb-2">{children}</CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+const PILL =
+  "inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-white/[0.04] px-2 py-1 text-2xs font-semibold outline-none hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-3 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
+
+interface DrawerPillProps {
+  icon: IconDefinition;
+  mono?: boolean;
+  href?: string;
+  internal?: boolean;
+  onClick?: () => void;
+  expanded?: boolean;
+  children: ReactNode;
+}
+
+export function DrawerPill({ icon, mono, href, internal, onClick, expanded, children }: DrawerPillProps) {
+  const className = cn(PILL, mono && "font-mono font-medium");
+  const content = (
+    <>
+      <FontAwesomeIcon icon={icon} />
+      <span className="truncate">{children}</span>
+      {(href || internal) && <FontAwesomeIcon icon={href ? faArrowUpRight : faArrowRight} />}
+    </>
+  );
+  if (href) {
+    return (
+      <a href={href} target="_blank" rel="noreferrer" className={className}>
+        {content}
+      </a>
+    );
+  }
+  return (
+    <button type="button" onClick={onClick} aria-expanded={expanded} className={className}>
+      {content}
+    </button>
+  );
+}

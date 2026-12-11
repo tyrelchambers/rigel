@@ -3,29 +3,22 @@ import type { Deployment } from "./types";
 import type { Pod } from "../pods/types";
 import {
   relativeAge,
-  readyText,
-  isReady,
-  readyColorClass,
   desiredReplicas,
   totalReplicas,
   childPods,
-  hasErrorPods,
-  isRedeploying,
-  statusColor,
-  rolloutProgress,
   imageRepo,
   imageTag,
   firstImage,
-  containerSummaries,
   strategyDescription,
-  selectorString,
   matchesSearch,
   namespaceOptions,
   totalRestarts,
   deploymentRevision,
   deploymentEndpoints,
   deploymentSortOptions,
-  matchesStatus,
+  annotationLabel,
+  previousRelease,
+  specFromManifest,
 } from "./deploymentDisplay";
 
 function dep(overrides: Partial<Deployment> = {}): Deployment {
@@ -78,22 +71,6 @@ describe("replica counts", () => {
   });
 });
 
-describe("readyText / readiness", () => {
-  test("readyText is ready/total", () => {
-    expect(readyText(dep({ spec: { replicas: 3 }, status: { replicas: 3, readyReplicas: 2 } }))).toBe("2/3");
-    expect(readyText(dep({ spec: { replicas: 1 } }))).toBe("0/1");
-  });
-  test("isReady true only when readyReplicas == total and total > 0", () => {
-    expect(isReady(dep({ spec: { replicas: 2 }, status: { replicas: 2, readyReplicas: 2 } }))).toBe(true);
-    expect(isReady(dep({ spec: { replicas: 2 }, status: { replicas: 2, readyReplicas: 1 } }))).toBe(false);
-    expect(isReady(dep({ spec: { replicas: 0 }, status: { replicas: 0, readyReplicas: 0 } }))).toBe(false);
-  });
-  test("readyColorClass green when ready else red", () => {
-    expect(readyColorClass(dep({ spec: { replicas: 1 }, status: { replicas: 1, readyReplicas: 1 } }))).toContain("green");
-    expect(readyColorClass(dep({ spec: { replicas: 1 }, status: { replicas: 1, readyReplicas: 0 } }))).toContain("red");
-  });
-});
-
 describe("childPods", () => {
   const d = dep({ spec: { replicas: 2, selector: { matchLabels: { app: "web" } } } });
   test("matches pods in same ns whose labels superset the selector", () => {
@@ -104,53 +81,6 @@ describe("childPods", () => {
   });
   test("empty selector matches nothing", () => {
     expect(childPods(dep(), [pod()])).toEqual([]);
-  });
-});
-
-describe("isRedeploying", () => {
-  test("true when desired>0, no errors, updated/ready != desired", () => {
-    const d = dep({ spec: { replicas: 3 }, status: { replicas: 3, readyReplicas: 1, updatedReplicas: 2 } });
-    expect(isRedeploying(d, [])).toBe(true);
-  });
-  test("false when stable", () => {
-    const d = dep({ spec: { replicas: 3 }, status: { replicas: 3, readyReplicas: 3, updatedReplicas: 3 } });
-    expect(isRedeploying(d, [])).toBe(false);
-  });
-  test("false when scaled to zero", () => {
-    expect(isRedeploying(dep({ spec: { replicas: 0 }, status: {} }), [])).toBe(false);
-  });
-  test("false when error pods present", () => {
-    const d = dep({ spec: { replicas: 3, selector: { matchLabels: { app: "web" } } }, status: { replicas: 3, readyReplicas: 1, updatedReplicas: 2 } });
-    const errPod = pod({ metadata: { name: "web-1", namespace: "default", uid: "1", labels: { app: "web" } }, status: { containerStatuses: [{ name: "c", ready: false, restartCount: 9, state: { waiting: { reason: "CrashLoopBackOff" } } }] } });
-    expect(isRedeploying(d, [errPod])).toBe(false);
-  });
-});
-
-describe("statusColor", () => {
-  const sel = { matchLabels: { app: "web" } };
-  test("red when error pods", () => {
-    const d = dep({ spec: { replicas: 2, selector: sel }, status: { replicas: 2, readyReplicas: 1 } });
-    const errPod = pod({ metadata: { name: "web-1", namespace: "default", uid: "1", labels: { app: "web" } }, status: { phase: "Failed" } });
-    expect(statusColor(d, [errPod])).toContain("red");
-  });
-  test("yellow when scaled to zero", () => {
-    expect(statusColor(dep({ spec: { replicas: 0 }, status: {} }), [])).toContain("yellow");
-  });
-  test("green when redeploying", () => {
-    const d = dep({ spec: { replicas: 3 }, status: { replicas: 3, readyReplicas: 1, updatedReplicas: 2 } });
-    expect(statusColor(d, [])).toContain("green");
-  });
-  test("default foreground when stable", () => {
-    const d = dep({ spec: { replicas: 2 }, status: { replicas: 2, readyReplicas: 2, updatedReplicas: 2 } });
-    expect(statusColor(d, [])).toBe("text-foreground");
-  });
-});
-
-describe("rolloutProgress", () => {
-  test("updated / desired clamped to 0..1", () => {
-    expect(rolloutProgress(dep({ spec: { replicas: 4 }, status: { updatedReplicas: 2 } }))).toBe(0.5);
-    expect(rolloutProgress(dep({ spec: { replicas: 0 }, status: { updatedReplicas: 0 } }))).toBe(0);
-    expect(rolloutProgress(dep({ spec: { replicas: 2 }, status: { updatedReplicas: 5 } }))).toBe(1);
   });
 });
 
@@ -176,52 +106,16 @@ describe("image parsing", () => {
   });
 });
 
-describe("containerSummaries", () => {
-  test("maps name/image/ports/resources", () => {
-    const d = dep({
-      spec: {
-        template: {
-          spec: {
-            containers: [
-              {
-                name: "web",
-                image: "nginx:1",
-                ports: [{ containerPort: 8080 }, { containerPort: 8443 }],
-                resources: { requests: { cpu: "250m", memory: "256Mi" }, limits: { cpu: "500m", memory: "512Mi" } },
-              },
-            ],
-          },
-        },
-      },
-    });
-    expect(containerSummaries(d)).toEqual([
-      { name: "web", image: "nginx:1", ports: [8080, 8443], cpuReq: "250m", cpuLim: "500m", memReq: "256Mi", memLim: "512Mi" },
-    ]);
-  });
-  test("empty when no containers", () => {
-    expect(containerSummaries(dep())).toEqual([]);
-  });
-});
-
 describe("strategyDescription", () => {
   test("RollingUpdate with surge/unavailable", () => {
     const d = dep({ spec: { strategy: { type: "RollingUpdate", rollingUpdate: { maxSurge: "25%", maxUnavailable: "25%" } } } });
-    expect(strategyDescription(d)).toBe("RollingUpdate · maxSurge 25% · maxUnavailable 25%");
+    expect(strategyDescription(d)).toBe("Rolling update · 25% surge · 25% unavailable");
   });
   test("Recreate has no rolling params", () => {
     expect(strategyDescription(dep({ spec: { strategy: { type: "Recreate" } } }))).toBe("Recreate");
   });
   test("defaults to RollingUpdate when missing", () => {
-    expect(strategyDescription(dep())).toBe("RollingUpdate");
-  });
-});
-
-describe("selectorString", () => {
-  test("sorted key=value pairs", () => {
-    expect(selectorString(dep({ spec: { selector: { matchLabels: { tier: "frontend", app: "web" } } } }))).toBe("app=web,tier=frontend");
-  });
-  test("dash when empty", () => {
-    expect(selectorString(dep())).toBe("—");
+    expect(strategyDescription(dep())).toBe("Rolling update");
   });
 });
 
@@ -244,17 +138,6 @@ describe("matchesSearch", () => {
   });
   test("no match returns false", () => {
     expect(matchesSearch(d, "nginx")).toBe(false);
-  });
-});
-
-describe("hasErrorPods", () => {
-  test("true when a child pod is failing", () => {
-    const d = dep({ spec: { replicas: 1, selector: { matchLabels: { app: "web" } } } });
-    const p = pod({ metadata: { name: "web-1", namespace: "default", uid: "1", labels: { app: "web" } }, status: { phase: "Failed" } });
-    expect(hasErrorPods(d, [p])).toBe(true);
-  });
-  test("false with no matching pods", () => {
-    expect(hasErrorPods(dep({ spec: { selector: { matchLabels: { app: "web" } } } }), [])).toBe(false);
   });
 });
 
@@ -370,39 +253,38 @@ describe("deploymentSortOptions", () => {
   });
 });
 
-describe("matchesStatus", () => {
-  const pods: Pod[] = [];
-
-  test("all matches everything", () => {
-    expect(matchesStatus(dep(), pods, "all")).toBe(true);
+describe("previousRelease", () => {
+  const current = dep({ metadata: { name: "web", uid: "u1", annotations: { "deployment.kubernetes.io/revision": "18" } } });
+  const rs = (revision: string, image: string, uid = "u1") => ({
+    metadata: { annotations: { "deployment.kubernetes.io/revision": revision }, ownerReferences: [{ uid }] },
+    spec: { template: { spec: { containers: [{ name: "web", image }] } } },
   });
 
-  test("unhealthy matches when not fully ready", () => {
-    const unhealthy = dep({ status: { replicas: 2, readyReplicas: 1 } });
-    const healthy = dep({ status: { replicas: 1, readyReplicas: 1 } });
-    expect(matchesStatus(unhealthy, pods, "unhealthy")).toBe(true);
-    expect(matchesStatus(healthy, pods, "unhealthy")).toBe(false);
+  test("picks the newest revision below the current one", () => {
+    const sets = [rs("9", "web:v1"), rs("17", "web:v2"), rs("18", "web:v3")];
+    expect(previousRelease(current, sets)).toEqual({ revision: "17", tag: "v2" });
   });
-
-  test("paused matches spec.paused", () => {
-    expect(matchesStatus(dep({ spec: { replicas: 1, paused: true } }), pods, "paused")).toBe(true);
-    expect(matchesStatus(dep(), pods, "paused")).toBe(false);
+  test("ignores replica sets owned by other deployments", () => {
+    expect(previousRelease(current, [rs("17", "web:v2", "other")])).toBeNull();
   });
-
-  test("zero matches scaled-to-zero", () => {
-    expect(matchesStatus(dep({ spec: { replicas: 0 } }), pods, "zero")).toBe(true);
-    expect(matchesStatus(dep(), pods, "zero")).toBe(false);
+  test("null without a current revision", () => {
+    expect(previousRelease(dep(), [rs("17", "web:v2")])).toBeNull();
   });
+});
 
-  test("scaled-to-zero does not match unhealthy", () => {
-    expect(matchesStatus(dep({ spec: { replicas: 0 } }), pods, "unhealthy")).toBe(false);
+describe("annotationLabel", () => {
+  test("names well-known annotations only", () => {
+    expect(annotationLabel("prometheus.io/port")).toBe("Prometheus port");
+    expect(annotationLabel("example.com/custom")).toBeUndefined();
   });
+});
 
-  test("rollingOut matches an active rollout", () => {
-    const sel = { matchLabels: { app: "web" } };
-    const rolling = dep({ spec: { replicas: 3, selector: sel }, status: { replicas: 3, readyReplicas: 1, updatedReplicas: 2 } });
-    const stable = dep({ spec: { replicas: 1 }, status: { replicas: 1, readyReplicas: 1, updatedReplicas: 1 } });
-    expect(matchesStatus(rolling, [], "rollingOut")).toBe(true);
-    expect(matchesStatus(stable, [], "rollingOut")).toBe(false);
+describe("specFromManifest", () => {
+  test("returns the dedented spec block", () => {
+    const yaml = "kind: Deployment\nspec:\n  replicas: 3\n  template:\n    spec: {}\nstatus:\n  ready: 1\n";
+    expect(specFromManifest(yaml)).toEqual(["replicas: 3", "template:", "  spec: {}"]);
+  });
+  test("empty when there is no spec", () => {
+    expect(specFromManifest("")).toEqual([]);
   });
 });

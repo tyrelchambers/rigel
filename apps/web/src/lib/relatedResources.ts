@@ -14,24 +14,24 @@ export interface RelatedRef {
   status: RelatedStatus;
   node?: string; // pods only: the node the pod is scheduled on (spec.nodeName)
 }
-export interface RelatedGroup { kind: string; label: string; icon: string; items: RelatedRef[]; }
+export interface RelatedGroup { kind: string; label: string; singular: string; icon: string; items: RelatedRef[]; }
 
 type Obj = Record<string, any>;
 type Slice = Record<string, any>;
 type Store = Record<string, Slice>;
 
-const GROUP_META: Record<string, { label: string; icon: string }> = {
-  pods: { label: "Pods", icon: "box" },
-  services: { label: "Services", icon: "share-2" },
-  configmaps: { label: "ConfigMaps", icon: "file-text" },
-  secrets: { label: "Secrets", icon: "key-round" },
-  persistentvolumeclaims: { label: "PVCs", icon: "database" },
-  deployments: { label: "Deployment", icon: "layers" },
-  statefulsets: { label: "StatefulSet", icon: "layers" },
-  daemonsets: { label: "DaemonSet", icon: "layers" },
-  jobs: { label: "Jobs", icon: "layers" },
-  ingresses: { label: "Ingresses", icon: "route" },
-  nodes: { label: "Node", icon: "server" },
+const GROUP_META: Record<string, { label: string; singular: string; icon: string }> = {
+  pods: { label: "Pods", singular: "Pod", icon: "box" },
+  services: { label: "Services", singular: "Service", icon: "share-2" },
+  configmaps: { label: "ConfigMaps", singular: "ConfigMap", icon: "file-text" },
+  secrets: { label: "Secrets", singular: "Secret", icon: "key-round" },
+  persistentvolumeclaims: { label: "PVCs", singular: "PVC", icon: "database" },
+  deployments: { label: "Deployment", singular: "Deployment", icon: "layers" },
+  statefulsets: { label: "StatefulSet", singular: "StatefulSet", icon: "layers" },
+  daemonsets: { label: "DaemonSet", singular: "DaemonSet", icon: "layers" },
+  jobs: { label: "Jobs", singular: "Job", icon: "layers" },
+  ingresses: { label: "Ingresses", singular: "Ingress", icon: "route" },
+  nodes: { label: "Node", singular: "Node", icon: "server" },
 };
 
 export function selectorMatches(
@@ -79,7 +79,7 @@ export function relatedKindsFor(sourceKind: string): string[] {
     case "deployment":
     case "statefulset":
     case "daemonset":
-      return ["pods", "services", "configmaps", "secrets", "persistentvolumeclaims"];
+      return ["pods", "services", "ingresses", "configmaps", "secrets", "persistentvolumeclaims"];
     case "pod":
       return [...WORKLOAD_KINDS, "services", "configmaps", "secrets", "persistentvolumeclaims", "nodes"];
     case "ingress":
@@ -133,8 +133,8 @@ function refsByName(kind: string, names: string[], namespace: string, slice: Sli
 
 function group(kind: string, items: RelatedRef[]): RelatedGroup | null {
   if (items.length === 0) return null;
-  const meta = GROUP_META[kind] ?? { label: kind, icon: "box" };
-  return { kind, label: meta.label, icon: meta.icon, items };
+  const meta = GROUP_META[kind] ?? { label: kind, singular: kind, icon: "box" };
+  return { kind, label: meta.label, singular: meta.singular, icon: meta.icon, items };
 }
 
 function podsForSelector(selector: Obj | undefined, namespace: string, store: Store): RelatedRef[] {
@@ -151,9 +151,12 @@ export function computeRelated(sourceKind: string, source: Obj, store: Store): R
     const tmpl = source?.spec?.template;
     const podLabels = tmpl?.metadata?.labels;
     groups.push(group("pods", podsForSelector(source?.spec?.selector?.matchLabels, n, store)));
-    groups.push(group("services", values(store.services)
-      .filter((s) => sameNs(s, n) && selectorMatches(s?.spec?.selector, podLabels))
-      .map((s) => refFromObj("services", s))));
+    const services = values(store.services)
+      .filter((s) => sameNs(s, n) && selectorMatches(s?.spec?.selector, podLabels));
+    groups.push(group("services", services.map((s) => refFromObj("services", s))));
+    groups.push(group("ingresses", values(store.ingresses)
+      .filter((ing) => sameNs(ing, n) && services.some((s) => ingressReferencesService(ing, s?.metadata?.name)))
+      .map((ing) => refFromObj("ingresses", ing))));
     const refs = podRefs(tmpl?.spec);
     groups.push(group("configmaps", refsByName("configmaps", refs.configmaps, n, store.configmaps)));
     groups.push(group("secrets", refsByName("secrets", refs.secrets, n, store.secrets)));
