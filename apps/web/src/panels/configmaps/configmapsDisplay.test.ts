@@ -95,7 +95,7 @@ describe("matchesSearch", () => {
   const c = {
     name: "app-config",
     namespace: "production",
-    configMap: cm({
+    object: cm({
       metadata: { name: "app-config", namespace: "production", uid: "u1" },
       data: { "database.yaml": "x", "API_KEY": "y" },
       binaryData: { "cert.pem": "AA==" },
@@ -122,7 +122,7 @@ describe("matchesSearch", () => {
     expect(matchesSearch(c, "nonexistent")).toBe(false);
   });
   test("a missing ConfigMap matches on name and namespace", () => {
-    expect(matchesSearch({ name: "billing-flags", namespace: "prod", configMap: null }, "billing")).toBe(true);
+    expect(matchesSearch({ name: "billing-flags", namespace: "prod", object: null }, "billing")).toBe(true);
   });
   test("does not match values, only keys/name/namespace", () => {
     // "x" is a value of database.yaml but should not match any key/name/ns.

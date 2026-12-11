@@ -1,14 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { Secret } from "@rigel/k8s";
 import {
-  relativeAge,
   keyCount,
   keysSorted,
   secretTypeDisplayName,
+  registryHosts,
   decoded,
   rawBytes,
   matchesSearch,
-  sortSecrets,
 } from "./secretsDisplay";
 
 /** base64 of a string's UTF-8 bytes, mirroring how kubectl encodes values. */
@@ -50,24 +49,31 @@ describe("keysSorted", () => {
 });
 
 describe("secretTypeDisplayName", () => {
-  test("maps every known type", () => {
-    expect(secretTypeDisplayName("Opaque")).toBe("Opaque");
-    expect(secretTypeDisplayName("kubernetes.io/dockerconfigjson")).toBe("Docker registry");
-    expect(secretTypeDisplayName("kubernetes.io/tls")).toBe("TLS");
-    expect(secretTypeDisplayName("kubernetes.io/basic-auth")).toBe("Basic auth");
-    expect(secretTypeDisplayName("kubernetes.io/ssh-auth")).toBe("SSH auth");
-    expect(secretTypeDisplayName("kubernetes.io/service-account-token")).toBe("Service-account token");
+  test("names what each known type holds", () => {
+    expect(secretTypeDisplayName("Opaque")).toBe("Values");
+    expect(secretTypeDisplayName("kubernetes.io/dockerconfigjson")).toBe("Registry login");
+    expect(secretTypeDisplayName("kubernetes.io/tls")).toBe("TLS certificate");
+    expect(secretTypeDisplayName("kubernetes.io/basic-auth")).toBe("Login");
+    expect(secretTypeDisplayName("kubernetes.io/ssh-auth")).toBe("SSH key");
+    expect(secretTypeDisplayName("kubernetes.io/service-account-token")).toBe("Service account token");
+    expect(secretTypeDisplayName("helm.sh/release.v1")).toBe("Helm release");
   });
-  test("undefined / empty default to Opaque", () => {
-    expect(secretTypeDisplayName(undefined)).toBe("Opaque");
-    expect(secretTypeDisplayName("")).toBe("Opaque");
+  test("undefined / empty are plain values", () => {
+    expect(secretTypeDisplayName(undefined)).toBe("Values");
+    expect(secretTypeDisplayName("")).toBe("Values");
   });
-  test("unknown type falls back to Other", () => {
-    expect(secretTypeDisplayName("bootstrap.kubernetes.io/token")).toBe("Other");
-    expect(secretTypeDisplayName("custom.example.com/whatever")).toBe("Other");
+  test("unknown types show the raw type", () => {
+    expect(secretTypeDisplayName("custom.example.com/whatever")).toBe("custom.example.com/whatever");
   });
 });
 
+describe("registryHosts", () => {
+  test("lists the registries a pull secret logs in to", () => {
+    const json = JSON.stringify({ auths: { "ghcr.io": {}, "https://index.docker.io/v1/": {} } });
+    const s = { metadata: { name: "p", uid: "p" }, type: "kubernetes.io/dockerconfigjson", data: { ".dockerconfigjson": btoa(json) } };
+    expect(registryHosts(s)).toEqual(["ghcr.io", "index.docker.io"]);
+  });
+});
 describe("rawBytes", () => {
   test("decodes base64 byte count", () => {
     expect(rawBytes(secret({ data: { k: b64("hello") } }), "k")).toBe(5); // "hello" → 5 bytes
@@ -111,6 +117,8 @@ describe("decoded", () => {
   });
 });
 
+const item = (s: Secret) => ({ name: s.metadata.name, namespace: s.metadata.namespace ?? "default", object: s });
+
 describe("matchesSearch", () => {
   const s = secret({
     metadata: { name: "registry-pull", namespace: "production", uid: "u1" },
@@ -119,57 +127,30 @@ describe("matchesSearch", () => {
   });
 
   test("blank query matches everything", () => {
-    expect(matchesSearch(s, "")).toBe(true);
-    expect(matchesSearch(s, "   ")).toBe(true);
+    expect(matchesSearch(item(s), "")).toBe(true);
+    expect(matchesSearch(item(s), "   ")).toBe(true);
   });
   test("matches name case-insensitively", () => {
-    expect(matchesSearch(s, "REGISTRY")).toBe(true);
+    expect(matchesSearch(item(s), "REGISTRY")).toBe(true);
   });
   test("matches namespace", () => {
-    expect(matchesSearch(s, "prod")).toBe(true);
+    expect(matchesSearch(item(s), "prod")).toBe(true);
   });
   test("matches raw type", () => {
-    expect(matchesSearch(s, "dockerconfigjson")).toBe(true);
+    expect(matchesSearch(item(s), "dockerconfigjson")).toBe(true);
   });
   test("matches display type name", () => {
-    expect(matchesSearch(s, "docker registry")).toBe(true);
+    expect(matchesSearch(item(s), "registry login")).toBe(true);
   });
   test("matches key names", () => {
-    expect(matchesSearch(s, ".dockerconfig")).toBe(true);
+    expect(matchesSearch(item(s), ".dockerconfig")).toBe(true);
   });
   test("no match returns false", () => {
-    expect(matchesSearch(s, "nonexistent")).toBe(false);
+    expect(matchesSearch(item(s), "nonexistent")).toBe(false);
+    expect(matchesSearch({ name: "ghcr-pull", namespace: "prod", object: null }, "ghcr")).toBe(true);
   });
   test("does NOT match decoded values (sensitive)", () => {
     // "hunter2" is inside the decoded value — must never be searchable.
-    expect(matchesSearch(s, "hunter2")).toBe(false);
-  });
-});
-
-describe("sortSecrets", () => {
-  test("sorts by namespace then name", () => {
-    const list = [
-      secret({ metadata: { name: "b", namespace: "ns2", uid: "1" } }),
-      secret({ metadata: { name: "a", namespace: "ns2", uid: "2" } }),
-      secret({ metadata: { name: "z", namespace: "ns1", uid: "3" } }),
-    ];
-    expect(sortSecrets(list).map((s) => `${s.metadata.namespace}/${s.metadata.name}`)).toEqual([
-      "ns1/z",
-      "ns2/a",
-      "ns2/b",
-    ]);
-  });
-});
-
-describe("relativeAge", () => {
-  const now = Date.parse("2026-06-09T12:00:00Z");
-  test("seconds / minutes / hours / days", () => {
-    expect(relativeAge("2026-06-09T11:59:30Z", now)).toBe("30s");
-    expect(relativeAge("2026-06-09T11:55:00Z", now)).toBe("5m");
-    expect(relativeAge("2026-06-09T10:00:00Z", now)).toBe("2h");
-    expect(relativeAge("2026-06-07T12:00:00Z", now)).toBe("2d");
-  });
-  test("missing timestamp → —", () => {
-    expect(relativeAge(undefined, now)).toBe("—");
+    expect(matchesSearch(item(s), "hunter2")).toBe(false);
   });
 });

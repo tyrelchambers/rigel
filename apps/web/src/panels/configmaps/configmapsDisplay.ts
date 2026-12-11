@@ -125,16 +125,16 @@ export function binaryBytes(base64: string): number {
 /**
  * Case-insensitive substring match across name, namespace, and every key name
  * in `data` + `binaryData` (values are never searched). Takes a list item, so a
- * ConfigMap that pods need but that doesn't exist (`configMap: null`) still
+ * ConfigMap that pods need but that doesn't exist (`object: null`) still
  * matches on its name and namespace. Blank query matches everything.
  */
 export function matchesSearch(
-  item: { name: string; namespace: string; configMap: ConfigMap | null },
+  item: { name: string; namespace: string; object: ConfigMap | null },
   query: string,
 ): boolean {
   const q = query.trim().toLowerCase();
   if (q === "") return true;
-  const fields = [item.name, item.namespace, ...(item.configMap ? keysSorted(item.configMap) : [])];
+  const fields = [item.name, item.namespace, ...(item.object ? keysSorted(item.object) : [])];
   return fields.some((f) => f.toLowerCase().includes(q));
 }
 

@@ -1,3 +1,4 @@
+import type { HealthSummary } from "./tones";
 import { referencedResources, type ClosureVia, type ClusterObject } from "@rigel/k8s/src/workloadClosure";
 
 // Who reads a ConfigMap or Secret, worked out from the pod specs that name it.
@@ -80,4 +81,48 @@ export function configConsumers(kind: ConfigKind, resources: Record<string, Reco
     }
   }
   return out;
+}
+
+/** A ConfigMap or Secret, or one that pods ask for but that doesn't exist (`object: null`). */
+export interface ConfigItem<T> {
+  name: string;
+  namespace: string;
+  object: T | null;
+  consumers: ConfigConsumer[];
+}
+
+/** Every object, plus a stand-in for each one a pod requires but can't find. */
+export function configItems<T extends { metadata: { name: string; namespace?: string } }>(
+  objects: T[],
+  consumers: Map<string, ConfigConsumer[]>,
+  namespaceFilter: string | null,
+): ConfigItem<T>[] {
+  const items: ConfigItem<T>[] = objects.map((o) => {
+    const namespace = o.metadata.namespace ?? "default";
+    return { name: o.metadata.name, namespace, object: o, consumers: consumers.get(configKey(namespace, o.metadata.name)) ?? [] };
+  });
+  const present = new Set(items.map((i) => configKey(i.namespace, i.name)));
+  for (const [key, list] of consumers) {
+    if (present.has(key) || list.every((c) => c.optional)) continue;
+    const [namespace, name] = key.split("/");
+    if (namespaceFilter && namespace !== namespaceFilter) continue;
+    items.push({ name, namespace, object: null, consumers: list.filter((c) => !c.optional) });
+  }
+  return items;
+}
+
+/** The problem shown for a stand-in: who needs it and what happens without it. */
+export function missingSummary<G extends string>(item: ConfigItem<unknown>, group: G): HealthSummary<G> {
+  const names = item.consumers.map((c) => c.name);
+  const one = names.length === 1;
+  return {
+    group,
+    tone: "failing",
+    status: "Missing",
+    reason: `${one ? names[0] : `${names.length} apps`} ${one ? "expects" : "expect"} it, but it doesn't exist`,
+    problem: {
+      headline: `${item.name} doesn't exist`,
+      detail: `${names.join(", ")} ${one ? "reads" : "read"} it and won't start until it's created in ${item.namespace}, or until ${one ? "its" : "their"} spec stops asking for it.`,
+    },
+  };
 }

@@ -29,6 +29,7 @@ export interface Pod {
   };
   spec: {
     nodeName?: string;
+    imagePullSecrets?: Array<{ name?: string }>;
     containers: Array<{
       name: string;
       image?: string;
@@ -43,5 +44,6 @@ export interface Pod {
     phase?: string; // "Running" | "Pending" | "Failed" | "Succeeded" | ...
     podIP?: string;
     containerStatuses?: ContainerStatus[];
+    initContainerStatuses?: ContainerStatus[];
   };
 }

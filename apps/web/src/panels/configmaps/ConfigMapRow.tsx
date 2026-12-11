@@ -16,7 +16,7 @@ interface ConfigMapRowProps {
 }
 
 export function ConfigMapRow({ item, rowKey, summary, selected, actions, onSelect }: ConfigMapRowProps) {
-  const cm = item.configMap;
+  const cm = item.object;
   const keys = cm ? keyCount(cm) : null;
   return (
     <ResourceRow

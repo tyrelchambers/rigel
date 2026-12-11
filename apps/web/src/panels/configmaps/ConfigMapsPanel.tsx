@@ -10,7 +10,7 @@ import { KindAccessNotice } from "@/components/KindAccessNotice";
 import { Button } from "@/components/ui/button";
 import type { ActionBlock } from "@/lib/api";
 import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
-import { CONSUMER_KINDS, configConsumers, configKey } from "@/panels/components/health/configUsage";
+import { CONSUMER_KINDS, configConsumers, configItems, configKey } from "@/panels/components/health/configUsage";
 import { HealthGroupedList } from "@/panels/components/health/HealthGroupedList";
 import type { HealthEntry, HealthSummary } from "@/panels/components/health/tones";
 import { LoadingState } from "@/panels/components/LoadingState";
@@ -22,7 +22,7 @@ import type { ConfigMap } from "./types";
 import { ConfigMapEditor } from "./ConfigMapEditor";
 import { ConfigMapDrawer } from "./ConfigMapDrawer";
 import { ConfigMapRow } from "./ConfigMapRow";
-import { CONFIGMAP_GROUPS, configMapItems, summarizeConfigMap, type ConfigMapGroup, type ConfigMapItem } from "./configMapHealth";
+import { CONFIGMAP_GROUPS, summarizeConfigMap, type ConfigMapGroup, type ConfigMapItem } from "./configMapHealth";
 import type { ConfigMapActions } from "./configMapMenu";
 import { keyCount, matchesSearch, totalBytes } from "./configmapsDisplay";
 
@@ -32,7 +32,7 @@ import { keyCount, matchesSearch, totalBytes } from "./configmapsDisplay";
 type Entry = HealthEntry<ConfigMapItem, HealthSummary<ConfigMapGroup>>;
 
 function itemKey(i: ConfigMapItem): string {
-  return i.configMap?.metadata.uid || `missing:${configKey(i.namespace, i.name)}`;
+  return i.object?.metadata.uid || `missing:${configKey(i.namespace, i.name)}`;
 }
 
 export default function ConfigMapsPanel() {
@@ -71,15 +71,15 @@ export default function ConfigMapsPanel() {
 
   const items = useMemo(() => {
     const configMaps = filterByNamespace(resources["configmaps"], namespaceFilter) as ConfigMap[];
-    return configMapItems(configMaps, configConsumers("configmap", resources), namespaceFilter);
+    return configItems(configMaps, configConsumers("configmap", resources), namespaceFilter);
   }, [resources, namespaceFilter]);
   const summaries = useMemo(() => new Map(items.map((i) => [i, summarizeConfigMap(i)])), [items]);
 
   const sortOptions: SortOption<ConfigMapItem>[] = [
     { value: "name", label: "Name", compare: (a, b) => a.name.localeCompare(b.name) },
     { value: "namespace", label: "Namespace", compare: (a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name) },
-    { value: "size", label: "Largest", compare: (a, b) => (b.configMap ? totalBytes(b.configMap) : -1) - (a.configMap ? totalBytes(a.configMap) : -1) },
-    { value: "keys", label: "Most keys", compare: (a, b) => (b.configMap ? keyCount(b.configMap) : -1) - (a.configMap ? keyCount(a.configMap) : -1) },
+    { value: "size", label: "Largest", compare: (a, b) => (b.object ? totalBytes(b.object) : -1) - (a.object ? totalBytes(a.object) : -1) },
+    { value: "keys", label: "Most keys", compare: (a, b) => (b.object ? keyCount(b.object) : -1) - (a.object ? keyCount(a.object) : -1) },
   ];
 
   const entries: Entry[] = applySort(
@@ -90,7 +90,7 @@ export default function ConfigMapsPanel() {
   const shown = groupFilter === "all" ? entries : entries.filter((e) => e.summary.group === groupFilter);
   const selected = items.find((i) => itemKey(i) === selectedKey);
 
-  const existing = useMemo(() => items.flatMap((i) => (i.configMap ? [i.configMap] : [])), [items]);
+  const existing = useMemo(() => items.flatMap((i) => (i.object ? [i.object] : [])), [items]);
   useFocusRow("configmap", existing, (cm) => cm.metadata.uid, (k) => {
     setSelectedKey(k);
     setGroupFilter("all");
@@ -99,7 +99,7 @@ export default function ConfigMapsPanel() {
   });
 
   function actionsFor(i: ConfigMapItem): ConfigMapActions {
-    const { name, namespace, configMap } = i;
+    const { name, namespace, object: configMap } = i;
     return {
       ask: () => handoffToChat(buildHandoffPrompt("configmap", name, namespace, configMap ? "Explain" : "Errors")),
       edit: () => openEditor(configMap, configMap ? null : { name, namespace }),

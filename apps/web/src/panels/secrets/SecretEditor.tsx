@@ -84,12 +84,14 @@ function typeHint(type: SecretTypeId): string | null {
 export interface SecretEditorProps {
   /** `null` = create; a Secret = edit. */
   target: Secret | null;
+  /** Name and namespace to start a create from, e.g. a Secret pods need but can't find. */
+  seed?: { name: string; namespace: string } | null;
   open: boolean;
   onClose: () => void;
   onApplied?: () => void;
 }
 
-export function SecretEditor({ target, open, onClose, onApplied }: SecretEditorProps) {
+export function SecretEditor({ target, seed, open, onClose, onApplied }: SecretEditorProps) {
   const isEdit = target != null;
 
   const [name, setName] = useState("");
@@ -123,13 +125,13 @@ export function SecretEditor({ target, open, onClose, onApplied }: SecretEditorP
         setDocker(emptyDockerCreds());
       }
     } else {
-      setName("");
-      setNamespace("default");
+      setName(seed?.name ?? "");
+      setNamespace(seed?.namespace ?? "default");
       setType("Opaque");
       setRows([blankRow()]);
       setDocker(emptyDockerCreds());
     }
-  }, [open, target]);
+  }, [open, target, seed]);
 
   // Switching types in CREATE mode resets rows to the new type's canonical keys.
   function applyTypeChange(next: SecretTypeId) {

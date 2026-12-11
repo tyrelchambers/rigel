@@ -11,9 +11,6 @@ import type { Secret } from "@rigel/k8s";
  * server round-trip, and never searched (values are sensitive).
  */
 
-// Re-export the shared relativeAge so the panel imports one age formatter.
-export { relativeAge } from "../pods/podDisplay";
-
 /**
  * Number of data keys. Mirrors Swift `keyCount = data?.count ?? 0`.
  * Secrets have no separate `binaryData` field — all values live in `data`.
@@ -31,27 +28,44 @@ export function keysSorted(secret: Secret): string[] {
 }
 
 /**
- * Display name for a raw secret type string. Mirrors the Swift
- * `SecretType.displayName`. Unknown types fall back to "Other".
+ * Plain name for what a Secret holds, from its type. Unknown types show the raw
+ * type so nothing is hidden behind "Other".
  */
 export function secretTypeDisplayName(rawType?: string): string {
   switch (rawType) {
     case undefined:
     case "":
     case "Opaque":
-      return "Opaque";
+      return "Values";
     case "kubernetes.io/dockerconfigjson":
-      return "Docker registry";
+    case "kubernetes.io/dockercfg":
+      return "Registry login";
     case "kubernetes.io/tls":
-      return "TLS";
+      return "TLS certificate";
     case "kubernetes.io/basic-auth":
-      return "Basic auth";
+      return "Login";
     case "kubernetes.io/ssh-auth":
-      return "SSH auth";
+      return "SSH key";
     case "kubernetes.io/service-account-token":
-      return "Service-account token";
+      return "Service account token";
+    case "bootstrap.kubernetes.io/token":
+      return "Bootstrap token";
+    case "helm.sh/release.v1":
+      return "Helm release";
     default:
-      return "Other";
+      return rawType;
+  }
+}
+
+/** Registry hosts a registry-login Secret can pull from. */
+export function registryHosts(secret: Secret): string[] {
+  const raw = decoded(secret, ".dockerconfigjson") ?? decoded(secret, ".dockercfg");
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as { auths?: Record<string, unknown> } & Record<string, unknown>;
+    return Object.keys(parsed.auths ?? parsed).map((h) => h.replace(/^https?:\/\//, "").replace(/\/.*$/, ""));
+  } catch {
+    return [];
   }
 }
 
@@ -86,35 +100,24 @@ export function rawBytes(secret: Secret, key: string): number {
 
 /**
  * Case-insensitive substring match across name, namespace, type (raw + display
- * name), and all data key names. Empty/blank query matches everything.
+ * name), and all data key names. Takes a list item, so a Secret pods need but
+ * that doesn't exist still matches on name and namespace. Blank matches all.
  *
  * NEVER matches decoded values — secret values are sensitive and hidden by
  * default, so search must not expose them. Mirrors
  * `SecretsViewModel.filteredSecrets` (name/namespace/type) extended with key
  * names per the spec.
  */
-export function matchesSearch(secret: Secret, query: string): boolean {
+export function matchesSearch(item: { name: string; namespace: string; object: Secret | null }, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (q === "") return true;
-
+  const secret = item.object;
   const fields: string[] = [
-    secret.metadata.name,
-    secret.metadata.namespace ?? "",
-    secret.type ?? "",
-    secretTypeDisplayName(secret.type),
-    ...keysSorted(secret),
+    item.name,
+    item.namespace,
+    ...(secret ? [secret.type ?? "", secretTypeDisplayName(secret.type), ...keysSorted(secret)] : []),
   ];
-
   return fields.some((f) => f.toLowerCase().includes(q));
-}
-
-/** Stable display sort: namespace, then name. */
-export function sortSecrets(secrets: Secret[]): Secret[] {
-  return [...secrets].sort((a, b) => {
-    const ns = (a.metadata.namespace ?? "").localeCompare(b.metadata.namespace ?? "");
-    if (ns !== 0) return ns;
-    return a.metadata.name.localeCompare(b.metadata.name);
-  });
 }
 
 /**

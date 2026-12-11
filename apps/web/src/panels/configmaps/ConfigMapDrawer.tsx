@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCheck, faCopy, faDownload, faEye, faPencil, faPlus } from "@awesome.me/kit-6050953220/icons/classic/solid";
+import { faCheck, faCopy, faDownload, faEye, faPencil } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import { Button } from "@/components/ui/button";
 import { fetchResourceYaml } from "@/lib/api";
 import { downloadText } from "@/lib/download";
 import { useCopyToClipboard } from "@/lib/useCopyToClipboard";
 import { ConsumersSection } from "@/panels/components/health/ConsumersSection";
 import { DetailDrawer } from "@/panels/components/health/DetailDrawer";
+import { MissingConfigDrawer } from "@/panels/components/health/MissingConfigDrawer";
 import { CopyPill, DrawerPill, DrawerSection } from "@/panels/components/health/DrawerParts";
 import { AnnotationsSection, LabelsSection, SpecSection } from "@/panels/components/health/ResourceSections";
 import type { HealthSummary } from "@/panels/components/health/tones";
@@ -26,28 +27,8 @@ interface ConfigMapDrawerProps {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export function ConfigMapDrawer({ item, summary, actions, onClose }: ConfigMapDrawerProps) {
-  const cm = item.configMap;
-  if (!cm) {
-    return (
-      <DetailDrawer
-        name={item.name}
-        namespace={item.namespace}
-        summary={summary}
-        subtitle={`Needed by ${plural(item.consumers.length, "app")}`}
-        menu={[[{ icon: faPlus, label: "Create it…", onClick: actions.edit }]]}
-        onAsk={actions.ask}
-        onClose={onClose}
-        problemAction={
-          <Button variant="muted" size="sm" onClick={actions.edit}>
-            <FontAwesomeIcon icon={faPlus} /> Create it
-          </Button>
-        }
-        toolbar={null}
-      >
-        <ConsumersSection title="Needed by" namespace={item.namespace} consumers={item.consumers} tone="failing" />
-      </DetailDrawer>
-    );
-  }
+  const cm = item.object;
+  if (!cm) return <MissingConfigDrawer item={item} summary={summary} onAsk={actions.ask} onCreate={actions.edit} onClose={onClose} />;
   return <ExistingDrawer cm={cm} item={item} summary={summary} actions={actions} onClose={onClose} />;
 }
 

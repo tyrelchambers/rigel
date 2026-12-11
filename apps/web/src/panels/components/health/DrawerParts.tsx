@@ -84,10 +84,16 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-export function CopyPill({ text, label }: { text: string; label?: string }) {
+/** `ariaLabel` overrides the default "Copy <text>", which must never carry a secret value. */
+export function CopyPill({ text, label, ariaLabel }: { text: string; label?: string; ariaLabel?: string }) {
   const { copied, copy } = useCopyToClipboard();
   return (
-    <DrawerPill icon={copied ? faCheck : faCopy} mono={label === undefined} ariaLabel={text.includes("\n") ? label : `Copy ${text}`} onClick={() => copy(text)}>
+    <DrawerPill
+      icon={copied ? faCheck : faCopy}
+      mono={label === undefined}
+      ariaLabel={ariaLabel ?? (text.includes("\n") ? label : `Copy ${text}`)}
+      onClick={() => copy(text)}
+    >
       {label === undefined ? text : copied ? "Copied" : label}
     </DrawerPill>
   );
