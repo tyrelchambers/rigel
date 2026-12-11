@@ -3,10 +3,10 @@
 // Ports the Swift RightSizing engine verbatim (Sources/Rigel/RightSizing/
 // RightSizing.swift + Quantity formatting). No I/O — fully testable.
 
+import type { SortOption } from "@/panels/components/PanelSort";
 import type {
   ContainerResources,
   RightSizingResult,
-  SortMode,
   Verdict,
   WindowStats,
   WorkloadRightSizing,
@@ -110,9 +110,9 @@ export function analyzeContainer(
     cpuLimit != null && cpuLimit > 0 && cpuPeak >= cpuLimit * AT_RISK_CPU_FRACTION;
   if (memAtRisk || cpuAtRisk) {
     const rationale = memAtRisk
-      ? "Peak memory is within 10% of the limit — OOM risk."
-      : "Peak CPU is at the limit — likely throttling.";
-    return { ...base, ...suggestions, verdict: "atRisk", rationale };
+      ? "Peak memory is within 10% of the limit, so it could be killed for running out (OOM)."
+      : "Peak CPU is at the limit, so it is probably being slowed down (throttling).";
+    return { ...base, ...suggestions, verdict: "atRisk", resource: memAtRisk ? "memory" : "cpu", rationale };
   }
 
   // 3. Unset — any request/limit missing.
@@ -127,7 +127,7 @@ export function analyzeContainer(
       ...suggestions,
       verdict: "unset",
       rationale:
-        "Missing requests and/or limits — the scheduler can't bin-pack or protect this container.",
+        "Some requests or limits aren't set, so Kubernetes can't plan around this container or protect it.",
     };
   }
 
@@ -143,8 +143,9 @@ export function analyzeContainer(
       ...base,
       ...suggestions,
       verdict: "overProvisioned",
+      resource: memOver ? "memory" : "cpu",
       rationale:
-        "Requests are well above real usage — capacity is being reserved but not used.",
+        "It reserves far more than it uses, so that capacity goes to waste.",
     };
   }
 
@@ -153,7 +154,7 @@ export function analyzeContainer(
     ...base,
     ...suggestions,
     verdict: "ok",
-    rationale: "Requests and limits track observed usage.",
+    rationale: "Requests and limits match what it uses.",
   };
 }
 
@@ -284,37 +285,14 @@ export function suggestionYaml(r: RightSizingResult): string {
 
 // --- Sorting ---------------------------------------------------------------
 
-function byNsName(a: WorkloadRightSizing, b: WorkloadRightSizing): number {
-  return (
-    a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name)
-  );
-}
+const byName = (a: WorkloadRightSizing, b: WorkloadRightSizing) =>
+  a.name.localeCompare(b.name) || a.namespace.localeCompare(b.namespace);
 
-/**
- * Sort workloads by the chosen mode.
- * - needs-attention: by worst-verdict rank (atRisk→unset→over→ok→insufficient),
- *   then ns/name within each tier.
- * - wasteful: reclaimableMemBytes descending, then ns/name.
- * - name: ns/name alphabetical.
- */
-export function sortWorkloads(
-  items: WorkloadRightSizing[],
-  mode: SortMode,
-): WorkloadRightSizing[] {
-  const copy = [...items];
-  if (mode === "name") {
-    return copy.sort(byNsName);
-  }
-  if (mode === "wasteful") {
-    return copy.sort(
-      (a, b) => b.reclaimableMemBytes - a.reclaimableMemBytes || byNsName(a, b),
-    );
-  }
-  // needs-attention
-  return copy.sort(
-    (a, b) => VERDICT_RANK[a.worst] - VERDICT_RANK[b.worst] || byNsName(a, b),
-  );
-}
+export const RIGHT_SIZING_SORT_OPTIONS: SortOption<WorkloadRightSizing>[] = [
+  { value: "reclaimable", label: "Most to free", compare: (a, b) => b.reclaimableMemBytes - a.reclaimableMemBytes || byName(a, b) },
+  { value: "name", label: "Name", compare: byName },
+  { value: "namespace", label: "Namespace", compare: (a, b) => a.namespace.localeCompare(b.namespace) || byName(a, b) },
+];
 
 /** Case-insensitive substring match on workload name or namespace. */
 export function matchesSearch(w: WorkloadRightSizing, search: string): boolean {
@@ -323,43 +301,4 @@ export function matchesSearch(w: WorkloadRightSizing, search: string): boolean {
   return (
     w.name.toLowerCase().includes(q) || w.namespace.toLowerCase().includes(q)
   );
-}
-
-// --- Verdict display metadata ----------------------------------------------
-
-export interface VerdictStyle {
-  label: string;
-  /** Tailwind text/bg classes for the badge. */
-  className: string;
-}
-
-export function verdictStyle(v: Verdict): VerdictStyle {
-  switch (v) {
-    case "ok":
-      return {
-        label: "OK",
-        className:
-          "bg-green-500/15 text-green-600 dark:text-green-400",
-      };
-    case "overProvisioned":
-      return {
-        label: "Over-provisioned",
-        className: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-      };
-    case "atRisk":
-      return {
-        label: "At risk",
-        className: "bg-destructive/15 text-destructive",
-      };
-    case "unset":
-      return {
-        label: "Unset",
-        className: "bg-destructive/15 text-destructive",
-      };
-    case "insufficientData":
-      return {
-        label: "Gathering data",
-        className: "bg-muted text-muted-foreground",
-      };
-  }
 }

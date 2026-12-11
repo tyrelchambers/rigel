@@ -12,6 +12,7 @@ interface HealthGroupedListProps<T, G extends string, S extends HealthSummary<G>
   collapsed: Set<string>;
   onCollapsedChange: (collapsed: Set<string>) => void;
   renderRow: (entry: HealthEntry<T, S>) => ReactNode;
+  trailing?: ReactNode;
   leading?: ReactNode;
   drawer?: ReactNode;
   children?: ReactNode;
@@ -26,6 +27,7 @@ export function HealthGroupedList<T, G extends string, S extends HealthSummary<G
   collapsed,
   onCollapsedChange,
   renderRow,
+  trailing,
   leading,
   drawer,
   children,
@@ -79,6 +81,7 @@ export function HealthGroupedList<T, G extends string, S extends HealthSummary<G
             )}
           </button>
         ))}
+        {trailing && <div className="ml-auto self-center text-xs text-muted-foreground">{trailing}</div>}
       </div>
 
       <div className="@container relative flex min-h-0 flex-1">

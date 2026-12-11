@@ -27,7 +27,7 @@ export { podBelongsTo, windowStatsFromUsage, type UsageRow };
 
 /** Minimal shape of a workload object from the store (deploy/sts/ds). */
 export interface WorkloadObject {
-  metadata: { name: string; namespace?: string };
+  metadata: { name: string; namespace?: string; uid?: string; generation?: number };
   spec?: {
     template?: {
       spec?: {
@@ -100,7 +100,8 @@ export function buildRightSizing(
       const results = containers.map((c) =>
         analyzeContainer(containerResources(c), statsFor(ns, name, c.name)),
       );
-      out.push(summarizeWorkload(kind, name, ns, results));
+      const { uid, generation } = obj.metadata;
+      out.push({ ...summarizeWorkload(kind, name, ns, results), uid, generation });
     }
   }
   return out;

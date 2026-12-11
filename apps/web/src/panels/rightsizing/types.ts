@@ -45,6 +45,7 @@ export interface RightSizingResult {
   suggestedCpuLimit?: number;
   suggestedMemRequest?: number;
   suggestedMemLimit?: number;
+  resource?: "cpu" | "memory";
   rationale: string;
 }
 
@@ -55,9 +56,9 @@ export interface WorkloadRightSizing {
   kind: WorkloadKind;
   name: string;
   namespace: string;
+  uid?: string;
+  generation?: number;
   containers: RightSizingResult[];
   worst: Verdict; // most urgent verdict across containers
   reclaimableMemBytes: number;
 }
-
-export type SortMode = "needs-attention" | "wasteful" | "name";

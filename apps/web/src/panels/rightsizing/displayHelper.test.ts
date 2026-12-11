@@ -11,7 +11,7 @@ import {
   quantityToString,
   suggestionYaml,
   suggestionQuantities,
-  sortWorkloads,
+  RIGHT_SIZING_SORT_OPTIONS,
   matchesSearch,
   worstVerdict,
 } from "./displayHelper";
@@ -233,31 +233,15 @@ function wl(p: Partial<WorkloadRightSizing>): WorkloadRightSizing {
   };
 }
 
-describe("sortWorkloads", () => {
-  const a = wl({ name: "alpha", namespace: "ns-a", worst: "ok", reclaimableMemBytes: 10 });
-  const b = wl({ name: "bravo", namespace: "ns-a", worst: "atRisk", reclaimableMemBytes: 0 });
-  const c = wl({ name: "charlie", namespace: "ns-b", worst: "unset", reclaimableMemBytes: 0 });
-  const d = wl({ name: "delta", namespace: "ns-a", worst: "overProvisioned", reclaimableMemBytes: 500 });
+describe("RIGHT_SIZING_SORT_OPTIONS", () => {
+  const a = wl({ name: "alpha", namespace: "ns-b", reclaimableMemBytes: 10 });
+  const b = wl({ name: "bravo", namespace: "ns-a", reclaimableMemBytes: 500 });
+  const sorted = (value: string) =>
+    [a, b].sort(RIGHT_SIZING_SORT_OPTIONS.find((o) => o.value === value)!.compare).map((w) => w.name);
 
-  test("needs-attention: atRisk, unset, over, ok; ns/name within tier", () => {
-    const sorted = sortWorkloads([a, b, c, d], "needs-attention");
-    expect(sorted.map((w) => w.worst)).toEqual([
-      "atRisk",
-      "unset",
-      "overProvisioned",
-      "ok",
-    ]);
-  });
-
-  test("wasteful: reclaimable desc", () => {
-    const sorted = sortWorkloads([a, b, c, d], "wasteful");
-    expect(sorted.map((w) => w.reclaimableMemBytes)).toEqual([500, 10, 0, 0]);
-  });
-
-  test("name: ns then name", () => {
-    const sorted = sortWorkloads([c, a, d, b], "name");
-    expect(sorted.map((w) => w.name)).toEqual(["alpha", "bravo", "delta", "charlie"]);
-  });
+  test("most to free comes first", () => expect(sorted("reclaimable")).toEqual(["bravo", "alpha"]));
+  test("name", () => expect(sorted("name")).toEqual(["alpha", "bravo"]));
+  test("namespace", () => expect(sorted("namespace")).toEqual(["bravo", "alpha"]));
 });
 
 describe("matchesSearch", () => {
