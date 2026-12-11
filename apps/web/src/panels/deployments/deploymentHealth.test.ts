@@ -32,7 +32,7 @@ const crashing = (name: string) =>
 describe("summarizeDeployment", () => {
   test("healthy when every replica is updated and ready", () => {
     const s = summarizeDeployment(dep({ replicas: 1 }, { readyReplicas: 1, updatedReplicas: 1 }), [ok("a")], NOW);
-    expect(s).toMatchObject({ group: "healthy", status: null, reason: null, problem: null, failing: 0 });
+    expect(s).toMatchObject({ group: "healthy", tone: "ok", status: null, reason: null, problem: null, failing: 0 });
   });
 
   test("crashing pods need attention and explain themselves", () => {
@@ -45,7 +45,7 @@ describe("summarizeDeployment", () => {
     expect(s.reason).toBe("2 of 3 pods keep crashing, last exit OOMKilled");
     expect(s.problem?.headline).toBe("2 of 3 pods keep crashing");
     expect(s.problem?.detail).toContain("Last exit was OOMKilled (code 137). 14 restarts so far.");
-    expect(s.pods.map((p) => [p.pod.metadata.name, p.tone])).toEqual([["p", "failing"], ["x", "failing"], ["m", "ready"]]);
+    expect(s.pods.map((p) => [p.pod.metadata.name, p.tone])).toEqual([["p", "failing"], ["x", "failing"], ["m", "ok"]]);
   });
 
   test("one crashing pod reads in the singular", () => {

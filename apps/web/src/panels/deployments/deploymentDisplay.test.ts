@@ -16,9 +16,7 @@ import {
   deploymentRevision,
   deploymentEndpoints,
   deploymentSortOptions,
-  annotationLabel,
   previousRelease,
-  specFromManifest,
 } from "./deploymentDisplay";
 
 function dep(overrides: Partial<Deployment> = {}): Deployment {
@@ -269,22 +267,5 @@ describe("previousRelease", () => {
   });
   test("null without a current revision", () => {
     expect(previousRelease(dep(), [rs("17", "web:v2")])).toBeNull();
-  });
-});
-
-describe("annotationLabel", () => {
-  test("names well-known annotations only", () => {
-    expect(annotationLabel("prometheus.io/port")).toBe("Prometheus port");
-    expect(annotationLabel("example.com/custom")).toBeUndefined();
-  });
-});
-
-describe("specFromManifest", () => {
-  test("returns the dedented spec block", () => {
-    const yaml = "kind: Deployment\nspec:\n  replicas: 3\n  template:\n    spec: {}\nstatus:\n  ready: 1\n";
-    expect(specFromManifest(yaml)).toEqual(["replicas: 3", "template:", "  spec: {}"]);
-  });
-  test("empty when there is no spec", () => {
-    expect(specFromManifest("")).toEqual([]);
   });
 });

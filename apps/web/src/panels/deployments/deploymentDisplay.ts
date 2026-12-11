@@ -131,34 +131,6 @@ export function previousRelease(d: Deployment, replicaSets: ReplicaSet[]): Previ
   return { revision: String(latest.revision), tag: imageTag(latest.rs.spec?.template?.spec?.containers?.[0]?.image) };
 }
 
-const ANNOTATION_LABELS: Record<string, string> = {
-  [REVISION_ANNOTATION]: "Revision",
-  "kubectl.kubernetes.io/last-applied-configuration": "Last applied configuration",
-  "kubernetes.io/change-cause": "Change cause",
-  "meta.helm.sh/release-name": "Helm release",
-  "meta.helm.sh/release-namespace": "Helm release namespace",
-  "prometheus.io/path": "Prometheus path",
-  "prometheus.io/port": "Prometheus port",
-  "prometheus.io/scrape": "Prometheus scraping",
-  "rigel.dev/source-path": "GitOps source path",
-  "rigel.dev/source-repo": "GitOps source",
-};
-
-export function annotationLabel(key: string): string | undefined {
-  return ANNOTATION_LABELS[key];
-}
-
-export function specFromManifest(yaml: string): string[] {
-  const lines = yaml.split("\n");
-  const start = lines.indexOf("spec:");
-  if (start < 0) return [];
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => line !== "" && !line.startsWith(" "));
-  const body = end < 0 ? rest : rest.slice(0, end);
-  while (body[body.length - 1] === "") body.pop();
-  return body.map((line) => line.replace(/^ {2}/, ""));
-}
-
 /** One external HTTP endpoint resolved for a deployment. */
 export interface Endpoint {
   host: string;

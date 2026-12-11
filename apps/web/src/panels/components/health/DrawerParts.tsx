@@ -17,7 +17,7 @@ export function DrawerSection({ title, action, children }: { title: string; acti
   );
 }
 
-export function DrawerCollapsible({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+export function DrawerCollapsible({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   return (
     <Collapsible className="border-b border-[var(--border-subtle)]">
       <CollapsibleTrigger className="group flex w-full items-center gap-2 px-4.5 py-2.5 text-left text-xs font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset data-[panel-open]:text-foreground">
@@ -26,7 +26,7 @@ export function DrawerCollapsible({ title, count, children }: { title: string; c
           className="size-3 -rotate-90 transition-transform group-data-[panel-open]:rotate-0"
         />
         {title}
-        <span className="font-mono text-2xs text-[var(--fg-tertiary)]">{count}</span>
+        {count !== undefined && <span className="font-mono text-2xs text-[var(--fg-tertiary)]">{count}</span>}
       </CollapsibleTrigger>
       <CollapsibleContent className="px-4.5 pb-2">{children}</CollapsibleContent>
     </Collapsible>
@@ -66,5 +66,18 @@ export function DrawerPill({ icon, mono, href, internal, onClick, expanded, chil
     <button type="button" onClick={onClick} aria-expanded={expanded} className={className}>
       {content}
     </button>
+  );
+}
+
+export function FactList({ children }: { children: ReactNode }) {
+  return <dl className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2.5 text-2xs">{children}</dl>;
+}
+
+export function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-[var(--fg-tertiary)]">{label}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </>
   );
 }

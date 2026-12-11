@@ -1,6 +1,3 @@
-import { Fragment, type ComponentType, type ReactNode } from "react";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import {
   faClockRotateLeft,
   faEye,
@@ -16,6 +13,7 @@ import {
   faSparkles,
   faTrash,
 } from "@awesome.me/kit-6050953220/icons/classic/solid";
+import type { MenuEntry } from "@/panels/components/health/ActionMenuItems";
 
 export interface DeploymentActions {
   paused: boolean;
@@ -34,28 +32,14 @@ export interface DeploymentActions {
   remove: () => void;
 }
 
-interface MenuEntry {
-  icon: IconDefinition;
-  label: string;
-  onClick: () => void;
-  destructive?: boolean;
-}
-
-interface DeploymentMenuItemsProps {
-  actions: DeploymentActions;
-  omitToolbar?: boolean;
-  Item: ComponentType<{ onClick: () => void; variant?: "default" | "destructive"; children: ReactNode }>;
-  Separator: ComponentType;
-}
-
-export function DeploymentMenuItems({ actions, omitToolbar = false, Item, Separator }: DeploymentMenuItemsProps) {
+export function deploymentMenu(actions: DeploymentActions, { omitToolbar = false } = {}): MenuEntry[][] {
   const toolbar: MenuEntry[] = [
     { icon: faScroll, label: "View logs", onClick: actions.logs },
     { icon: faRotateRight, label: "Restart…", onClick: actions.restart },
     { icon: faSliders, label: "Scale…", onClick: actions.scale },
     { icon: faClockRotateLeft, label: "Roll back…", onClick: actions.rollback },
   ];
-  const groups: MenuEntry[][] = [
+  return [
     [{ icon: faSparkles, label: "Ask Rigel", onClick: actions.ask }],
     ...(omitToolbar ? [] : [toolbar]),
     [
@@ -76,16 +60,4 @@ export function DeploymentMenuItems({ actions, omitToolbar = false, Item, Separa
     ],
     [{ icon: faTrash, label: "Delete…", onClick: actions.remove, destructive: true }],
   ];
-
-  return groups.map((group, i) => (
-    <Fragment key={group[0].label}>
-      {i > 0 && <Separator />}
-      {group.map((entry) => (
-        <Item key={entry.label} onClick={entry.onClick} variant={entry.destructive ? "destructive" : "default"}>
-          <FontAwesomeIcon icon={entry.icon} className={entry.destructive ? undefined : "text-muted-foreground"} />
-          {entry.label}
-        </Item>
-      ))}
-    </Fragment>
-  ));
 }

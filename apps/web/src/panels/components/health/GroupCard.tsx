@@ -3,7 +3,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faChevronDown } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
-interface DeploymentSectionProps {
+interface GroupCardProps {
   title: string;
   count: number;
   open: boolean;
@@ -11,7 +11,7 @@ interface DeploymentSectionProps {
   children: ReactNode;
 }
 
-export function DeploymentSection({ title, count, open, onOpenChange, children }: DeploymentSectionProps) {
+export function GroupCard({ title, count, open, onOpenChange, children }: GroupCardProps) {
   return (
     <Collapsible
       open={open}

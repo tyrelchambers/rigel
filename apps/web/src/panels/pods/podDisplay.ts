@@ -1,5 +1,6 @@
-import type { Pod } from "./types";
+import type { ContainerStatus, Pod } from "./types";
 import type { SortOption } from "@/panels/components/PanelSort";
+import type { Tone } from "@/panels/components/health/tones";
 import { compactAge, spelledAge } from "@/lib/time";
 
 /**
@@ -36,54 +37,6 @@ const ERROR_WAITING_REASONS = new Set([
   "InvalidImageName",
   "RunContainerError",
 ]);
-
-/**
- * Tailwind color class for the pod NAME field — mirrors PodsPanel.swift
- * `statusColor()`:
- *   - red   → any container in a crash/error state, or phase "Failed"
- *   - amber → Pending
- *   - green → Running + all containers ready
- *   - default foreground otherwise (Succeeded, Unknown, etc.)
- */
-export function podNameColorClass(pod: Pod): string {
-  const phase = pod.status?.phase;
-  if (phase === "Failed") return "text-red-600 dark:text-red-400";
-  const statuses = pod.status?.containerStatuses ?? [];
-  for (const c of statuses) {
-    const waiting = c.state?.waiting?.reason;
-    if (waiting && ERROR_WAITING_REASONS.has(waiting)) return "text-red-600 dark:text-red-400";
-    const term = c.state?.terminated;
-    if (term && (term.exitCode ?? 0) !== 0 && term.reason !== "Completed") {
-      return "text-red-600 dark:text-red-400";
-    }
-  }
-  if (phase === "Running") {
-    const allReady = statuses.length > 0 && statuses.every((c) => c.ready);
-    // Stably running → white; containers still coming up → green (deploying).
-    return allReady ? "text-foreground" : "text-green-600 dark:text-green-400";
-  }
-  // Pending / ContainerCreating etc. — the pod is deploying → green.
-  if (phase === "Pending") return "text-green-600 dark:text-green-400";
-  return "text-foreground";
-}
-
-/**
- * Phase → StatusBadge variant ("healthy" | "error" | "pending" | "neutral").
- * Used to color the phase badge consistently with the theme tokens.
- */
-export function phaseVariant(phase: string | undefined): "healthy" | "error" | "pending" | "neutral" {
-  switch (phase) {
-    case "Running":
-    case "Succeeded":
-      return "healthy";
-    case "Failed":
-      return "error";
-    case "Pending":
-      return "pending";
-    default:
-      return "neutral";
-  }
-}
 
 /**
  * `<ready_count>/<total>` from `status.containerStatuses`, or "—" when there
@@ -188,15 +141,14 @@ export function podSortOptions(metric?: (p: Pod) => PodMetric): SortOption<Pod>[
   return options;
 }
 
-/** Phase filter predicate. `phase` is a value from the filter dropdown. */
-export function matchesPhase(pod: Pod, phase: string): boolean {
-  const statuses = pod.status?.containerStatuses ?? [];
-  switch (phase) {
-    case "running": return pod.status?.phase === "Running";
-    case "pending": return pod.status?.phase === "Pending";
-    case "failed": return pod.status?.phase === "Failed";
-    case "notReady": return statuses.length > 0 && !statuses.every((c) => c.ready);
-    case "crashloop": return podHasError(pod);
-    default: return true;
+export function containerState(status: ContainerStatus | undefined): { tone: Tone; label: string | null } {
+  const waiting = status?.state?.waiting?.reason;
+  const terminated = status?.state?.terminated;
+  if (status?.ready) return { tone: "ok", label: null };
+  if (waiting && ERROR_WAITING_REASONS.has(waiting)) return { tone: "failing", label: waiting };
+  if (terminated && (terminated.exitCode ?? 0) !== 0) {
+    return { tone: "failing", label: `${terminated.reason ?? "Error"}, code ${terminated.exitCode}` };
   }
+  if (terminated) return { tone: "inactive", label: terminated.reason ?? "Completed" };
+  return { tone: "progressing", label: waiting ?? (status ? "Not ready" : "Waiting to start") };
 }
