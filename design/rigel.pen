@@ -49677,7 +49677,7 @@
           "name": "Deployments redesign · B · Detail drawer",
           "clip": true,
           "width": 1280,
-          "height": 1860,
+          "height": 2057,
           "fill": "$surface-primary",
           "cornerRadius": 12,
           "stroke": "$border-subtle",
@@ -50161,7 +50161,7 @@
               "id": "mZhvkU",
               "name": "Body",
               "width": "fill_container",
-              "height": 1759,
+              "height": 1956,
               "children": [
                 {
                   "type": "frame",
@@ -52520,325 +52520,459 @@
                         },
                         {
                           "type": "frame",
-                          "id": "yeG7h",
-                          "name": "Resource rows",
+                          "id": "BaZai",
+                          "name": "Resources wrap",
                           "width": "fill_container",
                           "layout": "vertical",
-                          "gap": 2,
                           "padding": [
-                            0,
-                            10,
-                            10,
-                            31
+                            2,
+                            18,
+                            18,
+                            18
                           ],
                           "children": [
                             {
                               "type": "frame",
-                              "id": "MCyuy",
-                              "name": "Resource api-gateway",
+                              "id": "M9DQhn",
+                              "name": "Resources table",
+                              "clip": true,
                               "width": "fill_container",
-                              "cornerRadius": 6,
-                              "gap": 8,
-                              "padding": [
-                                6,
-                                8
-                              ],
-                              "alignItems": "center",
+                              "fill": "$surface-sunken",
+                              "cornerRadius": 8,
+                              "stroke": "$border-subtle",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "layout": "vertical",
                               "children": [
                                 {
-                                  "type": "text",
-                                  "id": "BElW7",
-                                  "name": "Kind",
-                                  "fill": "$fg-secondary",
-                                  "textGrowth": "fixed-width",
-                                  "width": 89,
-                                  "content": "Service",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "xmOft",
-                                  "name": "Resource name",
-                                  "fill": "$fg-primary",
-                                  "textGrowth": "fixed-width",
+                                  "type": "frame",
+                                  "id": "cFM0s",
+                                  "name": "Resource Service api-gateway",
                                   "width": "fill_container",
-                                  "content": "api-gateway",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "500"
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "fIyup",
+                                      "name": "Kind tile",
+                                      "width": 28,
+                                      "height": 28,
+                                      "fill": "$surface-elevated",
+                                      "cornerRadius": 6,
+                                      "stroke": "$border-subtle",
+                                      "strokeWidth": 1,
+                                      "strokeAlignment": "inner",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "peTN1",
+                                          "name": "network icon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "network",
+                                          "library": "lucide",
+                                          "fill": "$fg-secondary"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "E6YwZW",
+                                      "name": "Resource text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 2,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "d7ulpj",
+                                          "name": "Resource name",
+                                          "fill": "$fg-primary",
+                                          "content": "api-gateway",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "R4j6cU",
+                                          "name": "Resource role",
+                                          "fill": "$fg-secondary",
+                                          "content": "Service, sends traffic to port 80",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 11.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "ACyJE",
+                                      "name": "arrow-right icon",
+                                      "width": 12,
+                                      "height": 12,
+                                      "icon": "arrow-right",
+                                      "library": "lucide",
+                                      "fill": "$fg-secondary"
+                                    }
+                                  ]
                                 },
                                 {
-                                  "type": "text",
-                                  "id": "KpfKj",
-                                  "name": "Used for",
-                                  "fill": "$fg-secondary",
-                                  "content": "port 80",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "icon",
-                                  "id": "gmtIB",
-                                  "name": "arrow-right icon",
-                                  "width": 12,
-                                  "height": 12,
-                                  "icon": "arrow-right",
-                                  "library": "lucide",
-                                  "fill": "$fg-tertiary"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "iN3dQ",
-                              "name": "Resource api-gateway",
-                              "width": "fill_container",
-                              "cornerRadius": 6,
-                              "gap": 8,
-                              "padding": [
-                                6,
-                                8
-                              ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "Rp90v",
-                                  "name": "Kind",
-                                  "fill": "$fg-secondary",
-                                  "textGrowth": "fixed-width",
-                                  "width": 89,
-                                  "content": "Ingress",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "qqWnd",
-                                  "name": "Resource name",
-                                  "fill": "$fg-primary",
-                                  "textGrowth": "fixed-width",
+                                  "type": "frame",
+                                  "id": "tPTVF",
+                                  "name": "Resource Ingress api-gateway",
                                   "width": "fill_container",
-                                  "content": "api-gateway",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "500"
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "OuoPV",
+                                      "name": "Kind tile",
+                                      "width": 28,
+                                      "height": 28,
+                                      "fill": "$surface-elevated",
+                                      "cornerRadius": 6,
+                                      "stroke": "$border-subtle",
+                                      "strokeWidth": 1,
+                                      "strokeAlignment": "inner",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "zIreU",
+                                          "name": "globe icon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "globe",
+                                          "library": "lucide",
+                                          "fill": "$fg-secondary"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "xUpxX",
+                                      "name": "Resource text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 2,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "l9TPr",
+                                          "name": "Resource name",
+                                          "fill": "$fg-primary",
+                                          "content": "api-gateway",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "ySkfy",
+                                          "name": "Resource role",
+                                          "fill": "$fg-secondary",
+                                          "content": "Ingress, serves api.acme.dev",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 11.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "p8kgm",
+                                      "name": "arrow-right icon",
+                                      "width": 12,
+                                      "height": 12,
+                                      "icon": "arrow-right",
+                                      "library": "lucide",
+                                      "fill": "$fg-secondary"
+                                    }
+                                  ]
                                 },
                                 {
-                                  "type": "text",
-                                  "id": "mHCb0",
-                                  "name": "Used for",
-                                  "fill": "$fg-secondary",
-                                  "content": "api.acme.dev",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "icon",
-                                  "id": "NgIwS",
-                                  "name": "arrow-right icon",
-                                  "width": 12,
-                                  "height": 12,
-                                  "icon": "arrow-right",
-                                  "library": "lucide",
-                                  "fill": "$fg-tertiary"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "vuJqy",
-                              "name": "Resource api-gateway-config",
-                              "width": "fill_container",
-                              "cornerRadius": 6,
-                              "gap": 8,
-                              "padding": [
-                                6,
-                                8
-                              ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "NHohy",
-                                  "name": "Kind",
-                                  "fill": "$fg-secondary",
-                                  "textGrowth": "fixed-width",
-                                  "width": 89,
-                                  "content": "ConfigMap",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "kw9sq",
-                                  "name": "Resource name",
-                                  "fill": "$fg-primary",
-                                  "textGrowth": "fixed-width",
+                                  "type": "frame",
+                                  "id": "aoyAa",
+                                  "name": "Resource ConfigMap api-gateway-config",
                                   "width": "fill_container",
-                                  "content": "api-gateway-config",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "500"
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "ua7Q1",
+                                      "name": "Kind tile",
+                                      "width": 28,
+                                      "height": 28,
+                                      "fill": "$surface-elevated",
+                                      "cornerRadius": 6,
+                                      "stroke": "$border-subtle",
+                                      "strokeWidth": 1,
+                                      "strokeAlignment": "inner",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "X7uhxG",
+                                          "name": "file-text icon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "file-text",
+                                          "library": "lucide",
+                                          "fill": "$fg-secondary"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "h8Wt2",
+                                      "name": "Resource text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 2,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "SoMH1",
+                                          "name": "Resource name",
+                                          "fill": "$fg-primary",
+                                          "content": "api-gateway-config",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "SQfgG",
+                                          "name": "Resource role",
+                                          "fill": "$fg-secondary",
+                                          "content": "ConfigMap, sets environment variables",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 11.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "t15IHz",
+                                      "name": "arrow-right icon",
+                                      "width": 12,
+                                      "height": 12,
+                                      "icon": "arrow-right",
+                                      "library": "lucide",
+                                      "fill": "$fg-secondary"
+                                    }
+                                  ]
                                 },
                                 {
-                                  "type": "text",
-                                  "id": "veBAz",
-                                  "name": "Used for",
-                                  "fill": "$fg-secondary",
-                                  "content": "environment",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "icon",
-                                  "id": "Nd9uI",
-                                  "name": "arrow-right icon",
-                                  "width": 12,
-                                  "height": 12,
-                                  "icon": "arrow-right",
-                                  "library": "lucide",
-                                  "fill": "$fg-tertiary"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "pTawO",
-                              "name": "Resource api-gateway-secrets",
-                              "width": "fill_container",
-                              "cornerRadius": 6,
-                              "gap": 8,
-                              "padding": [
-                                6,
-                                8
-                              ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "FAb66",
-                                  "name": "Kind",
-                                  "fill": "$fg-secondary",
-                                  "textGrowth": "fixed-width",
-                                  "width": 89,
-                                  "content": "Secret",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "GA1qE",
-                                  "name": "Resource name",
-                                  "fill": "$fg-primary",
-                                  "textGrowth": "fixed-width",
+                                  "type": "frame",
+                                  "id": "VYrgG",
+                                  "name": "Resource Secret api-gateway-secrets",
                                   "width": "fill_container",
-                                  "content": "api-gateway-secrets",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "500"
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "jtAsr",
+                                      "name": "Kind tile",
+                                      "width": 28,
+                                      "height": 28,
+                                      "fill": "$surface-elevated",
+                                      "cornerRadius": 6,
+                                      "stroke": "$border-subtle",
+                                      "strokeWidth": 1,
+                                      "strokeAlignment": "inner",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "zajSa",
+                                          "name": "key-round icon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "key-round",
+                                          "library": "lucide",
+                                          "fill": "$fg-secondary"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "Q5LWjA",
+                                      "name": "Resource text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 2,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "NZhwH",
+                                          "name": "Resource name",
+                                          "fill": "$fg-primary",
+                                          "content": "api-gateway-secrets",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "qun8v",
+                                          "name": "Resource role",
+                                          "fill": "$fg-secondary",
+                                          "content": "Secret, sets environment variables",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 11.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "TL7V8",
+                                      "name": "arrow-right icon",
+                                      "width": 12,
+                                      "height": 12,
+                                      "icon": "arrow-right",
+                                      "library": "lucide",
+                                      "fill": "$fg-secondary"
+                                    }
+                                  ]
                                 },
                                 {
-                                  "type": "text",
-                                  "id": "X8WWu",
-                                  "name": "Used for",
-                                  "fill": "$fg-secondary",
-                                  "content": "environment",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "icon",
-                                  "id": "B9dAT",
-                                  "name": "arrow-right icon",
-                                  "width": 12,
-                                  "height": 12,
-                                  "icon": "arrow-right",
-                                  "library": "lucide",
-                                  "fill": "$fg-tertiary"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "gIHfm",
-                              "name": "Resource ghcr-pull",
-                              "width": "fill_container",
-                              "cornerRadius": 6,
-                              "gap": 8,
-                              "padding": [
-                                6,
-                                8
-                              ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "vO4FH",
-                                  "name": "Kind",
-                                  "fill": "$fg-secondary",
-                                  "textGrowth": "fixed-width",
-                                  "width": 89,
-                                  "content": "Secret",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "PMIkA",
-                                  "name": "Resource name",
-                                  "fill": "$fg-primary",
-                                  "textGrowth": "fixed-width",
+                                  "type": "frame",
+                                  "id": "Xju8L",
+                                  "name": "Resource Secret ghcr-pull",
                                   "width": "fill_container",
-                                  "content": "ghcr-pull",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11.5,
-                                  "fontWeight": "500"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "stZmc",
-                                  "name": "Used for",
-                                  "fill": "$fg-secondary",
-                                  "content": "image pull",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
-                                },
-                                {
-                                  "type": "icon",
-                                  "id": "hPNOy",
-                                  "name": "arrow-right icon",
-                                  "width": 12,
-                                  "height": 12,
-                                  "icon": "arrow-right",
-                                  "library": "lucide",
-                                  "fill": "$fg-tertiary"
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "j3Hc6",
+                                      "name": "Kind tile",
+                                      "width": 28,
+                                      "height": 28,
+                                      "fill": "$surface-elevated",
+                                      "cornerRadius": 6,
+                                      "stroke": "$border-subtle",
+                                      "strokeWidth": 1,
+                                      "strokeAlignment": "inner",
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "mOnnm",
+                                          "name": "key-round icon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "icon": "key-round",
+                                          "library": "lucide",
+                                          "fill": "$fg-secondary"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "QjfuT",
+                                      "name": "Resource text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 2,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "xvGiw",
+                                          "name": "Resource name",
+                                          "fill": "$fg-primary",
+                                          "content": "ghcr-pull",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "f9WfI5",
+                                          "name": "Resource role",
+                                          "fill": "$fg-secondary",
+                                          "content": "Secret, used to pull the image",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 11.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "aZwU2",
+                                      "name": "arrow-right icon",
+                                      "width": 12,
+                                      "height": 12,
+                                      "icon": "arrow-right",
+                                      "library": "lucide",
+                                      "fill": "$fg-secondary"
+                                    }
+                                  ]
                                 }
                               ]
                             }
@@ -52908,41 +53042,54 @@
                         },
                         {
                           "type": "frame",
-                          "id": "rzH12",
-                          "name": "Label groups",
+                          "id": "dAPQn",
+                          "name": "Labels wrap",
                           "width": "fill_container",
                           "layout": "vertical",
-                          "gap": 14,
                           "padding": [
                             2,
                             18,
-                            16,
-                            39
+                            18,
+                            18
                           ],
                           "children": [
                             {
                               "type": "frame",
-                              "id": "U80eJM",
-                              "name": "Group own",
+                              "id": "K7PFSa",
+                              "name": "Labels table",
+                              "clip": true,
                               "width": "fill_container",
+                              "fill": "$surface-sunken",
+                              "cornerRadius": 8,
+                              "stroke": "$border-subtle",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
                               "layout": "vertical",
-                              "gap": 7,
                               "children": [
                                 {
                                   "type": "frame",
-                                  "id": "o89yXC",
-                                  "name": "KV app",
+                                  "id": "gFEsf",
+                                  "name": "Label app",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    8,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
                                       "type": "text",
-                                      "id": "edrk6",
-                                      "name": "Key",
+                                      "id": "o53frT",
+                                      "name": "Label key",
                                       "fill": "$fg-secondary",
                                       "textGrowth": "fixed-width",
-                                      "width": 89,
+                                      "width": "fill_container",
                                       "content": "app",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
@@ -52951,32 +53098,41 @@
                                     },
                                     {
                                       "type": "text",
-                                      "id": "r2E8xh",
-                                      "name": "Value",
+                                      "id": "B510RU",
+                                      "name": "Label value",
                                       "fill": "$fg-primary",
                                       "content": "api-gateway",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "wIV6r",
-                                  "name": "KV team",
+                                  "id": "B2vjK8",
+                                  "name": "Label team",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    8,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
                                       "type": "text",
-                                      "id": "oGcLV",
-                                      "name": "Key",
+                                      "id": "UxW0o",
+                                      "name": "Label key",
                                       "fill": "$fg-secondary",
                                       "textGrowth": "fixed-width",
-                                      "width": 89,
+                                      "width": "fill_container",
                                       "content": "team",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
@@ -52985,32 +53141,41 @@
                                     },
                                     {
                                       "type": "text",
-                                      "id": "UWV69",
-                                      "name": "Value",
+                                      "id": "kERBk",
+                                      "name": "Label value",
                                       "fill": "$fg-primary",
                                       "content": "platform",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "VvGm6",
-                                  "name": "KV tier",
+                                  "id": "hfS1X",
+                                  "name": "Label tier",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    8,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
                                       "type": "text",
-                                      "id": "tZvLf",
-                                      "name": "Key",
+                                      "id": "E1cqL1",
+                                      "name": "Label key",
                                       "fill": "$fg-secondary",
                                       "textGrowth": "fixed-width",
-                                      "width": 89,
+                                      "width": "fill_container",
                                       "content": "tier",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
@@ -53019,54 +53184,42 @@
                                     },
                                     {
                                       "type": "text",
-                                      "id": "D4SjHM",
-                                      "name": "Value",
+                                      "id": "QGeJd",
+                                      "name": "Label value",
                                       "fill": "$fg-primary",
                                       "content": "edge",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "O5DCq",
-                              "name": "Group app.kubernetes.io/",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 7,
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "qqwx2",
-                                  "name": "Prefix",
-                                  "fill": "$fg-secondary",
-                                  "content": "app.kubernetes.io/",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "L1R52",
-                                  "name": "KV name",
+                                  "id": "xWyVV",
+                                  "name": "Label app.kubernetes.io/name",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    8,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
                                       "type": "text",
-                                      "id": "qQO4P",
-                                      "name": "Key",
+                                      "id": "OlevG",
+                                      "name": "Label key",
                                       "fill": "$fg-secondary",
                                       "textGrowth": "fixed-width",
-                                      "width": 89,
-                                      "content": "name",
+                                      "width": "fill_container",
+                                      "content": "app.kubernetes.io/name",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
@@ -53074,33 +53227,42 @@
                                     },
                                     {
                                       "type": "text",
-                                      "id": "gpVRz",
-                                      "name": "Value",
+                                      "id": "Q8TZ0",
+                                      "name": "Label value",
                                       "fill": "$fg-primary",
                                       "content": "api-gateway",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "Mougw",
-                                  "name": "KV version",
+                                  "id": "CliUU",
+                                  "name": "Label app.kubernetes.io/version",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    8,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
                                       "type": "text",
-                                      "id": "EYfwl",
-                                      "name": "Key",
+                                      "id": "OdVqj",
+                                      "name": "Label key",
                                       "fill": "$fg-secondary",
                                       "textGrowth": "fixed-width",
-                                      "width": 89,
-                                      "content": "version",
+                                      "width": "fill_container",
+                                      "content": "app.kubernetes.io/version",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
@@ -53108,33 +53270,37 @@
                                     },
                                     {
                                       "type": "text",
-                                      "id": "vumFE",
-                                      "name": "Value",
+                                      "id": "d7MRp",
+                                      "name": "Label value",
                                       "fill": "$fg-primary",
                                       "content": "v2.14.0",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "RE6X2",
-                                  "name": "KV managed-by",
+                                  "id": "wjist",
+                                  "name": "Label app.kubernetes.io/managed-by",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "gap": 12,
+                                  "padding": [
+                                    8,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
                                       "type": "text",
-                                      "id": "zvPUE",
-                                      "name": "Key",
+                                      "id": "H8SeaX",
+                                      "name": "Label key",
                                       "fill": "$fg-secondary",
                                       "textGrowth": "fixed-width",
-                                      "width": 89,
-                                      "content": "managed-by",
+                                      "width": "fill_container",
+                                      "content": "app.kubernetes.io/managed-by",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
@@ -53142,14 +53308,14 @@
                                     },
                                     {
                                       "type": "text",
-                                      "id": "cbttm",
-                                      "name": "Value",
+                                      "id": "St7bd",
+                                      "name": "Label value",
                                       "fill": "$fg-primary",
                                       "content": "rigel",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
                                 }
@@ -53221,116 +53387,144 @@
                         },
                         {
                           "type": "frame",
-                          "id": "NwUPU",
-                          "name": "Annotation groups",
+                          "id": "faH9I",
+                          "name": "Annotations wrap",
                           "width": "fill_container",
                           "layout": "vertical",
-                          "gap": 14,
                           "padding": [
                             2,
                             18,
-                            16,
-                            39
+                            18,
+                            18
                           ],
                           "children": [
                             {
                               "type": "frame",
-                              "id": "BWFmg",
-                              "name": "Group deployment.kubernetes.io/",
+                              "id": "B4lPV",
+                              "name": "Annotations table",
+                              "clip": true,
                               "width": "fill_container",
+                              "fill": "$surface-sunken",
+                              "cornerRadius": 8,
+                              "stroke": "$border-subtle",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
                               "layout": "vertical",
-                              "gap": 7,
                               "children": [
                                 {
-                                  "type": "text",
-                                  "id": "qxs3a",
-                                  "name": "Prefix",
-                                  "fill": "$fg-secondary",
-                                  "content": "deployment.kubernetes.io/",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
-                                },
-                                {
                                   "type": "frame",
-                                  "id": "xvB89",
-                                  "name": "KV revision",
+                                  "id": "h9Vbp3",
+                                  "name": "Annotation Revision",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "CuQGu",
-                                      "name": "Key",
-                                      "fill": "$fg-secondary",
-                                      "textGrowth": "fixed-width",
-                                      "width": 184,
-                                      "content": "revision",
-                                      "lineHeight": 1.3,
-                                      "fontFamily": "$font-mono",
-                                      "fontSize": 11.5,
-                                      "fontWeight": "normal"
+                                      "type": "frame",
+                                      "id": "x4mGoR",
+                                      "name": "Annotation text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "n37mds",
+                                          "name": "Annotation name",
+                                          "fill": "$fg-primary",
+                                          "content": "Revision",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "G6NFzU",
+                                          "name": "Annotation key",
+                                          "fill": "$fg-secondary",
+                                          "content": "deployment.kubernetes.io/revision",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 10.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
                                     },
                                     {
                                       "type": "text",
-                                      "id": "LdJBg",
-                                      "name": "Value",
+                                      "id": "ClmGQ",
+                                      "name": "Annotation value",
                                       "fill": "$fg-primary",
                                       "content": "18",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "QhVT5",
-                              "name": "Group kubectl.kubernetes.io/",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 7,
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "q7KfD",
-                                  "name": "Prefix",
-                                  "fill": "$fg-secondary",
-                                  "content": "kubectl.kubernetes.io/",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "Hkhd8",
-                                  "name": "KV last-applied-configuration",
+                                  "id": "SImQ1",
+                                  "name": "Annotation Last applied configuration",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "f9qv6",
-                                      "name": "Key",
-                                      "fill": "$fg-secondary",
-                                      "textGrowth": "fixed-width",
-                                      "width": 184,
-                                      "content": "last-applied-configuration",
-                                      "lineHeight": 1.3,
-                                      "fontFamily": "$font-mono",
-                                      "fontSize": 11.5,
-                                      "fontWeight": "normal"
+                                      "type": "frame",
+                                      "id": "VDXj5",
+                                      "name": "Annotation text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "CGuZV",
+                                          "name": "Annotation name",
+                                          "fill": "$fg-primary",
+                                          "content": "Last applied configuration",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "JtEJq",
+                                          "name": "Annotation key",
+                                          "fill": "$fg-secondary",
+                                          "content": "kubectl.kubernetes.io/last-applied-configuration",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 10.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
                                     },
                                     {
                                       "type": "frame",
-                                      "id": "DqQ45",
+                                      "id": "eVL0X",
                                       "name": "Button View JSON",
                                       "fill": "#FFFFFF0A",
                                       "cornerRadius": 6,
@@ -53346,7 +53540,7 @@
                                       "children": [
                                         {
                                           "type": "icon",
-                                          "id": "VL7tR",
+                                          "id": "ffW5n",
                                           "name": "braces icon",
                                           "width": 12,
                                           "height": 12,
@@ -53356,7 +53550,7 @@
                                         },
                                         {
                                           "type": "text",
-                                          "id": "JGynD",
+                                          "id": "dMqM9",
                                           "name": "Button label",
                                           "fill": "$fg-primary",
                                           "content": "View JSON",
@@ -53368,93 +53562,123 @@
                                       ]
                                     }
                                   ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "Ie4Wd",
-                              "name": "Group prometheus.io/",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 7,
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "x1dBRh",
-                                  "name": "Prefix",
-                                  "fill": "$fg-secondary",
-                                  "content": "prometheus.io/",
-                                  "lineHeight": 1.3,
-                                  "fontFamily": "$font-mono",
-                                  "fontSize": 11,
-                                  "fontWeight": "normal"
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "a5Uy7T",
-                                  "name": "KV scrape",
+                                  "id": "wu8Ab",
+                                  "name": "Annotation Prometheus scraping",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "stroke": "$border-subtle",
+                                  "strokeWidth": {
+                                    "bottom": 1
+                                  },
+                                  "strokeAlignment": "inner",
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "WHeuE",
-                                      "name": "Key",
-                                      "fill": "$fg-secondary",
-                                      "textGrowth": "fixed-width",
-                                      "width": 184,
-                                      "content": "scrape",
-                                      "lineHeight": 1.3,
-                                      "fontFamily": "$font-mono",
-                                      "fontSize": 11.5,
-                                      "fontWeight": "normal"
+                                      "type": "frame",
+                                      "id": "bdxyr",
+                                      "name": "Annotation text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "g7lyYF",
+                                          "name": "Annotation name",
+                                          "fill": "$fg-primary",
+                                          "content": "Prometheus scraping",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "TT5C3",
+                                          "name": "Annotation key",
+                                          "fill": "$fg-secondary",
+                                          "content": "prometheus.io/scrape",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 10.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
                                     },
                                     {
                                       "type": "text",
-                                      "id": "nXb1s",
-                                      "name": "Value",
+                                      "id": "BZ9Qd",
+                                      "name": "Annotation value",
                                       "fill": "$fg-primary",
                                       "content": "true",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "Her4Z",
-                                  "name": "KV port",
+                                  "id": "DEaif",
+                                  "name": "Annotation Prometheus port",
                                   "width": "fill_container",
-                                  "gap": 8,
+                                  "gap": 12,
+                                  "padding": [
+                                    9,
+                                    12
+                                  ],
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "YZzYr",
-                                      "name": "Key",
-                                      "fill": "$fg-secondary",
-                                      "textGrowth": "fixed-width",
-                                      "width": 184,
-                                      "content": "port",
-                                      "lineHeight": 1.3,
-                                      "fontFamily": "$font-mono",
-                                      "fontSize": 11.5,
-                                      "fontWeight": "normal"
+                                      "type": "frame",
+                                      "id": "ikBnv",
+                                      "name": "Annotation text",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 3,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "ibYry",
+                                          "name": "Annotation name",
+                                          "fill": "$fg-primary",
+                                          "content": "Prometheus port",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 12,
+                                          "fontWeight": "600"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "gL8wT",
+                                          "name": "Annotation key",
+                                          "fill": "$fg-secondary",
+                                          "content": "prometheus.io/port",
+                                          "lineHeight": 1.3,
+                                          "fontFamily": "$font-mono",
+                                          "fontSize": 10.5,
+                                          "fontWeight": "normal"
+                                        }
+                                      ]
                                     },
                                     {
                                       "type": "text",
-                                      "id": "ARTey",
-                                      "name": "Value",
+                                      "id": "u0mb8",
+                                      "name": "Annotation value",
                                       "fill": "$fg-primary",
                                       "content": "9090",
                                       "lineHeight": 1.3,
                                       "fontFamily": "$font-mono",
                                       "fontSize": 11.5,
-                                      "fontWeight": "500"
+                                      "fontWeight": "600"
                                     }
                                   ]
                                 }
@@ -53535,7 +53759,7 @@
                             2,
                             18,
                             18,
-                            39
+                            18
                           ],
                           "children": [
                             {
