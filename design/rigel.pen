@@ -51566,9 +51566,9 @@
                               "type": "frame",
                               "id": "tl4DM",
                               "name": "Link Scale",
-                              "fill": "#38BDF814",
+                              "fill": "#FFFFFF0A",
                               "cornerRadius": 6,
-                              "stroke": "#38BDF833",
+                              "stroke": "$border-strong",
                               "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "gap": 6,
@@ -51586,13 +51586,13 @@
                                   "height": 12,
                                   "icon": "sliders-horizontal",
                                   "library": "lucide",
-                                  "fill": "$accent-primary"
+                                  "fill": "$fg-secondary"
                                 },
                                 {
                                   "type": "text",
                                   "id": "sxNNa",
                                   "name": "Link label",
-                                  "fill": "$accent-primary",
+                                  "fill": "$fg-primary",
                                   "content": "Scale",
                                   "lineHeight": 1.3,
                                   "fontFamily": "$font-sans",
@@ -51764,9 +51764,9 @@
                               "type": "frame",
                               "id": "yj8rg",
                               "name": "Link Open in Pods",
-                              "fill": "#38BDF814",
+                              "fill": "#FFFFFF0A",
                               "cornerRadius": 6,
-                              "stroke": "#38BDF833",
+                              "stroke": "$border-strong",
                               "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "gap": 6,
@@ -51784,13 +51784,13 @@
                                   "height": 12,
                                   "icon": "boxes",
                                   "library": "lucide",
-                                  "fill": "$accent-primary"
+                                  "fill": "$fg-secondary"
                                 },
                                 {
                                   "type": "text",
                                   "id": "Pd4ct",
                                   "name": "Link label",
-                                  "fill": "$accent-primary",
+                                  "fill": "$fg-primary",
                                   "content": "Open in Pods",
                                   "lineHeight": 1.3,
                                   "fontFamily": "$font-sans",
@@ -51805,7 +51805,7 @@
                                   "height": 12,
                                   "icon": "arrow-right",
                                   "library": "lucide",
-                                  "fill": "#38BDF8B3"
+                                  "fill": "$fg-secondary"
                                 }
                               ]
                             }
@@ -52297,9 +52297,9 @@
                               "type": "frame",
                               "id": "RWFt7",
                               "name": "Link acme/infra/apps/api-gateway",
-                              "fill": "#38BDF814",
+                              "fill": "#FFFFFF0A",
                               "cornerRadius": 6,
-                              "stroke": "#38BDF833",
+                              "stroke": "$border-strong",
                               "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "gap": 6,
@@ -52317,13 +52317,13 @@
                                   "height": 12,
                                   "icon": "git-branch",
                                   "library": "lucide",
-                                  "fill": "$accent-primary"
+                                  "fill": "$fg-secondary"
                                 },
                                 {
                                   "type": "text",
                                   "id": "rO7Rv",
                                   "name": "Link label",
-                                  "fill": "$accent-primary",
+                                  "fill": "$fg-primary",
                                   "content": "acme/infra/apps/api-gateway",
                                   "lineHeight": 1.3,
                                   "fontFamily": "$font-mono",
@@ -52338,7 +52338,7 @@
                                   "height": 12,
                                   "icon": "arrow-right",
                                   "library": "lucide",
-                                  "fill": "#38BDF8B3"
+                                  "fill": "$fg-secondary"
                                 }
                               ]
                             }
@@ -52369,9 +52369,9 @@
                               "type": "frame",
                               "id": "ND2F3",
                               "name": "Link api.acme.dev",
-                              "fill": "#38BDF814",
+                              "fill": "#FFFFFF0A",
                               "cornerRadius": 6,
-                              "stroke": "#38BDF833",
+                              "stroke": "$border-strong",
                               "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "gap": 6,
@@ -52389,13 +52389,13 @@
                                   "height": 12,
                                   "icon": "globe",
                                   "library": "lucide",
-                                  "fill": "$accent-primary"
+                                  "fill": "$fg-secondary"
                                 },
                                 {
                                   "type": "text",
                                   "id": "QtQgJ",
                                   "name": "Link label",
-                                  "fill": "$accent-primary",
+                                  "fill": "$fg-primary",
                                   "content": "api.acme.dev",
                                   "lineHeight": 1.3,
                                   "fontFamily": "$font-mono",
@@ -52410,7 +52410,7 @@
                                   "height": 12,
                                   "icon": "arrow-up-right",
                                   "library": "lucide",
-                                  "fill": "#38BDF8B3"
+                                  "fill": "$fg-secondary"
                                 }
                               ]
                             }
