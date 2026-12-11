@@ -46,6 +46,8 @@
     "@xterm/xterm": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cron-parser": "^5.10.7",
+    "cronstrue": "^3.67.0",
     "date-fns": "^4.4.0",
     "date-fns-tz": "^3.2.0",
     "fflate": "^0.8.3",

@@ -1,29 +1,7 @@
-import type {
-  StatefulSet,
-  DaemonSet,
-  Job,
-  CronJob,
-  Workload,
-  WorkloadKind,
-} from "./types";
+import type { StatefulSet, DaemonSet, Job, CronJob, Workload, WorkloadKind } from "./types";
 import type { RawContainer } from "@/panels/components/ContainerCards";
-import { compactAge } from "@/lib/time";
-
-/**
- * Compact relative age of an ISO timestamp ("5s" / "3m" / "2h" / "1d"), or
- * "—" when missing. Mirrors the Swift `relativeAge` helper. Pass `now` for
- * determinism in tests.
- */
-export function relativeAge(iso: string | undefined, now: number = Date.now()): string {
-  return compactAge(iso, { now, clampFuture: true });
-}
 
 // --- StatefulSet / DaemonSet ready fraction --------------------------------
-
-/** "X/Y" ready-fraction text shared by StatefulSet and DaemonSet badges. */
-export function readyFraction(ready: number, desired: number): string {
-  return `${ready}/${desired}`;
-}
 
 /** StatefulSet ready count: `status.readyReplicas ?? 0`. */
 export function statefulSetReady(sts: StatefulSet): number {
@@ -45,13 +23,6 @@ export function daemonSetDesired(ds: DaemonSet): number {
   return ds.status?.desiredNumberScheduled ?? 0;
 }
 
-/** Ready badge color class: green when ready===desired, red otherwise. */
-export function readyColorClass(ready: number, desired: number): string {
-  return ready === desired
-    ? "bg-green-500/15 text-green-600 dark:text-green-400"
-    : "bg-red-500/15 text-red-600 dark:text-red-400";
-}
-
 // --- Job -------------------------------------------------------------------
 
 /**
@@ -71,44 +42,6 @@ export function jobPhase(job: Job): string {
   return "Pending";
 }
 
-/** Status badge color class for a job phase. */
-export function jobPhaseColorClass(phase: string): string {
-  switch (phase) {
-    case "Complete":
-    case "Running":
-      return "bg-green-500/15 text-green-600 dark:text-green-400";
-    case "Failed":
-      return "bg-red-500/15 text-red-600 dark:text-red-400";
-    default: // Pending / Suspended
-      return "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400";
-  }
-}
-
-/** Map a job phase to a StatusBadge variant. */
-export function jobPhaseVariant(phase: string): "healthy" | "error" | "pending" | "neutral" {
-  switch (phase) {
-    case "Complete":
-    case "Running":
-      return "healthy";
-    case "Failed":
-      return "error";
-    default:
-      return "pending";
-  }
-}
-
-/**
- * Wall-clock job duration ("42s" / "5m" / "1h"), or null when not started.
- * Mirrors `Job.duration`. Pass `now` for test determinism (used as the end
- * time when the job has not completed).
- */
-export function jobDuration(job: Job, now: number = Date.now()): string | null {
-  const start = job.status?.startTime;
-  if (!start) return null;
-  const end = job.status?.completionTime ? new Date(job.status.completionTime).getTime() : now;
-  return compactAge(start, { now: end, maxUnit: "h" });
-}
-
 /** "X/Y" completions: `status.succeeded ?? 0` / `spec.completions ?? 1`. */
 export function jobCompletionsLabel(job: Job): string {
   const succeeded = job.status?.succeeded ?? 0;
@@ -117,27 +50,6 @@ export function jobCompletionsLabel(job: Job): string {
 }
 
 // --- CronJob ---------------------------------------------------------------
-
-/**
- * Relative time since the last scheduled run ("5s ago" / "3m ago" / …), or
- * null if never scheduled. Mirrors `CronJob.lastScheduleAgo`. Pass `now` for
- * test determinism.
- */
-export function lastScheduleAgo(cronJob: CronJob, now: number = Date.now()): string | null {
-  const t = cronJob.status?.lastScheduleTime;
-  if (!t) return null;
-  return compactAge(t, { now, suffix: true, invalid: null });
-}
-
-/** Count of currently-active jobs for a CronJob (`status.active?.length ?? 0`). */
-export function cronJobActiveCount(cronJob: CronJob): number {
-  return cronJob.status?.active?.length ?? 0;
-}
-
-/** True when the CronJob is suspended (`spec.suspend === true`). */
-export function isCronJobSuspended(cronJob: CronJob): boolean {
-  return cronJob.spec?.suspend === true;
-}
 
 /**
  * Generate a unique name for a manually triggered cronjob run. Mirrors
@@ -166,33 +78,6 @@ export function matchesSearch(
   if (!searchTerm.trim()) return true;
   const all = [name, namespace, ...fields].filter(Boolean).join(" ");
   return all.toLowerCase().includes(searchTerm.toLowerCase());
-}
-
-/** Stable display sort: namespace ascending, then name ascending (locale-aware). */
-export function compareWorkloads(a: Workload, b: Workload): number {
-  const aNs = a.metadata.namespace ?? "";
-  const bNs = b.metadata.namespace ?? "";
-  if (aNs !== bNs) return aNs.localeCompare(bNs);
-  return a.metadata.name.localeCompare(b.metadata.name);
-}
-
-/** Sort a list of workloads by namespace then name. */
-export function sortWorkloads<T extends Workload>(resources: T[]): T[] {
-  return [...resources].sort(compareWorkloads);
-}
-
-/** Human label for a kind (used in empty-state messages). */
-export function kindLabel(kind: WorkloadKind): string {
-  switch (kind) {
-    case "statefulsets":
-      return "StatefulSets";
-    case "daemonsets":
-      return "DaemonSets";
-    case "jobs":
-      return "Jobs";
-    case "cronjobs":
-      return "CronJobs";
-  }
 }
 
 // --- Detail helpers --------------------------------------------------------
@@ -232,92 +117,3 @@ export function volumeClaimTemplateSummaries(sts: StatefulSet): VolumeClaimSumma
   }));
 }
 
-export interface JobConditionSummary {
-  type: string;
-  status: string;
-  reason?: string;
-  message?: string;
-}
-
-/** A Job's status conditions, normalized for display. */
-export function jobConditionSummaries(job: Job): JobConditionSummary[] {
-  return (job.status?.conditions ?? []).map((c) => ({
-    type: c.type ?? "—",
-    status: c.status ?? "—",
-    reason: c.reason,
-    message: c.message,
-  }));
-}
-
-/** Names of a CronJob's currently-active jobs. */
-export function cronJobActiveNames(cronJob: CronJob): string[] {
-  return (cronJob.status?.active ?? []).map((a) => a?.name).filter((n): n is string => !!n);
-}
-
-/** One label/value pair in the detail SPEC grid. */
-export interface SpecField {
-  label: string;
-  value: string;
-  span?: boolean;
-}
-
-/** Per-kind SPEC grid fields for the expanded workload detail. */
-export function workloadSpecFields(workload: Workload, kind: WorkloadKind, now: number = Date.now()): SpecField[] {
-  const base: SpecField[] = [
-    { label: "Namespace", value: workload.metadata.namespace ?? "default" },
-    { label: "Age", value: relativeAge(workload.metadata.creationTimestamp, now) },
-  ];
-  switch (kind) {
-    case "statefulsets": {
-      const s = workload as StatefulSet;
-      return [
-        ...base,
-        { label: "Replicas", value: String(statefulSetDesired(s)) },
-        { label: "Ready", value: readyFraction(statefulSetReady(s), statefulSetDesired(s)) },
-        { label: "Service", value: s.spec?.serviceName ?? "—" },
-        { label: "Strategy", value: workloadUpdateStrategy(s) },
-        { label: "Selector", value: formatSelector(s.spec?.selector?.matchLabels), span: true },
-      ];
-    }
-    case "daemonsets": {
-      const d = workload as DaemonSet;
-      return [
-        ...base,
-        { label: "Desired", value: String(daemonSetDesired(d)) },
-        { label: "Ready", value: String(daemonSetReady(d)) },
-        { label: "Available", value: String(d.status?.numberAvailable ?? 0) },
-        { label: "Up-to-date", value: String(d.status?.updatedNumberScheduled ?? 0) },
-        { label: "Node selector", value: formatSelector(d.spec?.template?.spec?.nodeSelector), span: true },
-        { label: "Strategy", value: workloadUpdateStrategy(d) },
-        { label: "Selector", value: formatSelector(d.spec?.selector?.matchLabels), span: true },
-      ];
-    }
-    case "jobs": {
-      const j = workload as Job;
-      return [
-        ...base,
-        { label: "Status", value: jobPhase(j) },
-        { label: "Completions", value: jobCompletionsLabel(j) },
-        { label: "Parallelism", value: String(j.spec?.parallelism ?? 1) },
-        { label: "Succeeded", value: String(j.status?.succeeded ?? 0) },
-        { label: "Failed", value: String(j.status?.failed ?? 0) },
-        { label: "Started", value: j.status?.startTime ? relativeAge(j.status.startTime, now) : "—" },
-        { label: "Completed", value: j.status?.completionTime ? relativeAge(j.status.completionTime, now) : "—" },
-        { label: "Duration", value: jobDuration(j, now) ?? "—" },
-        { label: "Backoff limit", value: String(j.spec?.backoffLimit ?? 6) },
-      ];
-    }
-    case "cronjobs": {
-      const c = workload as CronJob;
-      return [
-        ...base,
-        { label: "Schedule", value: c.spec?.schedule ?? "—" },
-        { label: "Suspend", value: isCronJobSuspended(c) ? "Yes" : "No" },
-        { label: "Concurrency", value: c.spec?.concurrencyPolicy ?? "Allow" },
-        { label: "Last schedule", value: lastScheduleAgo(c, now) ?? "Never" },
-        { label: "Active", value: String(cronJobActiveCount(c)) },
-        { label: "History (ok/fail)", value: `${c.spec?.successfulJobsHistoryLimit ?? 3}/${c.spec?.failedJobsHistoryLimit ?? 1}` },
-      ];
-    }
-  }
-}
