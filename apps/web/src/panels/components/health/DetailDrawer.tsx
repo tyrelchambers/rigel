@@ -22,6 +22,8 @@ interface DetailDrawerProps {
   toolbar: ReactNode;
   menu: MenuEntry[][];
   problemAction?: ReactNode;
+  /** Names are identifiers by default; pass false for a sentence (an event message). */
+  mono?: boolean;
   onAsk: () => void;
   onClose: () => void;
   children: ReactNode;
@@ -35,6 +37,7 @@ export function DetailDrawer({
   toolbar,
   menu,
   problemAction,
+  mono = true,
   onAsk,
   onClose,
   children,
@@ -50,7 +53,7 @@ export function DetailDrawer({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span aria-hidden className={cn("size-2 shrink-0 rounded-full", TONE_DOT[tone])} />
-              <h2 className="font-mono text-base font-bold break-all">{name}</h2>
+              <h2 className={cn("text-base font-bold", mono ? "font-mono break-all" : "break-words")}>{name}</h2>
               <NamespaceChip>{namespace}</NamespaceChip>
               {status && (
                 <span className={cn("rounded-sm border px-1.5 py-px text-3xs font-medium", TONE_CHIP[tone], TONE_TEXT[tone])}>

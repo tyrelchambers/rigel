@@ -2,13 +2,10 @@ import { describe, expect, test } from "vitest";
 import type { K8sEvent } from "./types";
 import {
   absoluteWhen,
-  eventBuckets,
   isWarning,
   matchesSearch,
-  matchesTypeFilter,
   relativeAge,
   sortEvents,
-  typeColorClass,
   when,
 } from "./eventsDisplay";
 
@@ -63,19 +60,6 @@ describe("absoluteWhen", () => {
     expect(absoluteWhen(undefined)).toBeNull();
     expect(absoluteWhen(null)).toBeNull();
     expect(absoluteWhen("nope")).toBeNull();
-  });
-});
-
-describe("typeColorClass", () => {
-  test("Warning → red", () => {
-    expect(typeColorClass("Warning")).toBe("text-red-600 bg-red-600/15");
-  });
-  test("Normal → green", () => {
-    expect(typeColorClass("Normal")).toBe("text-green-600 bg-green-600/15");
-  });
-  test("nil → green (default)", () => {
-    expect(typeColorClass(null)).toBe("text-green-600 bg-green-600/15");
-    expect(typeColorClass(undefined)).toBe("text-green-600 bg-green-600/15");
   });
 });
 
@@ -146,22 +130,6 @@ describe("matchesSearch", () => {
   });
 });
 
-describe("matchesTypeFilter", () => {
-  test("All matches everything", () => {
-    expect(matchesTypeFilter(event({ type: "Warning" }), "All")).toBe(true);
-    expect(matchesTypeFilter(event({ type: null }), "All")).toBe(true);
-  });
-  test("Warning matches only Warning", () => {
-    expect(matchesTypeFilter(event({ type: "Warning" }), "Warning")).toBe(true);
-    expect(matchesTypeFilter(event({ type: "Normal" }), "Warning")).toBe(false);
-  });
-  test("Normal matches only Normal", () => {
-    expect(matchesTypeFilter(event({ type: "Normal" }), "Normal")).toBe(true);
-    expect(matchesTypeFilter(event({ type: "Warning" }), "Normal")).toBe(false);
-    expect(matchesTypeFilter(event({ type: null }), "Normal")).toBe(false);
-  });
-});
-
 describe("sortEvents", () => {
   test("newest first by best timestamp", () => {
     const older = event({ metadata: { name: "a", uid: "a" }, lastTimestamp: "2026-06-09T10:00:00Z" });
@@ -191,37 +159,3 @@ describe("sortEvents", () => {
   });
 });
 
-describe("eventBuckets", () => {
-  test("60 buckets spanning 1 hour", () => {
-    const buckets = eventBuckets([], NOW, 3600, 60);
-    expect(buckets).toHaveLength(60);
-    expect(buckets[0].start).toBe(NOW - 3600 * 1000);
-    expect(buckets[59].start).toBe(NOW - 60 * 1000);
-  });
-  test("places a warning and a normal event in the right bucket", () => {
-    // 55 minutes ago → 5 min into the window → bucket index 5.
-    const warn = event({ type: "Warning", lastTimestamp: "2026-06-09T14:05:00Z" });
-    // 30 minutes ago → bucket index 30.
-    const norm = event({ type: "Normal", lastTimestamp: "2026-06-09T14:30:00Z" });
-    const buckets = eventBuckets([warn, norm], NOW, 3600, 60);
-    expect(buckets[5].warnings).toBe(1);
-    expect(buckets[5].normal).toBe(0);
-    expect(buckets[30].normal).toBe(1);
-  });
-  test("an event exactly at now lands in the final bucket", () => {
-    const e = event({ type: "Normal", lastTimestamp: "2026-06-09T15:00:00Z" });
-    const buckets = eventBuckets([e], NOW, 3600, 60);
-    expect(buckets[59].normal).toBe(1);
-  });
-  test("drops events outside the window and without timestamps", () => {
-    const tooOld = event({ lastTimestamp: "2026-06-09T13:00:00Z" }); // 2h ago
-    const future = event({ lastTimestamp: "2026-06-09T16:00:00Z" }); // in the future
-    const noTs = event({});
-    const buckets = eventBuckets([tooOld, future, noTs], NOW, 3600, 60);
-    expect(buckets.reduce((n, b) => n + b.warnings + b.normal, 0)).toBe(0);
-  });
-  test("degenerate args → empty", () => {
-    expect(eventBuckets([], NOW, 0, 60)).toEqual([]);
-    expect(eventBuckets([], NOW, 3600, 0)).toEqual([]);
-  });
-});

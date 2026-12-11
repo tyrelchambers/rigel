@@ -9,7 +9,7 @@ export type { Node, NodeCondition } from "@/panels/nodes/types";
 export type { Pod } from "@/panels/pods/types";
 export type { Deployment } from "@/panels/deployments/types";
 export type { Namespace } from "@/panels/namespaces/types";
-export type { K8sEvent, EventBucket } from "@/panels/events/types";
+export type { K8sEvent } from "@/panels/events/types";
 
 /**
  * One node's usage sample from the metrics-server

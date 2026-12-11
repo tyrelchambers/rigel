@@ -29,16 +29,9 @@ export interface K8sEvent {
   firstTimestamp: string | null; // ISO 8601
   lastTimestamp: string | null; // ISO 8601
   involvedObject: InvolvedObject | null;
+  source?: { component?: string; host?: string } | null;
+  reportingComponent?: string | null;
+  reportingInstance?: string | null;
 }
 
-/** Type filter pill state. Initial state is "Warning" (per Swift ViewModel). */
-export type EventTypeFilter = "All" | "Warning" | "Normal";
 
-/** One bucket in the 1-hour event timeline ribbon. */
-export interface EventBucket {
-  index: number;
-  /** Bucket start time, epoch milliseconds. */
-  start: number;
-  warnings: number;
-  normal: number;
-}

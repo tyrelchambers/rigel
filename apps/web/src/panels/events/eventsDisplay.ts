@@ -1,5 +1,5 @@
 import { format } from "date-fns";
-import type { EventBucket, EventTypeFilter, K8sEvent } from "./types";
+import type { K8sEvent } from "./types";
 import { compactAge } from "@/lib/time";
 
 /**
@@ -53,17 +53,6 @@ export function absoluteWhen(iso: string | undefined | null): string | null {
 }
 
 /**
- * Tailwind classes for the Type badge. Warning → red/destructive, Normal (and
- * everything else, including nil) → green/success. Mirrors the Swift
- * `Theme.Status.failed` / `Theme.Status.running` mapping.
- */
-export function typeColorClass(type: string | null | undefined): string {
-  return type === "Warning"
-    ? "text-red-600 bg-red-600/15"
-    : "text-green-600 bg-green-600/15";
-}
-
-/**
  * Case-insensitive substring match across `reason`, `message`, and
  * `involvedObject.name`. Empty/blank query matches everything. Mirrors
  * `EventsViewModel.filteredEvents` (`localizedCaseInsensitiveContains`).
@@ -77,17 +66,6 @@ export function matchesSearch(event: K8sEvent, query: string): boolean {
     event.involvedObject?.name ?? "",
   ];
   return fields.some((f) => f.toLowerCase().includes(q));
-}
-
-/**
- * True when the event passes the type filter. "All" matches everything,
- * "Warning" matches `type === "Warning"`, "Normal" matches `type === "Normal"`.
- * Mirrors `EventsViewModel` filter logic in `docs/parity/events.md`.
- */
-export function matchesTypeFilter(event: K8sEvent, filter: EventTypeFilter): boolean {
-  if (filter === "All") return true;
-  if (filter === "Warning") return event.type === "Warning";
-  return event.type === "Normal";
 }
 
 /**
@@ -106,40 +84,3 @@ export function sortEvents(events: K8sEvent[]): K8sEvent[] {
   return [...events].sort((a, b) => key(b) - key(a));
 }
 
-/**
- * Partition events into `count` equal slots spanning `[now - span, now]`.
- * Events without a usable timestamp or outside the window are dropped; an
- * event exactly at `now` lands in the final bucket. `now` and the returned
- * `start` are epoch milliseconds; `span` is in SECONDS (to match the Swift
- * `TimeInterval` call site `eventBuckets(events, now, span: 3600, count: 60)`).
- * Mirrors `Viz.eventBuckets` in `Sources/Rigel/Charts/Aggregations.swift`.
- */
-export function eventBuckets(
-  events: K8sEvent[],
-  now: number,
-  span: number,
-  count: number,
-): EventBucket[] {
-  if (count <= 0 || span <= 0) return [];
-  const spanMs = span * 1000;
-  const slotMs = spanMs / count;
-  const start = now - spanMs;
-  const buckets: EventBucket[] = Array.from({ length: count }, (_, i) => ({
-    index: i,
-    start: start + i * slotMs,
-    warnings: 0,
-    normal: 0,
-  }));
-  for (const e of events) {
-    const w = when(e);
-    if (!w) continue;
-    const t = Date.parse(w);
-    if (Number.isNaN(t) || t < start || t > now) continue;
-    let idx = Math.floor((t - start) / slotMs);
-    if (idx >= count) idx = count - 1;
-    if (idx < 0) idx = 0;
-    if (isWarning(e)) buckets[idx].warnings += 1;
-    else buckets[idx].normal += 1;
-  }
-  return buckets;
-}

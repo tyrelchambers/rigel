@@ -23,10 +23,12 @@ interface ResourceRowProps {
   menu: MenuEntry[][];
   quickActions: { icon: IconDefinition; label: string; onClick: () => void }[];
   badge?: ReactNode;
+  /** Names are identifiers by default; pass false for a sentence (an event message). */
+  mono?: boolean;
   children: ReactNode;
 }
 
-export function ResourceRow({ rowKey, name, summary, selected, onSelect, menu, quickActions, badge, children }: ResourceRowProps) {
+export function ResourceRow({ rowKey, name, summary, selected, onSelect, menu, quickActions, badge, mono = true, children }: ResourceRowProps) {
   function openContextMenu(e: React.MouseEvent<HTMLButtonElement>) {
     const r = e.currentTarget.getBoundingClientRect();
     e.currentTarget
@@ -54,7 +56,11 @@ export function ResourceRow({ rowKey, name, summary, selected, onSelect, menu, q
               type="button"
               onClick={onSelect}
               aria-pressed={selected}
-              className="min-w-0 truncate text-left font-mono text-xs font-semibold outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/50"
+              title={mono ? undefined : name}
+              className={cn(
+                "min-w-0 truncate text-left text-xs font-semibold outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/50",
+                mono && "font-mono",
+              )}
             >
               {name}
             </button>

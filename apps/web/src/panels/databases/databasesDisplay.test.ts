@@ -59,7 +59,6 @@ function workload(overrides: Partial<WorkloadDB> = {}): WorkloadDB {
   };
 }
 
-// --- relativeAge -----------------------------------------------------------
 
 // --- detectKindFromImage ---------------------------------------------------
 
