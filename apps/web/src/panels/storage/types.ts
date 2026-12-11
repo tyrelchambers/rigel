@@ -9,6 +9,7 @@ export interface ObjectMeta {
   namespace?: string;
   uid?: string;
   creationTimestamp?: string;
+  resourceVersion?: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }
@@ -36,8 +37,9 @@ export interface PersistentVolume {
     persistentVolumeReclaimPolicy?: string;
     storageClassName?: string;
     claimRef?: { namespace?: string; name?: string };
+    nodeAffinity?: { required?: { nodeSelectorTerms?: { matchExpressions?: { key: string; values?: string[] }[] }[] } };
   };
-  status?: { phase?: string };
+  status?: { phase?: string; message?: string; reason?: string };
 }
 
 export interface StorageClass {
@@ -48,5 +50,12 @@ export interface StorageClass {
   allowVolumeExpansion?: boolean;
 }
 
-/** Active kind toggle for the Storage panel. */
-export type StorageKind = "pvcs" | "pvs" | "storageclasses";
+/** The bits of a pod the Storage page reads: which claims it mounts, and where. */
+export interface ClaimMountingPod {
+  metadata: ObjectMeta & { ownerReferences?: { kind: string; name: string }[] };
+  spec?: {
+    nodeName?: string;
+    volumes?: { name: string; persistentVolumeClaim?: { claimName: string; readOnly?: boolean } }[];
+    containers?: { name: string; volumeMounts?: { name: string; mountPath: string; readOnly?: boolean }[] }[];
+  };
+}

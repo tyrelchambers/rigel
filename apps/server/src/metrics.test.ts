@@ -1,5 +1,6 @@
-import { test, expect, vi, beforeEach } from "vitest";
+import { describe, test, expect, vi, beforeEach } from "vitest";
 import {
+  nodeDiskFromSummary,
   normalizeQuantity,
   parseKubectlTopLine,
   parseKubectlTopNodeLine,
@@ -177,4 +178,27 @@ test("pods and nodes caches are independent", async () => {
   expect(mockKubectl).toHaveBeenCalledTimes(2);
   expect(warn).toHaveBeenCalledTimes(2);
   warn.mockRestore();
+});
+
+describe("nodeDiskFromSummary", () => {
+  test("reads the root fs and each mounted claim once", () => {
+    const row = nodeDiskFromSummary("n1", {
+      node: { fs: { capacityBytes: 100, usedBytes: 40 } },
+      pods: [
+        { volume: [{ pvcRef: { name: "data-loki-0", namespace: "monitoring" }, usedBytes: 93, capacityBytes: 100 }, { usedBytes: 1 }] },
+        { volume: [{ pvcRef: { name: "data-loki-0", namespace: "monitoring" }, usedBytes: 93, capacityBytes: 100 }] },
+      ],
+    });
+    expect(row).toEqual({
+      name: "n1",
+      capacityBytes: 100,
+      usedBytes: 40,
+      availableBytes: 60,
+      volumes: [{ namespace: "monitoring", claim: "data-loki-0", usedBytes: 93, capacityBytes: 100 }],
+    });
+  });
+
+  test("no root fs figures means no row", () => {
+    expect(nodeDiskFromSummary("n1", {})).toBeNull();
+  });
 });

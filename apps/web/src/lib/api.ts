@@ -896,6 +896,8 @@ export interface NodeDiskItem {
   capacityBytes: number;
   usedBytes: number;
   availableBytes: number;
+  /** Space used on each PersistentVolumeClaim mounted on this node. */
+  volumes?: { namespace: string; claim: string; usedBytes: number; capacityBytes: number }[];
 }
 
 export interface NodeDiskResponse {
