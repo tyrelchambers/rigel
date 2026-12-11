@@ -52711,6 +52711,7 @@
                       "type": "frame",
                       "id": "CBFBd",
                       "name": "Button More",
+                      "fill": "#FFFFFF14",
                       "cornerRadius": 6,
                       "gap": 6,
                       "padding": [
@@ -53885,7 +53886,7 @@
         {
           "type": "frame",
           "id": "u2zUN",
-          "x": 3940,
+          "x": 4200,
           "y": 7291,
           "name": "Deployments redesign · C · Drawer · Healthy",
           "clip": true,
@@ -54768,6 +54769,428 @@
                           "alignItems": "center"
                         }
                       ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "eDqdr",
+          "x": 3884,
+          "y": 7361,
+          "name": "Deployments redesign · C · More menu",
+          "clip": true,
+          "width": 236,
+          "fill": "$surface-elevated",
+          "cornerRadius": 10,
+          "stroke": "$border-strong",
+          "strokeWidth": 1,
+          "strokeAlignment": "inner",
+          "effect": {
+            "type": "shadow",
+            "shadowType": "outer",
+            "color": "#00000080",
+            "offset": {
+              "x": 0,
+              "y": 12
+            },
+            "blur": 32
+          },
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "IzW2J",
+              "name": "Menu group 1",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "padding": 5,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "YHSk5",
+                  "name": "Item Ask Rigel",
+                  "width": "fill_container",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "Rgbz5",
+                      "name": "Ask Rigel icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "sparkles",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "R2AQg",
+                      "name": "Ask Rigel label",
+                      "fill": "$fg-primary",
+                      "content": "Ask Rigel",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "nzTlG",
+              "name": "Menu group 2",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "padding": 5,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "eq2p2",
+                  "name": "Item Roll back…",
+                  "width": "fill_container",
+                  "fill": "#FFFFFF14",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "nzFj2",
+                      "name": "Roll back… icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "history",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "f1c7GH",
+                      "name": "Roll back… label",
+                      "fill": "$fg-primary",
+                      "content": "Roll back…",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "WYsol",
+                  "name": "Item Pause rollout",
+                  "width": "fill_container",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "D0vQwD",
+                      "name": "Pause rollout icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "pause",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "xlRw6",
+                      "name": "Pause rollout label",
+                      "fill": "$fg-primary",
+                      "content": "Pause rollout",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "IKIvK",
+              "name": "Menu group 3",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "padding": 5,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "EAFRQ",
+                  "name": "Item Edit config…",
+                  "width": "fill_container",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "bTgbg",
+                      "name": "Edit config… icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "pencil",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "fktdR",
+                      "name": "Edit config… label",
+                      "fill": "$fg-primary",
+                      "content": "Edit config…",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cykP7",
+                  "name": "Item Edit YAML…",
+                  "width": "fill_container",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "dFIlT",
+                      "name": "Edit YAML… icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "file-code",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "HD8Hr",
+                      "name": "Edit YAML… label",
+                      "fill": "$fg-primary",
+                      "content": "Edit YAML…",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "N6Iqm",
+                  "name": "Item View YAML…",
+                  "width": "fill_container",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "r33TSy",
+                      "name": "View YAML… icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "eye",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "dL7Oz",
+                      "name": "View YAML… label",
+                      "fill": "$fg-primary",
+                      "content": "View YAML…",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "yviV2",
+              "name": "Menu group 4",
+              "width": "fill_container",
+              "stroke": "$border-subtle",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "padding": 5,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "Gw1E4",
+                  "name": "Item Move to namespace…",
+                  "width": "fill_container",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "LLhJh",
+                      "name": "Move to namespace… icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "folder-input",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "lMM7l",
+                      "name": "Move to namespace… label",
+                      "fill": "$fg-primary",
+                      "content": "Move to namespace…",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "h9W15",
+                  "name": "Item Unlink from acme/infra",
+                  "width": "fill_container",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "C7FRje",
+                      "name": "Unlink from acme/infra icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "unlink",
+                      "library": "lucide",
+                      "fill": "$fg-secondary"
+                    },
+                    {
+                      "type": "text",
+                      "id": "M1Lgv",
+                      "name": "Unlink from acme/infra label",
+                      "fill": "$fg-primary",
+                      "content": "Unlink from acme/infra",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "DvDYn",
+              "name": "Menu group 5",
+              "width": "fill_container",
+              "layout": "vertical",
+              "padding": 5,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "yJDta",
+                  "name": "Item Delete…",
+                  "width": "fill_container",
+                  "cornerRadius": 6,
+                  "gap": 10,
+                  "padding": [
+                    8,
+                    10
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "i2gvl",
+                      "name": "Delete… icon",
+                      "width": 14,
+                      "height": 14,
+                      "icon": "trash-2",
+                      "library": "lucide",
+                      "fill": "$status-failed"
+                    },
+                    {
+                      "type": "text",
+                      "id": "N2VoV",
+                      "name": "Delete… label",
+                      "fill": "$status-failed",
+                      "content": "Delete…",
+                      "lineHeight": 1.3,
+                      "fontFamily": "$font-sans",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
                     }
                   ]
                 }
