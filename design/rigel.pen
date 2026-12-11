@@ -51130,12 +51130,12 @@
                             {
                               "type": "text",
                               "id": "bj2MRY",
-                              "name": "ghcr.io/acme/api-gateway:v2.14.0 · revis",
-                              "fill": "$fg-tertiary",
-                              "content": "ghcr.io/acme/api-gateway:v2.14.0 · revision 18 · deployed 12m ago by GitOps",
+                              "name": "Deployed line",
+                              "fill": "$fg-secondary",
+                              "content": "v2.14.0, deployed 12 minutes ago",
                               "lineHeight": 1.3,
                               "fontFamily": "$font-sans",
-                              "fontSize": 11.5,
+                              "fontSize": 12,
                               "fontWeight": "normal"
                             }
                           ]
@@ -52106,6 +52106,40 @@
                         },
                         {
                           "type": "frame",
+                          "id": "xJI7l",
+                          "name": "KV Current",
+                          "width": "fill_container",
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "gbEtE",
+                              "name": "Current label",
+                              "fill": "$fg-tertiary",
+                              "textGrowth": "fixed-width",
+                              "width": 110,
+                              "content": "Current",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-sans",
+                              "fontSize": 11.5,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "Q8Fy8",
+                              "name": "Current value",
+                              "fill": "$fg-primary",
+                              "content": "v2.14.0 · revision 18",
+                              "lineHeight": 1.3,
+                              "fontFamily": "$font-mono",
+                              "fontSize": 11.5,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
                           "id": "9lD6Iv",
                           "name": "KV Previous",
                           "width": "fill_container",
@@ -52187,7 +52221,7 @@
                               "fill": "$fg-tertiary",
                               "textGrowth": "fixed-width",
                               "width": 110,
-                              "content": "Source",
+                              "content": "GitOps source",
                               "lineHeight": 1.3,
                               "fontFamily": "$font-sans",
                               "fontSize": 11.5,
