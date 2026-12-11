@@ -22,7 +22,7 @@ import { NodeDrawer, type NodeCapacity } from "./NodeDrawer";
 import { NODE_GROUPS, summarizeNode, type NodeGroup, type NodeSummary } from "./nodeHealth";
 import type { NodeActions } from "./nodeMenu";
 import { NodeRow, ROLE_LABEL, type NodeUsage } from "./NodeRow";
-import { capacityValue, isCordoned, matchesSearch, parseBytes, parseCpuCores, role } from "./nodeDisplay";
+import { capacityValue, formatBytesValue, formatCoresValue, isCordoned, matchesSearch, parseBytes, parseCpuCores, role } from "./nodeDisplay";
 
 type GroupBy = "health" | "role";
 
@@ -96,6 +96,8 @@ export default function NodesPanel() {
     return {
       cpu: c.cpuUsed === null || c.cpuTotal <= 0 ? null : c.cpuUsed / c.cpuTotal,
       memory: c.memUsed === null || c.memTotal <= 0 ? null : c.memUsed / c.memTotal,
+      cpuText: c.cpuUsed === null ? `${formatCoresValue(c.cpuTotal)} cores` : `${formatCoresValue(c.cpuUsed)} of ${formatCoresValue(c.cpuTotal)} cores`,
+      memoryText: c.memUsed === null ? formatBytesValue(c.memTotal) : `${formatBytesValue(c.memUsed)} of ${formatBytesValue(c.memTotal)}`,
       pods: c.pods.length,
       maxPods: c.maxPods,
     };

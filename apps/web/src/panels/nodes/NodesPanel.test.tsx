@@ -70,6 +70,13 @@ describe("NodesPanel", () => {
     expect(screen.getByText("Memory pressure")).toBeTruthy();
   });
 
+  it("labels the usage bars and says what's used", () => {
+    renderPanel();
+    expect(screen.getByLabelText("Memory: 15 GiB of 16 GiB, 94%")).toBeTruthy();
+    expect(screen.getByLabelText("CPU: 1.50 of 4.00 cores, 38%")).toBeTruthy();
+    expect(screen.getByLabelText("Memory: 16 GiB, no usage data")).toBeTruthy();
+  });
+
   it("cordons and uncordons from the row", () => {
     renderPanel();
     fireEvent.click(screen.getByRole("button", { name: "Cordon busy" }));
