@@ -51563,15 +51563,43 @@
                               "height": 1
                             },
                             {
-                              "type": "text",
-                              "id": "jgds8y",
-                              "name": "Scale…",
-                              "fill": "$accent-primary",
-                              "content": "Scale…",
-                              "lineHeight": 1.3,
-                              "fontFamily": "$font-sans",
-                              "fontSize": 11.5,
-                              "fontWeight": "600"
+                              "type": "frame",
+                              "id": "tl4DM",
+                              "name": "Link Scale",
+                              "fill": "#38BDF814",
+                              "cornerRadius": 6,
+                              "stroke": "#38BDF833",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "gap": 6,
+                              "padding": [
+                                4,
+                                8
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "NRqdp",
+                                  "name": "Leading icon",
+                                  "width": 12,
+                                  "height": 12,
+                                  "icon": "sliders-horizontal",
+                                  "library": "lucide",
+                                  "fill": "$accent-primary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "sxNNa",
+                                  "name": "Link label",
+                                  "fill": "$accent-primary",
+                                  "content": "Scale",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
                             }
                           ]
                         },
@@ -51733,15 +51761,53 @@
                               "height": 1
                             },
                             {
-                              "type": "text",
-                              "id": "q9PYXL",
-                              "name": "Open in Pods",
-                              "fill": "$accent-primary",
-                              "content": "Open in Pods",
-                              "lineHeight": 1.3,
-                              "fontFamily": "$font-sans",
-                              "fontSize": 11.5,
-                              "fontWeight": "600"
+                              "type": "frame",
+                              "id": "yj8rg",
+                              "name": "Link Open in Pods",
+                              "fill": "#38BDF814",
+                              "cornerRadius": 6,
+                              "stroke": "#38BDF833",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "gap": 6,
+                              "padding": [
+                                4,
+                                8
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "UbqDQ",
+                                  "name": "Leading icon",
+                                  "width": 12,
+                                  "height": 12,
+                                  "icon": "boxes",
+                                  "library": "lucide",
+                                  "fill": "$accent-primary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "Pd4ct",
+                                  "name": "Link label",
+                                  "fill": "$accent-primary",
+                                  "content": "Open in Pods",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "CJ05g",
+                                  "name": "Arrow icon",
+                                  "width": 12,
+                                  "height": 12,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "#38BDF8B3"
+                                }
+                              ]
                             }
                           ]
                         },
@@ -52228,15 +52294,53 @@
                               "fontWeight": "normal"
                             },
                             {
-                              "type": "text",
-                              "id": "TnSTFu",
-                              "name": "acme/infra · apps/api-gateway",
-                              "fill": "$accent-primary",
-                              "content": "acme/infra · apps/api-gateway",
-                              "lineHeight": 1.3,
-                              "fontFamily": "$font-mono",
-                              "fontSize": 11.5,
-                              "fontWeight": "500"
+                              "type": "frame",
+                              "id": "RWFt7",
+                              "name": "Link acme/infra/apps/api-gateway",
+                              "fill": "#38BDF814",
+                              "cornerRadius": 6,
+                              "stroke": "#38BDF833",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "gap": 6,
+                              "padding": [
+                                4,
+                                8
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "vAssQ",
+                                  "name": "Leading icon",
+                                  "width": 12,
+                                  "height": 12,
+                                  "icon": "git-branch",
+                                  "library": "lucide",
+                                  "fill": "$accent-primary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "rO7Rv",
+                                  "name": "Link label",
+                                  "fill": "$accent-primary",
+                                  "content": "acme/infra/apps/api-gateway",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "hbwiS",
+                                  "name": "Arrow icon",
+                                  "width": 12,
+                                  "height": 12,
+                                  "icon": "arrow-right",
+                                  "library": "lucide",
+                                  "fill": "#38BDF8B3"
+                                }
+                              ]
                             }
                           ]
                         },
@@ -52262,15 +52366,53 @@
                               "fontWeight": "normal"
                             },
                             {
-                              "type": "text",
-                              "id": "Iy5z0w",
-                              "name": "https://api.acme.dev ↗",
-                              "fill": "$accent-primary",
-                              "content": "https://api.acme.dev ↗",
-                              "lineHeight": 1.3,
-                              "fontFamily": "$font-mono",
-                              "fontSize": 11.5,
-                              "fontWeight": "500"
+                              "type": "frame",
+                              "id": "ND2F3",
+                              "name": "Link api.acme.dev",
+                              "fill": "#38BDF814",
+                              "cornerRadius": 6,
+                              "stroke": "#38BDF833",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "gap": 6,
+                              "padding": [
+                                4,
+                                8
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "J1oawc",
+                                  "name": "Leading icon",
+                                  "width": 12,
+                                  "height": 12,
+                                  "icon": "globe",
+                                  "library": "lucide",
+                                  "fill": "$accent-primary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "QtQgJ",
+                                  "name": "Link label",
+                                  "fill": "$accent-primary",
+                                  "content": "api.acme.dev",
+                                  "lineHeight": 1.3,
+                                  "fontFamily": "$font-mono",
+                                  "fontSize": 11.5,
+                                  "fontWeight": "500"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "QimH2",
+                                  "name": "Arrow icon",
+                                  "width": 12,
+                                  "height": 12,
+                                  "icon": "arrow-up-right",
+                                  "library": "lucide",
+                                  "fill": "#38BDF8B3"
+                                }
+                              ]
                             }
                           ]
                         }
