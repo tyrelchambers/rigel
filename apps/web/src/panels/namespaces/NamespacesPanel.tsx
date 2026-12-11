@@ -6,70 +6,71 @@ import { subscribe, unsubscribe } from "@/lib/ws";
 import { handoffToChat } from "@/lib/chatHandoff";
 import { viewYaml } from "@/store/yamlViewer";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
-import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
-import { ListRow } from "@/panels/components/ListRow";
-import { StatusBadge } from "@/panels/components/StatusBadge";
+import { KindAccessNotice } from "@/components/KindAccessNotice";
+import type { ActionBlock } from "@/lib/api";
+import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
+import { HealthGroupedList } from "@/panels/components/health/HealthGroupedList";
+import type { HealthEntry } from "@/panels/components/health/tones";
+import { LoadingState } from "@/panels/components/LoadingState";
 import { PanelHeader } from "@/panels/components/PanelHeader";
 import { PanelSearch } from "@/panels/components/PanelSearch";
-import { MetaChips } from "@/panels/components/MetaChips";
-import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
-import type { ActionBlock } from "@/lib/api";
-import type { Namespace } from "./types";
-import type { Pod } from "../pods/types";
-import { phaseColorClass, readyText, restartCount, sortPods } from "../pods/podDisplay";
-import {
-  relativeAge,
-  phaseOf,
-  podCountInNamespace,
-  podCountLabel,
-  matchesSearch,
-  sortNamespaces,
-  isValidNamespaceName,
-} from "./namespaceDisplay";
-import type { StatusBadgeVariant } from "@/panels/components/StatusBadge";
+import { PanelSort, applySort, type SortOption } from "@/panels/components/PanelSort";
+import { useFocusRow } from "@/panels/components/useFocusRow";
+import type { Deployment } from "@/panels/deployments/types";
+import type { Pod } from "@/panels/pods/types";
+import type { Namespace, ResourceQuota } from "./types";
+import { NamespaceDrawer, type ContentCount } from "./NamespaceDrawer";
+import { NAMESPACE_GROUPS, quotaLines, summarizeNamespace, type NamespaceGroup, type NamespaceSummary } from "./namespaceHealth";
+import type { NamespaceActions } from "./namespaceMenu";
+import { NamespaceRow, type NamespaceCounts } from "./NamespaceRow";
+import { isValidNamespaceName, matchesSearch } from "./namespaceDisplay";
 
-/** Map a namespace phase to a StatusBadge variant. */
-function phaseVariant(phase: string): StatusBadgeVariant {
-  switch (phase) {
-    case "Active":
-      return "healthy";
-    case "Terminating":
-      return "pending";
-    default:
-      return "neutral";
-  }
+type Entry = HealthEntry<Namespace, NamespaceSummary>;
+
+// Everything the drawer counts, in display order. Namespaces are cluster-scoped,
+// so every kind is watched cluster-wide regardless of the namespace filter.
+const CONTENT_KINDS: { kind: string; label: string }[] = [
+  { kind: "deployments", label: "Deployments" },
+  { kind: "statefulsets", label: "StatefulSets" },
+  { kind: "daemonsets", label: "DaemonSets" },
+  { kind: "pods", label: "Pods" },
+  { kind: "services", label: "Services" },
+  { kind: "ingresses", label: "Ingresses" },
+  { kind: "configmaps", label: "ConfigMaps" },
+  { kind: "secrets", label: "Secrets" },
+];
+const WATCHED = ["namespaces", "resourcequotas", ...CONTENT_KINDS.map((c) => c.kind)];
+const APP_KINDS = ["deployments", "statefulsets", "daemonsets"];
+
+type Namespaced = { metadata: { namespace?: string } };
+
+function nsKey(ns: Namespace): string {
+  return ns.metadata.uid || ns.metadata.name;
 }
 
 export default function NamespacesPanel() {
   const resources = useCluster((s) => s.resources);
   const isLoading = useCluster((s) => s.isLoading);
   const error = useCluster((s) => s.error);
+  const access = useCluster((s) => s.accessByKind["namespaces"]);
+  const setNamespaceFilter = useCluster((s) => s.setNamespaceFilter);
 
   const [search, setSearch] = useState("");
+  const [sortValue, setSortValue] = useState("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [groupFilter, setGroupFilter] = useState<NamespaceGroup | "all">("all");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set(["system"]));
   const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
 
-  // Namespaces are CLUSTER-SCOPED: always watch '*', never the global
-  // namespaceFilter. Also watch pods cluster-wide so the count column is real
-  // and expanding a namespace can list its pods. No dependency array entries.
   useEffect(() => {
-    subscribe("namespaces", "*");
-    subscribe("pods", "*");
+    for (const k of WATCHED) subscribe(k, "*");
     return () => {
-      unsubscribe("namespaces", "*");
-      unsubscribe("pods", "*");
+      for (const k of WATCHED) unsubscribe(k, "*");
     };
   }, []);
 
@@ -85,43 +86,72 @@ export default function NamespacesPanel() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const allNamespaces = useMemo(
-    () =>
-      sortNamespaces(
-        Object.values((resources["namespaces"] ?? {}) as Record<string, Namespace>),
-      ),
-    [resources],
-  );
+  const allNamespaces = useMemo(() => Object.values((resources["namespaces"] ?? {}) as Record<string, Namespace>), [resources]);
 
-  // Pod count is derived from a (possibly absent) pods watch. If the pods watch
-  // is not subscribed, `pods` is null → count column shows "—".
-  const pods = useMemo<Pod[] | null>(
-    () =>
-      resources["pods"]
-        ? Object.values(resources["pods"] as Record<string, Pod>)
-        : null,
-    [resources],
-  );
+  // kind → namespace → items
+  const byNamespace = useMemo(() => {
+    const out = new Map<string, Map<string, Namespaced[]>>();
+    for (const kind of [...WATCHED.slice(1)]) {
+      const m = new Map<string, Namespaced[]>();
+      for (const item of Object.values((resources[kind] ?? {}) as Record<string, Namespaced>)) {
+        const ns = item.metadata.namespace ?? "default";
+        m.set(ns, [...(m.get(ns) ?? []), item]);
+      }
+      out.set(kind, m);
+    }
+    return out;
+  }, [resources]);
+  const itemsIn = <T,>(kind: string, ns: string) => (byNamespace.get(kind)?.get(ns) ?? []) as T[];
 
-  const filtered = useMemo(
-    () => allNamespaces.filter((ns) => matchesSearch(ns, search)),
-    [allNamespaces, search],
-  );
+  const summaries = useMemo(() => {
+    const now = new Date();
+    return new Map(
+      allNamespaces.map((ns) => {
+        const name = ns.metadata.name;
+        return [ns, summarizeNamespace(ns, itemsIn<Deployment>("deployments", name), itemsIn<Pod>("pods", name), now)];
+      }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allNamespaces, byNamespace]);
 
-  const total = allNamespaces.length;
-  const shown = filtered.length;
+  function countsOf(ns: Namespace): NamespaceCounts {
+    const name = ns.metadata.name;
+    const quota = quotaLines(itemsIn<ResourceQuota>("resourcequotas", name));
+    return {
+      apps: APP_KINDS.reduce((s, k) => s + itemsIn(k, name).length, 0),
+      pods: itemsIn("pods", name).length,
+      quota: quota.length ? Math.max(...quota.map((q) => q.fraction)) : null,
+    };
+  }
+
+  const sortOptions: SortOption<Namespace>[] = [
+    { value: "name", label: "Name", compare: (a, b) => a.metadata.name.localeCompare(b.metadata.name) },
+    { value: "pods", label: "Most pods", compare: (a, b) => countsOf(b).pods - countsOf(a).pods },
+    { value: "quota", label: "Closest to quota", compare: (a, b) => (countsOf(b).quota ?? -1) - (countsOf(a).quota ?? -1) },
+    {
+      value: "age",
+      label: "Newest",
+      compare: (a, b) => (b.metadata.creationTimestamp ?? "").localeCompare(a.metadata.creationTimestamp ?? ""),
+    },
+  ];
+
+  const entries: Entry[] = applySort(
+    allNamespaces.filter((ns) => matchesSearch(ns, search)),
+    sortOptions.find((o) => o.value === sortValue),
+    sortDir,
+  ).map((item) => ({ item, key: nsKey(item), summary: summaries.get(item)! }));
+  const shown = groupFilter === "all" ? entries : entries.filter((e) => e.summary.group === groupFilter);
+  const selected = allNamespaces.find((ns) => nsKey(ns) === selectedKey);
+
+  useFocusRow("namespace", allNamespaces, nsKey, (k) => {
+    setSelectedKey(k);
+    setGroupFilter("all");
+    setSearch("");
+    setCollapsed(new Set());
+  });
 
   const trimmedName = newName.trim();
   const nameValid = isValidNamespaceName(trimmedName);
-
-  function toggleExpand(uid: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
-      return next;
-    });
-  }
 
   function openCreate() {
     setNewName("");
@@ -130,200 +160,90 @@ export default function NamespacesPanel() {
 
   function confirmCreate() {
     if (!nameValid) return;
-    setPendingAction({
-      kind: "createNamespace",
-      name: trimmedName,
-      label: `Create namespace ${trimmedName}`,
-    });
+    setPendingAction({ kind: "createNamespace", name: trimmedName, label: `Create namespace ${trimmedName}` });
     setCreateOpen(false);
   }
 
-  function handleDelete(ns: Namespace) {
-    setPendingAction({
-      kind: "deleteNamespace",
-      name: ns.metadata.name,
-      destructive: true,
-      label: `Delete namespace ${ns.metadata.name}`,
-    });
+  function actionsFor(ns: Namespace): NamespaceActions {
+    const name = ns.metadata.name;
+    return {
+      ask: () => handoffToChat(buildHandoffPrompt("namespace", name, undefined, summaries.get(ns)?.group === "healthy" ? "Explain" : "Errors")),
+      focus: () => setNamespaceFilter(name),
+      viewYaml: () => viewYaml("namespace", name),
+      remove: () => setPendingAction({ kind: "deleteNamespace", name, destructive: true, label: `Delete namespace ${name}` }),
+    };
   }
 
-  function askClaude(ns: Namespace, topic: "Errors" | "Logs" | "Explain") {
-    handoffToChat(buildHandoffPrompt("namespace", ns.metadata.name, undefined, topic));
+  function contentsOf(ns: Namespace): ContentCount[] {
+    return CONTENT_KINDS.map((c) => ({ ...c, count: itemsIn(c.kind, ns.metadata.name).length }));
   }
 
   return (
     <div className="flex h-full flex-col">
-      <PanelHeader
-        title="Namespaces"
-        subtitle="Cluster isolation"
-        count={shown !== total && search.trim() ? shown : total}
-        loading={isLoading}
-      >
-        <PanelSearch
-          value={search}
-          onValueChange={setSearch}
-          placeholder="Search namespaces…"
-          className="w-56"
-        />
+      <PanelHeader title="Namespaces" subtitle="Cluster isolation" count={shown.length} loading={isLoading}>
+        <PanelSearch value={search} onValueChange={setSearch} placeholder="Search namespaces…" className="w-56" />
+        <PanelSort options={sortOptions} value={sortValue} onValueChange={setSortValue} direction={sortDir} onDirectionChange={setSortDir} />
         <Button size="sm" onClick={openCreate}>
           <FontAwesomeIcon icon={faPlus} className="size-3" />
           New
         </Button>
       </PanelHeader>
 
-      <div className="flex-1 overflow-auto">
-        {/* Error banner */}
-        {error && (
-          <pre className="bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
-            {error}
-          </pre>
+      {error && (
+        <pre className="shrink-0 bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">{error}</pre>
+      )}
+
+      <HealthGroupedList
+        entries={entries}
+        groups={NAMESPACE_GROUPS}
+        filter={groupFilter}
+        onFilterChange={setGroupFilter}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        renderRow={(entry) => (
+          <NamespaceRow
+            namespace={entry.item}
+            rowKey={entry.key}
+            summary={entry.summary}
+            counts={countsOf(entry.item)}
+            selected={entry.key === selectedKey}
+            actions={actionsFor(entry.item)}
+            onSelect={() => setSelectedKey(entry.key === selectedKey ? null : entry.key)}
+          />
         )}
-
-        {/* Row list */}
-        <div className="flex flex-col gap-0.5 px-3 py-2">
-        {filtered.map((ns) => {
-          const k = ns.metadata.uid || ns.metadata.name;
-          const isOpen = expanded.has(k);
-          const phase = phaseOf(ns);
-          const count = podCountInNamespace(ns, pods);
-          const age = relativeAge(ns.metadata.creationTimestamp);
-          const nsPods = sortPods(
-            (pods ?? []).filter((p) => (p.metadata.namespace ?? "default") === ns.metadata.name),
-          );
-
-          const rowMenu = (
-            <>
-              <ContextMenuItem onClick={() => askClaude(ns, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(ns, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(ns, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem variant="destructive" onClick={() => handleDelete(ns)}>Delete…</ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => viewYaml("namespace", ns.metadata.name)}>View YAML…</ContextMenuItem>
-              <ContextMenuItem onClick={() => toggleExpand(k)}>{isOpen ? "Collapse" : "Manage…"}</ContextMenuItem>
-            </>
-          );
-
-          return (
-            <ListRow
-              key={k}
-              rowKey={k}
-              isOpen={isOpen}
-              onToggle={() => toggleExpand(k)}
-              contextMenu={rowMenu}
-              expandedContent={
-                <div className="space-y-2">
-                  <h3 className="text-3xs font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                    Pods ({nsPods.length})
-                  </h3>
-                  {nsPods.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No pods in this namespace</p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {nsPods.map((p) => {
-                        const restarts = restartCount(p);
-                        return (
-                          <li
-                            key={p.metadata.uid || p.metadata.name}
-                            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors"
-                            style={{ background: "var(--surface-sunken)", border: "1px solid #26272B" }}
-                            onMouseEnter={(e) => (e.currentTarget.style.borderColor = "#34353A")}
-                            onMouseLeave={(e) => (e.currentTarget.style.borderColor = "#26272B")}
-                          >
-                            <span
-                              className={`inline-block size-2 shrink-0 rounded-full ${phaseColorClass(p.status?.phase)}`}
-                              title={p.status?.phase ?? "Unknown"}
-                            />
-                            <span className="min-w-0 flex-1 truncate font-mono text-foreground/90">
-                              {p.metadata.name}
-                            </span>
-                            {restarts > 0 && (
-                              <span
-                                className="shrink-0 rounded px-1.5 py-0.5 font-mono text-3xs"
-                                style={{ background: "rgba(245,158,11,0.15)", color: "var(--status-pending)" }}
-                                title={`${restarts} restart${restarts === 1 ? "" : "s"}`}
-                              >
-                                ↺{restarts}
-                              </span>
-                            )}
-                            <span
-                              className="shrink-0 rounded px-1.5 py-0.5 font-mono text-3xs text-muted-foreground"
-                              style={{ background: "var(--surface-elevated)", border: "1px solid #26272B" }}
-                            >
-                              {readyText(p)}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                  <MetaChips title="Labels" entries={ns.metadata.labels} />
-                  <MetaChips title="Annotations" entries={ns.metadata.annotations} />
-                </div>
-              }
-            >
-              {/* Name */}
-              <button
-                type="button"
-                onClick={() => toggleExpand(k)}
-                className="shrink-0 font-mono text-xs font-medium leading-none hover:underline text-foreground"
-              >
-                {ns.metadata.name}
-              </button>
-
-              {/* Phase badge */}
-              <StatusBadge label={phase} variant={phaseVariant(phase)} />
-
-              {/* Pod count — dim */}
-              <span
-                className="text-3xs"
-                style={{
-                  fontFamily: "ui-monospace, monospace",
-                  color: "var(--fg-tertiary)",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {podCountLabel(count)}
-              </span>
-
-              {/* Spacer */}
-              <span className="flex-1" />
-
-              {/* Age — dim */}
-              <span
-                className="text-3xs"
-                style={{
-                  fontFamily: "ui-monospace, monospace",
-                  color: "var(--fg-tertiary)",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {age}
-              </span>
-            </ListRow>
-          );
-        })}
-      </div>
-
-        {/* Empty / filtered-to-zero states */}
-        {!isLoading && allNamespaces.length === 0 && (
-          <p className="px-4 py-4 text-sm text-muted-foreground">No namespaces found</p>
+        drawer={
+          selected && (
+            <NamespaceDrawer
+              key={selectedKey}
+              namespace={selected}
+              summary={summaries.get(selected)!}
+              quota={quotaLines(itemsIn<ResourceQuota>("resourcequotas", selected.metadata.name))}
+              contents={contentsOf(selected)}
+              actions={actionsFor(selected)}
+              onClose={() => setSelectedKey(null)}
+            />
+          )
+        }
+      >
+        {isLoading && allNamespaces.length === 0 && <LoadingState message="Loading namespaces…" />}
+        {allNamespaces.length === 0 &&
+          (access && access.status !== "ok" ? (
+            <KindAccessNotice kind="namespaces" access={access} />
+          ) : (
+            !isLoading && <p className="px-4 py-4 text-sm text-muted-foreground">No namespaces found</p>
+          ))}
+        {!isLoading && allNamespaces.length > 0 && shown.length === 0 && (
+          <p className="px-5 py-4 text-sm text-muted-foreground">No namespaces match your filters</p>
         )}
-        {!isLoading && allNamespaces.length > 0 && filtered.length === 0 && (
-          <p className="px-4 py-4 text-sm text-muted-foreground">No namespaces match search</p>
-        )}
-      </div>
+      </HealthGroupedList>
 
-      {/* Create dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>New Namespace</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
-            <DialogDescription>
-              Names use lowercase letters, digits, and hyphens (DNS-1123).
-            </DialogDescription>
+            <DialogDescription>Names use lowercase letters, digits, and hyphens (DNS-1123).</DialogDescription>
             <input
               type="text"
               autoFocus
@@ -348,11 +268,7 @@ export default function NamespacesPanel() {
         </DialogContent>
       </Dialog>
 
-      <ConfirmSheet
-        action={pendingAction}
-        open={!!pendingAction}
-        onClose={() => setPendingAction(null)}
-      />
+      <ConfirmSheet action={pendingAction} open={!!pendingAction} onClose={() => setPendingAction(null)} />
     </div>
   );
 }

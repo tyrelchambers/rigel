@@ -11,10 +11,18 @@ export interface Namespace {
     name: string;
     uid: string;
     creationTimestamp?: string; // ISO 8601
+    deletionTimestamp?: string;
+    resourceVersion?: string;
+    finalizers?: string[];
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
   };
   status?: {
     phase?: string; // "Active" | "Terminating" | ... (defaults to "Active")
   };
+}
+
+export interface ResourceQuota {
+  metadata: { name: string; namespace?: string };
+  status?: { hard?: Record<string, string>; used?: Record<string, string> };
 }
