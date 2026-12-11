@@ -52561,32 +52561,6 @@
                                   "children": [
                                     {
                                       "type": "frame",
-                                      "id": "fIyup",
-                                      "name": "Kind tile",
-                                      "width": 28,
-                                      "height": 28,
-                                      "fill": "#FFFFFF0A",
-                                      "cornerRadius": 6,
-                                      "stroke": "$border-strong",
-                                      "strokeWidth": 1,
-                                      "strokeAlignment": "inner",
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "icon",
-                                          "id": "peTN1",
-                                          "name": "network icon",
-                                          "width": 14,
-                                          "height": 14,
-                                          "icon": "network",
-                                          "library": "lucide",
-                                          "fill": "$fg-secondary"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
                                       "id": "E6YwZW",
                                       "name": "Resource text",
                                       "width": "fill_container",
@@ -52646,32 +52620,6 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "OuoPV",
-                                      "name": "Kind tile",
-                                      "width": 28,
-                                      "height": 28,
-                                      "fill": "#FFFFFF0A",
-                                      "cornerRadius": 6,
-                                      "stroke": "$border-strong",
-                                      "strokeWidth": 1,
-                                      "strokeAlignment": "inner",
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "icon",
-                                          "id": "zIreU",
-                                          "name": "globe icon",
-                                          "width": 14,
-                                          "height": 14,
-                                          "icon": "globe",
-                                          "library": "lucide",
-                                          "fill": "$fg-secondary"
-                                        }
-                                      ]
-                                    },
                                     {
                                       "type": "frame",
                                       "id": "xUpxX",
@@ -52735,32 +52683,6 @@
                                   "children": [
                                     {
                                       "type": "frame",
-                                      "id": "ua7Q1",
-                                      "name": "Kind tile",
-                                      "width": 28,
-                                      "height": 28,
-                                      "fill": "#FFFFFF0A",
-                                      "cornerRadius": 6,
-                                      "stroke": "$border-strong",
-                                      "strokeWidth": 1,
-                                      "strokeAlignment": "inner",
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "icon",
-                                          "id": "X7uhxG",
-                                          "name": "file-text icon",
-                                          "width": 14,
-                                          "height": 14,
-                                          "icon": "file-text",
-                                          "library": "lucide",
-                                          "fill": "$fg-secondary"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
                                       "id": "h8Wt2",
                                       "name": "Resource text",
                                       "width": "fill_container",
@@ -52822,32 +52744,6 @@
                                   "children": [
                                     {
                                       "type": "frame",
-                                      "id": "jtAsr",
-                                      "name": "Kind tile",
-                                      "width": 28,
-                                      "height": 28,
-                                      "fill": "#FFFFFF0A",
-                                      "cornerRadius": 6,
-                                      "stroke": "$border-strong",
-                                      "strokeWidth": 1,
-                                      "strokeAlignment": "inner",
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "icon",
-                                          "id": "zajSa",
-                                          "name": "key-round icon",
-                                          "width": 14,
-                                          "height": 14,
-                                          "icon": "key-round",
-                                          "library": "lucide",
-                                          "fill": "$fg-secondary"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
                                       "id": "Q5LWjA",
                                       "name": "Resource text",
                                       "width": "fill_container",
@@ -52902,32 +52798,6 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "j3Hc6",
-                                      "name": "Kind tile",
-                                      "width": 28,
-                                      "height": 28,
-                                      "fill": "#FFFFFF0A",
-                                      "cornerRadius": 6,
-                                      "stroke": "$border-strong",
-                                      "strokeWidth": 1,
-                                      "strokeAlignment": "inner",
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "icon",
-                                          "id": "mOnnm",
-                                          "name": "key-round icon",
-                                          "width": 14,
-                                          "height": 14,
-                                          "icon": "key-round",
-                                          "library": "lucide",
-                                          "fill": "$fg-secondary"
-                                        }
-                                      ]
-                                    },
                                     {
                                       "type": "frame",
                                       "id": "QjfuT",
