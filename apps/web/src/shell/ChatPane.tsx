@@ -116,6 +116,20 @@ import { MessageScroller } from "@shadcn/react/message-scroller";
 
 // ── ChatPane ──────────────────────────────────────────────────────────────────
 
+/** Shown when a turn ends with nothing after the user's message. */
+export const EMPTY_TURN_NOTICE =
+  "⚠︎ The assistant finished without replying. Try again, or start a new chat if it keeps happening.";
+
+/**
+ * A turn that ends (`done`) with no reply, tool call or note after the user's
+ * message used to leave the pane looking like it ignored the send. Say so.
+ */
+function withEmptyTurnNotice(messages: ChatMessage[]): ChatMessage[] {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") return messages;
+  return [...messages, makeMessage("system", EMPTY_TURN_NOTICE)];
+}
+
 /**
  * Optional external send handle — Overview "Investigate cluster" and similar
  * call this to inject a message into the pane.
@@ -401,7 +415,7 @@ export default function ChatPane({ handleRef }: ChatPaneProps) {
       turnStartedAtRef.current = start;
       sendChat(prompt, {
         ...modelConfigRef.current,
-        sessionId: opts?.newThread
+        sessionId: opts?.newThread || opts?.freshSession
           ? undefined
           : (sessionIdRef.current ?? undefined),
         scope: scopeToWire(scopeConfigRef.current),
@@ -426,7 +440,7 @@ export default function ChatPane({ handleRef }: ChatPaneProps) {
           const start = turnStartedAtRef.current;
           const secs = start ? elapsedSeconds(start) : 0;
           const thinking = liveThinkingRef.current;
-          setMessages((prev) => stampThinking(prev, thinking, secs));
+          setMessages((prev) => withEmptyTurnNotice(stampThinking(prev, thinking, secs)));
           setIsStreaming(false);
           setLiveThinking("");
           liveThinkingRef.current = "";
@@ -860,7 +874,7 @@ export default function ChatPane({ handleRef }: ChatPaneProps) {
                       message={m}
                       onAction={handleSuggestedAction}
                       onRunBatch={handleRunBatch}
-                      onAnswer={(value) => handoffToChat(value)}
+                      onAnswer={(value) => handoffToChat(value, { newThread: false })}
                       agentNamespace={agentNamespace}
                     />
                   </MessageScroller.Item>
@@ -889,7 +903,7 @@ export default function ChatPane({ handleRef }: ChatPaneProps) {
         {!isStreaming && (
           <SuggestedPromptsRow
             prompts={suggestions ?? []}
-            onTap={(p) => handoffToChat(p.prompt)}
+            onTap={(p) => handoffToChat(p.prompt, { newThread: false, freshSession: true })}
           />
         )}
 

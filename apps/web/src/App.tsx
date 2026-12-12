@@ -147,7 +147,8 @@ function AppContent({ account }: { account: UseAccountResult }) {
 
   function handleInvestigateCluster() {
     chatHandleRef.current?.send(
-      "Investigate the cluster's current health. Run kubectl read-only commands across nodes, pods, recent events, deployment status, and CNPG cluster health. Identify anything broken, broken-soon, or unusual. Be concise. Group findings by severity. If everything looks fine, say so briefly."
+      "Investigate the cluster's current health. Run kubectl read-only commands across nodes, pods, recent events, deployment status, and CNPG cluster health. Identify anything broken, broken-soon, or unusual. Be concise. Group findings by severity. If everything looks fine, say so briefly.",
+      { newThread: true },
     );
   }
 

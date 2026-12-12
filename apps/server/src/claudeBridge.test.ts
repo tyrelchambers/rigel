@@ -362,3 +362,30 @@ test("buildClaudeArgs passes enabled ssh hosts into the system prompt", () => {
   const prompt = argv[argv.indexOf("--append-system-prompt") + 1]!;
   expect(prompt).toContain("`web-1`");
 });
+
+// ---------------------------------------------------------------------------
+// result: a failed turn (error subtype) → error event, not a silent done
+// ---------------------------------------------------------------------------
+test("error-subtype result surfaces its errors as an error event", () => {
+  const ev = {
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+    errors: ["No conversation found with session ID: abc"],
+    permission_denials: [],
+  };
+  expect(mapClaudeEvent(ev)).toEqual([
+    { type: "error", text: "No conversation found with session ID: abc" },
+  ]);
+});
+
+test("error-subtype result with no errors still says why it stopped", () => {
+  const [e] = mapClaudeEvent({ type: "result", subtype: "error_max_turns", is_error: true });
+  expect(e.type).toBe("error");
+  expect(e.text).toMatch(/turn limit/);
+});
+
+test("is_error on a success result stays a done (its text already arrived)", () => {
+  const ev = { type: "result", subtype: "success", is_error: true, result: "Authentication error" };
+  expect(mapClaudeEvent(ev)).toEqual([{ type: "done" }]);
+});
