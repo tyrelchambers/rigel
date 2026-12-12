@@ -161,7 +161,8 @@ export function mapClaudeEvent(ev: any): ChatEvent[] {
     return events;
   }
 
-  // result → permission denials (as toolResult isError) then done
+  // result → permission denials (as toolResult isError) then done, or an error
+  // when the turn failed before the model could answer.
   if (ev.type === "result") {
     const events: ChatEvent[] = [];
     for (const d of ev.permission_denials ?? []) {
@@ -172,11 +173,38 @@ export function mapClaudeEvent(ev: any): ChatEvent[] {
         output: "Denied — not pre-approved (needs a confirm button, or isn't in the read allowlist)",
       });
     }
+    // A failed turn (bad --resume id, max turns, a crash mid-run) arrives as an
+    // error subtype with the reason in `errors` and no assistant text. Mapping it
+    // to a bare `done` ended the turn with nothing on screen, and it also hid the
+    // CLI's non-zero exit, so the chat looked like it did nothing. Surface it.
+    // (`is_error` on a "success" result, e.g. an auth failure, already arrived as
+    // assistant text, so it stays a plain `done`.)
+    if (ev.is_error === true && ev.subtype !== "success") {
+      events.push({ type: "error", text: claudeResultError(ev) });
+      return events;
+    }
     events.push({ type: "done" });
     return events;
   }
 
   return [];
+}
+
+/** The CLI's `startup_failure_reason` when `--resume` names a session it can't find. */
+const RESUME_NOT_FOUND = "resume_target_not_found";
+
+/** A short, user-facing reason for a failed (error-subtype) result event. */
+export function claudeResultError(ev: any): string {
+  const errors = Array.isArray(ev?.errors)
+    ? ev.errors.filter((e: unknown): e is string => typeof e === "string" && e.trim() !== "")
+    : [];
+  if (errors.length > 0) {
+    const text = errors.join("\n");
+    return text.length > 600 ? text.slice(0, 600) + "…" : text;
+  }
+  if (typeof ev?.result === "string" && ev.result.trim() !== "") return ev.result;
+  if (ev?.subtype === "error_max_turns") return "Claude stopped: it hit the turn limit before finishing.";
+  return `Claude stopped without replying (${ev?.subtype ?? "unknown error"}).`;
 }
 
 /**
@@ -334,5 +362,30 @@ export async function* runClaude(
   // The spawn/stream/abort lifecycle is shared with other agent runners (codex,
   // …) via streamAgentProcess; claudeBridge owns only the argv/env build and the
   // claude-specific JSONL→ChatEvent mapping.
-  yield* streamAgentProcess({ argv, env, signal, cwd, mapEvent: mapClaudeEvent });
+  //
+  // A stored session id the CLI can no longer find (the conversation was saved
+  // under another working dir, e.g. before an app update, or the CLI's history
+  // was cleared) fails every turn of that thread before the model runs. Rather
+  // than strand the user, start a fresh session once and say so.
+  let resumeMissing = false;
+  const mapEvent = (ev: any): ChatEvent[] => {
+    if (opts?.sessionId && ev?.type === "result" && ev.startup_failure_reason === RESUME_NOT_FOUND) {
+      resumeMissing = true;
+      return [];
+    }
+    return mapClaudeEvent(ev);
+  };
+  for await (const e of streamAgentProcess({ argv, env, signal, cwd, mapEvent })) {
+    // The failed resume exits non-zero; its stderr is the same "not found" line.
+    if (resumeMissing && e.type === "error") continue;
+    yield e;
+  }
+  if (!resumeMissing || signal?.aborted) return;
+
+  yield {
+    type: "text",
+    text: "_I couldn't pick up the earlier conversation, so this reply starts a new one without its history._",
+  };
+  const freshArgv = buildClaudeArgs(prompt, context, { ...opts, sessionId: undefined });
+  yield* streamAgentProcess({ argv: freshArgv, env, signal, cwd, mapEvent: mapClaudeEvent });
 }

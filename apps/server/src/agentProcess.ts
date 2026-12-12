@@ -103,7 +103,8 @@ export async function* streamAgentProcess({
       continue;
     }
     for (const e of mapEvent(ev)) {
-      if (e.type === "done") yieldedDone = true;
+      // An `error` from the agent also ends the turn (the client stops streaming on it).
+      if (e.type === "done" || e.type === "error") yieldedDone = true;
       yield e;
     }
   }

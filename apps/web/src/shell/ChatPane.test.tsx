@@ -330,3 +330,35 @@ describe("ChatPane copy conversation", () => {
     expect(copied).toHaveAttribute("title", "Copied");
   });
 });
+
+describe("ChatPane turn feedback", () => {
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    useCluster.setState({ connected: true, resources: {} });
+    localStorage.clear();
+    sendChat.mockClear();
+  });
+
+  it("says so when a turn ends without any reply", () => {
+    renderPane({ activeAgentId: "claude", agents: [claudeConnected] }, { claude: CLAUDE_MODELS });
+    act(() => handoffToChat("hello?"));
+    act(() => ws.chatHandler?.({ type: "done" }));
+    expect(screen.getByText(/finished without replying/i)).toBeTruthy();
+  });
+
+  it("shows an agent error instead of ending silently", () => {
+    renderPane({ activeAgentId: "claude", agents: [claudeConnected] }, { claude: CLAUDE_MODELS });
+    act(() => handoffToChat("hello?"));
+    act(() => ws.chatHandler?.({ type: "error", text: "No conversation found with session ID: x" }));
+    expect(screen.getByText(/No conversation found/)).toBeTruthy();
+    expect(screen.queryByText(/finished without replying/i)).toBeNull();
+  });
+
+  it("adds no notice when the assistant replied", () => {
+    renderPane({ activeAgentId: "claude", agents: [claudeConnected] }, { claude: CLAUDE_MODELS });
+    act(() => handoffToChat("hello?"));
+    act(() => ws.chatHandler?.({ type: "text", text: "Hi there" }));
+    act(() => ws.chatHandler?.({ type: "done" }));
+    expect(screen.queryByText(/finished without replying/i)).toBeNull();
+  });
+});
