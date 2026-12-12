@@ -75,6 +75,7 @@ describe("NodesPanel", () => {
     expect(screen.getByLabelText("Memory: 15 GiB of 16 GiB, 94%")).toBeTruthy();
     expect(screen.getByLabelText("CPU: 1.50 of 4.00 cores, 38%")).toBeTruthy();
     expect(screen.getByLabelText("Memory: 16 GiB, no usage data")).toBeTruthy();
+    expect(screen.getByLabelText("Disk: 60 GiB of 100 GiB, 60%")).toBeTruthy();
   });
 
   it("cordons and uncordons from the row", () => {

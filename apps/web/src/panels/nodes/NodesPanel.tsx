@@ -98,6 +98,8 @@ export default function NodesPanel() {
       memory: c.memUsed === null || c.memTotal <= 0 ? null : c.memUsed / c.memTotal,
       cpuText: c.cpuUsed === null ? `${formatCoresValue(c.cpuTotal)} cores` : `${formatCoresValue(c.cpuUsed)} of ${formatCoresValue(c.cpuTotal)} cores`,
       memoryText: c.memUsed === null ? formatBytesValue(c.memTotal) : `${formatBytesValue(c.memUsed)} of ${formatBytesValue(c.memTotal)}`,
+      disk: c.diskUsed === null || c.diskTotal <= 0 ? null : c.diskUsed / c.diskTotal,
+      diskText: c.diskUsed === null ? formatBytesValue(c.diskTotal) : `${formatBytesValue(c.diskUsed)} of ${formatBytesValue(c.diskTotal)}`,
       pods: c.pods.length,
       maxPods: c.maxPods,
     };
@@ -107,6 +109,7 @@ export default function NodesPanel() {
     { value: "name", label: "Name", compare: (a, b) => a.metadata.name.localeCompare(b.metadata.name) },
     { value: "memory", label: "Most memory used", compare: (a, b) => (usageOf(b).memory ?? -1) - (usageOf(a).memory ?? -1) },
     { value: "cpu", label: "Most CPU used", compare: (a, b) => (usageOf(b).cpu ?? -1) - (usageOf(a).cpu ?? -1) },
+    { value: "disk", label: "Most disk used", compare: (a, b) => (usageOf(b).disk ?? -1) - (usageOf(a).disk ?? -1) },
     { value: "pods", label: "Most pods", compare: (a, b) => usageOf(b).pods - usageOf(a).pods },
   ];
 
