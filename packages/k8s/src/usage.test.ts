@@ -57,28 +57,40 @@ describe("mergeUsage", () => {
 });
 
 describe("podBelongsTo", () => {
-  it("matches <name>-* and exact", () => {
-    expect(podBelongsTo("web-abc123", "web")).toBe(true);
-    expect(podBelongsTo("web", "web")).toBe(true);
-    expect(podBelongsTo("webhook-1", "web")).toBe(false);
+  it("matches each controller's pod name shape", () => {
+    expect(podBelongsTo("web-7c9fd8b6-x2kqz", "web", "deployment")).toBe(true);
+    expect(podBelongsTo("db-0", "db", "statefulset")).toBe(true);
+    expect(podBelongsTo("agent-x2kqz", "agent", "daemonset")).toBe(true);
+  });
+
+  it("keeps one workload from claiming another's pods", () => {
+    expect(podBelongsTo("api-gateway-7c9fd8b6-x2kqz", "api", "deployment")).toBe(false);
+    expect(podBelongsTo("db-replica-0", "db", "statefulset")).toBe(false);
+    expect(podBelongsTo("web", "web", "deployment")).toBe(false);
+    expect(podBelongsTo("webhook-7c9fd8b6-x2kqz", "web", "deployment")).toBe(false);
+  });
+
+  it("treats the workload name literally", () => {
+    expect(podBelongsTo("a.b-0", "a.b", "statefulset")).toBe(true);
+    expect(podBelongsTo("axb-0", "a.b", "statefulset")).toBe(false);
   });
 });
 
 describe("windowStatsFromUsage", () => {
   const rows: UsageRow[] = [
-    { namespace: "default", pod: "web-1", container: "web", cpuPeak: 0.4, cpuTypical: 0.2, memPeak: 200 * MiB, memTypical: 120 * MiB, hoursCovered: 720 },
-    { namespace: "default", pod: "web-2", container: "web", cpuPeak: 0.6, cpuTypical: 0.3, memPeak: 180 * MiB, memTypical: 100 * MiB, hoursCovered: 700 },
+    { namespace: "default", pod: "web-5d8c7f9b4-a1b2c", container: "web", cpuPeak: 0.4, cpuTypical: 0.2, memPeak: 200 * MiB, memTypical: 120 * MiB, hoursCovered: 720 },
+    { namespace: "default", pod: "web-5d8c7f9b4-d3e4f", container: "web", cpuPeak: 0.6, cpuTypical: 0.3, memPeak: 180 * MiB, memTypical: 100 * MiB, hoursCovered: 700 },
   ];
 
   it("takes the worst-case (max) across the workload's pods", () => {
-    const ws = windowStatsFromUsage(rows, "default", "web", "web");
+    const ws = windowStatsFromUsage(rows, "default", "deployment", "web", "web");
     expect(ws.cpuPeak).toBeCloseTo(0.6);
     expect(ws.memPeak).toBe(200 * MiB);
     expect(ws.hoursCovered).toBe(720);
   });
 
   it("no matching pods -> empty stats (hoursCovered 0)", () => {
-    expect(windowStatsFromUsage(rows, "default", "redis", "redis").hoursCovered).toBe(0);
+    expect(windowStatsFromUsage(rows, "default", "deployment", "redis", "redis").hoursCovered).toBe(0);
   });
 });
 

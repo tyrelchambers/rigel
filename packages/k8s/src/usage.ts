@@ -98,9 +98,29 @@ export function mergeUsage(q: UsageQuerySet, stepSeconds: number): UsageRow[] {
   return [...map.values()];
 }
 
-/** Does a pod name belong to this workload? Matches the Swift `<name>-*` rule. */
-export function podBelongsTo(podName: string, workloadName: string): boolean {
-  return podName === workloadName || podName.startsWith(`${workloadName}-`);
+export type UsageWorkloadKind = "deployment" | "statefulset" | "daemonset";
+
+const GENERATED = "[a-z0-9]";
+
+function escapeName(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const POD_NAME_SUFFIX: Record<UsageWorkloadKind, string> = {
+  deployment: `-${GENERATED}{1,10}-${GENERATED}{5}`,
+  statefulset: "-\\d+",
+  daemonset: `-${GENERATED}{5}`,
+};
+
+/**
+ * Does a pod belong to this workload? Each controller names its pods in a fixed
+ * shape (a Deployment's are `<name>-<template hash>-<5 chars>`, a StatefulSet's
+ * `<name>-<ordinal>`, a DaemonSet's `<name>-<5 chars>`), so matching the whole
+ * shape keeps `api` from claiming `api-gateway`'s pods. Works for pods that no
+ * longer exist, which is most of a 30-day history.
+ */
+export function podBelongsTo(podName: string, workloadName: string, kind: UsageWorkloadKind): boolean {
+  return new RegExp(`^${escapeName(workloadName)}${POD_NAME_SUFFIX[kind]}$`).test(podName);
 }
 
 /**
@@ -111,6 +131,7 @@ export function podBelongsTo(podName: string, workloadName: string): boolean {
 export function windowStatsFromUsage(
   rows: UsageRow[],
   ns: string,
+  kind: UsageWorkloadKind,
   workload: string,
   container: string,
 ): UsageWindowStats {
@@ -122,7 +143,7 @@ export function windowStatsFromUsage(
   let hoursCovered = 0;
   for (const r of rows) {
     if (r.namespace !== ns || r.container !== container) continue;
-    if (!podBelongsTo(r.pod, workload)) continue;
+    if (!podBelongsTo(r.pod, workload, kind)) continue;
     matched = true;
     cpuPeak = Math.max(cpuPeak, r.cpuPeak);
     cpuTypical = Math.max(cpuTypical, r.cpuTypical);

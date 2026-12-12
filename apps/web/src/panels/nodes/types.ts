@@ -7,6 +7,7 @@ export interface NodeCondition {
   status: string; // "True" | "False" | "Unknown"
   reason?: string;
   message?: string;
+  lastTransitionTime?: string;
 }
 
 export interface NodeAddress {
@@ -27,6 +28,7 @@ export interface NodeTaint {
   key: string;
   value?: string;
   effect: string; // "NoSchedule" | "NoExecute" | "PreferNoSchedule"
+  timeAdded?: string;
 }
 
 export interface NodeSpec {

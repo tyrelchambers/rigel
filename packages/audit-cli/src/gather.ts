@@ -16,8 +16,8 @@ import {
   type PromBackend,
   type ServiceJson,
 } from "@rigel/k8s/src/prometheus";
-import { fetchUsage, windowStatsFromUsage } from "@rigel/k8s/src/usage";
-import type { PerfUsageProvider } from "@rigel/k8s";
+import { fetchUsage, windowStatsFromUsage, type UsageWorkloadKind } from "@rigel/k8s/src/usage";
+import type { AuditWorkloadKind, PerfUsageProvider } from "@rigel/k8s";
 import type { KubectlRunner } from "./kubectl";
 
 /** The five kinds the reliability/security/performance audits need, fetched in
@@ -102,14 +102,20 @@ export async function detectBackend(runner: KubectlRunner): Promise<PromBackend 
  *  `backend`, scoped to `namespace` (all namespaces when omitted). Returns
  *  `undefined` for a (namespace, workload, container) with no matching pods —
  *  the performance engine then skips its metrics-based checks for it. */
+const USAGE_KIND: Record<AuditWorkloadKind, UsageWorkloadKind> = {
+  Deployment: "deployment",
+  StatefulSet: "statefulset",
+  DaemonSet: "daemonset",
+};
+
 export async function gatherUsageProvider(
   runner: KubectlRunner,
   backend: PromBackend,
   namespace?: string,
 ): Promise<PerfUsageProvider> {
   const rows = await fetchUsage(runner, backend, namespace ?? "*");
-  return (ns, workload, container) => {
-    const stats = windowStatsFromUsage(rows, ns, workload, container);
+  return (ns, kind, workload, container) => {
+    const stats = windowStatsFromUsage(rows, ns, USAGE_KIND[kind], workload, container);
     if (stats.hoursCovered === 0) return undefined;
     return { cpuPeak: stats.cpuPeak, memPeak: stats.memPeak, hoursCovered: stats.hoursCovered };
   };

@@ -1,238 +1,185 @@
 import { useEffect, useMemo, useState } from "react";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faLock, faPencil } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import { useCluster, filterByNamespace } from "@/store/cluster";
 import { subscribe, unsubscribe } from "@/lib/ws";
 import { handoffToChat } from "@/lib/chatHandoff";
-import { viewYaml } from "@/store/yamlViewer";
+import { editYaml, viewYaml } from "@/store/yamlViewer";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
-import { ListRow } from "@/panels/components/ListRow";
-import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
-import { Button } from "@/components/ui/button";
+import { KindAccessNotice } from "@/components/KindAccessNotice";
 import type { ActionBlock } from "@/lib/api";
-import { TagPill } from "@/panels/components/TagPill";
 import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
+import { HealthGroupedList } from "@/panels/components/health/HealthGroupedList";
+import type { HealthEntry } from "@/panels/components/health/tones";
+import { LoadingState } from "@/panels/components/LoadingState";
 import { PanelHeader } from "@/panels/components/PanelHeader";
 import { PanelSearch } from "@/panels/components/PanelSearch";
-import { RelatedResources } from "@/panels/components/RelatedResources";
+import { PanelSelect } from "@/panels/components/PanelSelect";
+import { PanelSort, applySort } from "@/panels/components/PanelSort";
 import { useFocusRow } from "@/panels/components/useFocusRow";
-import { MetaChips } from "@/panels/components/MetaChips";
+import { buildIssueInput } from "@/panels/issues/useIssues";
 import type { Ingress } from "./types";
+import { IngressDrawer } from "./IngressDrawer";
 import { IngressEditor } from "./IngressEditor";
-import {
-  relativeAge,
-  className,
-  isTLS,
-  flattenRoutes,
-  externalAddress,
-  matchesSearch,
-  sortIngresses,
-} from "./ingressesDisplay";
+import { INGRESS_GROUPS, summarizeIngress, type IngressGroup, type IngressSummary } from "./ingressHealth";
+import type { IngressActions } from "./ingressMenu";
+import { IngressRow } from "./IngressRow";
+import { INGRESS_SORT_OPTIONS, className, matchesSearch, siteUrl } from "./ingressesDisplay";
 
-// ---------------------------------------------------------------------------
-// Read-only panel. Errors/Logs/Explain handoffs use handoffToChat.
-// ---------------------------------------------------------------------------
+type GroupBy = "health" | "namespace" | "class";
+
+type Entry = HealthEntry<Ingress, IngressSummary>;
+
+const SECTION_OF: Record<GroupBy, ((ing: Ingress) => string) | undefined> = {
+  health: undefined,
+  namespace: (ing) => ing.metadata.namespace ?? "default",
+  class: (ing) => (className(ing) === "—" ? "Cluster default" : className(ing)),
+};
+
+const WATCHED_KINDS = ["ingresses", "services", "pods", "secrets", "certificates.cert-manager.io"];
+
+function ingressKey(ing: Ingress): string {
+  return ing.metadata.uid;
+}
 
 export default function IngressesPanel() {
   const resources = useCluster((s) => s.resources);
+  const accessByKind = useCluster((s) => s.accessByKind);
   const isLoading = useCluster((s) => s.isLoading);
   const error = useCluster((s) => s.error);
   const namespaceFilter = useCluster((s) => s.namespaceFilter);
+  const access = accessByKind["ingresses"];
 
   const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [sortValue, setSortValue] = useState("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [groupFilter, setGroupFilter] = useState<IngressGroup | "all">("all");
+  const [groupBy, setGroupBy] = useState<GroupBy>("health");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [editTarget, setEditTarget] = useState<Ingress | null>(null);
   const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
 
-  function openEdit(ing: Ingress) {
-    setEditTarget(ing);
-  }
-
-  function handleDelete(ing: Ingress) {
-    setPendingAction({
-      kind: "deleteResource",
-      resourceKind: "ingress",
-      name: ing.metadata.name,
-      namespace: ing.metadata.namespace,
-      destructive: true,
-      label: `Delete ingress ${ing.metadata.name}`,
-    });
-  }
-
   useEffect(() => {
-    subscribe("ingresses", "*");
-    return () => unsubscribe("ingresses", "*");
+    for (const kind of WATCHED_KINDS) subscribe(kind, "*");
+    return () => {
+      for (const kind of WATCHED_KINDS) unsubscribe(kind, "*");
+    };
   }, []);
 
   const allIngresses = useMemo(
-    () => sortIngresses(filterByNamespace(resources["ingresses"], namespaceFilter) as Ingress[]),
+    () => filterByNamespace(resources["ingresses"], namespaceFilter) as Ingress[],
     [resources, namespaceFilter],
   );
-  const filtered = useMemo(
-    () => allIngresses.filter((i) => matchesSearch(i, search)),
-    [allIngresses, search],
+  const summaries = useMemo(() => {
+    const input = buildIssueInput(resources, accessByKind);
+    return new Map(allIngresses.map((ing) => [ing, summarizeIngress(ing, input)]));
+  }, [allIngresses, resources, accessByKind]);
+  const entries = useMemo<Entry[]>(() => {
+    const matched = allIngresses.filter((ing) => matchesSearch(ing, search));
+    const option = INGRESS_SORT_OPTIONS.find((o) => o.value === sortValue);
+    return applySort(matched, option, sortDir).map((item) => ({ item, key: ingressKey(item), summary: summaries.get(item)! }));
+  }, [allIngresses, summaries, search, sortValue, sortDir]);
+  const shown = groupFilter === "all" ? entries : entries.filter((e) => e.summary.group === groupFilter);
+  const selected = allIngresses.find((ing) => ingressKey(ing) === selectedKey);
+
+  useFocusRow(
+    "ingress",
+    allIngresses,
+    ingressKey,
+    (k) => {
+      setSelectedKey(k);
+      setGroupFilter("all");
+      setSearch("");
+      setCollapsed(new Set());
+    },
   );
 
-  const shown = filtered.length;
-
-  useFocusRow("ingress", allIngresses, (ing) => ing.metadata.uid, (k) => setExpanded((prev) => new Set(prev).add(k)));
-
-  function toggleExpand(uid: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
-      return next;
-    });
-  }
-
-  function askClaude(ing: Ingress, topic: "Errors" | "Logs" | "Explain") {
-    handoffToChat(buildHandoffPrompt("ingress", ing.metadata.name, ing.metadata.namespace, topic));
+  function actionsFor(ing: Ingress): IngressActions {
+    const { name, namespace } = ing.metadata;
+    const url = siteUrl(ing);
+    const topic = summaries.get(ing)?.group === "attention" ? "Errors" : "Explain";
+    return {
+      ask: () => handoffToChat(buildHandoffPrompt("ingress", name, namespace, topic)),
+      openSite: url ? () => window.open(url, "_blank", "noreferrer") : null,
+      edit: () => setEditTarget(ing),
+      editYaml: () => editYaml("ingress", name, namespace),
+      viewYaml: () => viewYaml("ingress", name, namespace),
+      remove: () =>
+        setPendingAction({
+          kind: "deleteResource",
+          resourceKind: "ingress",
+          name,
+          namespace,
+          destructive: true,
+          label: `Delete ingress ${name}`,
+        }),
+    };
   }
 
   return (
     <div className="flex h-full flex-col">
-      <PanelHeader
-        title="Ingresses"
-        subtitle="HTTP routing & TLS"
-        count={shown}
-        loading={isLoading}
-      >
-        <PanelSearch
-          value={search}
-          onValueChange={setSearch}
-          placeholder="Search ingresses…"
-          className="w-56"
+      <PanelHeader title="Ingresses" subtitle="HTTP routing & TLS" count={shown.length} loading={isLoading}>
+        <PanelSearch value={search} onValueChange={setSearch} placeholder="Search name, host, service" className="w-56" />
+        <PanelSelect value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)} ariaLabel="Group by" className="max-w-44">
+          <option value="health">Group: Health</option>
+          <option value="namespace">Group: Namespace</option>
+          <option value="class">Group: Class</option>
+        </PanelSelect>
+        <PanelSort
+          options={INGRESS_SORT_OPTIONS}
+          value={sortValue}
+          onValueChange={setSortValue}
+          direction={sortDir}
+          onDirectionChange={setSortDir}
         />
       </PanelHeader>
 
-      <div className="flex-1 overflow-auto">
-        {/* Error banner */}
-        {error && (
-          <pre className="bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
-            {error}
-          </pre>
+      {error && (
+        <pre className="shrink-0 bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
+          {error}
+        </pre>
+      )}
+
+      <HealthGroupedList
+        entries={entries}
+        groups={INGRESS_GROUPS}
+        filter={groupFilter}
+        onFilterChange={setGroupFilter}
+        sectionOf={SECTION_OF[groupBy]}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        renderRow={(entry) => (
+          <IngressRow
+            ingress={entry.item}
+            rowKey={entry.key}
+            summary={entry.summary}
+            selected={entry.key === selectedKey}
+            actions={actionsFor(entry.item)}
+            onSelect={() => setSelectedKey(entry.key === selectedKey ? null : entry.key)}
+          />
         )}
-
-        {/* Row list */}
-        <div className="flex flex-col gap-0.5 px-3 py-2">
-        {filtered.map((ing) => {
-          const uid = ing.metadata.uid;
-          const isOpen = expanded.has(uid);
-          const cls = className(ing);
-          const tls = isTLS(ing);
-          const routes = flattenRoutes(ing);
-          const primary = routes[0];
-
-          const rowMenu = (
-            <>
-              <ContextMenuItem onClick={() => askClaude(ing, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(ing, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(ing, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => openEdit(ing)}>Edit…</ContextMenuItem>
-              <ContextMenuItem onClick={() => viewYaml("ingress", ing.metadata.name, ing.metadata.namespace)}>View YAML…</ContextMenuItem>
-              <ContextMenuItem onClick={() => toggleExpand(uid)}>{isOpen ? "Collapse" : "Manage…"}</ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem variant="destructive" onClick={() => handleDelete(ing)}>Delete…</ContextMenuItem>
-            </>
-          );
-
-          return (
-            <ListRow
-              key={uid}
-              rowKey={uid}
-              isOpen={isOpen}
-              onToggle={() => toggleExpand(uid)}
-              contextMenu={rowMenu}
-              expandedContent={<IngressDetail ingress={ing} onEdit={() => openEdit(ing)} />}
-            >
-              {/* Two-line content (mirrors the Swift ingress row) */}
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                {/* Line 1: name · namespace · class · TLS */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleExpand(uid)}
-                    className="shrink-0 font-mono text-xs font-medium leading-none hover:underline text-foreground"
-                  >
-                    {ing.metadata.name}
-                  </button>
-
-                  <span
-                    className="text-3xs"
-                    style={{
-                      fontFamily: "ui-monospace, monospace",
-                      color: "var(--fg-tertiary)",
-                      background: "var(--surface-sunken)",
-                      padding: "1px 5px",
-                      borderRadius: 4,
-                      border: "1px solid #26272B",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {ing.metadata.namespace ?? "—"}
-                  </span>
-
-                  {cls !== "—" && <TagPill label={cls} />}
-
-                  {tls && (
-                    <span
-                      className="text-3xs"
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 3,
-                        fontWeight: 600,
-                        color: "var(--status-running)",
-                        background: "rgba(16, 185, 129, 0.13)",
-                        padding: "1px 6px",
-                        borderRadius: 4,
-                        whiteSpace: "nowrap",
-                      }}
-                      title="TLS enabled"
-                    >
-                      <FontAwesomeIcon icon={faLock} className="size-[9px]" />
-                      TLS
-                    </span>
-                  )}
-                </div>
-
-                {/* Line 2: primary route — host / → service:port */}
-                {primary && (
-                  <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
-                    <span className="truncate" style={{ color: "var(--fg-primary)" }} title={primary.host}>
-                      {primary.host}
-                    </span>
-                    <span style={{ color: "var(--fg-tertiary)", flexShrink: 0 }}>{primary.path}</span>
-                    <span style={{ color: "var(--fg-tertiary)", flexShrink: 0 }}>→</span>
-                    <span
-                      className="truncate"
-                      style={{ color: "var(--accent-primary)", flexShrink: 0 }}
-                      title={`${primary.service}${primary.port ? `:${primary.port}` : ""}`}
-                    >
-                      {primary.service}
-                      {primary.port ? `:${primary.port}` : ""}
-                    </span>
-                    {routes.length > 1 && (
-                      <span style={{ color: "var(--fg-tertiary)", flexShrink: 0 }}>+{routes.length - 1}</span>
-                    )}
-                  </div>
-                )}
-              </div>
-            </ListRow>
-          );
-        })}
-      </div>
-
-        {/* Empty / filtered-to-zero states */}
-        {!isLoading && allIngresses.length === 0 && (
-          <p className="px-4 py-4 text-sm text-muted-foreground">No ingresses found</p>
+        drawer={
+          selected && (
+            <IngressDrawer
+              key={selectedKey}
+              ingress={selected}
+              summary={summaries.get(selected)!}
+              actions={actionsFor(selected)}
+              onClose={() => setSelectedKey(null)}
+            />
+          )
+        }
+      >
+        {isLoading && allIngresses.length === 0 && <LoadingState message="Loading ingresses…" />}
+        {allIngresses.length === 0 &&
+          (access && access.status !== "ok" ? (
+            <KindAccessNotice kind="ingresses" access={access} />
+          ) : (
+            !isLoading && <p className="px-4 py-4 text-sm text-muted-foreground">No ingresses found</p>
+          ))}
+        {!isLoading && allIngresses.length > 0 && shown.length === 0 && (
+          <p className="px-5 py-4 text-sm text-muted-foreground">No ingresses match your filters</p>
         )}
-        {!isLoading && allIngresses.length > 0 && filtered.length === 0 && (
-          <p className="px-4 py-4 text-sm text-muted-foreground">No ingresses match search</p>
-        )}
-      </div>
+      </HealthGroupedList>
 
       <IngressEditor
         target={editTarget}
@@ -241,103 +188,7 @@ export default function IngressesPanel() {
         onApplied={() => setEditTarget(null)}
       />
 
-      <ConfirmSheet
-        action={pendingAction}
-        open={!!pendingAction}
-        onClose={() => setPendingAction(null)}
-      />
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Expanded detail: ROUTES, TLS (if any), DETAILS
-// ---------------------------------------------------------------------------
-
-function IngressDetail({ ingress, onEdit }: { ingress: Ingress; onEdit: () => void }) {
-  const routes = flattenRoutes(ingress);
-  const tlsEntries = ingress.spec?.tls ?? [];
-  const cls = className(ingress);
-  const external = externalAddress(ingress);
-
-  return (
-    <div className="space-y-3">
-      {/* Manage */}
-      <div className="flex items-center justify-end">
-        <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs" onClick={onEdit}>
-          <FontAwesomeIcon icon={faPencil} className="size-3" />
-          Edit
-        </Button>
-      </div>
-
-      {/* ROUTES */}
-      <div className="space-y-1">
-        <h3 className="text-3xs font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-          Routes ({routes.length})
-        </h3>
-        {routes.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No routing rules</p>
-        ) : (
-          <table className="text-xs font-mono">
-            <tbody>
-              {routes.map((r, i) => (
-                <tr key={`${r.host}-${r.path}-${i}`}>
-                  <td className="pr-4" style={{ color: "var(--fg-tertiary)" }}>{r.host}</td>
-                  <td className="pr-2">{r.path}</td>
-                  <td className="px-2" style={{ color: "var(--fg-tertiary)" }}>→</td>
-                  <td style={{ color: "var(--fg-secondary)" }}>
-                    {r.service}
-                    {r.port ? `:${r.port}` : ""}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {/* TLS (only when present) */}
-      {tlsEntries.length > 0 && (
-        <div className="space-y-1">
-          <h3 className="text-3xs font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-            TLS
-          </h3>
-          <ul className="space-y-0.5 text-xs font-mono" style={{ color: "var(--fg-secondary)" }}>
-            {tlsEntries.map((t, i) => {
-              const h = (t.hosts ?? []).join(", ") || "—";
-              return (
-                <li key={`${t.secretName ?? "tls"}-${i}`}>
-                  {h} → {t.secretName ?? "—"}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
-
-      {/* DETAILS: class + external address */}
-      <div className="space-y-1">
-        <h3 className="text-3xs font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-          Details
-        </h3>
-        <dl
-          className="grid gap-x-4 gap-y-0.5 text-xs font-mono"
-          style={{ gridTemplateColumns: "6rem 1fr" }}
-        >
-          <dt style={{ color: "var(--fg-tertiary)" }}>CLASS</dt>
-          <dd style={{ color: "var(--fg-secondary)" }}>{cls}</dd>
-          <dt style={{ color: "var(--fg-tertiary)" }}>ADDRESS</dt>
-          <dd className="break-all" style={{ color: "var(--fg-secondary)" }}>{external ?? "—"}</dd>
-          <dt style={{ color: "var(--fg-tertiary)" }}>AGE</dt>
-          <dd style={{ color: "var(--fg-secondary)" }}>{relativeAge(ingress.metadata.creationTimestamp)} ago</dd>
-        </dl>
-      </div>
-
-      <MetaChips title="Labels" entries={ingress.metadata.labels} />
-      <MetaChips title="Annotations" entries={ingress.metadata.annotations} />
-
-      {/* Related resources */}
-      <RelatedResources sourceKind="ingress" source={ingress} />
+      <ConfirmSheet action={pendingAction} open={!!pendingAction} onClose={() => setPendingAction(null)} />
     </div>
   );
 }

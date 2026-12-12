@@ -14,6 +14,8 @@ export interface WorkloadMeta {
   creationTimestamp?: string; // ISO 8601
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
+  generation?: number;
+  ownerReferences?: { kind?: string; name?: string; uid?: string }[];
 }
 
 /** Pod template embedded in a workload spec. */
@@ -53,6 +55,7 @@ export interface StatefulSetSpec {
 export interface StatefulSetStatus {
   replicas?: number;
   readyReplicas?: number;
+  updatedReplicas?: number;
 }
 
 export interface StatefulSet {
@@ -127,6 +130,7 @@ export interface CronJobSpec {
   schedule?: string;
   suspend?: boolean;
   concurrencyPolicy?: string;
+  timeZone?: string;
   successfulJobsHistoryLimit?: number;
   failedJobsHistoryLimit?: number;
   jobTemplate?: { spec?: JobSpec };
@@ -135,6 +139,7 @@ export interface CronJobSpec {
 export interface CronJobStatus {
   active?: ActiveObjectRef[];
   lastScheduleTime?: string; // ISO 8601
+  lastSuccessfulTime?: string; // ISO 8601
 }
 
 export interface CronJob {

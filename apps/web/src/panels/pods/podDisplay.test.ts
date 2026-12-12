@@ -4,14 +4,14 @@ import {
   relativeAge,
   humanAge,
   phaseColorClass,
+  sortPods,
   readyText,
   restartCount,
+  containerState,
   podHasError,
   matchesSearch,
   matchesNode,
-  sortPods,
   podSortOptions,
-  matchesPhase,
 } from "./podDisplay";
 
 function pod(overrides: Partial<Pod> = {}): Pod {
@@ -228,32 +228,20 @@ describe("podSortOptions", () => {
   });
 });
 
-describe("matchesPhase", () => {
-  test("all matches everything", () => {
-    expect(matchesPhase(pod({}), "all")).toBe(true);
+describe("containerState", () => {
+  const base = { name: "web", ready: false, restartCount: 0 };
+  test("ready containers need no label", () => {
+    expect(containerState({ ...base, ready: true })).toEqual({ tone: "ok", label: null });
   });
-  test("failed matches Failed phase", () => {
-    expect(matchesPhase(pod({ status: { phase: "Failed" } }), "failed")).toBe(true);
-    expect(matchesPhase(pod({}), "failed")).toBe(false);
+  test("error reasons and nonzero exits are failing", () => {
+    expect(containerState({ ...base, state: { waiting: { reason: "CrashLoopBackOff" } } })).toEqual({ tone: "failing", label: "CrashLoopBackOff" });
+    expect(containerState({ ...base, state: { terminated: { reason: "OOMKilled", exitCode: 137 } } })).toEqual({ tone: "failing", label: "OOMKilled, code 137" });
   });
-  test("notReady matches when a container is not ready", () => {
-    const p = pod({ status: { phase: "Running", containerStatuses: [{ name: "c", ready: false, restartCount: 0 } as any] } });
-    expect(matchesPhase(p, "notReady")).toBe(true);
+  test("a clean exit is finished", () => {
+    expect(containerState({ ...base, state: { terminated: { reason: "Completed", exitCode: 0 } } })).toEqual({ tone: "inactive", label: "Completed" });
   });
-  test("running matches Running phase", () => {
-    expect(matchesPhase(pod({ status: { phase: "Running" } }), "running")).toBe(true);
-    expect(matchesPhase(pod({ status: { phase: "Pending" } }), "running")).toBe(false);
-  });
-  test("pending matches Pending phase", () => {
-    expect(matchesPhase(pod({ status: { phase: "Pending" } }), "pending")).toBe(true);
-    expect(matchesPhase(pod({ status: { phase: "Running" } }), "pending")).toBe(false);
-  });
-  test("crashloop matches error pods via podHasError", () => {
-    const crashing = pod({ status: { containerStatuses: [{ name: "c", ready: false, restartCount: 9, state: { waiting: { reason: "CrashLoopBackOff" } } } as any] } });
-    const failed = pod({ status: { phase: "Failed" } });
-    const healthy = pod({ status: { phase: "Running", containerStatuses: [{ name: "c", ready: true, restartCount: 0 } as any] } });
-    expect(matchesPhase(crashing, "crashloop")).toBe(true);
-    expect(matchesPhase(failed, "crashloop")).toBe(true);
-    expect(matchesPhase(healthy, "crashloop")).toBe(false);
+  test("anything else is still starting", () => {
+    expect(containerState({ ...base, state: { waiting: { reason: "ContainerCreating" } } }).tone).toBe("progressing");
+    expect(containerState(undefined).tone).toBe("progressing");
   });
 });

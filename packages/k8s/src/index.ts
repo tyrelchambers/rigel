@@ -429,6 +429,7 @@ export interface ObjectMeta {
   namespace?: string;
   uid: string;
   creationTimestamp?: string; // ISO 8601
+  resourceVersion?: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }

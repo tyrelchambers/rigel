@@ -3,7 +3,9 @@
 // no I/O. Usage comes from a Prometheus/VictoriaMetrics backend via the server
 // (see windowStatsFromUsage); there is no in-browser sampler.
 
+import { SOURCE_REPO_ANNOTATION } from "@/panels/gitops/linkSource";
 import {
+  DEFAULT_MARGINS,
   analyzeContainer,
   parseQuantity,
   summarizeWorkload,
@@ -27,8 +29,9 @@ export { podBelongsTo, windowStatsFromUsage, type UsageRow };
 
 /** Minimal shape of a workload object from the store (deploy/sts/ds). */
 export interface WorkloadObject {
-  metadata: { name: string; namespace?: string };
+  metadata: { name: string; namespace?: string; uid?: string; generation?: number; annotations?: Record<string, string> };
   spec?: {
+    replicas?: number;
     template?: {
       spec?: {
         containers?: Array<{
@@ -41,6 +44,57 @@ export interface WorkloadObject {
       };
     };
   };
+  status?: { desiredNumberScheduled?: number };
+}
+
+/** The pod fields the OOM check reads. */
+export interface PodObject {
+  metadata: { name: string; namespace?: string };
+  status?: {
+    containerStatuses?: Array<{
+      name: string;
+      state?: { terminated?: { reason?: string } };
+      lastState?: { terminated?: { reason?: string } };
+    }>;
+  };
+}
+
+interface NamespaceObject {
+  metadata: { name: string; annotations?: Record<string, string> };
+}
+
+export const CPU_MARGIN_ANNOTATION = "rigel.dev/cpu-margin";
+export const MEMORY_MARGIN_ANNOTATION = "rigel.dev/memory-margin";
+const MAX_MARGIN = 10;
+
+function marginOf(annotations: Record<string, string> | undefined, key: string): number | undefined {
+  const value = Number(annotations?.[key]);
+  return Number.isFinite(value) && value >= 1 && value <= MAX_MARGIN ? value : undefined;
+}
+
+/** Safety margins from the workload's annotations, then its namespace's, then the defaults. */
+export function marginsFor(
+  workload: Record<string, string> | undefined,
+  namespace: Record<string, string> | undefined,
+): Pick<WorkloadRightSizing, "margins" | "marginsSource"> {
+  for (const [annotations, source] of [[workload, "workload"], [namespace, "namespace"]] as const) {
+    const cpu = marginOf(annotations, CPU_MARGIN_ANNOTATION);
+    const memory = marginOf(annotations, MEMORY_MARGIN_ANNOTATION);
+    if (cpu !== undefined || memory !== undefined) {
+      return { margins: { cpu: cpu ?? DEFAULT_MARGINS.cpu, memory: memory ?? DEFAULT_MARGINS.memory }, marginsSource: source };
+    }
+  }
+  return { margins: DEFAULT_MARGINS, marginsSource: "default" };
+}
+
+function wasOomKilled(pods: PodObject[], container: string): boolean {
+  return pods.some((p) =>
+    (p.status?.containerStatuses ?? []).some(
+      (c) =>
+        c.name === container &&
+        (c.state?.terminated?.reason === "OOMKilled" || c.lastState?.terminated?.reason === "OOMKilled"),
+    ),
+  );
 }
 
 /** Parse a container's spec resources into cores/bytes. */
@@ -70,9 +124,10 @@ const KIND_MAP: Record<string, WorkloadKind> = {
   daemonsets: "daemonset",
 };
 
-/** Resolves historical usage stats for a (namespace, workload, container). */
+/** Resolves historical usage stats for a (namespace, kind, workload, container). */
 export type WindowStatsProvider = (
   namespace: string,
+  kind: WorkloadKind,
   workload: string,
   container: string,
 ) => WindowStats;
@@ -80,27 +135,48 @@ export type WindowStatsProvider = (
 /**
  * Build WorkloadRightSizing rows from store workloads, reading usage stats from
  * `statsFor` (windowStatsFromUsage, backed by the Prometheus/VictoriaMetrics
- * backend).
- *
- * @param byKind  store resource maps keyed by watch-kind
- *                ("deployments"|"statefulsets"|"daemonsets")
+ * backend). `store` holds the watched slices keyed by kind; pods feed the OOM
+ * check and namespaces their safety margins.
  */
 export function buildRightSizing(
-  byKind: Record<string, Record<string, WorkloadObject>>,
+  store: Record<string, Record<string, unknown>>,
   statsFor: WindowStatsProvider,
 ): WorkloadRightSizing[] {
+  const pods = Object.values(store.pods ?? {}) as PodObject[];
+  const namespaces = new Map(
+    (Object.values(store.namespaces ?? {}) as NamespaceObject[]).map((n) => [n.metadata.name, n.metadata.annotations]),
+  );
   const out: WorkloadRightSizing[] = [];
   for (const [watchKind, kind] of Object.entries(KIND_MAP)) {
-    const objs = byKind[watchKind] ?? {};
-    for (const obj of Object.values(objs)) {
+    for (const obj of Object.values(store[watchKind] ?? {}) as WorkloadObject[]) {
       const ns = obj.metadata.namespace ?? "default";
       const name = obj.metadata.name;
       const containers = obj.spec?.template?.spec?.containers ?? [];
       if (containers.length === 0) continue;
+      const own = pods.filter((p) => (p.metadata.namespace ?? "default") === ns && podBelongsTo(p.metadata.name, name, kind));
+      const { margins, marginsSource } = marginsFor(obj.metadata.annotations, namespaces.get(ns));
       const results = containers.map((c) =>
-        analyzeContainer(containerResources(c), statsFor(ns, name, c.name)),
+        analyzeContainer(containerResources(c), statsFor(ns, kind, name, c.name), {
+          margins,
+          oomKilled: wasOomKilled(own, c.name),
+        }),
       );
-      out.push(summarizeWorkload(kind, name, ns, results));
+      out.push(
+        summarizeWorkload(
+          {
+            kind,
+            name,
+            namespace: ns,
+            uid: obj.metadata.uid,
+            generation: obj.metadata.generation,
+            replicas: kind === "daemonset" ? (obj.status?.desiredNumberScheduled ?? 1) : (obj.spec?.replicas ?? 1),
+            margins,
+            marginsSource,
+            linkedSource: obj.metadata.annotations?.[SOURCE_REPO_ANNOTATION] ?? null,
+          },
+          results,
+        ),
+      );
     }
   }
   return out;

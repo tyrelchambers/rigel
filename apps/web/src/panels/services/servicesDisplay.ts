@@ -1,14 +1,13 @@
 import type { Service, ServicePort } from "./types";
 import type { Pod } from "../pods/types";
+import type { SortOption } from "@/panels/components/PanelSort";
+import { selectorMatches } from "@/lib/relatedResources";
 
 /**
  * Pure display helpers for the Services panel. Mirrors the Swift `Service`
  * computed properties (`portSummaries`, `externalAddress`, `isExternalName`)
  * and `ServicesViewModel` derivations. See `docs/parity/services.md`.
  */
-
-// Re-export the shared relativeAge so the panel imports one age formatter.
-export { relativeAge } from "../pods/podDisplay";
 
 /** `spec.type` or the Kubernetes default "ClusterIP". */
 export function typeLabel(service: Service): string {
@@ -20,18 +19,11 @@ export function isExternalName(service: Service): boolean {
   return typeLabel(service) === "ExternalName";
 }
 
-/**
- * Format a single port. Mirrors Swift `Service.portSummaries`:
- *   head  = nodePort ? `${port}:${nodePort}` : `${port}`
- *   arrow = targetPort && targetPort !== String(port) ? `→${targetPort}` : ""
- *   => `${head}${arrow}/${protocol ?? "TCP"}`
- * Examples: "80/TCP", "80→8080/TCP", "8080:30080→9090/TCP".
- */
 export function portSummary(p: ServicePort): string {
-  const head = p.nodePort != null ? `${p.port}:${p.nodePort}` : `${p.port}`;
   const target = p.targetPort != null ? String(p.targetPort) : undefined;
-  const arrow = target != null && target !== String(p.port) ? `→${target}` : "";
-  return `${head}${arrow}/${p.protocol ?? "TCP"}`;
+  const arrow = target != null && target !== String(p.port) ? ` → ${target}` : "";
+  const node = p.nodePort != null ? ` (node ${p.nodePort})` : "";
+  return `${p.port}${arrow}${node}`;
 }
 
 /** Formatted summary for each port (empty array when there are no ports). */
@@ -61,24 +53,17 @@ export function externalAddress(service: Service): string | null {
   return null;
 }
 
-/**
- * Endpoint count: number of pods in the service's namespace whose labels are a
- * superset of `spec.selector`. Returns `null` when the service has no selector
- * (headless / ExternalName). Mirrors `ServicesViewModel.endpointCount(for:)`
- * which calls `cache.pods(matchingLabels:in:)`.
- *
- * NOTE: the web store keys pods by `metadata.name` only, so the caller passes
- * the full pod list; we filter to the service namespace here.
- */
-export function endpointCount(service: Service, pods: Pod[]): number | null {
+export function servicePods(service: Service, pods: Pod[]): Pod[] | null {
   const selector = service.spec?.selector;
   if (!selector || Object.keys(selector).length === 0) return null;
-  const ns = service.metadata.namespace;
-  return pods.filter((pod) => {
-    if (pod.metadata.namespace !== ns) return false;
-    const labels = pod.metadata.labels ?? {};
-    return Object.entries(selector).every(([k, v]) => labels[k] === v);
-  }).length;
+  const namespace = service.metadata.namespace ?? "default";
+  return pods.filter(
+    (pod) =>
+      (pod.metadata.namespace ?? "default") === namespace &&
+      !pod.metadata.deletionTimestamp &&
+      pod.status?.phase !== "Succeeded" &&
+      selectorMatches(selector, pod.metadata.labels),
+  );
 }
 
 /**
@@ -102,15 +87,21 @@ export function matchesSearch(service: Service, query: string): boolean {
   return fields.some((f) => f.toLowerCase().includes(q));
 }
 
-/** Stable display sort: namespace, then name. */
-export function sortServices(services: Service[]): Service[] {
-  return [...services].sort((a, b) => {
-    const ns = (a.metadata.namespace ?? "").localeCompare(b.metadata.namespace ?? "");
-    if (ns !== 0) return ns;
-    return a.metadata.name.localeCompare(b.metadata.name);
-  });
+export function canForward(service: Service, port: ServicePort): boolean {
+  return !isExternalName(service) && (port.protocol ?? "TCP") === "TCP";
 }
 
-// Long-form age ("165 days") now lives in the shared age home (podDisplay),
-// alongside the compact `relativeAge`, so there is one formatter for every panel.
-export { humanAge } from "../pods/podDisplay";
+const byName = (a: Service, b: Service) => a.metadata.name.localeCompare(b.metadata.name);
+
+const createdAt = (s: Service) => Date.parse(s.metadata.creationTimestamp ?? "") || 0;
+
+export const SERVICE_SORT_OPTIONS: SortOption<Service>[] = [
+  { value: "name", label: "Name", compare: byName },
+  {
+    value: "namespace",
+    label: "Namespace",
+    compare: (a, b) => (a.metadata.namespace ?? "").localeCompare(b.metadata.namespace ?? "") || byName(a, b),
+  },
+  { value: "type", label: "Type", compare: (a, b) => typeLabel(a).localeCompare(typeLabel(b)) || byName(a, b) },
+  { value: "age", label: "Age", compare: (a, b) => createdAt(a) - createdAt(b) || byName(a, b) },
+];

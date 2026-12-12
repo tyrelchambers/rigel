@@ -7,10 +7,10 @@ import {
   portSummary,
   portSummaries,
   externalAddress,
-  endpointCount,
+  servicePods,
   matchesSearch,
-  sortServices,
-  humanAge,
+  canForward,
+  SERVICE_SORT_OPTIONS,
 } from "./servicesDisplay";
 
 function service(overrides: Partial<Service> = {}): Service {
@@ -44,28 +44,25 @@ describe("typeLabel / isExternalName", () => {
 
 describe("portSummary", () => {
   test("plain port defaults protocol to TCP", () => {
-    expect(portSummary({ port: 443 } as ServicePort)).toBe("443/TCP");
-  });
-  test("uses provided protocol", () => {
-    expect(portSummary({ port: 53, protocol: "UDP" } as ServicePort)).toBe("53/UDP");
+    expect(portSummary({ port: 443 } as ServicePort)).toBe("443");
   });
   test("targetPort differing from port adds arrow", () => {
-    expect(portSummary({ port: 80, targetPort: 8080 } as ServicePort)).toBe("80→8080/TCP");
+    expect(portSummary({ port: 80, targetPort: 8080 } as ServicePort)).toBe("80 → 8080");
   });
   test("targetPort equal to port (numeric vs string) omits arrow", () => {
-    expect(portSummary({ port: 80, targetPort: 80 } as ServicePort)).toBe("80/TCP");
-    expect(portSummary({ port: 80, targetPort: "80" } as ServicePort)).toBe("80/TCP");
+    expect(portSummary({ port: 80, targetPort: 80 } as ServicePort)).toBe("80");
+    expect(portSummary({ port: 80, targetPort: "80" } as ServicePort)).toBe("80");
   });
   test("named targetPort always shows arrow", () => {
-    expect(portSummary({ port: 80, targetPort: "http" } as ServicePort)).toBe("80→http/TCP");
+    expect(portSummary({ port: 80, targetPort: "http" } as ServicePort)).toBe("80 → http");
   });
-  test("nodePort prefixes head; full form", () => {
+  test("nodePort comes last", () => {
     expect(
       portSummary({ port: 8080, nodePort: 30080, targetPort: 9090, protocol: "TCP" } as ServicePort),
-    ).toBe("8080:30080→9090/TCP");
+    ).toBe("8080 → 9090 (node 30080)");
   });
   test("nodePort without differing targetPort", () => {
-    expect(portSummary({ port: 80, nodePort: 30080 } as ServicePort)).toBe("80:30080/TCP");
+    expect(portSummary({ port: 80, nodePort: 30080 } as ServicePort)).toBe("80 (node 30080)");
   });
 });
 
@@ -80,7 +77,7 @@ describe("portSummaries", () => {
         { port: 80, targetPort: 8080 },
         { port: 443 },
       ] as ServicePort[]),
-    ).toEqual(["80→8080/TCP", "443/TCP"]);
+    ).toEqual(["80 → 8080", "443"]);
   });
 });
 
@@ -109,10 +106,10 @@ describe("externalAddress", () => {
   });
 });
 
-describe("endpointCount", () => {
+describe("servicePods", () => {
   test("null when no selector", () => {
-    expect(endpointCount(service(), [])).toBeNull();
-    expect(endpointCount(service({ spec: { selector: {} } }), [])).toBeNull();
+    expect(servicePods(service(), [])).toBeNull();
+    expect(servicePods(service({ spec: { selector: {} } }), [])).toBeNull();
   });
   test("counts pods matching selector in same namespace", () => {
     const svc = service({ spec: { selector: { app: "web" } } });
@@ -122,7 +119,14 @@ describe("endpointCount", () => {
       pod("c", "default", { app: "api" }),
       pod("d", "other", { app: "web" }),
     ];
-    expect(endpointCount(svc, pods)).toBe(2);
+    expect(servicePods(svc, pods)?.map((p) => p.metadata.name)).toEqual(["a", "b"]);
+  });
+  test("skips pods that are finished or shutting down", () => {
+    const svc = service({ spec: { selector: { app: "web" } } });
+    const done = { ...pod("a", "default", { app: "web" }), status: { phase: "Succeeded" } };
+    const going = pod("b", "default", { app: "web" });
+    going.metadata.deletionTimestamp = "2026-06-09T12:00:00Z";
+    expect(servicePods(svc, [done, going])).toEqual([]);
   });
   test("requires all selector keys to match", () => {
     const svc = service({ spec: { selector: { app: "web", tier: "frontend" } } });
@@ -130,11 +134,11 @@ describe("endpointCount", () => {
       pod("a", "default", { app: "web", tier: "frontend" }),
       pod("b", "default", { app: "web" }),
     ];
-    expect(endpointCount(svc, pods)).toBe(1);
+    expect(servicePods(svc, pods)).toHaveLength(1);
   });
   test("zero when no pods match", () => {
     const svc = service({ spec: { selector: { app: "web" } } });
-    expect(endpointCount(svc, [pod("a", "default", { app: "api" })])).toBe(0);
+    expect(servicePods(svc, [pod("a", "default", { app: "api" })])).toEqual([]);
   });
 });
 
@@ -156,7 +160,7 @@ describe("matchesSearch", () => {
     expect(matchesSearch(svc, "10.96")).toBe(true);
   });
   test("matches formatted port summary", () => {
-    expect(matchesSearch(svc, "80→8080")).toBe(true);
+    expect(matchesSearch(svc, "80 → 8080")).toBe(true);
     expect(matchesSearch(svc, "8080")).toBe(true);
   });
   test("matches selector key=value", () => {
@@ -167,39 +171,25 @@ describe("matchesSearch", () => {
   });
 });
 
-describe("sortServices", () => {
-  test("by namespace then name, stable", () => {
-    const services = [
+describe("canForward", () => {
+  const port = { port: 80 } as ServicePort;
+  test("TCP only", () => {
+    expect(canForward(service(), port)).toBe(true);
+    expect(canForward(service(), { ...port, protocol: "UDP" })).toBe(false);
+  });
+  test("never for ExternalName", () => {
+    expect(canForward(service({ spec: { type: "ExternalName" } }), port)).toBe(false);
+  });
+});
+
+describe("SERVICE_SORT_OPTIONS", () => {
+  test("namespace sorts by namespace then name", () => {
+    const list = [
       service({ metadata: { name: "b", namespace: "ns2", uid: "1" } }),
       service({ metadata: { name: "a", namespace: "ns2", uid: "2" } }),
       service({ metadata: { name: "z", namespace: "ns1", uid: "3" } }),
     ];
-    expect(sortServices(services).map((s) => `${s.metadata.namespace}/${s.metadata.name}`)).toEqual([
-      "ns1/z",
-      "ns2/a",
-      "ns2/b",
-    ]);
-  });
-});
-
-const NOW = 1_700_000_000_000;
-describe("humanAge", () => {
-  test("days plural / singular", () => {
-    expect(humanAge(new Date(NOW - 165 * 86400_000).toISOString(), NOW)).toBe("165 days");
-    expect(humanAge(new Date(NOW - 1 * 86400_000).toISOString(), NOW)).toBe("1 day");
-  });
-  test("hours and minutes", () => {
-    expect(humanAge(new Date(NOW - 3 * 3600_000).toISOString(), NOW)).toBe("3 hours");
-    expect(humanAge(new Date(NOW - 5 * 60_000).toISOString(), NOW)).toBe("5 minutes");
-  });
-  test("just now and missing", () => {
-    expect(humanAge(new Date(NOW - 10_000).toISOString(), NOW)).toBe("just now");
-    expect(humanAge(undefined, NOW)).toBe("—");
-  });
-  test("invalid ISO, future, and the minute boundary", () => {
-    expect(humanAge("not-a-date", NOW)).toBe("—");
-    expect(humanAge(new Date(NOW + 5_000).toISOString(), NOW)).toBe("just now");
-    expect(humanAge(new Date(NOW - 59_000).toISOString(), NOW)).toBe("just now");
-    expect(humanAge(new Date(NOW - 60_000).toISOString(), NOW)).toBe("1 minute");
+    const { compare } = SERVICE_SORT_OPTIONS.find((o) => o.value === "namespace")!;
+    expect(list.sort(compare).map((s) => s.metadata.name)).toEqual(["z", "a", "b"]);
   });
 });

@@ -1,7 +1,9 @@
 import { describe, test, expect } from "vitest";
 import {
   analyzeContainer,
-  reclaimableMemBytes,
+  reclaimablePerPod,
+  suggestionChanges,
+  hasChanges,
   summarizeWorkload,
   parseQuantity,
   formatCpuCores,
@@ -11,7 +13,7 @@ import {
   quantityToString,
   suggestionYaml,
   suggestionQuantities,
-  sortWorkloads,
+  RIGHT_SIZING_SORT_OPTIONS,
   matchesSearch,
   worstVerdict,
 } from "./displayHelper";
@@ -102,114 +104,129 @@ describe("cpuToString / memToString", () => {
 
 // --- Verdict logic ----------------------------------------------------------
 
+const OPTS = { margins: { cpu: 1.5, memory: 1.2 }, oomKilled: false };
+const analyze = (r: ContainerResources, s: WindowStats, oomKilled = false) => analyzeContainer(r, s, { ...OPTS, oomKilled });
+const WEEK = 7 * 24;
+const sized = { cpuRequest: 0.25, cpuLimit: 0.5, memRequest: 256 * MiB, memLimit: 512 * MiB };
+
 describe("analyzeContainer verdicts", () => {
   test("insufficient data when hoursCovered < 24", () => {
-    const r = analyzeContainer(res({}), stats({ hoursCovered: 5 }));
+    const r = analyze(res({}), stats({ hoursCovered: 5 }));
     expect(r.verdict).toBe("insufficientData");
     expect(r.rationale).toContain("5h");
-    expect(r.suggestedCpuRequest).toBeUndefined();
+    expect(r.changes).toEqual({});
   });
 
-  test("at-risk: memory peak ≥ 90% of limit", () => {
-    const r = analyzeContainer(
+  test("at-risk memory changes only the memory limit", () => {
+    const r = analyze(
       res({ cpuRequest: 0.1, cpuLimit: 1, memRequest: 100 * MiB, memLimit: 100 * MiB }),
-      stats({ memPeak: 95 * MiB, memTypical: 50 * MiB, cpuPeak: 0.2, cpuTypical: 0.1 }),
+      stats({ memPeak: 95 * MiB, memTypical: 50 * MiB, cpuPeak: 0.2, cpuTypical: 0.01 }),
     );
     expect(r.verdict).toBe("atRisk");
     expect(r.rationale).toContain("OOM");
+    expect(r.changes).toEqual({ memLimit: 120 * MiB });
   });
 
-  test("at-risk: cpu peak ≥ 95% of limit", () => {
-    const r = analyzeContainer(
+  test("at-risk cpu changes only the cpu limit", () => {
+    const r = analyze(
       res({ cpuRequest: 0.1, cpuLimit: 1, memRequest: 100 * MiB, memLimit: 1 * GiB }),
       stats({ cpuPeak: 0.96, cpuTypical: 0.3, memPeak: 100 * MiB, memTypical: 50 * MiB }),
     );
     expect(r.verdict).toBe("atRisk");
     expect(r.rationale).toContain("throttling");
+    expect(Object.keys(r.changes)).toEqual(["cpuLimit"]);
+    expect(r.changes.cpuLimit).toBeCloseTo(1.5);
   });
 
-  test("unset: missing any request/limit", () => {
-    const r = analyzeContainer(
-      res({ cpuRequest: 0.1, cpuLimit: 1, memRequest: 100 * MiB /* memLimit missing */ }),
+  test("an OOM kill is a risk even without enough data, and raises the limit", () => {
+    const r = analyze(res(sized), stats({ hoursCovered: 2, memPeak: 300 * MiB }), true);
+    expect(r).toMatchObject({ verdict: "atRisk", resource: "memory", oomKilled: true });
+    expect(r.changes).toEqual({ memLimit: 768 * MiB });
+  });
+
+  test("unset fills in only what is missing", () => {
+    const r = analyze(
+      res({ cpuRequest: 0.1, cpuLimit: 1, memRequest: 100 * MiB }),
       stats({ cpuPeak: 0.2, cpuTypical: 0.1, memPeak: 50 * MiB, memTypical: 30 * MiB }),
     );
     expect(r.verdict).toBe("unset");
+    expect(r.changes).toEqual({ memLimit: 100 * MiB });
   });
 
-  test("over-provisioned: memory request > 2× typical and slack > 128MiB", () => {
-    const r = analyzeContainer(
+  test("over-provisioned memory lowers only the memory request after a week", () => {
+    const r = analyze(
       res({ cpuRequest: 0.2, cpuLimit: 1, memRequest: 1 * GiB, memLimit: 2 * GiB }),
-      stats({ memPeak: 300 * MiB, memTypical: 200 * MiB, cpuPeak: 0.3, cpuTypical: 0.15 }),
+      stats({ memPeak: 300 * MiB, memTypical: 200 * MiB, cpuPeak: 0.3, cpuTypical: 0.15, hoursCovered: WEEK }),
     );
     expect(r.verdict).toBe("overProvisioned");
+    expect(r.changes).toEqual({ memRequest: 200 * MiB });
   });
 
-  test("over-provisioned: cpu request > 3× typical and slack > 100m", () => {
-    const r = analyzeContainer(
+  test("over-provisioned cpu lowers only the cpu request", () => {
+    const r = analyze(
       res({ cpuRequest: 1, cpuLimit: 2, memRequest: 200 * MiB, memLimit: 400 * MiB }),
-      stats({ cpuPeak: 0.4, cpuTypical: 0.2, memPeak: 150 * MiB, memTypical: 120 * MiB }),
+      stats({ cpuPeak: 0.4, cpuTypical: 0.2, memPeak: 150 * MiB, memTypical: 120 * MiB, hoursCovered: WEEK }),
     );
-    expect(r.verdict).toBe("overProvisioned");
+    expect(r.changes).toEqual({ cpuRequest: 0.2 });
   });
 
-  test("ok: tracks usage", () => {
-    const r = analyzeContainer(
-      res({ cpuRequest: 0.25, cpuLimit: 0.5, memRequest: 256 * MiB, memLimit: 512 * MiB }),
-      stats({ cpuPeak: 0.3, cpuTypical: 0.2, memPeak: 300 * MiB, memTypical: 220 * MiB }),
+  test("waits for a week before suggesting less", () => {
+    const r = analyze(
+      res({ cpuRequest: 0.2, cpuLimit: 1, memRequest: 1 * GiB, memLimit: 2 * GiB }),
+      stats({ memPeak: 300 * MiB, memTypical: 200 * MiB, cpuPeak: 0.3, cpuTypical: 0.15, hoursCovered: 48 }),
     );
-    expect(r.verdict).toBe("ok");
+    expect(r).toMatchObject({ verdict: "insufficientData", waitingToLower: true, changes: {} });
+  });
+
+  test("never lowers memory after an OOM kill without a limit", () => {
+    const r = analyze(
+      res({ cpuRequest: 0.2, cpuLimit: 1, memRequest: 1 * GiB }),
+      stats({ memPeak: 300 * MiB, memTypical: 200 * MiB, cpuPeak: 0.3, cpuTypical: 0.15, hoursCovered: WEEK }),
+      true,
+    );
+    expect(r.changes.memRequest).toBeUndefined();
+  });
+
+  test("ok: tracks usage, nothing to change", () => {
+    const r = analyze(res(sized), stats({ cpuPeak: 0.3, cpuTypical: 0.2, memPeak: 300 * MiB, memTypical: 220 * MiB }));
+    expect(r).toMatchObject({ verdict: "ok", changes: {} });
   });
 
   test("verdict precedence: at-risk wins over over-provisioned", () => {
-    // memory hugely over-provisioned by request, but CPU peak at limit → atRisk first
-    const r = analyzeContainer(
+    const r = analyze(
       res({ cpuRequest: 0.1, cpuLimit: 1, memRequest: 4 * GiB, memLimit: 8 * GiB }),
-      stats({ cpuPeak: 0.99, cpuTypical: 0.1, memPeak: 200 * MiB, memTypical: 100 * MiB }),
+      stats({ cpuPeak: 0.99, cpuTypical: 0.1, memPeak: 200 * MiB, memTypical: 100 * MiB, hoursCovered: WEEK }),
     );
     expect(r.verdict).toBe("atRisk");
   });
 
-  test("suggestions: requests=max(typical,min), limits=max(peak×headroom,request)", () => {
+  test("bigger margins leave more room", () => {
     const r = analyzeContainer(
-      res({ cpuRequest: 0.25, cpuLimit: 0.5, memRequest: 256 * MiB, memLimit: 512 * MiB }),
-      stats({ cpuPeak: 0.4, cpuTypical: 0.2, memPeak: 300 * MiB, memTypical: 220 * MiB }),
+      res({ ...sized, memLimit: undefined }),
+      stats({ cpuPeak: 0.3, cpuTypical: 0.2, memPeak: 300 * MiB, memTypical: 220 * MiB }),
+      { margins: { cpu: 1.5, memory: 2 }, oomKilled: false },
     );
-    expect(r.suggestedCpuRequest).toBeCloseTo(0.2);
-    expect(r.suggestedMemRequest).toBe(220 * MiB);
-    expect(r.suggestedCpuLimit).toBeCloseTo(0.4 * 1.5);
-    expect(r.suggestedMemLimit).toBe(300 * MiB * 1.2);
+    expect(r.changes.memLimit).toBe(600 * MiB);
   });
 });
 
-// --- Reclaimable + summary --------------------------------------------------
-
 describe("reclaimable + summary", () => {
-  test("reclaimable only for over-provisioned", () => {
-    const over = analyzeContainer(
-      res({ cpuRequest: 0.2, cpuLimit: 1, memRequest: 1 * GiB, memLimit: 2 * GiB }),
-      stats({ memPeak: 300 * MiB, memTypical: 200 * MiB, cpuPeak: 0.3, cpuTypical: 0.15 }),
-    );
-    expect(reclaimableMemBytes(over)).toBe(1 * GiB - 200 * MiB);
+  const identity = { kind: "deployment" as const, name: "web", namespace: "default", replicas: 2, margins: OPTS.margins, marginsSource: "default" as const, linkedSource: null };
+  const over = analyze(
+    res({ container: "b", cpuRequest: 0.2, cpuLimit: 1, memRequest: 1 * GiB, memLimit: 2 * GiB }),
+    stats({ container: "b", memPeak: 300 * MiB, memTypical: 200 * MiB, cpuPeak: 0.3, cpuTypical: 0.15, hoursCovered: WEEK }),
+  );
+  const ok = analyze(res({ container: "a", ...sized }), stats({ container: "a", cpuPeak: 0.3, cpuTypical: 0.2, memPeak: 300 * MiB, memTypical: 220 * MiB }));
 
-    const ok = analyzeContainer(
-      res({ cpuRequest: 0.25, cpuLimit: 0.5, memRequest: 256 * MiB, memLimit: 512 * MiB }),
-      stats({ cpuPeak: 0.3, cpuTypical: 0.2, memPeak: 300 * MiB, memTypical: 220 * MiB }),
-    );
-    expect(reclaimableMemBytes(ok)).toBe(0);
+  test("only requests being lowered count", () => {
+    expect(reclaimablePerPod(over)).toEqual({ memory: 1 * GiB - 200 * MiB, cpu: 0 });
+    expect(reclaimablePerPod(ok)).toEqual({ memory: 0, cpu: 0 });
   });
 
-  test("summarizeWorkload picks worst verdict + sums reclaim", () => {
-    const ok = analyzeContainer(
-      res({ container: "a", cpuRequest: 0.25, cpuLimit: 0.5, memRequest: 256 * MiB, memLimit: 512 * MiB }),
-      stats({ container: "a", cpuPeak: 0.3, cpuTypical: 0.2, memPeak: 300 * MiB, memTypical: 220 * MiB }),
-    );
-    const over = analyzeContainer(
-      res({ container: "b", cpuRequest: 0.2, cpuLimit: 1, memRequest: 1 * GiB, memLimit: 2 * GiB }),
-      stats({ container: "b", memPeak: 300 * MiB, memTypical: 200 * MiB, cpuPeak: 0.3, cpuTypical: 0.15 }),
-    );
-    const w = summarizeWorkload("deployment", "web", "default", [ok, over]);
+  test("summarizeWorkload picks the worst verdict and totals across pods", () => {
+    const w = summarizeWorkload(identity, [ok, over]);
     expect(w.worst).toBe("overProvisioned");
-    expect(w.reclaimableMemBytes).toBe(1 * GiB - 200 * MiB);
+    expect(w.reclaimableMemBytes).toBe(2 * (1 * GiB - 200 * MiB));
   });
 
   test("worstVerdict ordering", () => {
@@ -228,36 +245,25 @@ function wl(p: Partial<WorkloadRightSizing>): WorkloadRightSizing {
     namespace: "default",
     containers: [],
     worst: "ok",
+    replicas: 1,
     reclaimableMemBytes: 0,
+    reclaimableCpuCores: 0,
+    margins: { cpu: 1.5, memory: 1.2 },
+    marginsSource: "default",
+    linkedSource: null,
     ...p,
   };
 }
 
-describe("sortWorkloads", () => {
-  const a = wl({ name: "alpha", namespace: "ns-a", worst: "ok", reclaimableMemBytes: 10 });
-  const b = wl({ name: "bravo", namespace: "ns-a", worst: "atRisk", reclaimableMemBytes: 0 });
-  const c = wl({ name: "charlie", namespace: "ns-b", worst: "unset", reclaimableMemBytes: 0 });
-  const d = wl({ name: "delta", namespace: "ns-a", worst: "overProvisioned", reclaimableMemBytes: 500 });
+describe("RIGHT_SIZING_SORT_OPTIONS", () => {
+  const a = wl({ name: "alpha", namespace: "ns-b", reclaimableMemBytes: 10 });
+  const b = wl({ name: "bravo", namespace: "ns-a", reclaimableMemBytes: 500 });
+  const sorted = (value: string) =>
+    [a, b].sort(RIGHT_SIZING_SORT_OPTIONS.find((o) => o.value === value)!.compare).map((w) => w.name);
 
-  test("needs-attention: atRisk, unset, over, ok; ns/name within tier", () => {
-    const sorted = sortWorkloads([a, b, c, d], "needs-attention");
-    expect(sorted.map((w) => w.worst)).toEqual([
-      "atRisk",
-      "unset",
-      "overProvisioned",
-      "ok",
-    ]);
-  });
-
-  test("wasteful: reclaimable desc", () => {
-    const sorted = sortWorkloads([a, b, c, d], "wasteful");
-    expect(sorted.map((w) => w.reclaimableMemBytes)).toEqual([500, 10, 0, 0]);
-  });
-
-  test("name: ns then name", () => {
-    const sorted = sortWorkloads([c, a, d, b], "name");
-    expect(sorted.map((w) => w.name)).toEqual(["alpha", "bravo", "delta", "charlie"]);
-  });
+  test("most to free comes first", () => expect(sorted("reclaimable")).toEqual(["bravo", "alpha"]));
+  test("name", () => expect(sorted("name")).toEqual(["alpha", "bravo"]));
+  test("namespace", () => expect(sorted("namespace")).toEqual(["bravo", "alpha"]));
 });
 
 describe("matchesSearch", () => {
@@ -273,21 +279,20 @@ describe("matchesSearch", () => {
 // --- YAML + quantities ------------------------------------------------------
 
 describe("suggestion output", () => {
-  const r = analyzeContainer(
-    res({ cpuRequest: 0.25, cpuLimit: 0.5, memRequest: 256 * MiB, memLimit: 512 * MiB }),
+  const r = analyze(
+    res({ cpuRequest: 0.25, cpuLimit: 0.5, memRequest: 1 * GiB }),
     stats({ cpuPeak: 0.4, cpuTypical: 0.2, memPeak: 300 * MiB, memTypical: 220 * MiB }),
   );
-  test("YAML snippet has requests/limits with kubectl quantities", () => {
-    const yaml = suggestionYaml(r);
-    expect(yaml).toContain("requests:");
-    expect(yaml).toContain("limits:");
-    expect(yaml).toContain("cpu: 200m");
-    expect(yaml).toContain("memory: 220Mi");
+
+  test("quantities name only what changes", () => {
+    expect(suggestionQuantities(r)).toEqual({ requests: "", limits: "memory=1Gi" });
+    expect(suggestionChanges(r)).toEqual({ limits: { memory: "1Gi" } });
+    expect(hasChanges(r)).toBe(true);
   });
-  test("suggestionQuantities builds --requests/--limits values", () => {
-    const q = suggestionQuantities(r);
-    expect(q.requests).toBe("cpu=200m,memory=220Mi");
-    // 0.4 × 1.5 cores, rounded UP to the nearest 10m (fp noise can push to 610m).
-    expect(q.limits).toMatch(/^cpu=6[01]0m,memory=\d+Mi$/);
+
+  test("the YAML block is the full result after the change", () => {
+    expect(suggestionYaml(r)).toBe(
+      ["resources:", "  requests:", "    cpu: 250m", "    memory: 1Gi", "  limits:", "    cpu: 500m", "    memory: 1Gi"].join("\n"),
+    );
   });
 });

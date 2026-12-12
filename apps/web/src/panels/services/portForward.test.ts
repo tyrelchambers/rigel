@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Service } from "./types";
 import {
   formatForwardLabel,
-  getForwardingServices,
+  forwardsTo,
   buildLocalPortDefault,
   validateLocalPort,
   type ActiveForward,
@@ -39,29 +39,15 @@ describe("formatForwardLabel", () => {
   });
 });
 
-describe("getForwardingServices", () => {
-  const services = [svc("web", "uid-web"), svc("api", "uid-api"), svc("web", "uid-web-prod", "prod")];
-
-  test("returns uids of services with a running forward", () => {
-    const forwards = [fwd({ service: "web", namespace: "default", status: "running" })];
-    expect(getForwardingServices(forwards, services)).toEqual(new Set(["uid-web"]));
+describe("forwardsTo", () => {
+  test("matches a service by name and namespace", () => {
+    const forwards = [fwd({ id: "a", service: "web" }), fwd({ id: "b", service: "web", namespace: "prod" }), fwd({ id: "c", service: "api" })];
+    expect(forwardsTo(svc("web", "uid-web"), forwards).map((f) => f.id)).toEqual(["a"]);
+    expect(forwardsTo(svc("web", "uid-prod", "prod"), forwards).map((f) => f.id)).toEqual(["b"]);
   });
 
-  test("ignores starting and failed forwards", () => {
-    const forwards = [
-      fwd({ service: "api", status: "starting" }),
-      fwd({ service: "web", status: "failed" }),
-    ];
-    expect(getForwardingServices(forwards, services).size).toBe(0);
-  });
-
-  test("matches on namespace too (same name, different ns)", () => {
-    const forwards = [fwd({ service: "web", namespace: "prod", status: "running" })];
-    expect(getForwardingServices(forwards, services)).toEqual(new Set(["uid-web-prod"]));
-  });
-
-  test("empty when no forwards", () => {
-    expect(getForwardingServices([], services).size).toBe(0);
+  test("ignores forwards to a pod", () => {
+    expect(forwardsTo(svc("web", "uid-web"), [fwd({ service: "web", targetKind: "pod" })])).toEqual([]);
   });
 });
 

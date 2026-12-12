@@ -1,21 +1,16 @@
 import { describe, expect, test } from "vitest";
 import type { ConfigMap } from "./types";
 import {
-  relativeAge,
-  humanAge,
   keyCount,
-  binaryKeyCount,
   keysSorted,
   isBinaryKey,
   plaintextBytes,
   binaryBytes,
   matchesSearch,
-  sortConfigMaps,
   humanBytes,
   valueKind,
   kindLabel,
   valueLines,
-  namespaceDotColor,
 } from "./configmapsDisplay";
 
 function cm(overrides: Partial<ConfigMap> = {}): ConfigMap {
@@ -35,15 +30,6 @@ describe("keyCount", () => {
   });
   test("data only", () => {
     expect(keyCount(cm({ data: { a: "1" } }))).toBe(1);
-  });
-});
-
-describe("binaryKeyCount", () => {
-  test("counts only binaryData keys", () => {
-    expect(binaryKeyCount(cm({ data: { a: "1" }, binaryData: { c: "AA==", d: "AA==" } }))).toBe(2);
-  });
-  test("zero when binaryData absent", () => {
-    expect(binaryKeyCount(cm({ data: { a: "1" } }))).toBe(0);
   });
 });
 
@@ -106,11 +92,15 @@ describe("binaryBytes", () => {
 });
 
 describe("matchesSearch", () => {
-  const c = cm({
-    metadata: { name: "app-config", namespace: "production", uid: "u1" },
-    data: { "database.yaml": "x", "API_KEY": "y" },
-    binaryData: { "cert.pem": "AA==" },
-  });
+  const c = {
+    name: "app-config",
+    namespace: "production",
+    object: cm({
+      metadata: { name: "app-config", namespace: "production", uid: "u1" },
+      data: { "database.yaml": "x", "API_KEY": "y" },
+      binaryData: { "cert.pem": "AA==" },
+    }),
+  };
 
   test("blank query matches everything", () => {
     expect(matchesSearch(c, "")).toBe(true);
@@ -131,51 +121,12 @@ describe("matchesSearch", () => {
   test("no match returns false", () => {
     expect(matchesSearch(c, "nonexistent")).toBe(false);
   });
+  test("a missing ConfigMap matches on name and namespace", () => {
+    expect(matchesSearch({ name: "billing-flags", namespace: "prod", object: null }, "billing")).toBe(true);
+  });
   test("does not match values, only keys/name/namespace", () => {
     // "x" is a value of database.yaml but should not match any key/name/ns.
     expect(matchesSearch(c, "x")).toBe(false);
-  });
-});
-
-describe("sortConfigMaps", () => {
-  test("sorts by namespace then name", () => {
-    const list = [
-      cm({ metadata: { name: "b", namespace: "ns2", uid: "1" } }),
-      cm({ metadata: { name: "a", namespace: "ns2", uid: "2" } }),
-      cm({ metadata: { name: "z", namespace: "ns1", uid: "3" } }),
-    ];
-    expect(sortConfigMaps(list).map((c) => `${c.metadata.namespace}/${c.metadata.name}`)).toEqual([
-      "ns1/z",
-      "ns2/a",
-      "ns2/b",
-    ]);
-  });
-});
-
-describe("relativeAge", () => {
-  const now = Date.parse("2026-06-09T12:00:00Z");
-  test("seconds / minutes / hours / days", () => {
-    expect(relativeAge("2026-06-09T11:59:30Z", now)).toBe("30s");
-    expect(relativeAge("2026-06-09T11:55:00Z", now)).toBe("5m");
-    expect(relativeAge("2026-06-09T10:00:00Z", now)).toBe("2h");
-    expect(relativeAge("2026-06-07T12:00:00Z", now)).toBe("2d");
-  });
-  test("missing timestamp → —", () => {
-    expect(relativeAge(undefined, now)).toBe("—");
-  });
-});
-
-describe("humanAge (re-exported shared formatter)", () => {
-  const now = Date.parse("2026-06-09T12:00:00Z");
-  test("long form with pluralization", () => {
-    expect(humanAge("2025-12-26T12:00:00Z", now)).toBe("165 days");
-    expect(humanAge("2026-06-08T12:00:00Z", now)).toBe("1 day");
-    expect(humanAge("2026-06-09T11:00:00Z", now)).toBe("1 hour");
-    expect(humanAge("2026-06-09T11:57:00Z", now)).toBe("3 minutes");
-    expect(humanAge("2026-06-09T11:59:59Z", now)).toBe("just now");
-  });
-  test("missing timestamp → —", () => {
-    expect(humanAge(undefined, now)).toBe("—");
   });
 });
 
@@ -239,18 +190,5 @@ describe("valueLines", () => {
   });
   test("single line", () => {
     expect(valueLines("solo")).toEqual(["solo"]);
-  });
-});
-
-describe("namespaceDotColor", () => {
-  test("deterministic for the same namespace", () => {
-    expect(namespaceDotColor("default")).toBe(namespaceDotColor("default"));
-    expect(namespaceDotColor("cert-manager")).toBe(namespaceDotColor("cert-manager"));
-  });
-  test("returns a palette hex color", () => {
-    const hex = /^#[0-9A-F]{6}$/i;
-    for (const ns of ["default", "cert-manager", "cnpg-system", "", "kube-system"]) {
-      expect(namespaceDotColor(ns)).toMatch(hex);
-    }
   });
 });

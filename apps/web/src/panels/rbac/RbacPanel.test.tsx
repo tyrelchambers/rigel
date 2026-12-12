@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 
@@ -81,15 +81,14 @@ test("renders the subject derived from a binding", () => {
     },
   });
   renderPanel();
-  expect(screen.getByText("RBAC")).toBeTruthy();
+  expect(screen.getByText("Access")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Read only.*1$/, expanded: true })).toBeTruthy();
   expect(screen.getAllByText("rigel-agent").length).toBeGreaterThan(0);
 });
 
-// Regression for the scope-resolution bug: a namespaced RoleBinding that
-// references a ClusterRole must still resolve that ClusterRole's rules under
-// "Namespaced" scope — otherwise the subject's rules vanish and DANGEROUS
-// under-reports to 0.
-test("Namespaced scope resolves a RoleBinding→ClusterRole grant and keeps it dangerous", () => {
+// A namespaced RoleBinding can reference a ClusterRole; its rules must still
+// resolve, or the subject's access silently under-reports.
+test("a RoleBinding to a ClusterRole resolves its rules and flags full access", () => {
   setResources({
     rolebindings: {
       "1": {
@@ -106,18 +105,10 @@ test("Namespaced scope resolves a RoleBinding→ClusterRole grant and keeps it d
     },
   });
   renderPanel();
-
-  fireEvent.click(screen.getByRole("tab", { name: "Namespaced" }));
-
-  // DANGEROUS count stays 1 (scoped to just the DANGEROUS stat, since other
-  // counts also read 1 in this fixture).
-  const dangerousStat = screen.getByText("DANGEROUS").parentElement as HTMLElement;
-  expect(within(dangerousStat).getByText("1")).toBeTruthy();
-
-  // The binding card shows the ClusterRole ref and its resolved rules, not the
-  // "Role not found in scope" fallback.
-  expect(screen.getByText("ClusterRole/admin")).toBeTruthy();
-  expect(screen.queryByText(/Role not found in scope/)).toBeNull();
+  expect(screen.getByRole("button", { name: /^Can change anything.*1$/, expanded: true })).toBeTruthy();
+  fireEvent.click(screen.getByText("app"));
+  expect(screen.getByText("Binding in default to admin")).toBeTruthy();
+  expect(screen.getByText("Grant itself more access")).toBeTruthy();
 });
 
 test("deleting a role opens the confirm sheet", () => {
@@ -134,7 +125,7 @@ test("deleting a role opens the confirm sheet", () => {
     },
   });
   renderPanel();
-  fireEvent.click(screen.getByRole("tab", { name: "Roles" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Show" }), { target: { value: "roles" } });
   fireEvent.click(screen.getByRole("button", { name: "Delete role" }));
   expect(screen.getByTestId("confirm").textContent).toContain("Delete clusterrole admin");
 });
@@ -146,7 +137,7 @@ test("editing a role opens the RoleEditor and applying opens the confirm sheet",
     },
   });
   renderPanel();
-  fireEvent.click(screen.getByRole("tab", { name: "Roles" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Show" }), { target: { value: "roles" } });
   fireEvent.click(screen.getByRole("button", { name: "Edit role" }));
   // RoleEditor mounted
   expect(screen.getByText(/Edit role · admin/)).toBeTruthy();
@@ -166,7 +157,8 @@ test("editing a binding opens the BindingEditor and applies", () => {
     clusterroles: { "2": { metadata: { name: "admin", uid: "2" }, rules: [{ verbs: ["*"], resources: ["*"] }] } },
   });
   renderPanel();
-  fireEvent.click(screen.getByRole("button", { name: "Edit binding" }));
+  fireEvent.click(screen.getByText("app"));
+  fireEvent.click(screen.getByRole("button", { name: "Edit b1" }));
   expect(screen.getByText(/Edit binding · b1/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Apply$/ }));
   expect(screen.getByTestId("confirm").textContent).toContain("Apply RoleBinding b1");

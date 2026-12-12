@@ -1,49 +1,40 @@
 import { useEffect, useMemo, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import {
-  faEye,
-  faEyeSlash,
-  faPlus,
-  faPencil,
-} from "@awesome.me/kit-6050953220/icons/classic/solid";
+import { faPlus } from "@awesome.me/kit-6050953220/icons/classic/solid";
 import type { Secret } from "@rigel/k8s";
 import { useCluster, filterByNamespace } from "@/store/cluster";
 import { subscribe, unsubscribe } from "@/lib/ws";
 import { handoffToChat } from "@/lib/chatHandoff";
-import { Button } from "@/components/ui/button";
+import { viewYaml, editYaml } from "@/store/yamlViewer";
+import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { KindAccessNotice } from "@/components/KindAccessNotice";
-import { ListRow } from "@/panels/components/ListRow";
-import { TagPill } from "@/panels/components/TagPill";
-import { StatusBadge } from "@/panels/components/StatusBadge";
-import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
+import { Button } from "@/components/ui/button";
+import type { ActionBlock } from "@/lib/api";
 import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
+import { CONSUMER_KINDS, configConsumers, configItems, configKey } from "@/panels/components/health/configUsage";
+import { HealthGroupedList } from "@/panels/components/health/HealthGroupedList";
+import type { HealthEntry, HealthSummary } from "@/panels/components/health/tones";
+import { LoadingState } from "@/panels/components/LoadingState";
 import { PanelHeader } from "@/panels/components/PanelHeader";
 import { PanelSearch } from "@/panels/components/PanelSearch";
-import { MetaChips } from "@/panels/components/MetaChips";
-import { viewYaml, editYaml } from "@/store/yamlViewer";
+import { PanelSelect } from "@/panels/components/PanelSelect";
+import { PanelSort, applySort, type SortOption } from "@/panels/components/PanelSort";
+import { useFocusRow } from "@/panels/components/useFocusRow";
+import type { Pod } from "@/panels/pods/types";
 import { SecretEditor } from "./SecretEditor";
-import {
-  relativeAge,
-  keyCount,
-  keysSorted,
-  secretTypeDisplayName,
-  decoded,
-  rawBytes,
-  matchesSearch,
-  sortSecrets,
-} from "./secretsDisplay";
+import { SecretDrawer } from "./SecretDrawer";
+import { SecretRow } from "./SecretRow";
+import { SECRET_GROUPS, rejectedPullSecrets, secretCert, summarizeSecret, type SecretGroup, type SecretItem } from "./secretHealth";
+import type { SecretActions } from "./secretMenu";
+import { matchesSearch, secretTypeDisplayName } from "./secretsDisplay";
 
-// ---------------------------------------------------------------------------
-// CREATE + EDIT are implemented via SecretEditor → POST /api/apply
-// (`kubectl apply -f -`); see docs/parity/configmap-secret-edit.md. Plaintext
-// values are base64-encoded into the manifest; binary values are read-only on
-// edit. The watch auto-refreshes after a successful apply. Reveal is purely
-// client-side base64 decoding; values are never searched.
-// ---------------------------------------------------------------------------
+// CREATE + EDIT go through SecretEditor → POST /api/apply. Values are decoded in
+// the browser only when asked for, and never searched.
 
-/** "0 keys" / "1 key" / "N keys" with correct pluralization. */
-function keysLabel(n: number): string {
-  return `${n} ${n === 1 ? "key" : "keys"}`;
+type Entry = HealthEntry<SecretItem, HealthSummary<SecretGroup>>;
+
+function itemKey(i: SecretItem): string {
+  return i.object?.metadata.uid || `missing:${configKey(i.namespace, i.name)}`;
 }
 
 export default function SecretsPanel() {
@@ -52,15 +43,29 @@ export default function SecretsPanel() {
   const error = useCluster((s) => s.error);
   const namespaceFilter = useCluster((s) => s.namespaceFilter);
   const setNamespaceFilter = useCluster((s) => s.setNamespaceFilter);
-  const focusRequest = useCluster((s) => s.focusRequest);
-  const setFocusRequest = useCluster((s) => s.setFocusRequest);
   const access = useCluster((s) => s.accessByKind["secrets"]);
 
   const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [sortValue, setSortValue] = useState("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [groupFilter, setGroupFilter] = useState<SecretGroup | "all">("all");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set(["system"]));
+  const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
 
-  // Deep link: /secrets?q=<name> (e.g. from the Settings AI section) seeds the
-  // search and shows all namespaces so the target secret is findable.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<Secret | null>(null);
+  const [seed, setSeed] = useState<{ name: string; namespace: string } | null>(null);
+
+  function openEditor(target: Secret | null, from: { name: string; namespace: string } | null = null) {
+    setEditTarget(target);
+    setSeed(from);
+    setEditorOpen(true);
+  }
+
+  // Deep link: /secrets?q=<name> seeds the search across all namespaces.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("q");
     if (q) {
@@ -70,324 +75,142 @@ export default function SecretsPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Editor sheet: `editorOpen` true; `editTarget` null = create, else edit.
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editTarget, setEditTarget] = useState<Secret | null>(null);
-
-  function openCreate() {
-    setEditTarget(null);
-    setEditorOpen(true);
-  }
-  function openEdit(secret: Secret) {
-    setEditTarget(secret);
-    setEditorOpen(true);
-  }
-
-  // Watch secrets cluster-wide; namespace scoping is a client-side view filter.
   useEffect(() => {
-    subscribe("secrets", "*");
-    return () => unsubscribe("secrets", "*");
-  }, []);
-
-  const allSecrets = useMemo(
-    () =>
-      sortSecrets(
-        filterByNamespace<Secret>(
-          resources["secrets"] as Record<string, Secret> | undefined,
-          namespaceFilter,
-        ),
-      ),
-    [resources, namespaceFilter],
-  );
-  const filtered = useMemo(
-    () => allSecrets.filter((s) => matchesSearch(s, search)),
-    [allSecrets, search],
-  );
-
-  // Cmd-K focus: open the editor for a secret picked in the command palette or
-  // navigated to from a related-resources link.
-  useEffect(() => {
-    if (focusRequest?.kind !== "secret") return;
-    const match = allSecrets.find(
-      (s) => s.metadata.uid === focusRequest.key || s.metadata.name === focusRequest.key,
-    );
-    if (!match) return; // not streamed yet; effect re-runs when allSecrets updates
-    openEdit(match);
-    setFocusRequest(null);
-  }, [focusRequest, allSecrets]);
-
-  // Drop a stale secret focus request if we leave before it resolves.
-  useEffect(() => {
+    for (const k of ["secrets", ...CONSUMER_KINDS]) subscribe(k, "*");
     return () => {
-      if (useCluster.getState().focusRequest?.kind === "secret") {
-        useCluster.getState().setFocusRequest(null);
-      }
+      for (const k of ["secrets", ...CONSUMER_KINDS]) unsubscribe(k, "*");
     };
   }, []);
 
-  const shown = filtered.length;
+  const items = useMemo(() => {
+    const secrets = filterByNamespace<Secret>(resources["secrets"] as Record<string, Secret> | undefined, namespaceFilter);
+    return configItems(secrets, configConsumers("secret", resources), namespaceFilter);
+  }, [resources, namespaceFilter]);
+  const summaries = useMemo(() => {
+    const rejected = rejectedPullSecrets(Object.values((resources["pods"] ?? {}) as Record<string, Pod>));
+    const now = new Date();
+    return new Map(items.map((i) => [i, summarizeSecret(i, rejected, now)]));
+  }, [items, resources]);
 
-  function toggleExpand(uid: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
-      return next;
-    });
-  }
+  const types = useMemo(
+    () => [...new Set(items.flatMap((i) => (i.object ? [secretTypeDisplayName(i.object.type)] : [])))].sort(),
+    [items],
+  );
 
-  function askClaude(secret: Secret, topic: "Errors" | "Logs" | "Explain") {
-    handoffToChat(
-      buildHandoffPrompt("secret", secret.metadata.name, secret.metadata.namespace, topic),
-    );
+  const sortOptions: SortOption<SecretItem>[] = [
+    { value: "name", label: "Name", compare: (a, b) => a.name.localeCompare(b.name) },
+    { value: "namespace", label: "Namespace", compare: (a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name) },
+    {
+      value: "expiry",
+      label: "Expires soonest",
+      compare: (a, b) =>
+        (a.object ? (secretCert(a.object)?.notAfter.getTime() ?? Infinity) : Infinity) -
+        (b.object ? (secretCert(b.object)?.notAfter.getTime() ?? Infinity) : Infinity),
+    },
+  ];
+
+  const entries: Entry[] = applySort(
+    items.filter(
+      (i) => matchesSearch(i, search) && (typeFilter === "all" || (i.object && secretTypeDisplayName(i.object.type) === typeFilter)),
+    ),
+    sortOptions.find((o) => o.value === sortValue),
+    sortDir,
+  ).map((item) => ({ item, key: itemKey(item), summary: summaries.get(item)! }));
+  const shown = groupFilter === "all" ? entries : entries.filter((e) => e.summary.group === groupFilter);
+  const selected = items.find((i) => itemKey(i) === selectedKey);
+
+  const existing = useMemo(() => items.flatMap((i) => (i.object ? [i.object] : [])), [items]);
+  useFocusRow("secret", existing, (s) => s.metadata.uid, (k) => {
+    setSelectedKey(k);
+    setGroupFilter("all");
+    setTypeFilter("all");
+    setSearch("");
+    setCollapsed(new Set());
+  });
+
+  function actionsFor(i: SecretItem): SecretActions {
+    const { name, namespace, object: secret } = i;
+    return {
+      ask: () => handoffToChat(buildHandoffPrompt("secret", name, namespace, summaries.get(i)?.group === "attention" ? "Errors" : "Explain")),
+      edit: () => openEditor(secret, secret ? null : { name, namespace }),
+      viewYaml: () => viewYaml("secret", name, namespace),
+      editYaml: () => editYaml("secret", name, namespace),
+      remove: () => {
+        setPendingNotice(
+          i.consumers.length > 0
+            ? `${i.consumers.map((c) => c.name).join(", ")} ${i.consumers.length === 1 ? "uses" : "use"} it and will fail without it.`
+            : null,
+        );
+        setPendingAction({ kind: "deleteResource", resourceKind: "secret", name, namespace, destructive: true, label: `Delete Secret ${name}` });
+      },
+    };
   }
 
   return (
     <div className="flex h-full flex-col">
-      <PanelHeader
-        title="Secrets"
-        subtitle="Encrypted key/value pairs"
-        count={shown}
-        loading={isLoading}
-      >
-        <PanelSearch
-          value={search}
-          onValueChange={setSearch}
-          placeholder="Search secrets…"
-          className="w-56"
-        />
-        <Button size="sm" onClick={openCreate}>
-          <FontAwesomeIcon icon={faPlus} className="size-4" aria-hidden /> New Secret
+      <PanelHeader title="Secrets" subtitle="Encrypted key/value pairs" count={shown.length} loading={isLoading}>
+        <PanelSearch value={search} onValueChange={setSearch} placeholder="Search name, key, type" className="w-56" />
+        <PanelSelect value={typeFilter} onValueChange={setTypeFilter} ariaLabel="Type" className="max-w-44">
+          <option value="all">All types</option>
+          {types.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </PanelSelect>
+        <PanelSort options={sortOptions} value={sortValue} onValueChange={setSortValue} direction={sortDir} onDirectionChange={setSortDir} />
+        <Button size="sm" onClick={() => openEditor(null)}>
+          <FontAwesomeIcon icon={faPlus} className="size-3" aria-hidden /> New
         </Button>
       </PanelHeader>
 
-      <div className="flex-1 overflow-auto">
-        {/* Error banner */}
-        {error && (
-          <pre className="bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
-            {error}
-          </pre>
+      {error && (
+        <pre className="shrink-0 bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">{error}</pre>
+      )}
+
+      <HealthGroupedList
+        entries={entries}
+        groups={SECRET_GROUPS}
+        filter={groupFilter}
+        onFilterChange={setGroupFilter}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        renderRow={(entry) => (
+          <SecretRow
+            item={entry.item}
+            rowKey={entry.key}
+            summary={entry.summary}
+            selected={entry.key === selectedKey}
+            actions={actionsFor(entry.item)}
+            onSelect={() => setSelectedKey(entry.key === selectedKey ? null : entry.key)}
+          />
         )}
-
-        {/* Row list */}
-        <div className="flex flex-col gap-0.5 px-3 py-2">
-        {filtered.map((secret) => {
-          const uid = secret.metadata.uid;
-          const isOpen = expanded.has(uid);
-          const displayType = secretTypeDisplayName(secret.type);
-          const rawType = secret.type ?? "Opaque";
-          const keys = keyCount(secret);
-          const rowMenu = (
-            <>
-              <ContextMenuItem onClick={() => askClaude(secret, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(secret, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-              <ContextMenuItem onClick={() => askClaude(secret, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => openEdit(secret)}>Edit…</ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => viewYaml("secret", secret.metadata.name, secret.metadata.namespace)}>View YAML…</ContextMenuItem>
-              <ContextMenuItem onClick={() => editYaml("secret", secret.metadata.name, secret.metadata.namespace)}>Edit YAML…</ContextMenuItem>
-              <ContextMenuItem onClick={() => toggleExpand(uid)}>{isOpen ? "Collapse" : "Details…"}</ContextMenuItem>
-            </>
-          );
-
-          return (
-            <ListRow
-              key={uid}
-              rowKey={uid}
-              isOpen={isOpen}
-              onToggle={() => toggleExpand(uid)}
-              contextMenu={rowMenu}
-              expandedContent={
-                <SecretDetail secret={secret} onEdit={() => openEdit(secret)} />
-              }
-            >
-              {/* Name */}
-              <button
-                type="button"
-                onClick={() => toggleExpand(uid)}
-                className="shrink-0 font-mono text-xs font-medium leading-none hover:underline text-foreground"
-              >
-                {secret.metadata.name}
-              </button>
-
-              {/* Namespace chip */}
-              <span
-                className="text-3xs"
-                style={{
-                  fontFamily: "ui-monospace, monospace",
-                  color: "var(--fg-tertiary)",
-                  background: "var(--surface-sunken)",
-                  padding: "1px 5px",
-                  borderRadius: 4,
-                  border: "1px solid #26272B",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {secret.metadata.namespace ?? "—"}
-              </span>
-
-              {/* Secret type — purple TagPill */}
-              <TagPill label={displayType} title={rawType} />
-
-              {/* Key count — neutral badge */}
-              <StatusBadge label={keysLabel(keys)} variant="neutral" />
-
-              {/* Spacer */}
-              <span className="flex-1" />
-
-              {/* Age — dim */}
-              <span
-                className="text-3xs"
-                style={{
-                  fontFamily: "ui-monospace, monospace",
-                  color: "var(--fg-tertiary)",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {relativeAge(secret.metadata.creationTimestamp)}
-              </span>
-            </ListRow>
-          );
-        })}
-      </div>
-
-        {/* Empty / filtered-to-zero states */}
-        {allSecrets.length === 0 &&
+        drawer={
+          selected && (
+            <SecretDrawer
+              key={selectedKey}
+              item={selected}
+              summary={summaries.get(selected)!}
+              actions={actionsFor(selected)}
+              onClose={() => setSelectedKey(null)}
+            />
+          )
+        }
+      >
+        {isLoading && items.length === 0 && <LoadingState message="Loading secrets…" />}
+        {items.length === 0 &&
           (access && access.status !== "ok" ? (
             <KindAccessNotice kind="secrets" access={access} />
           ) : (
             !isLoading && <p className="px-4 py-4 text-sm text-muted-foreground">No secrets found</p>
           ))}
-        {!isLoading && allSecrets.length > 0 && filtered.length === 0 && (
-          <p className="px-4 py-4 text-sm text-muted-foreground">No secrets match search</p>
+        {!isLoading && items.length > 0 && shown.length === 0 && (
+          <p className="px-5 py-4 text-sm text-muted-foreground">No secrets match your filters</p>
         )}
-      </div>
+      </HealthGroupedList>
 
-      <SecretEditor
-        target={editTarget}
-        open={editorOpen}
-        onClose={() => setEditorOpen(false)}
-        onApplied={() => setEditorOpen(false)}
-      />
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Expanded detail: STATUS summary + KEYS section (sorted, reveal toggles).
-// ---------------------------------------------------------------------------
-
-/** Expanded detail: STATUS summary + KEYS section (sorted, reveal toggles). */
-function SecretDetail({ secret, onEdit }: { secret: Secret; onEdit: () => void }) {
-  const keys = keysSorted(secret);
-  const total = keyCount(secret);
-  const displayType = secretTypeDisplayName(secret.type);
-  const rawType = secret.type ?? "Opaque";
-
-  // Per-key reveal state (Set of revealed key names). Local, not persisted.
-  const [revealed, setRevealed] = useState<Set<string>>(new Set());
-  function toggleReveal(key: string) {
-    setRevealed((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
-
-  return (
-    <div className="space-y-3">
-      {/* STATUS */}
-      <div className="space-y-1">
-        <h3 className="text-3xs font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-          Status
-        </h3>
-        <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-0.5 text-xs font-mono">
-          <dt className="text-muted-foreground">TYPE</dt>
-          <dd>{displayType}</dd>
-          <dt className="text-muted-foreground">RAW TYPE</dt>
-          <dd className="break-all">{rawType}</dd>
-          <dt className="text-muted-foreground">KEYS</dt>
-          <dd>{total}</dd>
-          <dt className="text-muted-foreground">AGE</dt>
-          <dd>{relativeAge(secret.metadata.creationTimestamp)}</dd>
-        </dl>
-      </div>
-
-      <MetaChips title="Labels" entries={secret.metadata.labels} />
-      <MetaChips title="Annotations" entries={secret.metadata.annotations} />
-
-      {/* KEYS */}
-      <div className="space-y-1">
-        <h3 className="text-3xs font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-          Keys ({total})
-        </h3>
-        {keys.length === 0 ? (
-          <p className="text-xs text-muted-foreground/70">No data keys</p>
-        ) : (
-          <ul className="space-y-2">
-            {keys.map((key) => {
-              const bytes = rawBytes(secret, key);
-              const isRevealed = revealed.has(key);
-              const value = isRevealed ? decoded(secret, key) : null;
-              return (
-                <li key={key} className="rounded-md border bg-background/40 p-2">
-                  <div className="flex items-center gap-2">
-                    <span className="select-text font-mono text-xs">{key}</span>
-                    <span className="font-mono text-xs text-muted-foreground">{bytes}B</span>
-                    <button
-                      type="button"
-                      onClick={() => toggleReveal(key)}
-                      aria-pressed={isRevealed}
-                      className="ml-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      {isRevealed ? (
-                        <>
-                          <FontAwesomeIcon icon={faEyeSlash} className="size-3" aria-hidden /> Hide
-                        </>
-                      ) : (
-                        <>
-                          <FontAwesomeIcon icon={faEye} className="size-3" aria-hidden /> Reveal
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  {isRevealed ? (
-                    value == null ? (
-                      <p className="mt-1 select-text rounded-md border p-2 text-xs font-mono text-muted-foreground/70">
-                        {`<binary, ${bytes} bytes>`}
-                      </p>
-                    ) : (
-                      <pre className="mt-1 max-h-[200px] select-text overflow-auto rounded-md border p-2 text-xs font-mono text-muted-foreground/80 whitespace-pre-wrap break-all">
-                        {value}
-                      </pre>
-                    )
-                  ) : (
-                    <p className="mt-1 select-none p-2 text-xs font-mono tracking-widest text-muted-foreground/60">
-                      ••••••••
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-
-      {/* Edit button */}
-      <div
-        className="flex items-center gap-2 border-t pt-3"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <span className="text-3xs font-semibold uppercase tracking-[0.05em] text-muted-foreground mr-2">
-          Manage
-        </span>
-        <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs" onClick={onEdit}>
-          <FontAwesomeIcon icon={faPencil} className="size-3" />
-          Edit
-        </Button>
-      </div>
+      <SecretEditor target={editTarget} seed={seed} open={editorOpen} onClose={() => setEditorOpen(false)} onApplied={() => setEditorOpen(false)} />
+      <ConfirmSheet action={pendingAction} notice={pendingNotice} open={!!pendingAction} onClose={() => setPendingAction(null)} />
     </div>
   );
 }

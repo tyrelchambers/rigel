@@ -6,9 +6,6 @@ import type { ConfigMap } from "./types";
  * `ConfigMapsViewModel.filteredConfigMaps`. See `docs/parity/configmaps.md`.
  */
 
-// Re-export the shared age formatters so the panel imports one of each.
-export { relativeAge, humanAge } from "../pods/podDisplay";
-
 /** Detected value kind for a plaintext ConfigMap key (drives the type badge). */
 export type ValueKind = "certificate" | "json" | "yaml" | "text";
 
@@ -78,38 +75,12 @@ export function valueLines(value: string): string[] {
   return lines;
 }
 
-// Deterministic namespace → dot color. Mirrors the design's per-namespace
-// identity dot; the app has no shared namespace-color helper, so this is a small
-// self-contained hash into a fixed palette (matches the Pencil pod.color set).
-const NS_DOT_PALETTE = [
-  "#60A5FA",
-  "#34D399",
-  "#FB923C",
-  "#A855F7",
-  "#EC4899",
-  "#22D3EE",
-  "#FACC15",
-  "#2DD4BF",
-];
-
-/** Stable color for a namespace's identity dot (same ns → same color). */
-export function namespaceDotColor(ns: string): string {
-  let h = 0;
-  for (let i = 0; i < ns.length; i += 1) h = (h * 31 + ns.charCodeAt(i)) >>> 0;
-  return NS_DOT_PALETTE[h % NS_DOT_PALETTE.length];
-}
-
 /**
  * Total key count across plaintext + binary data. Mirrors Swift
  * `keyCount = (data?.count ?? 0) + (binaryData?.count ?? 0)`.
  */
 export function keyCount(cm: ConfigMap): number {
   return Object.keys(cm.data ?? {}).length + Object.keys(cm.binaryData ?? {}).length;
-}
-
-/** Number of binary keys (0 when `binaryData` is empty/absent). */
-export function binaryKeyCount(cm: ConfigMap): number {
-  return Object.keys(cm.binaryData ?? {}).length;
 }
 
 /**
@@ -152,30 +123,23 @@ export function binaryBytes(base64: string): number {
 }
 
 /**
- * Case-insensitive substring match across name, namespace, and all key names
- * in `data` + `binaryData`. Empty/blank query matches everything. Mirrors
- * `ConfigMapsViewModel.filteredConfigMaps` whose `matches` closure checks
- * `keysSorted.contains { $0.localizedCaseInsensitiveContains(q) }` on top of
- * the cache's default name/namespace match.
+ * Case-insensitive substring match across name, namespace, and every key name
+ * in `data` + `binaryData` (values are never searched). Takes a list item, so a
+ * ConfigMap that pods need but that doesn't exist (`object: null`) still
+ * matches on its name and namespace. Blank query matches everything.
  */
-export function matchesSearch(cm: ConfigMap, query: string): boolean {
+export function matchesSearch(
+  item: { name: string; namespace: string; object: ConfigMap | null },
+  query: string,
+): boolean {
   const q = query.trim().toLowerCase();
   if (q === "") return true;
-
-  const fields: string[] = [
-    cm.metadata.name,
-    cm.metadata.namespace ?? "",
-    ...keysSorted(cm),
-  ];
-
+  const fields = [item.name, item.namespace, ...(item.object ? keysSorted(item.object) : [])];
   return fields.some((f) => f.toLowerCase().includes(q));
 }
 
-/** Stable display sort: namespace, then name. */
-export function sortConfigMaps(configMaps: ConfigMap[]): ConfigMap[] {
-  return [...configMaps].sort((a, b) => {
-    const ns = (a.metadata.namespace ?? "").localeCompare(b.metadata.namespace ?? "");
-    if (ns !== 0) return ns;
-    return a.metadata.name.localeCompare(b.metadata.name);
-  });
+/** Total decoded size of every value, plaintext and binary. */
+export function totalBytes(cm: ConfigMap): number {
+  const text = Object.values(cm.data ?? {}).reduce((s, v) => s + plaintextBytes(v), 0);
+  return text + Object.values(cm.binaryData ?? {}).reduce((s, v) => s + binaryBytes(v), 0);
 }

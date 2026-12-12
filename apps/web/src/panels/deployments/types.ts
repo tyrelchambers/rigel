@@ -63,6 +63,7 @@ export interface DeploymentStatus {
   readyReplicas?: number;
   availableReplicas?: number;
   updatedReplicas?: number;
+  conditions?: Array<{ type: string; status: string; reason?: string; message?: string; lastUpdateTime?: string }>;
 }
 
 export interface Deployment {
@@ -70,6 +71,7 @@ export interface Deployment {
     name: string;
     namespace?: string;
     uid?: string;
+    generation?: number;
     creationTimestamp?: string; // ISO 8601
     labels?: Record<string, string>;
     annotations?: Record<string, string>;

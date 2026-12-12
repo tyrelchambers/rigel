@@ -34,6 +34,47 @@ export interface NodeDiskRow {
   capacityBytes: number;
   usedBytes: number;
   availableBytes: number;
+  /** Space used on each PersistentVolumeClaim mounted by a pod on this node. */
+  volumes: ClaimUsageRow[];
+}
+
+export interface ClaimUsageRow {
+  namespace: string;
+  claim: string;
+  usedBytes: number;
+  /** Filesystem size as the kubelet sees it; for hostPath-style volumes this is the whole node disk. */
+  capacityBytes: number;
+}
+
+interface KubeletSummary {
+  node?: { fs?: { capacityBytes?: number; usedBytes?: number; availableBytes?: number } };
+  pods?: Array<{ volume?: Array<{ pvcRef?: { name?: string; namespace?: string }; usedBytes?: number; capacityBytes?: number }> }>;
+}
+
+/** One node's disk row from its kubelet Summary, or null when it has no root fs figures. */
+export function nodeDiskFromSummary(name: string, summary: KubeletSummary): NodeDiskRow | null {
+  const fs = summary.node?.fs;
+  if (!fs || fs.capacityBytes == null || fs.usedBytes == null) return null;
+  const volumes = new Map<string, ClaimUsageRow>();
+  for (const pod of summary.pods ?? []) {
+    for (const v of pod.volume ?? []) {
+      const ref = v.pvcRef;
+      if (!ref?.name || !ref.namespace || v.usedBytes == null) continue;
+      volumes.set(`${ref.namespace}/${ref.name}`, {
+        namespace: ref.namespace,
+        claim: ref.name,
+        usedBytes: v.usedBytes,
+        capacityBytes: v.capacityBytes ?? 0,
+      });
+    }
+  }
+  return {
+    name,
+    capacityBytes: fs.capacityBytes,
+    usedBytes: fs.usedBytes,
+    availableBytes: fs.availableBytes ?? Math.max(0, fs.capacityBytes - fs.usedBytes),
+    volumes: [...volumes.values()],
+  };
 }
 
 export interface MetricsResult<T> {
@@ -270,7 +311,8 @@ export async function getNodeMetrics(
 
 /**
  * Per-node root-filesystem usage from the kubelet Summary API
- * (`/api/v1/nodes/<name>/proxy/stats/summary` → `node.fs`). One node whose
+ * (`/api/v1/nodes/<name>/proxy/stats/summary` → `node.fs`), plus the space
+ * used on each mounted PersistentVolumeClaim (`pods[].volume[].pvcRef`). One node whose
  * kubelet proxy is blocked is simply omitted (not a hard failure), so the panel
  * can still show disk capacity from `ephemeral-storage`. Never throws / 500s.
  */
@@ -298,17 +340,7 @@ export async function getNodeDisk(
             `/api/v1/nodes/${name}/proxy/stats/summary`,
           ]);
           if (res.code !== 0) return null;
-          const summary = JSON.parse(res.stdout) as {
-            node?: { fs?: { capacityBytes?: number; usedBytes?: number; availableBytes?: number } };
-          };
-          const fs = summary.node?.fs;
-          if (!fs || fs.capacityBytes == null || fs.usedBytes == null) return null;
-          return {
-            name,
-            capacityBytes: fs.capacityBytes,
-            usedBytes: fs.usedBytes,
-            availableBytes: fs.availableBytes ?? Math.max(0, fs.capacityBytes - fs.usedBytes),
-          };
+          return nodeDiskFromSummary(name, JSON.parse(res.stdout) as KubeletSummary);
         } catch {
           return null;
         }

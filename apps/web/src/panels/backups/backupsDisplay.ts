@@ -1,4 +1,3 @@
-import type { StatusBadgeVariant } from "@/panels/components/StatusBadge";
 import type {
   CNPGBackup,
   CNPGCluster,
@@ -62,38 +61,6 @@ export function methodLabel(m: BackupMethod): string {
   }
 }
 
-export function eventBadgeVariant(status: BackupEventStatus): StatusBadgeVariant {
-  switch (status) {
-    case "completed":
-    case "ready":
-      return "healthy";
-    case "failed":
-      return "error";
-    case "running":
-    case "notReady":
-      return "pending";
-    case "other":
-      return "neutral";
-  }
-}
-
-export function statusLabel(status: BackupEventStatus): string {
-  switch (status) {
-    case "completed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "running":
-      return "running";
-    case "ready":
-      return "ready";
-    case "notReady":
-      return "not ready";
-    case "other":
-      return "unknown";
-  }
-}
-
 /** Seconds between start and stop, or undefined if a bound is missing/invalid. */
 export function durationSeconds(
   startedAt: string | undefined,
@@ -104,17 +71,6 @@ export function durationSeconds(
   const e = Date.parse(stoppedAt);
   if (Number.isNaN(s) || Number.isNaN(e) || e < s) return undefined;
   return Math.round((e - s) / 1000);
-}
-
-export function formatDuration(sec: number | undefined): string {
-  if (sec === undefined) return "—";
-  if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  if (m < 60) return s ? `${m}m ${s}s` : `${m}m`;
-  const h = Math.floor(m / 60);
-  const rm = m % 60;
-  return rm ? `${h}h ${rm}m` : `${h}h`;
 }
 
 const CNPG_CLUSTER_LABEL = "cnpg.io/cluster";
@@ -156,6 +112,10 @@ export function toBackupRow(
     method: backupMethod(b.spec?.method),
     phase: b.status?.phase ?? "",
     status: backupStatus(b.status?.phase),
+    error: b.status?.error,
+    location: b.status?.destinationPath ? [b.status.destinationPath.replace(/\/$/, ""), b.status.backupId && `base/${b.status.backupId}`].filter(Boolean).join("/") : undefined,
+    takenFrom: b.status?.instanceID?.podName,
+    scheduled: Boolean(b.metadata.labels?.["cnpg.io/scheduled-backup"]),
     finishedAt: b.status?.stoppedAt ?? b.metadata.creationTimestamp,
     startedAt: b.status?.startedAt,
     durationSec: durationSeconds(b.status?.startedAt, b.status?.stoppedAt),
@@ -280,22 +240,6 @@ export function buildBackupGroups(args: {
     });
 }
 
-/** Filter groups by query: keep a group if its title matches, else its matching events. */
-export function filterGroups(groups: BackupGroup[], query: string): BackupGroup[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return groups;
-  const out: BackupGroup[] = [];
-  for (const g of groups) {
-    if (g.title.toLowerCase().includes(q)) {
-      out.push(g);
-      continue;
-    }
-    const events = g.events.filter((e) => e.name.toLowerCase().includes(q));
-    if (events.length > 0) out.push({ ...g, events });
-  }
-  return out;
-}
-
 /** Decide what the panel body renders. */
 export function backupsView(args: {
   isLoading: boolean;
@@ -317,28 +261,4 @@ export function backupsView(args: {
   return { kind: "empty" };
 }
 
-export interface FleetSummary {
-  databases: number;
-  runs: number;
-  failing: number;
-}
 
-/**
- * Fleet-wide counts for the summary strip. Only CNPG groups are "databases"
- * ("Other snapshots" is excluded). A database is "failing" when its WAL is
- * failing or its most-recent event is a failed backup. `runs` counts CNPG
- * Backup events across all databases.
- */
-export function fleetSummary(groups: BackupGroup[]): FleetSummary {
-  const dbs = groups.filter((g) => g.kind === "cnpg");
-  let runs = 0;
-  let failing = 0;
-  for (const g of dbs) {
-    const backups = g.events.filter((e) => e.kind === "cnpgBackup");
-    runs += backups.length;
-    const walFailing = g.wal === "failing";
-    const latestFailed = backups[0]?.status === "failed";
-    if (walFailing || latestFailed) failing += 1;
-  }
-  return { databases: dbs.length, runs, failing };
-}

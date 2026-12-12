@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useCluster } from "@/store/cluster";
 import { apiFetch } from "@/lib/api";
 import { subscribe, unsubscribe } from "@/lib/ws";
-import { buildRightSizing, windowStatsFromUsage, type UsageRow, type WorkloadObject } from "./aggregate";
+import { buildRightSizing, windowStatsFromUsage, type UsageRow } from "./aggregate";
 import type { WorkloadRightSizing } from "./types";
 import { loadBackendChoice, saveBackendChoice, type BackendChoice } from "./backendChoice";
 
@@ -23,6 +23,8 @@ export interface UsageResponse {
   backend: UsageBackend | null;
   items: UsageRow[];
 }
+
+const WATCHED_KINDS = ["deployments", "statefulsets", "daemonsets", "pods", "namespaces", "horizontalpodautoscalers"];
 
 // Single-context web app → bucket the backend choice under "default" (Settings parity).
 const CHOICE_CONTEXT = "default";
@@ -99,13 +101,9 @@ export function useRightSizing(opts?: { clusterWide?: boolean }): RightSizingDat
   // watch with no fresh snapshot, so the list never repopulates (HELM-31). The
   // namespace is applied as a client-side filter in the panel instead.
   useEffect(() => {
-    subscribe("deployments", "*");
-    subscribe("statefulsets", "*");
-    subscribe("daemonsets", "*");
+    for (const kind of WATCHED_KINDS) subscribe(kind, "*");
     return () => {
-      unsubscribe("deployments", "*");
-      unsubscribe("statefulsets", "*");
-      unsubscribe("daemonsets", "*");
+      for (const kind of WATCHED_KINDS) unsubscribe(kind, "*");
     };
   }, []);
 
@@ -151,9 +149,8 @@ export function useRightSizing(opts?: { clusterWide?: boolean }): RightSizingDat
 
   const workloads = useMemo<WorkloadRightSizing[]>(() => {
     if (!usingBackend || !usage) return [];
-    const byKind = resources as Record<string, Record<string, WorkloadObject>>;
     const rows = usage.items;
-    return buildRightSizing(byKind, (ns, w, c) => windowStatsFromUsage(rows, ns, w, c));
+    return buildRightSizing(resources, (ns, kind, w, c) => windowStatsFromUsage(rows, ns, kind, w, c));
   }, [resources, usage, usingBackend]);
 
   function setChoice(c: BackendChoice) {

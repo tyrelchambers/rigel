@@ -1,5 +1,5 @@
-// Display helpers for the Databases panel: detection, normalization, health,
-// age, search, sort, pod matching, and connection-string construction.
+// Display helpers for the Databases panel: detection, normalization, age,
+// search, sort, pod matching, operator capabilities and DSNs.
 // Mirrors the Swift `Sources/Rigel/Panels/Databases/` helpers.
 // See docs/parity/databases.md for the normative spec.
 
@@ -17,25 +17,10 @@ import type {
   DatabasePod,
   DatabasePodRaw,
   DatabaseSecret,
-  DatabaseSource,
   WalArchivingStatus,
   WorkloadDB,
 } from "./types";
 import type { ActionBlock } from "@/lib/api";
-import type { StatusBadgeVariant } from "@/panels/components/StatusBadge";
-import { compactAge } from "@/lib/time";
-
-// ---------------------------------------------------------------------------
-// Age
-// ---------------------------------------------------------------------------
-
-/**
- * Compact relative age of an ISO timestamp ("5s" / "3m" / "2h" / "1d"), or
- * "—" when missing. Pass `now` for determinism in tests.
- */
-export function relativeAge(iso: string | undefined, now: number = Date.now()): string {
-  return compactAge(iso, { now, clampFuture: true });
-}
 
 // ---------------------------------------------------------------------------
 // Image detection
@@ -298,19 +283,6 @@ export function matchPods(
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Distinct node names spanned by a set of pods, in stable order. */
-export function podNodes(pods: DatabasePod[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const p of pods) {
-    if (p.node && !seen.has(p.node)) {
-      seen.add(p.node);
-      out.push(p.node);
-    }
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------------------
 // Search & sort
 // ---------------------------------------------------------------------------
@@ -347,171 +319,6 @@ export function sortInstances(instances: DatabaseInstance[]): DatabaseInstance[]
 // Connection string
 // ---------------------------------------------------------------------------
 
-/** Default connection scheme per database kind. */
-export function defaultScheme(kind: DatabaseKind): string {
-  switch (kind) {
-    case "postgres":
-      return "postgresql";
-    case "mysql":
-    case "mariadb":
-      return "mysql";
-    case "mongo":
-      return "mongodb";
-    case "redis":
-    case "valkey":
-    case "keydb":
-    case "dragonfly":
-      return "redis";
-    case "clickhouse":
-      return "clickhouse";
-    case "elasticsearch":
-    case "opensearch":
-      return "https";
-    case "cassandra":
-    case "scylla":
-      return "cassandra";
-  }
-}
-
-/** Default port per database kind. */
-export function defaultPort(kind: DatabaseKind): number {
-  switch (kind) {
-    case "postgres":
-      return 5432;
-    case "mysql":
-    case "mariadb":
-      return 3306;
-    case "mongo":
-      return 27017;
-    case "redis":
-    case "valkey":
-    case "keydb":
-    case "dragonfly":
-      return 6379;
-    case "clickhouse":
-      return 8123;
-    case "elasticsearch":
-    case "opensearch":
-      return 9200;
-    case "cassandra":
-    case "scylla":
-      return 9042;
-  }
-}
-
-/**
- * Build a display connection string. CNPG targets the service
- * `{name}-rw.{namespace}.svc:{port}`; image-detected targets the first pod or
- * the workload name `{target}.{namespace}:{port}`. Optional username/dbname.
- * Mirrors `{scheme}://{username@}{target}.{namespace}{.svc}:{port}/{dbname}`.
- */
-export function connectionString(args: {
-  kind: DatabaseKind;
-  source: DatabaseSource;
-  target: string;
-  namespace: string;
-  username?: string;
-  dbname?: string;
-  port?: number;
-}): string {
-  const scheme = defaultScheme(args.kind);
-  const port = args.port ?? defaultPort(args.kind);
-  const userPart = args.username ? `${args.username}@` : "";
-  const host =
-    args.source === "cnpg"
-      ? `${args.target}.${args.namespace}.svc`
-      : `${args.target}.${args.namespace}`;
-  const dbPart = args.dbname ? `/${args.dbname}` : "";
-  return `${scheme}://${userPart}${host}:${port}${dbPart}`;
-}
-
-// ---------------------------------------------------------------------------
-// Color helpers
-// ---------------------------------------------------------------------------
-
-/** "X/Y" ready/desired text. */
-export function readyFraction(ready: number, desired: number): string {
-  return `${ready}/${desired}`;
-}
-
-/** Ready badge color: green when healthy, red otherwise. */
-export function readyColorClass(isHealthy: boolean): string {
-  return isHealthy
-    ? "bg-green-500/15 text-green-600 dark:text-green-400"
-    : "bg-red-500/15 text-red-600 dark:text-red-400";
-}
-
-/** KIND-badge color class per database engine. */
-export function kindColorClass(kind: DatabaseKind): string {
-  switch (kind) {
-    case "postgres":
-      return "bg-blue-500/15 text-blue-600 dark:text-blue-400";
-    case "mysql":
-    case "mariadb":
-      return "bg-orange-500/15 text-orange-600 dark:text-orange-400";
-    case "redis":
-    case "keydb":
-    case "dragonfly":
-      return "bg-red-500/15 text-red-600 dark:text-red-400";
-    case "valkey":
-      return "bg-sky-500/15 text-sky-600 dark:text-sky-400";
-    case "mongo":
-      return "bg-green-500/15 text-green-600 dark:text-green-400";
-    case "clickhouse":
-      return "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400";
-    case "elasticsearch":
-    case "opensearch":
-      return "bg-teal-500/15 text-teal-600 dark:text-teal-400";
-    case "cassandra":
-    case "scylla":
-      return "bg-purple-500/15 text-purple-600 dark:text-purple-400";
-  }
-}
-
-/**
- * Pod -> StatusBadge label + variant. A Running pod with unready containers
- * shows its ready count in amber, since phase alone hides a failing probe.
- */
-export function podStatusBadge(pod: DatabasePod): { label: string; variant: StatusBadgeVariant } {
-  const label = pod.phase;
-  switch (pod.phase) {
-    case "Running":
-      return pod.readyContainers < pod.totalContainers
-        ? { label: `Running · ${pod.readyContainers}/${pod.totalContainers}`, variant: "pending" }
-        : { label, variant: "healthy" };
-    case "Pending":
-      return { label, variant: "pending" };
-    case "Failed":
-      return { label, variant: "error" };
-    default: // Succeeded / Unknown / other
-      return { label, variant: "neutral" };
-  }
-}
-
-/** WAL archiving status -> StatusBadge variant. */
-export function walBadgeVariant(status: WalArchivingStatus): StatusBadgeVariant {
-  switch (status) {
-    case "healthy":
-      return "healthy";
-    case "failing":
-      return "error";
-    case "unknown":
-      return "neutral";
-  }
-}
-
-/** SOURCE-badge label: "CNPG" | "DEPLOY" | "STS". */
-export function sourceBadgeLabel(source: DatabaseSource): string {
-  switch (source) {
-    case "cnpg":
-      return "CNPG";
-    case "deployment":
-      return "DEPLOY";
-    case "statefulset":
-      return "STS";
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Capabilities (action bar + connection + backup info)
 //
@@ -523,9 +330,8 @@ export function sourceBadgeLabel(source: DatabaseSource): string {
 const PLUGIN_REASON = "Requires the kubectl-cnpg plugin";
 
 /**
- * Connection port for an image-detected (NoOperator) instance. NOTE this is the
- * NATIVE-protocol port and differs from `defaultPort()` (used for the display
- * connection string) for clickhouse (9000 vs 8123). Mirrors
+ * Connection port for an image-detected (NoOperator) instance: the engine's
+ * native-protocol port (clickhouse 9000, not its 8123 HTTP port). Mirrors
  * `NoOperator.defaultPort(for:)` in Swift exactly.
  */
 function operatorPort(kind: DatabaseKind): number {
@@ -555,8 +361,7 @@ function operatorPort(kind: DatabaseKind): number {
 
 /**
  * Connection scheme for an image-detected (NoOperator) instance. Mirrors
- * `NoOperator.scheme(for:)` — note elasticsearch/opensearch use "http" here
- * (vs "https" in the display `defaultScheme()`).
+ * `NoOperator.scheme(for:)`; elasticsearch/opensearch use "http".
  */
 function operatorScheme(kind: DatabaseKind): string {
   switch (kind) {

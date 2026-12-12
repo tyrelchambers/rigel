@@ -38,6 +38,8 @@ export interface ActionBlock {
   requests?: string;
   limits?: string;
   resourceKind?: string;
+  /** annotate only — desired annotations; a null value removes the key. */
+  annotations?: Record<string, string | null>;
   /** linkCatalogApp only: catalog app id the workload is bound to. */
   appID?: string;
   args?: string[];
@@ -894,6 +896,8 @@ export interface NodeDiskItem {
   capacityBytes: number;
   usedBytes: number;
   availableBytes: number;
+  /** Space used on each PersistentVolumeClaim mounted on this node. */
+  volumes?: { namespace: string; claim: string; usedBytes: number; capacityBytes: number }[];
 }
 
 export interface NodeDiskResponse {

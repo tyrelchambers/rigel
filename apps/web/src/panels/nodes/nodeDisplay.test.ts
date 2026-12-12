@@ -6,16 +6,12 @@ import {
   isCordoned,
   internalIP,
   pressureConditions,
-  formatCpu,
-  formatBytes,
   capacityValue,
   parseCpuCores,
   parseBytes,
   formatCoresValue,
   formatBytesValue,
-  usageColor,
   matchesSearch,
-  sortNodes,
 } from "./nodeDisplay";
 
 function node(overrides: Partial<Node> = {}): Node {
@@ -115,31 +111,6 @@ describe("pressureConditions", () => {
   });
 });
 
-describe("formatCpu", () => {
-  test("integer cores pass through; millicores preserved", () => {
-    expect(formatCpu("2")).toBe("2");
-    expect(formatCpu("500m")).toBe("500m");
-  });
-  test("dash for missing", () => {
-    expect(formatCpu(undefined)).toBe("—");
-  });
-});
-
-describe("formatBytes", () => {
-  test("Ki/Mi/Gi quantities collapse to a clean human size", () => {
-    expect(formatBytes("8192Mi")).toBe("8Gi");
-    expect(formatBytes("512Mi")).toBe("512Mi");
-    expect(formatBytes("1048576Ki")).toBe("1Gi");
-  });
-  test("plain byte counts format too", () => {
-    expect(formatBytes("1073741824")).toBe("1Gi");
-  });
-  test("dash for missing or unparseable", () => {
-    expect(formatBytes(undefined)).toBe("—");
-    expect(formatBytes("not-a-qty")).toBe("—");
-  });
-});
-
 describe("capacityValue", () => {
   test("reads a capacity key, dash when absent", () => {
     const n = node({ status: { capacity: { cpu: "4", pods: "110" } } });
@@ -212,22 +183,3 @@ describe("formatBytesValue", () => {
   });
 });
 
-describe("usageColor", () => {
-  test("thresholds: green <70%, amber <90%, red else; grey without metrics", () => {
-    expect(usageColor(0.5, true)).toBe("#10B981");
-    expect(usageColor(0.8, true)).toBe("#F59E0B");
-    expect(usageColor(0.95, true)).toBe("#EF4444");
-    expect(usageColor(0.95, false)).toBe("#34353A");
-  });
-});
-
-describe("sortNodes", () => {
-  test("control-plane first, then by name lexicographically", () => {
-    const w2 = node({ metadata: { name: "worker-2", uid: "1" } });
-    const cpB = node({ metadata: { name: "cp-b", uid: "2", labels: { "node-role.kubernetes.io/control-plane": "" } } });
-    const w1 = node({ metadata: { name: "worker-1", uid: "3" } });
-    const cpA = node({ metadata: { name: "cp-a", uid: "4", labels: { "node-role.kubernetes.io/master": "" } } });
-    const sorted = sortNodes([w2, cpB, w1, cpA]).map((n) => n.metadata.name);
-    expect(sorted).toEqual(["cp-a", "cp-b", "worker-1", "worker-2"]);
-  });
-});

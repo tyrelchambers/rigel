@@ -59,6 +59,7 @@ export interface Ingress {
     name: string;
     namespace?: string;
     uid: string;
+    resourceVersion?: string;
     creationTimestamp?: string; // ISO 8601
     labels?: Record<string, string> | null;
     annotations?: Record<string, string> | null;

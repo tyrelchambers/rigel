@@ -292,3 +292,42 @@ describe("planManifestEdit — no-op edits", () => {
     expect(plan.ok).toBe(false);
   });
 });
+
+describe("planManifestEdit — setResources", () => {
+  test("sets only the values it names, on the named container", () => {
+    const plan = planManifestEdit(one(DEPLOY), target, {
+      op: "setResources",
+      container: "web",
+      requests: { memory: "240Mi" },
+      limits: { cpu: "500m" },
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    const [web, sidecar] = docOf(plan.content).spec.template.spec.containers;
+    expect(web.resources).toEqual({ requests: { memory: "240Mi" }, limits: { cpu: "500m" } });
+    expect(sidecar.resources).toBeUndefined();
+  });
+
+  test("keeps values it does not name", () => {
+    const withResources = DEPLOY.replace(
+      "          image: ghcr.io/acme/web:1.2.0\n",
+      "          image: ghcr.io/acme/web:1.2.0\n          resources:\n            requests:\n              cpu: 100m\n              memory: 1Gi\n",
+    );
+    const plan = planManifestEdit(one(withResources), target, { op: "setResources", container: "web", requests: { memory: "240Mi" } });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(docOf(plan.content).spec.template.spec.containers[0].resources.requests).toEqual({ cpu: "100m", memory: "240Mi" });
+  });
+
+  test("needs a container name when there are several", () => {
+    const plan = planManifestEdit(one(DEPLOY), target, { op: "setResources", requests: { memory: "240Mi" } });
+    expect(plan).toEqual({ ok: false, message: expect.stringContaining("more than one container") });
+  });
+
+  test("refuses an empty or unchanged edit", () => {
+    expect(planManifestEdit(one(DEPLOY), target, { op: "setResources", container: "web" }).ok).toBe(false);
+    const set = planManifestEdit(one(DEPLOY), target, { op: "setResources", container: "web", requests: { cpu: "100m" } });
+    if (!set.ok) throw new Error(set.message);
+    expect(planManifestEdit(one(set.content), target, { op: "setResources", container: "web", requests: { cpu: "100m" } }).ok).toBe(false);
+  });
+});

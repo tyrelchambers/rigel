@@ -5,6 +5,11 @@ import { filterByNamespace, useCluster } from "@/store/cluster";
 import { subscribe, unsubscribe } from "@/lib/ws";
 import { handoffToChat } from "@/lib/chatHandoff";
 import { PanelHeader } from "@/panels/components/PanelHeader";
+import { PanelSearch } from "@/panels/components/PanelSearch";
+import { PanelSelect } from "@/panels/components/PanelSelect";
+import { PanelSort, applySort, type SortOption } from "@/panels/components/PanelSort";
+import { HealthGroupedList } from "@/panels/components/health/HealthGroupedList";
+import type { HealthSummary } from "@/panels/components/health/tones";
 import { buildRbacAccessPrompt } from "@/panels/components/chatHandoffPrompts";
 import type { ActionBlock } from "@/lib/api";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
@@ -38,10 +43,24 @@ import {
 } from "./access";
 import { RbacStatusStrip } from "./components/RbacStatusStrip";
 import { RbacList, type RoleItem } from "./components/RbacList";
-import { SubjectDetail } from "./components/SubjectDetail";
 import { RoleDetail } from "./components/RoleDetail";
 import { RoleEditor, type RoleTarget } from "./components/RoleEditor";
 import { BindingEditor, type BindingTarget } from "./components/BindingEditor";
+import { POWER_GROUPS, summarizeSubject, type PowerGroup } from "./accessHealth";
+import { SubjectDrawer } from "./SubjectDrawer";
+import { SubjectRow } from "./SubjectRow";
+
+type RunsAs = { metadata: { name: string; namespace?: string; ownerReferences?: { kind: string; name: string }[] }; spec?: { serviceAccountName?: string } };
+
+const POWER_RANK: Record<PowerGroup, number> = { anything: 0, some: 1, read: 2, system: 3 };
+
+/** The workload behind a pod: its owner, or a ReplicaSet's Deployment. */
+function workloadOf(pod: RunsAs): { kind: string; name: string } {
+  const ref = pod.metadata.ownerReferences?.[0];
+  if (!ref) return { kind: "Pod", name: pod.metadata.name };
+  const rs = ref.kind === "ReplicaSet" ? /^(.*)-[a-z0-9]{6,10}$/.exec(ref.name) : null;
+  return rs ? { kind: "Deployment", name: rs[1] } : { kind: ref.kind, name: ref.name };
+}
 
 function values<T>(rec: Record<string, T> | undefined): T[] {
   return Object.values(rec ?? {});
@@ -60,15 +79,22 @@ export default function RbacPanel() {
   const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
   const [roleEditor, setRoleEditor] = useState<{ target: RoleTarget | null } | null>(null);
   const [bindingEditor, setBindingEditor] = useState<{ target: BindingTarget | null } | null>(null);
+  const [groupFilter, setGroupFilter] = useState<PowerGroup | "all">("all");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set(["system"]));
+  const [sortValue, setSortValue] = useState("power");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
   useEffect(() => {
     // Subjects are derived from bindings, so ServiceAccounts aren't watched here
-    // (an unbound SA has no access to analyze).
+    // (an unbound SA has no access to analyze). Pods say which workloads run as
+    // each service account.
+    subscribe("pods", "*");
     subscribe("roles", "*");
     subscribe("rolebindings", "*");
     subscribe("clusterroles", "*");
     subscribe("clusterrolebindings", "*");
     return () => {
+      unsubscribe("pods", "*");
       unsubscribe("roles", "*");
       unsubscribe("rolebindings", "*");
       unsubscribe("clusterroles", "*");
@@ -136,12 +162,15 @@ export default function RbacPanel() {
   // Default-select the first item when the view or its list changes.
   const listKeys = view === "subjects" ? subjects.map((s) => s.key) : roleItems.map((r) => r.key);
   useEffect(() => {
+    if (view === "subjects") {
+      if (selectedKey && !listKeys.includes(selectedKey)) setSelectedKey(null);
+      return;
+    }
     if (selectedKey && listKeys.includes(selectedKey)) return;
     setSelectedKey(listKeys[0] ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, listKeys.join("|")]);
 
-  const selectedSubject = subjects.find((s) => s.key === selectedKey) ?? null;
   const selectedRole = roleItems.find((r) => r.key === selectedKey) ?? null;
   // The assistant's own ClusterRole is driven by a stored policy — editing it
   // here would bypass that store and be reverted by reconcile, so we route the
@@ -153,13 +182,36 @@ export default function RbacPanel() {
     [selectedRole, clusterRoles],
   );
 
-  const grants = useMemo(
+
+  const usedBy = useMemo(() => {
+    const m = new Map<string, { kind: string; name: string }[]>();
+    for (const pod of values<RunsAs>(resources["pods"] as Record<string, RunsAs>)) {
+      const key = `${pod.metadata.namespace ?? "default"}/${pod.spec?.serviceAccountName ?? "default"}`;
+      const w = workloadOf(pod);
+      const list = m.get(key) ?? [];
+      if (!list.some((x) => x.kind === w.kind && x.name === w.name)) m.set(key, [...list, w]);
+    }
+    return m;
+  }, [resources]);
+  const usedByOf = (s: ListSubject) => (s.kind === "ServiceAccount" ? (usedBy.get(`${s.namespace ?? "default"}/${s.name}`) ?? []) : []);
+
+  const analyzed = useMemo(
     () =>
-      selectedSubject
-        ? effectiveGrants(selectedSubject.key, scopedRB, scopedCRB, roles, clusterRoles)
-        : [],
-    [selectedSubject, scopedRB, scopedCRB, roles, clusterRoles],
+      subjects.map((s) => {
+        const g = effectiveGrants(s.key, scopedRB, scopedCRB, roles, clusterRoles);
+        return { subject: s, grants: g, summary: summarizeSubject(s, g, usedByOf(s).map((u) => u.name)) as HealthSummary<PowerGroup> };
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [subjects, scopedRB, scopedCRB, roles, clusterRoles, usedBy],
   );
+  type Analyzed = (typeof analyzed)[number];
+  const subjectSorts: SortOption<Analyzed>[] = [
+    { value: "power", label: "Most access", compare: (a, b) => POWER_RANK[a.summary.group] - POWER_RANK[b.summary.group] || b.grants.length - a.grants.length },
+    { value: "name", label: "Name", compare: (a, b) => a.subject.name.localeCompare(b.subject.name) },
+  ];
+  const subjectEntries = applySort(analyzed, subjectSorts.find((o) => o.value === sortValue), sortDir).map((a) => ({ item: a, key: a.subject.key, summary: a.summary }));
+  const shownSubjects = groupFilter === "all" ? subjectEntries : subjectEntries.filter((e) => e.summary.group === groupFilter);
+  const selectedAnalyzed = analyzed.find((a) => a.subject.key === selectedKey);
 
   const roleRules = selectedRole
     ? resolveRoleRules(
@@ -251,18 +303,17 @@ export default function RbacPanel() {
     setPendingAction({ kind: "applyManifest", label: result.label, manifest: result.yaml });
   }
 
-  const empty = view === "subjects" ? subjects.length === 0 : roleItems.length === 0;
-
   return (
     <div className="flex h-full flex-col">
-      <PanelHeader title="RBAC" subtitle="Who can do what, to what" loading={isLoading}>
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter by subject, role, or resource…"
-          className="w-64 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-sunken)] px-3 py-1.5 text-sm text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-tertiary)] focus:ring-2 focus:ring-[var(--ring)]"
-        />
+      <PanelHeader title="Access" subtitle="Who can do what, to what" count={view === "subjects" ? shownSubjects.length : undefined} loading={isLoading}>
+        <PanelSearch value={search} onValueChange={setSearch} placeholder={view === "subjects" ? "Search user, group, service account" : "Search role"} className="w-56" />
+        <PanelSelect value={view} onValueChange={(v) => setView(v as RbacView)} ariaLabel="Show" className="max-w-44">
+          <option value="subjects">Show: Who has access</option>
+          <option value="roles">Show: Roles</option>
+        </PanelSelect>
+        {view === "subjects" && (
+          <PanelSort options={subjectSorts} value={sortValue} onValueChange={setSortValue} direction={sortDir} onDirectionChange={setSortDir} />
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label="New RBAC object"
@@ -279,56 +330,82 @@ export default function RbacPanel() {
         </DropdownMenu>
       </PanelHeader>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 p-4">
-        <RbacStatusStrip counts={counts} scope={scope} onScopeChange={setScope} />
+      {error && (
+        <pre className="shrink-0 bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">{error}</pre>
+      )}
 
-        {error && (
-          <pre className="rounded-[var(--radius-md)] bg-[var(--status-failed)]/10 px-4 py-2 font-[var(--font-mono)] text-xs whitespace-pre-wrap break-all text-[var(--status-failed)]">
-            {error}
-          </pre>
-        )}
-
-        <div className="flex min-h-0 flex-1 gap-6">
-          <RbacList
-            view={view}
-            onViewChange={setView}
-            subjects={subjects}
-            roleItems={roleItems}
-            selectedKey={selectedKey}
-            onSelectSubject={(s) => setSelectedKey(s.key)}
-            onSelectRole={(r) => setSelectedKey(r.key)}
-          />
-          <div className="flex min-w-0 flex-1 overflow-auto">
-            {empty ? (
-              <p className="text-sm text-[var(--fg-tertiary)]">
-                {view === "subjects" ? "No subjects found." : "No roles found."}
-              </p>
-            ) : view === "subjects" && selectedSubject ? (
-              <SubjectDetail
-                subject={selectedSubject}
-                grants={grants}
-                onAsk={askAboutSubject}
+      {view === "subjects" ? (
+        <HealthGroupedList
+          entries={subjectEntries}
+          groups={POWER_GROUPS}
+          filter={groupFilter}
+          onFilterChange={setGroupFilter}
+          collapsed={collapsed}
+          onCollapsedChange={setCollapsed}
+          renderRow={(entry) => (
+            <SubjectRow
+              subject={entry.item.subject}
+              grants={entry.item.grants}
+              rowKey={entry.key}
+              summary={entry.summary}
+              selected={entry.key === selectedKey}
+              onAsk={() => askAboutSubject(entry.item.subject)}
+              onSelect={() => setSelectedKey(entry.key === selectedKey ? null : entry.key)}
+            />
+          )}
+          drawer={
+            selectedAnalyzed && (
+              <SubjectDrawer
+                key={selectedKey}
+                subject={selectedAnalyzed.subject}
+                grants={selectedAnalyzed.grants}
+                summary={selectedAnalyzed.summary}
+                usedBy={usedByOf(selectedAnalyzed.subject)}
+                onAsk={() => askAboutSubject(selectedAnalyzed.subject)}
                 onEditBinding={(g) => openBindingEditor(g)}
-                onAddSubject={(g) => openBindingEditor(g, true)}
                 onEditBindingYaml={editBindingYaml}
                 onDeleteBinding={deleteBinding}
+                onClose={() => setSelectedKey(null)}
               />
-            ) : view === "roles" && selectedRole ? (
-              <RoleDetail
-                roleName={selectedRole.name}
-                roleKind={selectedRole.kind}
-                roleNamespace={selectedRole.namespace}
-                rules={roleRules}
-                boundSubjects={boundSubjects}
-                onEdit={assistantManaged ? undefined : () => openRoleEditor(selectedRole)}
-                onEditYaml={assistantManaged ? undefined : () => editRoleYaml(selectedRole)}
-                onDelete={assistantManaged ? undefined : () => deleteRoleItem(selectedRole)}
-                assistantManaged={assistantManaged}
-              />
-            ) : null}
+            )
+          }
+        >
+          {!isLoading && subjects.length === 0 && <p className="px-4 py-4 text-sm text-muted-foreground">No one has been granted access yet.</p>}
+          {subjects.length > 0 && shownSubjects.length === 0 && <p className="px-5 py-4 text-sm text-muted-foreground">No one matches your filters</p>}
+        </HealthGroupedList>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 p-4">
+          <RbacStatusStrip counts={counts} scope={scope} onScopeChange={setScope} />
+          <div className="flex min-h-0 flex-1 gap-6">
+            <RbacList
+              view={view}
+              onViewChange={setView}
+              subjects={subjects}
+              roleItems={roleItems}
+              selectedKey={selectedKey}
+              onSelectSubject={(s) => setSelectedKey(s.key)}
+              onSelectRole={(r) => setSelectedKey(r.key)}
+            />
+            <div className="flex min-w-0 flex-1 overflow-auto">
+              {roleItems.length === 0 ? (
+                <p className="text-sm text-[var(--fg-tertiary)]">No roles found.</p>
+              ) : selectedRole ? (
+                <RoleDetail
+                  roleName={selectedRole.name}
+                  roleKind={selectedRole.kind}
+                  roleNamespace={selectedRole.namespace}
+                  rules={roleRules}
+                  boundSubjects={boundSubjects}
+                  onEdit={assistantManaged ? undefined : () => openRoleEditor(selectedRole)}
+                  onEditYaml={assistantManaged ? undefined : () => editRoleYaml(selectedRole)}
+                  onDelete={assistantManaged ? undefined : () => deleteRoleItem(selectedRole)}
+                  assistantManaged={assistantManaged}
+                />
+              ) : null}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <ConfirmSheet
         action={pendingAction}

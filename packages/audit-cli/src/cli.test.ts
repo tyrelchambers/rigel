@@ -121,7 +121,7 @@ function stubRunner(opts: {
       // match on the bare alphanumeric tokens that survive: count, cpu, quantile.
       const path = args[args.indexOf("--raw") + 1];
       const u = opts.usage ?? {};
-      const pod = u.pod ?? "web-abc";
+      const pod = u.pod ?? "web-5d8c7f9b4-a1b2c";
       if (path.includes("count")) return promSeries([{ ns: "default", pod, container: "web", value: u.count ?? 0 }]);
       if (path.includes("cpu")) {
         return path.includes("quantile")
@@ -217,7 +217,7 @@ describe("runAudit", () => {
       // single replica + a mem limit so the ONLY findings are metrics-based
       workloads: list([deployment({ name: "web", replicas: 1, cpuLimit: "1", memLimit: "100Mi" })]),
       services: list([METRICS_SERVICE]),
-      usage: { cpuPeak: 0.98, memPeak: 100 * 1000 * 1000, count: 2000, pod: "web-abc" }, // ~33h history
+      usage: { cpuPeak: 0.98, memPeak: 100 * 1000 * 1000, count: 2000, pod: "web-5d8c7f9b4-a1b2c" }, // ~33h history
     });
     const out = await runAudit("performance", runner);
     const findings = findingsOf(out);

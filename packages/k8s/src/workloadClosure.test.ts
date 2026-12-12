@@ -82,12 +82,43 @@ describe("selectorMatches", () => {
 describe("referencedResources", () => {
   test("takes everything the pod actually reads or mounts, once each", () => {
     expect(referencedResources(workload)).toEqual([
-      { kind: "configmap", name: "reddex-config" },
-      { kind: "secret", name: "reddex-env" },
-      { kind: "secret", name: "reddex-api-key" },
-      { kind: "persistentvolumeclaim", name: "reddex-data" },
-      { kind: "secret", name: "reddex-tls" },
-      { kind: "secret", name: "ghcr-creds" },
+      { kind: "configmap", name: "reddex-config", via: ["env"], optional: false },
+      { kind: "secret", name: "reddex-env", via: ["env"], optional: false },
+      { kind: "secret", name: "reddex-api-key", via: ["env"], optional: false },
+      { kind: "persistentvolumeclaim", name: "reddex-data", via: ["files"], optional: false },
+      { kind: "secret", name: "reddex-tls", via: ["files"], optional: false },
+      { kind: "secret", name: "ghcr-creds", via: ["pull"], optional: false },
+    ]);
+  });
+
+  test("merges how a name is read and stays required if any use is required", () => {
+    const cron = {
+      kind: "CronJob",
+      spec: {
+        jobTemplate: {
+          spec: {
+            template: {
+              spec: {
+                containers: [
+                  {
+                    name: "c",
+                    envFrom: [{ configMapRef: { name: "flags", optional: true } }],
+                    env: [{ name: "X", valueFrom: { secretKeyRef: { name: "keys", key: "x", optional: true } } }],
+                  },
+                ],
+                volumes: [
+                  { name: "v", configMap: { name: "flags" } },
+                  { name: "p", projected: { sources: [{ secret: { name: "keys", optional: true } }] } },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(referencedResources(cron)).toEqual([
+      { kind: "configmap", name: "flags", via: ["env", "files"], optional: false },
+      { kind: "secret", name: "keys", via: ["env", "files"], optional: true },
     ]);
   });
 

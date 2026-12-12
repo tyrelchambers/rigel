@@ -3,65 +3,49 @@ import { useCluster, filterByNamespace } from "@/store/cluster";
 import { subscribe, unsubscribe } from "@/lib/ws";
 import { handoffToChat } from "@/lib/chatHandoff";
 import { viewYaml } from "@/store/yamlViewer";
+import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { KindAccessNotice } from "@/components/KindAccessNotice";
-import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
-import { ListRow } from "@/panels/components/ListRow";
-import { TagPill } from "@/panels/components/TagPill";
-import { StatusBadge } from "@/panels/components/StatusBadge";
+import { useNodeDisk, type ActionBlock } from "@/lib/api";
+import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
+import { HealthGroupedList } from "@/panels/components/health/HealthGroupedList";
+import type { HealthEntry, HealthSummary } from "@/panels/components/health/tones";
+import { LoadingState } from "@/panels/components/LoadingState";
 import { PanelHeader } from "@/panels/components/PanelHeader";
 import { PanelSearch } from "@/panels/components/PanelSearch";
-import { buildHandoffPrompt } from "@/panels/components/chatHandoffPrompts";
+import { PanelSort, applySort, type SortOption } from "@/panels/components/PanelSort";
 import { useFocusRow } from "@/panels/components/useFocusRow";
-import { MetaChips } from "@/panels/components/MetaChips";
-import type {
-  PersistentVolumeClaim,
-  PersistentVolume,
-  StorageClass,
-  StorageKind,
-} from "./types";
-import type { StatusBadgeVariant } from "@/panels/components/StatusBadge";
+import { formatBytesValue } from "@/panels/nodes/nodeDisplay";
+import type { ClaimMountingPod, PersistentVolume, PersistentVolumeClaim, StorageClass } from "./types";
+import { ExpandDialog } from "./ExpandDialog";
+import { StorageDrawer } from "./StorageDrawer";
+import { StorageRow, itemName } from "./StorageRow";
 import {
-  abbreviateAccessModes,
-  isDefaultStorageClass,
-  claimRef,
-  pvcPhase,
-  pvcAccessModes,
-  pvcCapacity,
-  pvPhase,
-  pvCapacity,
-  matchesPVC,
-  matchesPV,
-  matchesStorageClass,
-  sortPVCs,
-  sortPVs,
-  sortStorageClasses,
-} from "./storageDisplay";
+  STORAGE_GROUPS,
+  claimFill,
+  claimKey,
+  claimMounts,
+  claimSize,
+  classOf,
+  summarizeStorage,
+  type ClaimUsage,
+  type StorageContext,
+  type StorageGroup,
+  type StorageItem,
+} from "./storageHealth";
+import type { StorageActions } from "./storageMenu";
+import { matchesStorage } from "./storageDisplay";
 
-// ---------------------------------------------------------------------------
-// READ-ONLY panel. No action blocks are emitted; all chat handoffs use
-// handoffToChat. Mutations (delete PVC/PV) are deferred per spec.
-// ---------------------------------------------------------------------------
+type Entry = HealthEntry<StorageItem, HealthSummary<StorageGroup>>;
 
-const KIND_TABS: { kind: StorageKind; label: string }[] = [
-  { kind: "pvcs", label: "Claims" },
-  { kind: "pvs", label: "Volumes" },
-  { kind: "storageclasses", label: "Classes" },
-];
+const WATCHED = ["persistentvolumeclaims", "persistentvolumes", "storageclasses", "pods"];
 
-/** Map a storage phase to a StatusBadge variant. */
-function phaseVariant(phase: string): StatusBadgeVariant {
-  switch (phase) {
-    case "Bound":
-    case "Available":
-      return "healthy";
-    case "Pending":
-      return "pending";
-    case "Lost":
-    case "Failed":
-      return "error";
-    default:
-      return "neutral";
-  }
+function metaOf(i: StorageItem) {
+  return i.kind === "pvc" ? i.pvc.metadata : i.kind === "pv" ? i.pv.metadata : i.sc.metadata;
+}
+
+function itemKey(i: StorageItem): string {
+  const m = metaOf(i);
+  return `${i.kind}/${m.uid || `${m.namespace ?? ""}/${m.name}`}`;
 }
 
 export default function StoragePanel() {
@@ -69,507 +53,205 @@ export default function StoragePanel() {
   const isLoading = useCluster((s) => s.isLoading);
   const error = useCluster((s) => s.error);
   const namespaceFilter = useCluster((s) => s.namespaceFilter);
-  const pvcAccess = useCluster((s) => s.accessByKind["persistentvolumeclaims"]);
+  const access = useCluster((s) => s.accessByKind["persistentvolumeclaims"]);
 
-  const [activeKind, setActiveKind] = useState<StorageKind>("pvcs");
   const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [sortValue, setSortValue] = useState("full");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [groupFilter, setGroupFilter] = useState<StorageGroup | "all">("all");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set(["volumes", "classes"]));
+  const [pendingAction, setPendingAction] = useState<ActionBlock | null>(null);
+  const [expanding, setExpanding] = useState<PersistentVolumeClaim | null>(null);
+
+  const { data: disk } = useNodeDisk();
 
   useEffect(() => {
-    subscribe("persistentvolumeclaims", "*");
-    return () => unsubscribe("persistentvolumeclaims", "*");
-  }, []);
-
-  // PVs and StorageClasses are cluster-scoped: subscribe once with "*".
-  useEffect(() => {
-    subscribe("persistentvolumes", "*");
-    subscribe("storageclasses", "*");
+    for (const k of WATCHED) subscribe(k, "*");
     return () => {
-      unsubscribe("persistentvolumes", "*");
-      unsubscribe("storageclasses", "*");
+      for (const k of WATCHED) unsubscribe(k, "*");
     };
   }, []);
 
-  const allPVCs = useMemo(
-    () =>
-      sortPVCs(
-        filterByNamespace(
-          resources["persistentvolumeclaims"] as Record<string, PersistentVolumeClaim> | undefined,
-          namespaceFilter,
-        ),
-      ),
+  const claims = useMemo(
+    () => filterByNamespace(resources["persistentvolumeclaims"] as Record<string, PersistentVolumeClaim> | undefined, namespaceFilter),
     [resources, namespaceFilter],
   );
-  const allPVs = useMemo(
-    () =>
-      sortPVs(
-        Object.values((resources["persistentvolumes"] ?? {}) as Record<string, PersistentVolume>),
-      ),
-    [resources],
-  );
-  const allSCs = useMemo(
-    () =>
-      sortStorageClasses(
-        Object.values((resources["storageclasses"] ?? {}) as Record<string, StorageClass>),
-      ),
-    [resources],
-  );
+  const volumes = useMemo(() => Object.values((resources["persistentvolumes"] ?? {}) as Record<string, PersistentVolume>), [resources]);
+  const classes = useMemo(() => Object.values((resources["storageclasses"] ?? {}) as Record<string, StorageClass>), [resources]);
+  const mounts = useMemo(() => claimMounts(Object.values((resources["pods"] ?? {}) as Record<string, ClaimMountingPod>)), [resources]);
+  const usage = useMemo(() => {
+    const m = new Map<string, ClaimUsage>();
+    for (const node of disk?.items ?? []) for (const v of node.volumes ?? []) m.set(claimKey(v.namespace, v.claim), v);
+    return m;
+  }, [disk]);
 
-  const filteredPVCs = useMemo(
-    () => allPVCs.filter((p) => matchesPVC(p, search)),
-    [allPVCs, search],
+  const items = useMemo<StorageItem[]>(
+    () => [
+      ...claims.map((pvc) => ({ kind: "pvc" as const, pvc })),
+      ...volumes.map((pv) => ({ kind: "pv" as const, pv })),
+      ...classes.map((sc) => ({ kind: "class" as const, sc })),
+    ],
+    [claims, volumes, classes],
   );
-  const filteredPVs = useMemo(
-    () => allPVs.filter((p) => matchesPV(p, search)),
-    [allPVs, search],
-  );
-  const filteredSCs = useMemo(
-    () => allSCs.filter((s) => matchesStorageClass(s, search)),
-    [allSCs, search],
-  );
+  const ctx: StorageContext = useMemo(() => ({ classes, mounts, usage }), [classes, mounts, usage]);
+  const summaries = useMemo(() => {
+    const now = new Date();
+    return new Map(items.map((i) => [i, summarizeStorage(i, ctx, now)]));
+  }, [items, ctx]);
+  const claimsPerClass = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const pvc of claims) {
+      const name = classOf(pvc, classes)?.metadata.name;
+      if (name) m.set(name, (m.get(name) ?? 0) + 1);
+    }
+    return m;
+  }, [claims, classes]);
 
-  useFocusRow("persistentvolumeclaim", allPVCs, (pvc) => pvc.metadata.uid ?? pvc.metadata.name, (k) => setExpanded((prev) => new Set(prev).add(k)));
+  const fillOf = (i: StorageItem) => (i.kind === "pvc" ? (claimFill(i.pvc, usage.get(claimKey(i.pvc.metadata.namespace, i.pvc.metadata.name)))?.fraction ?? -1) : -1);
+  const sizeOf = (i: StorageItem) => (i.kind === "pvc" ? claimSize(i.pvc) : -1);
+  const sortOptions: SortOption<StorageItem>[] = [
+    { value: "full", label: "Most full", compare: (a, b) => fillOf(b) - fillOf(a) || itemName(a).localeCompare(itemName(b)) },
+    { value: "size", label: "Largest", compare: (a, b) => sizeOf(b) - sizeOf(a) },
+    { value: "name", label: "Name", compare: (a, b) => itemName(a).localeCompare(itemName(b)) },
+  ];
 
-  function toggleExpand(key: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const appsOf = (i: StorageItem) => (i.kind === "pvc" ? (mounts.get(claimKey(i.pvc.metadata.namespace, i.pvc.metadata.name)) ?? []).map((m) => m.pod) : []);
+  const entries: Entry[] = applySort(
+    items.filter((i) => matchesStorage(i, search, appsOf(i))),
+    sortOptions.find((o) => o.value === sortValue),
+    sortDir,
+  ).map((item) => ({ item, key: itemKey(item), summary: summaries.get(item)! }));
+  const shown = groupFilter === "all" ? entries : entries.filter((e) => e.summary.group === groupFilter);
+  const selected = items.find((i) => itemKey(i) === selectedKey);
+
+  const totals = useMemo(() => {
+    let used = 0;
+    let size = 0;
+    for (const pvc of claims) {
+      const fill = claimFill(pvc, usage.get(claimKey(pvc.metadata.namespace, pvc.metadata.name)));
+      if (fill) {
+        used += fill.used;
+        size += fill.size;
+      }
+    }
+    return size > 0 ? `${formatBytesValue(used)} of ${formatBytesValue(size)} used` : null;
+  }, [claims, usage]);
+
+  // Links from other pages focus a claim or a volume; both open here.
+  const reveal = (k: string) => {
+    setSelectedKey(k);
+    setGroupFilter("all");
+    setSearch("");
+    setCollapsed(new Set());
+  };
+  const claimItems = useMemo(() => items.filter((i) => i.kind === "pvc").map((i) => i.pvc), [items]);
+  const volumeItems = useMemo(() => items.filter((i) => i.kind === "pv").map((i) => i.pv), [items]);
+  useFocusRow("persistentvolumeclaim", claimItems, (pvc) => itemKey({ kind: "pvc", pvc }), reveal);
+  useFocusRow("persistentvolume", volumeItems, (pv) => itemKey({ kind: "pv", pv }), reveal);
+
+  function actionsFor(i: StorageItem): StorageActions {
+    const m = metaOf(i);
+    const kind = i.kind === "pvc" ? "persistentvolumeclaim" : i.kind === "pv" ? "persistentvolume" : "storageclass";
+    const canExpand = i.kind === "pvc" && i.pvc.status?.phase === "Bound" && classOf(i.pvc, classes)?.allowVolumeExpansion === true;
+    return {
+      ask: () => handoffToChat(buildHandoffPrompt(kind, m.name, m.namespace, summaries.get(i)?.group === "attention" ? "Errors" : "Explain")),
+      viewYaml: () => viewYaml(kind, m.name, m.namespace),
+      expand: canExpand ? () => setExpanding((i as { pvc: PersistentVolumeClaim }).pvc) : undefined,
+    };
   }
 
-  function askClaude(kind: string, name: string, namespace: string | undefined, topic: "Errors" | "Logs" | "Explain") {
-    handoffToChat(buildHandoffPrompt(kind, name, namespace, topic));
+  function confirmExpand(gib: number) {
+    const pvc = expanding!;
+    setExpanding(null);
+    setPendingAction({
+      kind: "command",
+      label: `Expand ${pvc.metadata.name} to ${gib} GiB`,
+      args: [
+        "patch",
+        "pvc",
+        pvc.metadata.name,
+        "-n",
+        pvc.metadata.namespace ?? "default",
+        "--type",
+        "merge",
+        "-p",
+        JSON.stringify({ spec: { resources: { requests: { storage: `${gib}Gi` } } } }),
+      ],
+    });
   }
 
   return (
     <div className="flex h-full flex-col">
-      <PanelHeader
-        title="Storage"
-        subtitle="Claims · Volumes · Classes"
-        loading={isLoading}
-      >
-        <PanelSearch
-          value={search}
-          onValueChange={setSearch}
-          placeholder="Search…"
-          className="w-56"
-        />
+      <PanelHeader title="Storage" subtitle="Volumes and claims" count={shown.length} loading={isLoading}>
+        <PanelSearch value={search} onValueChange={setSearch} placeholder="Search name, class, app" className="w-56" />
+        <PanelSort options={sortOptions} value={sortValue} onValueChange={setSortValue} direction={sortDir} onDirectionChange={setSortDir} />
       </PanelHeader>
 
-      <div className="flex-1 overflow-auto">
-      {/* Kind toggle pills */}
-      <div className="flex items-center gap-1 px-4 py-2" style={{ borderBottom: "1px solid #26272B" }}>
-        {KIND_TABS.map((t) => (
-          <button
-            key={t.kind}
-            type="button"
-            onClick={() => setActiveKind(t.kind)}
-            aria-pressed={activeKind === t.kind}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              activeKind === t.kind
-                ? "bg-primary text-primary-foreground"
-                : "bg-muted text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Error banner */}
       {error && (
-        <pre className="bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">
-          {error}
-        </pre>
+        <pre className="shrink-0 bg-destructive/10 px-4 py-2 text-xs font-mono text-destructive whitespace-pre-wrap break-all">{error}</pre>
       )}
 
-      {/* Row list */}
-      <div className="flex flex-col gap-0.5 px-3 py-2">
-        {activeKind === "pvcs" &&
-          filteredPVCs.map((pvc) => {
-            const k = pvc.metadata.uid ?? pvc.metadata.name;
-            const isOpen = expanded.has(k);
-            const phase = pvcPhase(pvc);
-            const modes = abbreviateAccessModes(pvcAccessModes(pvc));
-            const capacity = pvcCapacity(pvc);
-            const storageClass = pvc.spec?.storageClassName;
-            const rowMenu = (
-              <>
-                <ContextMenuItem onClick={() => askClaude("persistentvolumeclaim", pvc.metadata.name, pvc.metadata.namespace, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-                <ContextMenuItem onClick={() => askClaude("persistentvolumeclaim", pvc.metadata.name, pvc.metadata.namespace, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-                <ContextMenuItem onClick={() => askClaude("persistentvolumeclaim", pvc.metadata.name, pvc.metadata.namespace, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onClick={() => viewYaml("persistentvolumeclaim", pvc.metadata.name, pvc.metadata.namespace)}>View YAML…</ContextMenuItem>
-                <ContextMenuItem onClick={() => toggleExpand(k)}>{isOpen ? "Collapse" : "Manage…"}</ContextMenuItem>
-              </>
-            );
-            return (
-              <ListRow
-                key={k}
-                rowKey={k}
-                isOpen={isOpen}
-                onToggle={() => toggleExpand(k)}
-                contextMenu={rowMenu}
-                expandedContent={<PVCDetail pvc={pvc} />}
-              >
-                {/* Name */}
-                <button
-                  type="button"
-                  onClick={() => toggleExpand(k)}
-                  className="shrink-0 font-mono text-xs font-medium leading-none hover:underline text-foreground"
-                >
-                  {pvc.metadata.name}
-                </button>
-
-                {/* Namespace chip */}
-                <span
-                  className="text-3xs"
-                  style={{
-                    fontFamily: "ui-monospace, monospace",
-                    color: "var(--fg-tertiary)",
-                    background: "var(--surface-sunken)",
-                    padding: "1px 5px",
-                    borderRadius: 4,
-                    border: "1px solid #26272B",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {pvc.metadata.namespace ?? "—"}
-                </span>
-
-                {/* Phase badge */}
-                <StatusBadge label={phase} variant={phaseVariant(phase)} />
-
-                {/* Capacity — dim */}
-                <span
-                  className="text-3xs"
-                  style={{
-                    fontFamily: "ui-monospace, monospace",
-                    color: "var(--fg-secondary)",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {capacity}
-                </span>
-
-                {/* Access modes — dim */}
-                {modes.length > 0 && (
-                  <span
-                    className="text-3xs"
-                    style={{
-                      fontFamily: "ui-monospace, monospace",
-                      color: "var(--fg-tertiary)",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {modes.join(",")}
-                  </span>
-                )}
-
-                {/* StorageClass — TagPill */}
-                {storageClass && <TagPill label={storageClass} />}
-
-                {/* Spacer */}
-                <span className="flex-1" />
-              </ListRow>
-            );
-          })}
-
-        {activeKind === "pvs" &&
-          filteredPVs.map((pv) => {
-            const k = pv.metadata.uid ?? pv.metadata.name;
-            const isOpen = expanded.has(k);
-            const phase = pvPhase(pv);
-            const capacity = pvCapacity(pv);
-            const reclaim = pv.spec?.persistentVolumeReclaimPolicy;
-            const storageClass = pv.spec?.storageClassName;
-            const claim = claimRef(pv);
-            const rowMenu = (
-              <>
-                <ContextMenuItem onClick={() => askClaude("persistentvolume", pv.metadata.name, undefined, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-                <ContextMenuItem onClick={() => askClaude("persistentvolume", pv.metadata.name, undefined, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-                <ContextMenuItem onClick={() => askClaude("persistentvolume", pv.metadata.name, undefined, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onClick={() => viewYaml("persistentvolume", pv.metadata.name)}>View YAML…</ContextMenuItem>
-                <ContextMenuItem onClick={() => toggleExpand(k)}>{isOpen ? "Collapse" : "Manage…"}</ContextMenuItem>
-              </>
-            );
-            return (
-              <ListRow
-                key={k}
-                rowKey={k}
-                isOpen={isOpen}
-                onToggle={() => toggleExpand(k)}
-                contextMenu={rowMenu}
-                expandedContent={<PVDetail pv={pv} />}
-              >
-                {/* Name */}
-                <button
-                  type="button"
-                  onClick={() => toggleExpand(k)}
-                  className="shrink-0 font-mono text-xs font-medium leading-none hover:underline text-foreground"
-                >
-                  {pv.metadata.name}
-                </button>
-
-                {/* Phase badge */}
-                <StatusBadge label={phase} variant={phaseVariant(phase)} />
-
-                {/* Capacity — dim */}
-                <span
-                  className="text-3xs"
-                  style={{
-                    fontFamily: "ui-monospace, monospace",
-                    color: "var(--fg-secondary)",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {capacity}
-                </span>
-
-                {/* Reclaim policy — dim */}
-                {reclaim && (
-                  <span
-                    className="text-3xs"
-                    style={{
-                      fontFamily: "ui-monospace, monospace",
-                      color: "var(--fg-tertiary)",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {reclaim}
-                  </span>
-                )}
-
-                {/* StorageClass — TagPill */}
-                {storageClass && <TagPill label={storageClass} />}
-
-                {/* ClaimRef — dim */}
-                {claim && (
-                  <span
-                    className="text-3xs"
-                    style={{
-                      fontFamily: "ui-monospace, monospace",
-                      color: "var(--fg-tertiary)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      minWidth: 0,
-                      flexShrink: 1,
-                    }}
-                    title={claim}
-                  >
-                    {claim}
-                  </span>
-                )}
-
-                {/* Spacer */}
-                <span className="flex-1" />
-              </ListRow>
-            );
-          })}
-
-        {activeKind === "storageclasses" &&
-          filteredSCs.map((sc) => {
-            const k = sc.metadata.uid ?? sc.metadata.name;
-            const isOpen = expanded.has(k);
-            const isDefault = isDefaultStorageClass(sc);
-            const provisioner = sc.provisioner;
-            const reclaim = sc.reclaimPolicy;
-            const bindingMode = sc.volumeBindingMode;
-            const rowMenu = (
-              <>
-                <ContextMenuItem onClick={() => askClaude("storageclass", sc.metadata.name, undefined, "Errors")}>Ask Claude: Errors</ContextMenuItem>
-                <ContextMenuItem onClick={() => askClaude("storageclass", sc.metadata.name, undefined, "Logs")}>Ask Claude: Logs</ContextMenuItem>
-                <ContextMenuItem onClick={() => askClaude("storageclass", sc.metadata.name, undefined, "Explain")}>Ask Claude: Explain</ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onClick={() => viewYaml("storageclass", sc.metadata.name)}>View YAML…</ContextMenuItem>
-                <ContextMenuItem onClick={() => toggleExpand(k)}>{isOpen ? "Collapse" : "Manage…"}</ContextMenuItem>
-              </>
-            );
-            return (
-              <ListRow
-                key={k}
-                rowKey={k}
-                isOpen={isOpen}
-                onToggle={() => toggleExpand(k)}
-                contextMenu={rowMenu}
-                expandedContent={<SCDetail sc={sc} />}
-              >
-                {/* Name */}
-                <button
-                  type="button"
-                  onClick={() => toggleExpand(k)}
-                  className="shrink-0 font-mono text-xs font-medium leading-none hover:underline text-foreground"
-                >
-                  {sc.metadata.name}
-                </button>
-
-                {/* Default tag pill */}
-                {isDefault && <TagPill label="default" />}
-
-                {/* Provisioner — dim, truncated */}
-                {provisioner && (
-                  <span
-                    className="text-3xs"
-                    style={{
-                      fontFamily: "ui-monospace, monospace",
-                      color: "var(--fg-secondary)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      minWidth: 0,
-                      flexShrink: 1,
-                    }}
-                    title={provisioner}
-                  >
-                    {provisioner}
-                  </span>
-                )}
-
-                {/* Reclaim policy — dim */}
-                {reclaim && (
-                  <span
-                    className="text-3xs"
-                    style={{
-                      fontFamily: "ui-monospace, monospace",
-                      color: "var(--fg-tertiary)",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {reclaim}
-                  </span>
-                )}
-
-                {/* Volume binding mode — dim */}
-                {bindingMode && (
-                  <span
-                    className="text-3xs"
-                    style={{
-                      fontFamily: "ui-monospace, monospace",
-                      color: "var(--fg-tertiary)",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {bindingMode}
-                  </span>
-                )}
-
-                {/* Spacer */}
-                <span className="flex-1" />
-              </ListRow>
-            );
-          })}
-      </div>
-
-      {/* Empty states */}
-      {activeKind === "pvcs" &&
-        allPVCs.length === 0 &&
-        (pvcAccess && pvcAccess.status !== "ok" ? (
-          <KindAccessNotice kind="persistentvolumeclaims" access={pvcAccess} />
-        ) : (
-          !isLoading && (
-            <p className="px-4 py-4 text-sm text-muted-foreground">No persistent volume claims found</p>
+      <HealthGroupedList
+        entries={entries}
+        groups={STORAGE_GROUPS}
+        filter={groupFilter}
+        onFilterChange={setGroupFilter}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        trailing={totals}
+        renderRow={(entry) => (
+          <StorageRow
+            item={entry.item}
+            rowKey={entry.key}
+            summary={entry.summary}
+            mounts={mounts}
+            usage={usage}
+            claimsPerClass={claimsPerClass}
+            selected={entry.key === selectedKey}
+            actions={actionsFor(entry.item)}
+            onSelect={() => setSelectedKey(entry.key === selectedKey ? null : entry.key)}
+          />
+        )}
+        drawer={
+          selected && (
+            <StorageDrawer
+              key={selectedKey}
+              item={selected}
+              summary={summaries.get(selected)!}
+              mounts={mounts}
+              usage={usage}
+              classes={classes}
+              volumes={volumes}
+              claimsPerClass={claimsPerClass}
+              actions={actionsFor(selected)}
+              onClose={() => setSelectedKey(null)}
+            />
           )
-        ))}
-      {!isLoading && activeKind === "pvs" && allPVs.length === 0 && (
-        <p className="px-4 py-4 text-sm text-muted-foreground">No persistent volumes found</p>
+        }
+      >
+        {isLoading && items.length === 0 && <LoadingState message="Loading storage…" />}
+        {items.length === 0 &&
+          (access && access.status !== "ok" ? (
+            <KindAccessNotice kind="persistentvolumeclaims" access={access} />
+          ) : (
+            !isLoading && <p className="px-4 py-4 text-sm text-muted-foreground">No storage found</p>
+          ))}
+        {!isLoading && items.length > 0 && shown.length === 0 && (
+          <p className="px-5 py-4 text-sm text-muted-foreground">No storage matches your filters</p>
+        )}
+      </HealthGroupedList>
+
+      {expanding && (
+        <ExpandDialog
+          name={expanding.metadata.name}
+          currentBytes={claimSize(expanding)}
+          open
+          onOpenChange={(o) => !o && setExpanding(null)}
+          onConfirm={confirmExpand}
+        />
       )}
-      {!isLoading && activeKind === "storageclasses" && allSCs.length === 0 && (
-        <p className="px-4 py-4 text-sm text-muted-foreground">No storage classes found</p>
-      )}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Expanded details
-// ---------------------------------------------------------------------------
-
-function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex gap-3">
-      <span className="text-3xs font-semibold uppercase tracking-[0.05em] text-muted-foreground w-20 shrink-0">
-        {label}
-      </span>
-      <div className="min-w-0 flex-1 font-mono text-xs text-muted-foreground">{children}</div>
-    </div>
-  );
-}
-
-function PVCDetail({ pvc }: { pvc: PersistentVolumeClaim }) {
-  const phase = pvcPhase(pvc);
-  const modes = pvcAccessModes(pvc);
-  const capacity = pvcCapacity(pvc);
-  const storageClass = pvc.spec?.storageClassName;
-  const volumeName = pvc.spec?.volumeName;
-
-  return (
-    <div className="space-y-3">
-      <div className="space-y-1.5">
-        <DetailRow label="PHASE">{phase}</DetailRow>
-        <DetailRow label="CAPACITY">{capacity}</DetailRow>
-        {modes.length > 0 && (
-          <DetailRow label="ACCESS">{modes.join(", ")}</DetailRow>
-        )}
-        {storageClass && <DetailRow label="CLASS">{storageClass}</DetailRow>}
-        {volumeName && <DetailRow label="VOLUME">{volumeName}</DetailRow>}
-      </div>
-      <MetaChips title="Labels" entries={pvc.metadata.labels} />
-      <MetaChips title="Annotations" entries={pvc.metadata.annotations} />
-    </div>
-  );
-}
-
-function PVDetail({ pv }: { pv: PersistentVolume }) {
-  const phase = pvPhase(pv);
-  const capacity = pvCapacity(pv);
-  const reclaim = pv.spec?.persistentVolumeReclaimPolicy;
-  const storageClass = pv.spec?.storageClassName;
-  const claim = claimRef(pv);
-  const modes = pv.spec?.accessModes ?? [];
-
-  return (
-    <div className="space-y-3">
-      <div className="space-y-1.5">
-        <DetailRow label="PHASE">{phase}</DetailRow>
-        <DetailRow label="CAPACITY">{capacity}</DetailRow>
-        {modes.length > 0 && (
-          <DetailRow label="ACCESS">{modes.join(", ")}</DetailRow>
-        )}
-        {reclaim && <DetailRow label="RECLAIM">{reclaim}</DetailRow>}
-        {storageClass && <DetailRow label="CLASS">{storageClass}</DetailRow>}
-        {claim && <DetailRow label="CLAIM">{claim}</DetailRow>}
-      </div>
-      <MetaChips title="Labels" entries={pv.metadata.labels} />
-      <MetaChips title="Annotations" entries={pv.metadata.annotations} />
-    </div>
-  );
-}
-
-function SCDetail({ sc }: { sc: StorageClass }) {
-  const isDefault = isDefaultStorageClass(sc);
-  const provisioner = sc.provisioner;
-  const reclaim = sc.reclaimPolicy;
-  const bindingMode = sc.volumeBindingMode;
-  const allowExpansion = sc.allowVolumeExpansion;
-
-  return (
-    <div className="space-y-3">
-      <div className="space-y-1.5">
-        {provisioner && <DetailRow label="PROVISIONER">{provisioner}</DetailRow>}
-        {reclaim && <DetailRow label="RECLAIM">{reclaim}</DetailRow>}
-        {bindingMode && <DetailRow label="BINDING">{bindingMode}</DetailRow>}
-        <DetailRow label="DEFAULT">{isDefault ? "yes" : "no"}</DetailRow>
-        {allowExpansion !== undefined && (
-          <DetailRow label="EXPANDABLE">{allowExpansion ? "yes" : "no"}</DetailRow>
-        )}
-      </div>
-      <MetaChips title="Labels" entries={sc.metadata.labels} />
-      <MetaChips title="Annotations" entries={sc.metadata.annotations} />
+      <ConfirmSheet action={pendingAction} open={!!pendingAction} onClose={() => setPendingAction(null)} />
     </div>
   );
 }

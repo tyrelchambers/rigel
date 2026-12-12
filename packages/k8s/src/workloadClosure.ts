@@ -19,9 +19,15 @@ export interface ClusterObject {
   spec?: Record<string, unknown>;
 }
 
+/** How a pod reads a referenced object: env vars, mounted files, or image pulls. */
+export type ClosureVia = "env" | "files" | "pull";
+
 export interface ClosureRef {
   kind: string;
   name: string;
+  via: ClosureVia[];
+  /** True when every reference to it is marked optional, so the pod starts without it. */
+  optional: boolean;
 }
 
 /** Whether every label in `selector` is present and equal in `labels`. */
@@ -39,46 +45,66 @@ export function podLabelsOf(workload: ClusterObject): Record<string, string> {
   return spec?.selector?.matchLabels ?? spec?.template?.metadata?.labels ?? {};
 }
 
-/** Every ConfigMap, Secret and PVC the pod template actually references. */
+/** The pod spec of a workload, a CronJob's job template, or a bare Pod. */
+function podSpecOf(obj: ClusterObject): Record<string, unknown> {
+  const spec = obj.spec as
+    | { template?: { spec?: Record<string, unknown> }; jobTemplate?: { spec?: { template?: { spec?: Record<string, unknown> } } } }
+    | undefined;
+  return spec?.template?.spec ?? spec?.jobTemplate?.spec?.template?.spec ?? (obj.kind === "Pod" ? (obj.spec ?? {}) : {});
+}
+
+type Ref = { name?: string; secretName?: string; claimName?: string; optional?: boolean };
+
+/** Every ConfigMap, Secret and PVC the pod template actually references, and how. */
 export function referencedResources(workload: ClusterObject): ClosureRef[] {
   const out: ClosureRef[] = [];
-  const seen = new Set<string>();
-  const add = (kind: string, name: unknown) => {
+  const byKey = new Map<string, ClosureRef>();
+  const add = (kind: string, name: unknown, via: ClosureVia, optional = false) => {
     if (typeof name !== "string" || !name) return;
     const key = `${kind}/${name}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push({ kind, name });
+    const found = byKey.get(key);
+    if (found) {
+      if (!found.via.includes(via)) found.via.push(via);
+      found.optional &&= optional;
+      return;
+    }
+    const ref = { kind, name, via: [via], optional };
+    byKey.set(key, ref);
+    out.push(ref);
   };
 
-  const spec = workload.spec as { template?: { spec?: Record<string, unknown> } } | undefined;
-  const pod = (spec?.template?.spec ?? {}) as {
+  const pod = podSpecOf(workload) as {
     containers?: Array<Record<string, unknown>>;
     initContainers?: Array<Record<string, unknown>>;
     volumes?: Array<Record<string, unknown>>;
     imagePullSecrets?: Array<{ name?: string }>;
-    serviceAccountName?: string;
   };
 
   for (const container of [...(pod.containers ?? []), ...(pod.initContainers ?? [])]) {
-    for (const source of (container.envFrom as Array<Record<string, { name?: string }>>) ?? []) {
-      add("configmap", source.configMapRef?.name);
-      add("secret", source.secretRef?.name);
+    for (const source of (container.envFrom as Array<Record<string, Ref>>) ?? []) {
+      add("configmap", source.configMapRef?.name, "env", source.configMapRef?.optional);
+      add("secret", source.secretRef?.name, "env", source.secretRef?.optional);
     }
-    for (const variable of (container.env as Array<{ valueFrom?: Record<string, { name?: string }> }>) ?? []) {
-      add("configmap", variable.valueFrom?.configMapKeyRef?.name);
-      add("secret", variable.valueFrom?.secretKeyRef?.name);
+    for (const variable of (container.env as Array<{ valueFrom?: Record<string, Ref> }>) ?? []) {
+      const cm = variable.valueFrom?.configMapKeyRef;
+      const secret = variable.valueFrom?.secretKeyRef;
+      add("configmap", cm?.name, "env", cm?.optional);
+      add("secret", secret?.name, "env", secret?.optional);
     }
   }
   for (const volume of pod.volumes ?? []) {
-    add("configmap", (volume.configMap as { name?: string } | undefined)?.name);
-    add("secret", (volume.secret as { secretName?: string } | undefined)?.secretName);
-    add(
-      "persistentvolumeclaim",
-      (volume.persistentVolumeClaim as { claimName?: string } | undefined)?.claimName,
-    );
+    const cm = volume.configMap as Ref | undefined;
+    const secret = volume.secret as Ref | undefined;
+    add("configmap", cm?.name, "files", cm?.optional);
+    add("secret", secret?.secretName, "files", secret?.optional);
+    add("persistentvolumeclaim", (volume.persistentVolumeClaim as Ref | undefined)?.claimName, "files");
+    const projected = (volume.projected as { sources?: Array<Record<string, Ref>> } | undefined)?.sources ?? [];
+    for (const source of projected) {
+      add("configmap", source.configMap?.name, "files", source.configMap?.optional);
+      add("secret", source.secret?.name, "files", source.secret?.optional);
+    }
   }
-  for (const pull of pod.imagePullSecrets ?? []) add("secret", pull.name);
+  for (const pull of pod.imagePullSecrets ?? []) add("secret", pull.name, "pull");
   return out;
 }
 

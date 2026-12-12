@@ -31,27 +31,13 @@ export function formatForwardLabel(forward: ActiveForward): string {
   return `${forward.targetKind}/${name ?? "?"}:${forward.remotePort}`;
 }
 
-/**
- * Service UIDs that have at least one RUNNING forward (for the row badge).
- * Matches a forward to a service by name + namespace; only "running" counts so
- * the badge does not flash for forwards still starting or already failed.
- */
-export function getForwardingServices(
-  forwards: ActiveForward[],
-  services: Service[],
-): Set<string> {
-  const running = forwards.filter((f) => f.status === "running");
-  const uids = new Set<string>();
-  for (const svc of services) {
-    const hit = running.some(
-      (f) =>
-        f.targetKind === "svc" &&
-        f.service === svc.metadata.name &&
-        f.namespace === (svc.metadata.namespace ?? "default"),
-    );
-    if (hit) uids.add(svc.metadata.uid);
-  }
-  return uids;
+export function forwardsTo(service: Service, forwards: ActiveForward[]): ActiveForward[] {
+  return forwards.filter(
+    (f) =>
+      f.targetKind === "svc" &&
+      f.service === service.metadata.name &&
+      f.namespace === (service.metadata.namespace ?? "default"),
+  );
 }
 
 /** Default local-port suggestion: the remote port itself when known, else 8000. */
