@@ -415,7 +415,7 @@ export default function ChatPane({ handleRef }: ChatPaneProps) {
       turnStartedAtRef.current = start;
       sendChat(prompt, {
         ...modelConfigRef.current,
-        sessionId: opts?.newThread
+        sessionId: opts?.newThread || opts?.freshSession
           ? undefined
           : (sessionIdRef.current ?? undefined),
         scope: scopeToWire(scopeConfigRef.current),
@@ -874,7 +874,7 @@ export default function ChatPane({ handleRef }: ChatPaneProps) {
                       message={m}
                       onAction={handleSuggestedAction}
                       onRunBatch={handleRunBatch}
-                      onAnswer={(value) => handoffToChat(value)}
+                      onAnswer={(value) => handoffToChat(value, { newThread: false })}
                       agentNamespace={agentNamespace}
                     />
                   </MessageScroller.Item>
@@ -903,7 +903,7 @@ export default function ChatPane({ handleRef }: ChatPaneProps) {
         {!isStreaming && (
           <SuggestedPromptsRow
             prompts={suggestions ?? []}
-            onTap={(p) => handoffToChat(p.prompt)}
+            onTap={(p) => handoffToChat(p.prompt, { newThread: false, freshSession: true })}
           />
         )}
 

@@ -239,7 +239,7 @@ describe("new-thread handoff", () => {
     renderPane({ activeAgentId: "claude", agents: [claudeConnected, codex] }, { claude: CLAUDE_MODELS });
 
     // Seed the current thread with an appended message.
-    handoffToChat("old message");
+    handoffToChat("old message", { newThread: false });
     expect(await screen.findByText("old message")).toBeInTheDocument();
 
     // New-thread handoff clears the old message and seeds the new one.
@@ -250,6 +250,32 @@ describe("new-thread handoff", () => {
     // The send for a new thread carries sessionId: undefined.
     const lastCall = sendChat.mock.calls[sendChat.mock.calls.length - 1]!;
     expect(lastCall[0]).toBe("investigate this warning");
+    expect((lastCall[1] as { sessionId?: string }).sessionId).toBeUndefined();
+  });
+
+  it("a fresh-session handoff keeps the transcript but sends no sessionId (assistant chips)", async () => {
+    renderPane({ activeAgentId: "claude", agents: [claudeConnected] }, { claude: CLAUDE_MODELS });
+    act(() => handoffToChat("first question", { newThread: false }));
+    act(() => ws.chatHandler?.({ type: "session", sessionId: "ses-1" }));
+    act(() => ws.chatHandler?.({ type: "done" }));
+
+    act(() => handoffToChat("Investigate crash loops", { newThread: false, freshSession: true }));
+    expect(await screen.findByText("Investigate crash loops")).toBeInTheDocument();
+    expect(screen.getByText("first question")).toBeInTheDocument();
+    const lastCall = sendChat.mock.calls[sendChat.mock.calls.length - 1]!;
+    expect((lastCall[1] as { sessionId?: string }).sessionId).toBeUndefined();
+  });
+
+  it("starts a new thread for a plain handoff (an Ask Rigel button)", async () => {
+    renderPane({ activeAgentId: "claude", agents: [claudeConnected] }, { claude: CLAUDE_MODELS });
+    act(() => handoffToChat("first question", { newThread: false }));
+    act(() => ws.chatHandler?.({ type: "session", sessionId: "ses-1" }));
+    act(() => ws.chatHandler?.({ type: "done" }));
+
+    act(() => handoffToChat("Explain deployment web in namespace default"));
+    expect(await screen.findByText("Explain deployment web in namespace default")).toBeInTheDocument();
+    expect(screen.queryByText("first question")).not.toBeInTheDocument();
+    const lastCall = sendChat.mock.calls[sendChat.mock.calls.length - 1]!;
     expect((lastCall[1] as { sessionId?: string }).sessionId).toBeUndefined();
   });
 });
@@ -279,32 +305,32 @@ describe("ChatPane per-agent session ids (no cross-agent resume)", () => {
     // ── Active = Claude ──────────────────────────────────────────────────────
     const r1 = renderPane({ activeAgentId: "claude", agents });
     // Turn 1: no session captured yet → fresh (undefined).
-    act(() => handoffToChat("hi claude"));
+    act(() => handoffToChat("hi claude", { newThread: false }));
     expect(lastSessionId()).toBeUndefined();
     // Claude's backend issues its id; the turn settles (persists the per-agent map).
     act(() => ws.chatHandler?.({ type: "session", sessionId: "claude-ses-1" }));
     act(() => ws.chatHandler?.({ type: "done" }));
     // Turn 2: resumes Claude's own id.
-    act(() => handoffToChat("more claude"));
+    act(() => handoffToChat("more claude", { newThread: false }));
     expect(lastSessionId()).toBe("claude-ses-1");
     r1.unmount();
 
     // ── Switch active agent → OpenCode (same thread) ─────────────────────────
     const r2 = renderPane({ activeAgentId: "opencode", agents });
     // THE FIX: OpenCode is NOT handed Claude's id — it has no session yet → fresh.
-    act(() => handoffToChat("hi opencode"));
+    act(() => handoffToChat("hi opencode", { newThread: false }));
     expect(lastSessionId()).toBeUndefined();
     // OpenCode issues its own id; a follow-up as OpenCode resumes THAT one.
     act(() => ws.chatHandler?.({ type: "session", sessionId: "oc-ses-1" }));
     act(() => ws.chatHandler?.({ type: "done" }));
-    act(() => handoffToChat("more opencode"));
+    act(() => handoffToChat("more opencode", { newThread: false }));
     expect(lastSessionId()).toBe("oc-ses-1");
     r2.unmount();
 
     // ── Switch back → Claude ─────────────────────────────────────────────────
     renderPane({ activeAgentId: "claude", agents });
     // Claude's original session is intact (never clobbered by the OpenCode turns).
-    act(() => handoffToChat("back to claude"));
+    act(() => handoffToChat("back to claude", { newThread: false }));
     expect(lastSessionId()).toBe("claude-ses-1");
   });
 });

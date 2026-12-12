@@ -22,10 +22,23 @@ describe("handoffToChat", () => {
     expect(reveal).toHaveBeenCalledTimes(1);
   });
 
-  it("does NOT reveal for a plain handoff", () => {
+  it("starts a new thread (and reveals) by default", () => {
+    const send = vi.fn();
     const reveal = vi.fn();
+    registerChatHandoff(send);
     registerChatReveal(reveal);
     handoffToChat("hello");
+    expect(send).toHaveBeenCalledWith("hello", { newThread: true });
+    expect(reveal).toHaveBeenCalledTimes(1);
+  });
+
+  it("continues the current thread, without revealing, when newThread is false", () => {
+    const send = vi.fn();
+    const reveal = vi.fn();
+    registerChatHandoff(send);
+    registerChatReveal(reveal);
+    handoffToChat("hello", { newThread: false });
+    expect(send).toHaveBeenCalledWith("hello", { newThread: false });
     expect(reveal).not.toHaveBeenCalled();
   });
 });
