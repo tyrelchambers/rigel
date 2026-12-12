@@ -103,7 +103,7 @@ function AppContent({ account }: { account: UseAccountResult }) {
 
   const [launcherOpen, setLauncherOpen] = useNavLauncher();
 
-  // First-run onboarding: auto-show until finished and a cluster is attached;
+  // First-run onboarding: auto-show while no cluster is attached;
   // re-openable from Settings via an event.
   const { data: contexts } = useContexts();
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -127,14 +127,7 @@ function AppContent({ account }: { account: UseAccountResult }) {
   const onboardingHandledRef = useRef(false);
   useEffect(() => {
     if (onboardingHandledRef.current) return;
-    if (
-      shouldAutoOpenOnboarding({
-        contexts,
-        onboarded: localStorage.getItem("rigel_onboarded") !== null,
-      })
-    ) {
-      setShowOnboarding(true);
-    }
+    if (shouldAutoOpenOnboarding({ contexts })) setShowOnboarding(true);
   }, [contexts]);
   function closeOnboarding() {
     onboardingHandledRef.current = true;
