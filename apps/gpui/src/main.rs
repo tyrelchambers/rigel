@@ -11,6 +11,7 @@ mod assets;
 mod assistant;
 mod chat;
 mod kinds;
+mod logs_page;
 mod input;
 mod model;
 mod panels;
