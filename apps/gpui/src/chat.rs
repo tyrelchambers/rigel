@@ -271,6 +271,9 @@ pub struct ChatPane {
     active_agent: String,
     agent_models: Vec<String>,
     agent_efforts: Vec<String>,
+    /// Every agent with its connection, for the agent section of the model menu.
+    agent_list: Vec<(&'static str, &'static str, agents::Connection)>,
+    agent_saving: bool,
     /// Per-agent { model, effort } choices, persisted (`rigel.modelConfig.v2`).
     model_configs: HashMap<String, ModelConfig>,
     model_open: bool,
@@ -348,6 +351,8 @@ impl ChatPane {
             active_agent: "claude".into(),
             agent_models: bridge::MODELS.iter().map(|(id, _)| id.to_string()).collect(),
             agent_efforts: bridge::EFFORTS.iter().map(|e| e.to_string()).collect(),
+            agent_list: Vec::new(),
+            agent_saving: false,
             model_configs: load_json("gpui-model-config.json").unwrap_or_default(),
             model_open: false,
             model_query: {
@@ -387,16 +392,20 @@ impl ChatPane {
                 let (chips, agent, models) = cx
                     .background_executor()
                     .spawn(async move {
-                        let agent = agents::read_user_config(ctx.as_deref()).agents().active_agent_id;
+                        let user = agents::read_user_config(ctx.as_deref());
+                        let agent = user.agents().active_agent_id;
                         let models = agents::agent_models(&agent);
-                        (suggestions::fetch(ctx.as_deref()), agent, models)
+                        let list: Vec<_> = agents::list_agents().iter().map(|d| (d.id, d.label, agents::agent_connection(d.id, &user))).collect();
+                        (suggestions::fetch(ctx.as_deref()), agent, (models, list))
                     })
                     .await;
+                let (models, list) = models;
                 if this.update(cx, |p, cx| {
                     p.suggestions = chips;
                     p.active_agent = agent;
                     p.agent_models = models.models;
                     p.agent_efforts = models.efforts;
+                    p.agent_list = list;
                     cx.notify();
                 }).is_err() {
                     break;
@@ -753,6 +762,36 @@ impl ChatPane {
         self.model_configs.insert(self.active_agent.clone(), c);
         save_json("gpui-model-config.json", &self.model_configs);
         cx.notify();
+    }
+
+    /// Switch the active agent (`setActiveAgent`, saved to the cluster's
+    /// rigel-user-config like Electron's Settings), then load its models.
+    fn switch_agent(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if id == self.active_agent || self.agent_saving {
+            return;
+        }
+        self.agent_saving = true;
+        cx.notify();
+        let ctx = self.context.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { agents::set_active_agent(ctx.as_deref(), id).map(|_| agents::agent_models(id)) })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                p.agent_saving = false;
+                match res {
+                    Ok(m) => {
+                        p.active_agent = id.to_string();
+                        p.agent_models = m.models;
+                        p.agent_efforts = m.efforts;
+                    }
+                    Err(e) => p.messages.push(make_message("system", format!("⚠︎ Couldn't switch the agent: {e}"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn set_scope(&mut self, scope: ScopeSelection, cx: &mut Context<Self>) {
@@ -1607,8 +1646,36 @@ impl ChatPane {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.model_open = false;
                 cx.notify();
-            }))
-            .child(label(header));
+            }));
+        if !self.agent_list.is_empty() {
+            menu = menu.child(label("AGENT".into()));
+            for (i, (id, name, conn)) in self.agent_list.iter().enumerate() {
+                let active = *id == self.active_agent;
+                let usable = *conn == agents::Connection::Connected;
+                let hint = match conn {
+                    agents::Connection::Connected => None,
+                    agents::Connection::NotInstalled => Some("not installed"),
+                    agents::Connection::NotSignedIn => Some("not signed in"),
+                    agents::Connection::ComingSoon => Some("coming soon"),
+                };
+                let id = *id;
+                menu = menu.child(
+                    Self::menu_row(("agent-row", i), active)
+                        .when(!usable && !active, |d| d.opacity(0.5))
+                        .child(icon("sparkles", 12., if active { t::accent() } else { t::fg3() }))
+                        .child(sans(12.).flex_1().child(*name))
+                        .children(hint.map(|h| sans(10.).text_color(t::fg3()).child(h)))
+                        .when(active, |d| d.child(icon("circle-check", 14., t::accent())))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if usable {
+                                this.switch_agent(id, cx);
+                            }
+                        })),
+                );
+            }
+            menu = menu.child(div().h(px(1.)).mx(px(2.)).my(px(6.)).bg(t::white_a(0x12)));
+        }
+        menu = menu.child(label(header));
         if searchable {
             menu = menu.child(
                 div()
