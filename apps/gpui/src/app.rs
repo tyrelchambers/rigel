@@ -70,6 +70,7 @@ pub struct RigelApp {
     /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
     pub(crate) chat_action: Option<String>,
     pub(crate) confirm: Option<actions::Confirm>,
+    pub(crate) batch: Option<actions::BatchConfirm>,
     logs_page: Entity<LogsPage>,
     forwards: Entity<Forwards>,
 
@@ -239,6 +240,7 @@ impl RigelApp {
             launcher_open: false,
             palette: None,
             confirm: None,
+            batch: None,
             logs_page,
             forwards,
             chat_open: true,
@@ -542,6 +544,12 @@ impl RigelApp {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let before = self.panel;
+        if self.batch.is_some() {
+            if key == "escape" {
+                actions::close_batch(self, window, cx);
+            }
+            return;
+        }
         if self.confirm.is_some() {
             match key {
                 "escape" => actions::close(self, window, cx),
@@ -724,6 +732,9 @@ impl Render for RigelApp {
         }
         if let Some(c) = &self.confirm {
             root = root.child(actions::render_sheet(c, cx));
+        }
+        if let Some(b) = &self.batch {
+            root = root.child(actions::render_batch(b, cx));
         }
         root
     }
