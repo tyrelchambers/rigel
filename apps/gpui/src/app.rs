@@ -223,6 +223,21 @@ impl RigelApp {
                     }
                     Err(e) => this.chat.update(cx, |c, cx| c.report_action_result(&a.label, &a.raw.to_string(), 1, "", &format!("Rigel couldn't read this action: {e}"), cx)),
                 },
+                ChatPaneEvent::RunBatch(list) => {
+                    let parsed: Vec<(String, Action)> =
+                        list.iter().filter_map(|a| serde_json::from_value::<Action>(a.raw.clone()).ok().map(|x| (a.label.clone(), x))).collect();
+                    let ctx = this.kube_context();
+                    actions::open_batch_confirm(this, parsed.iter().map(|(_, a)| a.clone()).collect(), window, cx, move |app, ran, _, cx| {
+                        // Electron reports the queued actions a failure stopped, not the ones filtered out.
+                        let skipped: Vec<String> = parsed[ran.len()..]
+                            .iter()
+                            .filter_map(|(_, a)| actions::full_argv(a, &ctx).ok().map(|argv| actions::shell_quote(&argv)))
+                            .collect();
+                        let ran: Vec<(String, String, bool, String)> =
+                            ran.into_iter().zip(parsed.iter()).map(|((cmd, ok, out), (label, _))| (label.clone(), cmd, ok, out)).collect();
+                        app.chat.update(cx, |c, cx| c.report_batch_result(ran, skipped, cx));
+                    });
+                }
             }
             cx.notify();
         })

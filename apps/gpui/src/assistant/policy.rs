@@ -6,12 +6,13 @@
 //!
 //! False positives (denying a read) only cost an approval; false negatives
 //! (auto-running a mutation) are the danger, so this keeps the TypeScript
-//! behaviour verb for verb. One difference: there is no SSH host picker in this
-//! build, so any command that mentions ssh/scp/sftp/rsync is denied outright,
-//! which is what the TypeScript policy does when no hosts are enabled.
+//! behaviour verb for verb. ssh segments go through `ssh.rs` (`sshPolicy.ts`)
+//! against the hosts enabled for chat (`RIGEL_SSH_HOSTS`).
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
+
+use super::ssh;
 
 // ── shell words ────────────────────────────────────────────────────────────
 
@@ -21,11 +22,18 @@ enum Token {
     Op(&'static str),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Redirect {
+    pub op: &'static str,
+    pub target: Option<String>,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Segment {
     pub words: Vec<String>,
     pub globs: Vec<bool>,
     pub expands: Vec<bool>,
+    pub redirects: Vec<Redirect>,
 }
 
 pub struct Parsed {
@@ -148,22 +156,24 @@ fn tokenize(input: &str) -> Option<(Vec<Token>, bool)> {
 fn split_segments(tokens: Vec<Token>) -> Vec<Segment> {
     let mut out = Vec::new();
     let mut cur = Segment::default();
-    let mut redirects = 0usize;
     let mut it = tokens.into_iter().peekable();
     while let Some(t) = it.next() {
         match t {
             Token::Op(op) if CONTROL_OPS.contains(&op) => {
-                if !cur.words.is_empty() || redirects > 0 {
+                if !cur.words.is_empty() || !cur.redirects.is_empty() {
                     out.push(std::mem::take(&mut cur));
                 }
-                redirects = 0;
             }
-            Token::Op(_) => {
+            Token::Op(op) => {
                 // A redirect: its target word is not part of the command.
-                if matches!(it.peek(), Some(Token::Word { .. })) {
+                let target = match it.peek() {
+                    Some(Token::Word { value, .. }) => Some(value.clone()),
+                    _ => None,
+                };
+                if target.is_some() {
                     it.next();
                 }
-                redirects += 1;
+                cur.redirects.push(Redirect { op, target });
             }
             Token::Word { value, glob, expands } => {
                 cur.words.push(value);
@@ -172,7 +182,7 @@ fn split_segments(tokens: Vec<Token>) -> Vec<Segment> {
             }
         }
     }
-    if !cur.words.is_empty() || redirects > 0 {
+    if !cur.words.is_empty() || !cur.redirects.is_empty() {
         out.push(cur);
     }
     out
@@ -183,7 +193,8 @@ pub fn parse_shell(input: &str) -> Option<Parsed> {
     Some(Parsed { segments: split_segments(tokens), substitution })
 }
 
-fn is_assignment(w: &str) -> bool {
+/// `ASSIGNMENT` in shellWords.ts: `NAME=` at the start of a word.
+pub(super) fn is_assignment(w: &str) -> bool {
     let mut cs = w.chars();
     match cs.next() {
         Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
@@ -200,14 +211,14 @@ fn is_assignment(w: &str) -> bool {
     false
 }
 
-fn split_head(word: &str) -> (Option<&str>, &str) {
+pub(super) fn split_head(word: &str) -> (Option<&str>, &str) {
     match word.rfind('/') {
         None => (None, word),
         Some(i) => (Some(&word[..i]), &word[i + 1..]),
     }
 }
 
-fn flag_values(tokens: &[String], names: &[&str]) -> Vec<String> {
+pub(super) fn flag_values(tokens: &[String], names: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
         match t.find('=') {
@@ -254,16 +265,18 @@ fn is_duration(w: &str) -> bool {
 }
 
 /// Index of the command word in a segment, skipping assignments, groups and
-/// prefixes like `sudo -u x`, `timeout 5`, `xargs -n1`. -1 when there is none.
-fn command_index(words: &[String]) -> Option<usize> {
+/// prefixes like `sudo -u x`, `timeout 5`, `xargs -n1`. With `prefixes`, only
+/// those prefix words are looked through (and assignments/groups are not).
+pub(super) fn command_index(words: &[String], prefixes: Option<&[&str]>) -> Option<usize> {
     let mut i = 0;
     while i < words.len() {
         let w = words[i].as_str();
-        if is_assignment(w) || w == "(" || w == "{" {
+        if prefixes.is_none() && (is_assignment(w) || w == "(" || w == "{") {
             i += 1;
             continue;
         }
-        if let Some((short, long)) = prefix_flags(w) {
+        let flags = if prefixes.is_none_or(|p| p.contains(&w)) { prefix_flags(w) } else { None };
+        if let Some((short, long)) = flags {
             i += 1;
             while i < words.len() && words[i].starts_with('-') {
                 let f = &words[i];
@@ -312,7 +325,7 @@ static VALUE_FLAGS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     .into_iter()
     .collect()
 });
-const KUBECTL_BOOLEANS: [&str; 6] = ["--insecure-skip-tls-verify", "--match-server-version", "--warnings-as-errors", "--disable-compression", "-h", "--help"];
+pub(super) const KUBECTL_BOOLEANS: [&str; 6] = ["--insecure-skip-tls-verify", "--match-server-version", "--warnings-as-errors", "--disable-compression", "-h", "--help"];
 const HELM_BOOLEANS: [&str; 3] = ["--debug", "-h", "--help"];
 
 const KUBECTL_REVERSIBLE: [&str; 19] = [
@@ -333,7 +346,8 @@ enum Next {
 
 /// The next non-flag token, skipping value flags. Strict mode fails closed on
 /// an unknown flag, because cobra reads `--flag next` as flag plus value.
-fn next_word(tokens: &[String], from: usize, booleans: &[&str]) -> Next {
+/// `any_assignment` accepts every `--flag=value`; without it only value flags.
+fn next_word(tokens: &[String], from: usize, booleans: &[&str], any_assignment: bool) -> Next {
     let mut i = from;
     while i < tokens.len() {
         let t = tokens[i].as_str();
@@ -344,7 +358,7 @@ fn next_word(tokens: &[String], from: usize, booleans: &[&str]) -> Next {
             i += 2;
             continue;
         }
-        let known = booleans.contains(&t) || t.find('=').is_some_and(|eq| eq > 0);
+        let known = booleans.contains(&t) || t.find('=').is_some_and(|eq| eq > 0 && (any_assignment || VALUE_FLAGS.contains(&t[..eq])));
         if !known {
             return Next::UnknownFlag;
         }
@@ -353,12 +367,14 @@ fn next_word(tokens: &[String], from: usize, booleans: &[&str]) -> Next {
     Next::None
 }
 
-fn find_verb<'a>(tokens: &'a [String], booleans: &[&str]) -> Result<(Option<&'a str>, Option<&'a str>), ()> {
-    match next_word(tokens, 0, booleans) {
+/// `findVerb`: the verb and first subcommand of one kubectl/helm invocation;
+/// `Err` when an unknown flag comes first.
+pub(super) fn find_verb<'a>(tokens: &'a [String], booleans: &[&str], any_assignment: bool) -> Result<(Option<&'a str>, Option<&'a str>), ()> {
+    match next_word(tokens, 0, booleans, any_assignment) {
         Next::UnknownFlag => Err(()),
         Next::None => Ok((None, None)),
         Next::At(vi) => {
-            let sub = match next_word(tokens, vi + 1, booleans) {
+            let sub = match next_word(tokens, vi + 1, booleans, any_assignment) {
                 Next::At(si) => Some(tokens[si].as_str()),
                 _ => None,
             };
@@ -368,7 +384,7 @@ fn find_verb<'a>(tokens: &'a [String], booleans: &[&str]) -> Result<(Option<&'a 
 }
 
 fn kubectl_tier(rest: &[String]) -> Option<Tier> {
-    let Ok((verb, sub)) = find_verb(rest, &KUBECTL_BOOLEANS) else { return Some(Tier::Destructive) };
+    let Ok((verb, sub)) = find_verb(rest, &KUBECTL_BOOLEANS, true) else { return Some(Tier::Destructive) };
     let verb = verb?;
     if KUBECTL_BLOCKED.contains(&verb) {
         return Some(Tier::Blocked);
@@ -386,7 +402,7 @@ fn kubectl_tier(rest: &[String]) -> Option<Tier> {
 }
 
 fn helm_tier(rest: &[String]) -> Option<Tier> {
-    let Ok((verb, _)) = find_verb(rest, &HELM_BOOLEANS) else { return Some(Tier::Destructive) };
+    let Ok((verb, _)) = find_verb(rest, &HELM_BOOLEANS, true) else { return Some(Tier::Destructive) };
     let verb = verb?;
     if HELM_DESTRUCTIVE.contains(&verb) {
         return Some(Tier::Destructive);
@@ -398,8 +414,18 @@ fn unquote(t: &str) -> String {
     t.trim_start_matches(['\'', '"']).trim_end_matches(['\'', '"']).to_string()
 }
 
+/// JavaScript's `\s` (and what `String.prototype.trim` strips).
+pub(super) fn js_space(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
+/// JavaScript's `String.prototype.trim`.
+pub(super) fn js_trim(s: &str) -> &str {
+    s.trim_matches(js_space)
+}
+
 fn seg_tokens(segment: &str) -> Vec<String> {
-    segment.split_whitespace().map(unquote).collect()
+    segment.split(js_space).filter(|t| !t.is_empty()).map(unquote).collect()
 }
 
 /// Highest tier across every kubectl/helm invocation anywhere in one segment
@@ -504,7 +530,6 @@ const PARSE_HINT: &str = "This command couldn't be parsed (an unbalanced quote o
 const DYNAMIC_HEAD_HINT: &str = "A command here can't start with a variable, a glob or a brace expansion (bash would expand `ss[h]`, `s{s,x}h`, `$cmd` or `{ssh,}` before this check sees it). Write the command name out literally, e.g. `kubectl get pods`.";
 const PATH_TOOL_HINT: &str = "Call `kubectl`, `k` and `helm` by their bare name, not a full path, so the policy can classify them.";
 const BLOCKED_HINT: &str = "kubectl port-forward / proxy can't run in this chat — they block with no terminal. Do NOT retry it. Tell the user to use Rigel's built-in port-forward feature instead.";
-const SSH_HINT: &str = "SSH isn't available in this build of Rigel: no hosts are enabled for chat. Do NOT retry it; investigate through kubectl instead, or tell the user to run it from the Electron app.";
 pub const SECRET_VALUES_HINT: &str = "denied: that would print a Secret's values into the transcript. Use `kubectl describe secret <name> -n <ns>`, which gives you the keys, their types and their sizes without the values.";
 
 fn cross_context_hint(active: &str) -> String {
@@ -525,7 +550,7 @@ fn head_verdict(segments: &[Segment]) -> Option<Verdict> {
         if into_bin {
             return Some(deny(DYNAMIC_HEAD_HINT));
         }
-        let Some(hi) = command_index(&seg.words) else { continue };
+        let Some(hi) = command_index(&seg.words, None) else { continue };
         let head = seg.words[hi].as_str();
         if ["[", "[[", ":", ")", "}"].contains(&head) {
             continue;
@@ -542,37 +567,31 @@ fn head_verdict(segments: &[Segment]) -> Option<Verdict> {
 }
 
 fn mentions_ssh(command: &str, segments: &[Segment]) -> bool {
-    const TOOLS: [&str; 5] = ["ssh", "scp", "sftp", "rsync", "sshfs"];
-    let hit = |text: &str| {
-        let b: Vec<char> = text.chars().collect();
-        TOOLS.iter().any(|t| {
-            let tc: Vec<char> = t.chars().collect();
-            (0..b.len()).any(|i| {
-                b[i..].starts_with(&tc)
-                    && (i == 0 || " \t\n;|&(`'\"/=".contains(b[i - 1]))
-                    && b.get(i + tc.len()).is_none_or(|c| " \t\n;|&)`'\"".contains(*c))
-            })
-        })
-    };
-    hit(command) || segments.iter().any(|s| s.words.iter().any(|w| hit(w)))
+    ssh::ssh_family(command) || segments.iter().any(|s| s.words.iter().any(|w| ssh::ssh_family(w)))
 }
 
 /// The assistant's 2-tier verdict: reads run, mutations are routed to an
-/// approve-and-run action block.
-pub fn classify_command(command: &str, active_context: Option<&str>) -> Verdict {
+/// approve-and-run action block. ssh segments are routed through the SSH policy
+/// against `ssh_hosts`, and only the local remainder is tiered here.
+pub fn classify_command(command: &str, active_context: Option<&str>, ssh_hosts: &[String]) -> Verdict {
     let Some(parsed) = parse_shell(command) else { return deny(PARSE_HINT) };
     if let Some(v) = head_verdict(&parsed.segments) {
         return v;
     }
+    let mut scanned = command.to_string();
     if mentions_ssh(command, &parsed.segments) {
-        return deny(SSH_HINT);
+        match ssh::classify_shell_ssh(&parsed, ssh_hosts) {
+            Err(reason) => return deny(reason),
+            Ok(local) => scanned = local,
+        }
     }
-    match classify_tier(command) {
+    let active_context = active_context.filter(|c| !c.is_empty());
+    match classify_tier(&scanned) {
         Tier::Read => Verdict { allow: true, reason: "non-mutating — read/investigation command".into() },
         Tier::Blocked => deny(BLOCKED_HINT),
         Tier::Reversible | Tier::Destructive => {
             if let Some(active) = active_context {
-                for seg in split_shell_segments(command) {
+                for seg in split_shell_segments(&scanned) {
                     if segment_tier(seg) >= Tier::Reversible && segment_contexts(seg).iter().any(|c| c != active) {
                         return deny(cross_context_hint(active));
                     }
@@ -583,24 +602,25 @@ pub fn classify_command(command: &str, active_context: Option<&str>) -> Verdict 
     }
 }
 
-/// A read that would print a Secret's values rather than its shape.
+/// `\bword\b` with JavaScript's ASCII word characters.
+fn has_word(text: &str, w: &str) -> bool {
+    let wc = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(w).any(|(i, _)| {
+        text[..i].chars().last().is_none_or(|c| !wc(c)) && text[i + w.len()..].chars().next().is_none_or(|c| !wc(c))
+    })
+}
+
+/// A read that would print a Secret's values rather than its shape
+/// (`printsSecretValues`).
 pub fn prints_secret_values(command: &str) -> bool {
-    let word = |w: &str| {
-        command.match_indices(w).any(|(i, _)| {
-            let before = command[..i].chars().last();
-            let after = command[i + w.len()..].chars().next();
-            before.is_none_or(|c| !c.is_alphanumeric() && c != '_') && after.is_none_or(|c| !c.is_alphanumeric() && c != '_')
-        })
-    };
-    if !word("kubectl") || !(word("secret") || word("secrets") || command.contains("secret/")) || !word("get") {
+    if !has_word(command, "kubectl") || !(has_word(command, "secret") || has_word(command, "secrets")) || !has_word(command, "get") {
         return false;
     }
-    ["yaml", "json", "jsonpath", "go-template", "custom-columns"].iter().any(|fmt| {
-        command.match_indices("-o").any(|(i, _)| {
-            let rest = command[i + 2..].trim_start_matches(['=', ' ']);
-            let rest = rest.trim_start();
-            rest.starts_with(fmt)
-        })
+    // /-o[= ]?\s*(yaml|json|jsonpath|go-template|custom-columns)/
+    command.match_indices("-o").any(|(i, _)| {
+        let rest = &command[i + 2..];
+        let rest = rest.strip_prefix(['=', ' ']).unwrap_or(rest).trim_start_matches(js_space);
+        ["yaml", "json", "jsonpath", "go-template", "custom-columns"].iter().any(|f| rest.starts_with(f))
     })
 }
 
@@ -617,14 +637,15 @@ pub fn run_hook() {
     if input["tool_name"] != "Bash" {
         return;
     }
-    let command = input["tool_input"]["command"].as_str().unwrap_or("").trim().to_string();
-    let verdict = if command.is_empty() {
+    let command = input["tool_input"]["command"].as_str().unwrap_or("");
+    let verdict = if js_trim(command).is_empty() {
         Verdict { allow: true, reason: "no command".into() }
-    } else if prints_secret_values(&command) {
+    } else if prints_secret_values(command) {
         deny(SECRET_VALUES_HINT)
     } else {
-        let ctx = std::env::var("KUBECONFIG_CONTEXT").ok().filter(|c| !c.is_empty());
-        classify_command(&command, ctx.as_deref())
+        let ctx = std::env::var("KUBECONFIG_CONTEXT").ok();
+        let hosts = ssh::parse_ssh_hosts_env(std::env::var("RIGEL_SSH_HOSTS").ok().as_deref());
+        classify_command(command, ctx.as_deref(), &hosts)
     };
     print!(
         "{}",
@@ -643,7 +664,7 @@ mod tests {
     use super::*;
 
     fn allowed(c: &str) -> bool {
-        classify_command(c, Some("prod")).allow
+        classify_command(c, Some("prod"), &[]).allow
     }
 
     #[test]
@@ -694,8 +715,26 @@ mod tests {
 
     #[test]
     fn cross_context_mutation_is_called_out() {
-        let v = classify_command("kubectl --context other delete pod x", Some("prod"));
+        let v = classify_command("kubectl --context other delete pod x", Some("prod"), &[]);
         assert!(!v.allow && v.reason.contains("DIFFERENT cluster"));
+    }
+
+    #[test]
+    fn ssh_segments_are_routed_through_the_ssh_policy() {
+        let hosts = vec!["web-1".to_string()];
+        let run = |c: &str, h: &[String]| classify_command(c, Some("ctx"), h);
+        assert!(!run("ssh web-1 'df -h'", &[]).allow);
+        assert!(run("ssh web-1 'docker ps' | grep api", &hosts).allow);
+        assert!(run("timeout -s KILL 20 ssh web-1 uptime", &hosts).allow);
+        assert!(run("grep -r 'ssh[ :]' /etc", &hosts).allow);
+        let v = run("ssh web-1 'kubectl delete pod x'", &hosts);
+        assert!(!v.allow && v.reason.contains("sshCommand"));
+        // The local remainder is still tiered.
+        let v = run("ssh web-1 uptime && kubectl --context other delete pod x", &hosts);
+        assert!(!v.allow && v.reason.contains("DIFFERENT cluster"));
+        for c in ["sudo ssh web-1 uptime", "grep -r ssh /etc", "ssh web-1 uptime; eval $CMD", "{ssh,} web-1 uptime"] {
+            assert!(!run(c, &hosts).allow, "{c}");
+        }
     }
 
     #[test]
@@ -704,5 +743,8 @@ mod tests {
         assert!(prints_secret_values("kubectl get secrets -n x -o=jsonpath='{.data}'"));
         assert!(!prints_secret_values("kubectl describe secret db"));
         assert!(!prints_secret_values("kubectl get secrets -n x"));
+        assert!(prints_secret_values("kubectl get secret/db -o yaml"));
+        assert!(!prints_secret_values("kubectl get mysecret/db -o yaml"));
+        assert!(!prints_secret_values("kubectl get secret db -o==yaml"));
     }
 }

@@ -15,6 +15,11 @@ pub struct SuggestedAction {
 }
 
 impl SuggestedAction {
+    /// Whether it can join a batch (`isBatchable`, via the actions module).
+    pub fn batchable(&self) -> bool {
+        serde_json::from_value::<crate::actions::Action>(self.raw.clone()).is_ok_and(|a| crate::actions::is_batchable(&a))
+    }
+
     /// Destructive when the model says so or the kind always is.
     pub fn destructive(&self) -> bool {
         self.raw["destructive"] == true
@@ -213,20 +218,7 @@ pub fn question_answer(question: &str, option: &QuestionOption, values: &[(Strin
 /// The hidden message that tells the model how its approved action went
 /// (`chatFeedback` in apps/web/src/panels/chat/workloadResultReport.ts).
 pub fn action_feedback(command: &str, code: i32, stdout: &str, stderr: &str) -> String {
-    let clip = |s: &str, fallback: &str| {
-        let t = s.trim();
-        if t.is_empty() {
-            fallback.to_string()
-        } else if t.len() > 4000 {
-            let mut cut = 4000;
-            while !t.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            format!("{}\n…(truncated)", &t[..cut])
-        } else {
-            t.to_string()
-        }
-    };
+    let clip = clip_body;
     if code == 0 {
         [
             "[Rigel executed the action you proposed — the user approved it.]",
@@ -254,6 +246,61 @@ pub fn action_feedback(command: &str, code: i32, stdout: &str, stderr: &str) -> 
         ]
         .join("\n")
     }
+}
+
+fn clip_body(s: &str, fallback: &str) -> String {
+    let t = s.trim();
+    if t.is_empty() {
+        return fallback.to_string();
+    }
+    if t.len() <= 4000 {
+        return t.to_string();
+    }
+    let mut cut = 4000;
+    while !t.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}\n…(truncated)", &t[..cut])
+}
+
+/// One executed action of a batch: the previewed command and its result.
+pub struct BatchRun {
+    pub command: String,
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// The single hidden message after a batch ran (`batchFeedback`).
+pub fn batch_feedback(ran: &[BatchRun], skipped: &[String]) -> String {
+    let mut lines = vec!["[Rigel ran a queue of actions you proposed — the user approved and ran them together.]".to_string(), String::new()];
+    for r in ran {
+        if r.code == 0 {
+            lines.push(format!("• success: {}\n  output: {}", r.command, clip_body(&r.stdout, "(no output)")));
+        } else {
+            lines.push(format!(
+                "• FAILED (exit {}): {}\n  error: {}\n  output: {}",
+                r.code,
+                r.command,
+                clip_body(&r.stderr, "(no stderr)"),
+                clip_body(&r.stdout, "(no output)")
+            ));
+        }
+    }
+    if !skipped.is_empty() {
+        lines.push(String::new());
+        lines.push("Stopped after a failure — these queued actions were NOT run:".into());
+        for c in skipped {
+            lines.push(format!("• {c}"));
+        }
+    }
+    lines.push(String::new());
+    lines.push(if ran.iter().any(|r| r.code != 0) {
+        "Diagnose the failure and propose a corrected next step for the remaining work.".into()
+    } else {
+        "Continue the task: confirm completion briefly, or proceed with the next step.".into()
+    });
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -293,5 +340,17 @@ mod tests {
         assert!(a.destructive());
         let o = QuestionOption { label: "Yes".into(), value: None, fields: vec![QuestionField { name: "ns".into(), label: None, placeholder: None, required: true }] };
         assert_eq!(question_answer("Go?", &o, &[("ns".into(), "prod".into())]), "> Go?\nYes\nns: prod");
+    }
+
+    #[test]
+    fn batch_feedback_matches_web() {
+        let ran = [
+            BatchRun { command: "kubectl a".into(), code: 0, stdout: "ok".into(), stderr: String::new() },
+            BatchRun { command: "kubectl b".into(), code: 1, stdout: String::new(), stderr: "boom".into() },
+        ];
+        assert_eq!(
+            batch_feedback(&ran, &["kubectl c".into()]),
+            "[Rigel ran a queue of actions you proposed — the user approved and ran them together.]\n\n• success: kubectl a\n  output: ok\n• FAILED (exit 1): kubectl b\n  error: boom\n  output: (no output)\n\nStopped after a failure — these queued actions were NOT run:\n• kubectl c\n\nDiagnose the failure and propose a corrected next step for the remaining work."
+        );
     }
 }
