@@ -8,6 +8,8 @@
 mod actions;
 mod app;
 mod assets;
+mod assistant;
+mod chat;
 mod kinds;
 mod logs_page;
 mod input;
@@ -28,6 +30,10 @@ actions!(rigel, [Quit]);
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--pretooluse-hook") {
+        assistant::policy::run_hook();
+        return;
+    }
     let flag = |name: &str| {
         args.iter()
             .position(|a| a == name)

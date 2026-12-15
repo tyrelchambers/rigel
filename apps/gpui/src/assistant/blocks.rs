@@ -1,0 +1,297 @@
+//! The fenced blocks the model writes, parsed as `packages/k8s/src/actionBlocks.ts`
+//! does: ```action (a button that runs a change after confirmation), ```question
+//! (options the user picks from) and ```alert (a suggested alert rule). The
+//! display text has them stripped.
+
+use serde_json::Value;
+
+/// One ```action block. `raw` is the model's JSON, with `manifest`/`content`
+/// attached from the paired block for applyManifest/proposeRepoFix.
+#[derive(Debug, Clone)]
+pub struct SuggestedAction {
+    pub label: String,
+    pub kind: String,
+    pub raw: Value,
+}
+
+impl SuggestedAction {
+    /// Destructive when the model says so or the kind always is.
+    pub fn destructive(&self) -> bool {
+        self.raw["destructive"] == true
+            || ["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge"].contains(&self.kind.as_str())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct QuestionField {
+    pub name: String,
+    pub label: Option<String>,
+    pub placeholder: Option<String>,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct QuestionOption {
+    pub label: String,
+    pub value: Option<String>,
+    pub fields: Vec<QuestionField>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SuggestedQuestion {
+    pub question: String,
+    pub options: Vec<QuestionOption>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SuggestedAlert {
+    pub label: String,
+    pub raw: Value,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Parsed {
+    pub display: String,
+    pub actions: Vec<SuggestedAction>,
+    pub questions: Vec<SuggestedQuestion>,
+    pub alerts: Vec<SuggestedAlert>,
+}
+
+/// A fenced block: its info string, body, and byte span in the source.
+struct Fence<'a> {
+    info: &'a str,
+    body: &'a str,
+    start: usize,
+    end: usize,
+}
+
+/// Every top-level ``` fence, in order. An unterminated fence (still streaming)
+/// is left out, so a half-written action block never becomes a button.
+fn fences(md: &str) -> Vec<Fence<'_>> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(off) = md[pos..].find("```") {
+        let start = pos + off;
+        let line_start = md[..start].rfind('\n').map_or(0, |i| i + 1);
+        if !md[line_start..start].trim().is_empty() {
+            pos = start + 3;
+            continue;
+        }
+        let Some(nl) = md[start..].find('\n') else { break };
+        let info = md[start + 3..start + nl].trim();
+        let body_start = start + nl + 1;
+        // The closing fence is "\n```" (or the body is empty and starts with it).
+        let close = if md[body_start..].starts_with("```") {
+            Some(body_start)
+        } else {
+            md[body_start..].find("\n```").map(|i| body_start + i + 1)
+        };
+        let Some(close) = close else { break };
+        let body = &md[body_start..close.saturating_sub(1).max(body_start)];
+        let end = close + 3;
+        out.push(Fence { info, body, start, end });
+        pos = end;
+    }
+    out
+}
+
+fn str_of(v: &Value, k: &str) -> Option<String> {
+    v[k].as_str().map(String::from)
+}
+
+pub fn parse(md: &str) -> Parsed {
+    let fs = fences(md);
+    let mut p = Parsed::default();
+    let mut drop: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < fs.len() {
+        let f = &fs[i];
+        let gap_to_next = |j: usize| fs.get(j).filter(|n| md[f.end..n.start].trim().is_empty());
+        match f.info {
+            "action" => {
+                drop.push((f.start, f.end));
+                let json: Option<Value> = serde_json::from_str(f.body.trim()).ok();
+                let ok = json.as_ref().is_some_and(|j| j["label"].is_string() && j["kind"].is_string());
+                if let (true, Some(mut raw)) = (ok, json) {
+                    let kind = raw["kind"].as_str().unwrap_or("").to_string();
+                    let paired = match kind.as_str() {
+                        "applyManifest" => gap_to_next(i + 1).filter(|n| n.info == "yaml" || n.info == "yml").map(|n| ("manifest", n)),
+                        "proposeRepoFix" => gap_to_next(i + 1).map(|n| ("content", n)),
+                        _ => None,
+                    };
+                    let needs_pair = kind == "applyManifest" || kind == "proposeRepoFix";
+                    if let Some((field, n)) = paired {
+                        raw[field] = Value::String(n.body.to_string());
+                        drop.push((n.start, n.end));
+                        i += 1;
+                    }
+                    if !needs_pair || paired.is_some() {
+                        p.actions.push(SuggestedAction { label: raw["label"].as_str().unwrap_or("").into(), kind, raw });
+                    }
+                }
+            }
+            "question" => {
+                drop.push((f.start, f.end));
+                if let Ok(j) = serde_json::from_str::<Value>(f.body.trim()) {
+                    if let (Some(q), Some(opts)) = (j["question"].as_str(), j["options"].as_array()) {
+                        let options: Vec<QuestionOption> = opts
+                            .iter()
+                            .filter_map(|o| {
+                                Some(QuestionOption {
+                                    label: o["label"].as_str()?.to_string(),
+                                    value: str_of(o, "value"),
+                                    fields: o["fields"]
+                                        .as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(|f| {
+                                            Some(QuestionField {
+                                                name: f["name"].as_str()?.to_string(),
+                                                label: str_of(f, "label"),
+                                                placeholder: str_of(f, "placeholder"),
+                                                required: f["required"].as_bool().unwrap_or(true),
+                                            })
+                                        })
+                                        .collect(),
+                                })
+                            })
+                            .collect();
+                        if !options.is_empty() {
+                            p.questions.push(SuggestedQuestion { question: q.into(), options });
+                        }
+                    }
+                }
+            }
+            "alert" => {
+                drop.push((f.start, f.end));
+                if let Ok(j) = serde_json::from_str::<Value>(f.body.trim()) {
+                    if j["label"].is_string() && j["text"].is_string() && j["target"].is_object() && j["condition"].is_object() {
+                        p.alerts.push(SuggestedAlert { label: j["label"].as_str().unwrap_or("").into(), raw: j });
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let mut display = String::with_capacity(md.len());
+    let mut last = 0;
+    for (s, e) in drop {
+        display.push_str(&md[last..s]);
+        last = e;
+    }
+    display.push_str(&md[last..]);
+    // An unterminated action/question/alert fence is still being written: hide it.
+    for tag in ["```action", "```question", "```alert"] {
+        if let Some(i) = display.rfind(tag) {
+            if !display[i + tag.len()..].contains("\n```") {
+                display.truncate(i);
+            }
+        }
+    }
+    while display.contains("\n\n\n") {
+        display = display.replace("\n\n\n", "\n\n");
+    }
+    p.display = display.trim().to_string();
+    p
+}
+
+/// The message sent back when the user answers a question block
+/// (`buildQuestionAnswer`): the question, the choice, then one line per filled field.
+pub fn question_answer(question: &str, option: &QuestionOption, values: &[(String, String)]) -> String {
+    let mut lines = vec![format!("> {question}"), option.value.clone().unwrap_or_else(|| option.label.clone())];
+    for f in &option.fields {
+        if let Some((_, v)) = values.iter().find(|(n, _)| n == &f.name) {
+            if !v.trim().is_empty() {
+                lines.push(format!("{}: {v}", f.name));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// The hidden message that tells the model how its approved action went
+/// (`chatFeedback` in apps/web/src/panels/chat/workloadResultReport.ts).
+pub fn action_feedback(command: &str, code: i32, stdout: &str, stderr: &str) -> String {
+    let clip = |s: &str, fallback: &str| {
+        let t = s.trim();
+        if t.is_empty() {
+            fallback.to_string()
+        } else if t.len() > 4000 {
+            let mut cut = 4000;
+            while !t.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            format!("{}\n…(truncated)", &t[..cut])
+        } else {
+            t.to_string()
+        }
+    };
+    if code == 0 {
+        [
+            "[Rigel executed the action you proposed — the user approved it.]",
+            "Command:",
+            command,
+            "Status: success",
+            "Output:",
+            &clip(stdout, "(no output)"),
+            "",
+            "Continue the task: if this completes what the user asked, confirm briefly; otherwise proceed with the next step.",
+        ]
+        .join("\n")
+    } else {
+        [
+            "[Rigel ran the action you proposed — the user approved it — but it FAILED.]",
+            "Command:",
+            command,
+            &format!("Exit code: {code}"),
+            "Error:",
+            &clip(stderr, "(no stderr)"),
+            "Output:",
+            &clip(stdout, "(no output)"),
+            "",
+            "Diagnose the failure and propose a corrected next step.",
+        ]
+        .join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_questions_and_alerts() {
+        let md = "Restart it.\n\n```action\n{\"label\":\"Restart api\",\"kind\":\"restart\",\"name\":\"api\",\"namespace\":\"prod\"}\n```\n\n```bash\nkubectl get pods\n```\n\n```question\n{\"question\":\"Which?\",\"options\":[{\"label\":\"A\"},{\"label\":\"B\",\"value\":\"b\",\"fields\":[{\"name\":\"n\"}]}]}\n```\n";
+        let p = parse(md);
+        assert_eq!(p.actions.len(), 1);
+        assert_eq!(p.actions[0].raw["name"], "api");
+        assert_eq!(p.questions[0].options[1].fields[0].name, "n");
+        assert!(p.display.contains("```bash") && !p.display.contains("```action") && !p.display.contains("question"));
+    }
+
+    #[test]
+    fn apply_manifest_takes_its_yaml() {
+        let md = "```action\n{\"label\":\"Apply\",\"kind\":\"applyManifest\"}\n```\n```yaml\nkind: ConfigMap\n```\nafter";
+        let p = parse(md);
+        assert_eq!(p.actions[0].raw["manifest"], "kind: ConfigMap");
+        assert_eq!(p.display, "after");
+        let lone = parse("```action\n{\"label\":\"Apply\",\"kind\":\"applyManifest\"}\n```\n");
+        assert!(lone.actions.is_empty());
+    }
+
+    #[test]
+    fn half_written_blocks_stay_hidden() {
+        let p = parse("Doing it.\n\n```action\n{\"label\":\"Re");
+        assert!(p.actions.is_empty());
+        assert_eq!(p.display, "Doing it.");
+    }
+
+    #[test]
+    fn destructive_and_answers() {
+        let a = SuggestedAction { label: "x".into(), kind: "deletePod".into(), raw: serde_json::json!({"destructive": false}) };
+        assert!(a.destructive());
+        let o = QuestionOption { label: "Yes".into(), value: None, fields: vec![QuestionField { name: "ns".into(), label: None, placeholder: None, required: true }] };
+        assert_eq!(question_answer("Go?", &o, &[("ns".into(), "prod".into())]), "> Go?\nYes\nns: prod");
+    }
+}

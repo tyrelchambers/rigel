@@ -500,6 +500,7 @@ pub fn close(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>
         return;
     }
     app.confirm = None;
+    app.chat_action = None;
     window.focus(&app.focus_handle(), cx);
     cx.notify();
 }
@@ -511,12 +512,14 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     }
     let a = c.resolved(cx);
     let Ok(argv) = full_argv(&a, &c.context) else { return };
+    let argv_shown = argv.clone();
     c.state = RunState::Running;
     let stdin = if a.kind == "applyManifest" { a.manifest.clone() } else { None };
     let task = cx.background_spawn(async move { execute(&argv, stdin.as_deref()) });
     cx.spawn(async move |this, cx| {
         let res = task.await;
         let _ = this.update(cx, |app, cx| {
+            app.action_finished(&shell_quote(&argv_shown), res.ok, &res.output, cx);
             if let Some(c) = app.confirm.as_mut() {
                 c.state = RunState::Done(res);
             }
