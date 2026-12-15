@@ -4866,6 +4866,7 @@ dependencies = [
  "kube",
  "log",
  "rand 0.9.5",
+ "serde",
  "serde_json",
  "tokio",
  "unicode-segmentation",

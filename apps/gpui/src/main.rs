@@ -5,6 +5,7 @@
 //!   cargo run --release -- --demo       # a fake 5,000-pod cluster with constant churn
 //!   cargo run --release -- --demo --pods 20000
 
+mod actions;
 mod app;
 mod assets;
 mod kinds;

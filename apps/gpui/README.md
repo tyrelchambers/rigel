@@ -68,15 +68,22 @@ The grid button at the bottom of the rail opens the page launcher, like the Elec
 - **Detail drawer** for any row: containers, links to the deployment and node, labels,
   annotations and the raw object, and a **live log tail** for pods (capped at 100k lines,
   follows until you scroll up).
+- **Actions** (`src/actions.rs`). Every action-block kind from `apps/CONTRACTS.md` maps to
+  the same kubectl argv as `apps/server/src/actions.ts`. Each one opens a confirm sheet
+  that shows the exact command, with `--context`, before it runs; deletes and drains are
+  red and need a click (Enter won't run them). Drawer buttons: Restart, Scale, Roll back,
+  Pause/Resume on deployments; Delete on pods; Cordon/Uncordon and Drain on nodes.
+  `actions::extract_blocks` parses ```action blocks for the chat pane.
+- **Text input** for list search and the command palette, with cursor, selection and
+  clipboard.
 
 ## What isn't
 
 - **Chat.** The pane is there as a frame only. Streaming markdown, tool-call cards and
   action blocks need a text/markdown stack GPUI doesn't ship with.
-- **Any mutation.** No restart, scale, delete, edit, install or port-forward, so no confirm
-  sheet either. Apps, Helm, Logs and Settings open a placeholder.
+- Installs, Apply YAML, port-forward, terminal and purge. Apps, Helm, Logs and Settings
+  open a placeholder.
 - Right-sizing, Connectivity, onboarding, accounts and billing, auto-update.
-- A real text input. Search is type-to-filter with no cursor or selection.
 - Packaging as a signed `.app`/`.dmg`. It runs from `cargo run`.
 
 ## Layout
@@ -85,6 +92,8 @@ The grid button at the bottom of the rail opens the page launcher, like the Elec
 src/main.rs    window, args, fonts and icons
 src/app.rs     the shell, overview, grouped list, drawer, palette and launcher
 src/panels.rs  every page: which kinds it watches, how rows group, what each row shows
+src/actions.rs action blocks, kubectl argv, the confirm sheet and running it
+src/input.rs   single-line text input (adapted from GPUI's input example)
 src/ui.rs      icons, pills, buttons, selects, sparklines
 src/model.rs   typed Pod / Deployment / Node / Event
 src/store.rs   the in-memory cache and deployment health rules

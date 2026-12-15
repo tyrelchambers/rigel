@@ -1,0 +1,762 @@
+//! Cluster mutations.
+//!
+//! Every change Rigel makes to a cluster goes through here: an `Action` (the
+//! ```action block schema from apps/CONTRACTS.md, also built by the drawer
+//! buttons) becomes an exact `kubectl` argv, the confirm sheet shows that argv
+//! verbatim, and only the sheet's Run button executes it. Nothing else in the
+//! app spawns kubectl.
+//!
+//! The argv table mirrors `buildCommand` in apps/server/src/actions.ts.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, MouseButton, SharedString, Subscription, Window, div, px};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::app::RigelApp;
+use crate::input::{InputEvent, TextInput};
+use crate::theme as t;
+use crate::ui::{self, icon, mono, sans};
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EnvRef {
+    pub name: String,
+    pub source: String,
+    pub resource_name: String,
+    pub key: String,
+}
+
+/// One action block. Field names follow the wire format (camelCase).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Action {
+    pub kind: String,
+    pub label: Option<String>,
+    pub name: Option<String>,
+    pub deployment: Option<String>,
+    pub pod: Option<String>,
+    pub node: Option<String>,
+    pub namespace: Option<String>,
+    pub replicas: Option<i64>,
+    pub env: Option<BTreeMap<String, String>>,
+    pub unset_env: Option<Vec<String>>,
+    pub container: Option<String>,
+    pub image: Option<String>,
+    pub requests: Option<String>,
+    pub limits: Option<String>,
+    pub resource_kind: Option<String>,
+    #[serde(rename = "appID")]
+    pub app_id: Option<String>,
+    pub args: Option<Vec<String>>,
+    pub host: Option<String>,
+    pub command: Option<String>,
+    pub sudo: Option<bool>,
+    pub destructive: Option<bool>,
+    pub manifest: Option<String>,
+    pub source: Option<String>,
+    pub file_path: Option<String>,
+    pub image_pull_secrets: Option<Vec<String>>,
+    pub env_refs: Option<Vec<EnvRef>>,
+    pub annotations: Option<BTreeMap<String, Option<String>>>,
+    pub labels: Option<BTreeMap<String, Option<String>>>,
+}
+
+const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge"];
+
+impl Action {
+    pub fn new(kind: &str) -> Self {
+        Action { kind: kind.into(), ..Default::default() }
+    }
+    pub fn named(kind: &str, ns: &str, name: &str) -> Self {
+        Action {
+            kind: kind.into(),
+            name: Some(name.into()),
+            namespace: (!ns.is_empty()).then(|| ns.to_string()),
+            ..Default::default()
+        }
+    }
+    fn target(&self) -> &str {
+        self.name.as_deref().or(self.deployment.as_deref()).unwrap_or("")
+    }
+    fn workload_kind(&self) -> &str {
+        self.resource_kind.as_deref().unwrap_or("deployment")
+    }
+    /// Red treatment: the model's hint can't downgrade a delete/drain/purge.
+    pub fn destructive(&self) -> bool {
+        self.destructive == Some(true) || ALWAYS_DESTRUCTIVE.contains(&self.kind.as_str())
+    }
+    pub fn title(&self) -> String {
+        if let Some(l) = self.label.as_ref().filter(|l| !l.is_empty()) {
+            return l.clone();
+        }
+        let t = self.target();
+        match self.kind.as_str() {
+            "restart" => format!("Restart {t}"),
+            "scale" => format!("Scale {t}"),
+            "rollback" => format!("Roll back {t}"),
+            "pause" => format!("Pause rollout of {t}"),
+            "resume" => format!("Resume rollout of {t}"),
+            "deletePod" => format!("Delete pod {}", self.pod.as_deref().unwrap_or("")),
+            "deleteWorkload" => format!("Delete {} {t}", self.workload_kind()),
+            "cordon" => format!("Cordon {}", self.node.as_deref().unwrap_or("")),
+            "uncordon" => format!("Uncordon {}", self.node.as_deref().unwrap_or("")),
+            "drain" => format!("Drain {}", self.node.as_deref().unwrap_or("")),
+            "suspendCronJob" => format!("Suspend {t}"),
+            "resumeCronJob" => format!("Resume {t}"),
+            "triggerCronJob" => format!("Run {t} now"),
+            "deleteNamespace" => format!("Delete namespace {t}"),
+            "createNamespace" => format!("Create namespace {t}"),
+            "deleteResource" => format!("Delete {} {t}", self.resource_kind.as_deref().unwrap_or("")),
+            k => k.to_string(),
+        }
+    }
+    /// What the run reaches: kubectl (most kinds), kubectl apply with a manifest
+    /// on stdin, or ssh.
+    pub fn program(&self) -> &'static str {
+        if self.kind == "sshCommand" { "ssh" } else { "kubectl" }
+    }
+}
+
+/// Extract the fenced ```action blocks from an assistant reply, the same way
+/// `extractActionBlocks` in packages/k8s/src/actionBlocks.ts does: malformed or
+/// unlabeled blocks are skipped, and applyManifest takes the yaml block right
+/// after it (and is dropped without one).
+pub fn extract_blocks(markdown: &str) -> Vec<Action> {
+    let mut out = Vec::new();
+    let mut rest = markdown;
+    while let Some(start) = rest.find("```action") {
+        let after = &rest[start + "```action".len()..];
+        let Some(nl) = after.find('\n') else { break };
+        if !after[..nl].trim().is_empty() {
+            rest = after;
+            continue;
+        }
+        let body = &after[nl + 1..];
+        let Some(end) = body.find("\n```") else { break };
+        let json = &body[..end];
+        rest = &body[end + 4..];
+        let Ok(v) = serde_json::from_str::<Value>(json.trim()) else { continue };
+        if !v["label"].is_string() || !v["kind"].is_string() {
+            continue;
+        }
+        let Ok(mut a) = serde_json::from_value::<Action>(v) else { continue };
+        if a.kind == "applyManifest" {
+            let t = rest.trim_start();
+            let fence = if t.starts_with("```yaml") { "```yaml" } else if t.starts_with("```yml") { "```yml" } else { continue };
+            let t = &t[fence.len()..];
+            let Some(nl) = t.find('\n') else { continue };
+            let Some(end) = t[nl + 1..].find("\n```") else { continue };
+            a.manifest = Some(t[nl + 1..nl + 1 + end].to_string());
+        }
+        out.push(a);
+    }
+    out
+}
+
+fn ns_flags(a: &Action) -> Vec<String> {
+    a.namespace.as_ref().filter(|n| !n.is_empty()).map(|n| vec!["-n".into(), n.clone()]).unwrap_or_default()
+}
+
+fn need(v: Option<&str>, what: &str) -> Result<String, String> {
+    match v {
+        Some(s) if !s.is_empty() => Ok(s.to_string()),
+        _ => Err(format!("missing {what}")),
+    }
+}
+
+/// Flags that would point a verbatim `command` somewhere other than the
+/// cluster the sheet names.
+const FORBIDDEN_FLAGS: &[&str] = &["--context", "--kubeconfig", "--server", "-s", "--token", "--as", "--as-group", "--cluster", "--user"];
+
+/// kubectl args (verb onward). The caller prepends `kubectl --context <ctx>`.
+pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
+    let ns = ns_flags(a);
+    let s = |x: &str| x.to_string();
+    let tgt = || need(Some(a.target()), "name");
+    let wk = a.workload_kind();
+    let mut v: Vec<String> = match a.kind.as_str() {
+        "restart" => vec![s("rollout"), s("restart"), format!("{wk}/{}", tgt()?)],
+        "rollback" => vec![s("rollout"), s("undo"), format!("deployment/{}", tgt()?)],
+        "pause" => vec![s("rollout"), s("pause"), format!("deployment/{}", tgt()?)],
+        "resume" => vec![s("rollout"), s("resume"), format!("deployment/{}", tgt()?)],
+        "scale" => {
+            let r = a.replicas.filter(|r| *r >= 0).ok_or("replicas must be a whole number, 0 or more")?;
+            vec![s("scale"), format!("{wk}/{}", tgt()?), format!("--replicas={r}")]
+        }
+        "setEnv" => {
+            let mut pairs: Vec<String> = a.env.iter().flatten().map(|(k, v)| format!("{k}={v}")).collect();
+            pairs.extend(a.unset_env.iter().flatten().map(|k| format!("{k}-")));
+            if pairs.is_empty() {
+                return Err("setEnv needs at least one variable".into());
+            }
+            pairs.sort();
+            let mut v = vec![s("set"), s("env"), format!("deployment/{}", tgt()?)];
+            if let Some(c) = a.container.as_ref().filter(|c| !c.is_empty()) {
+                v.push(format!("--containers={c}"));
+            }
+            v.extend(ns.iter().cloned());
+            v.extend(pairs);
+            return Ok(v);
+        }
+        "setImage" => vec![
+            s("set"),
+            s("image"),
+            format!("{wk}/{}", tgt()?),
+            format!("{}={}", need(a.container.as_deref(), "container")?, need(a.image.as_deref(), "image")?),
+        ],
+        "setResources" => {
+            let mut v = vec![s("set"), s("resources"), format!("{wk}/{}", tgt()?), s("-c"), need(a.container.as_deref(), "container")?];
+            if let Some(r) = a.requests.as_ref().filter(|r| !r.is_empty()) {
+                v.push(format!("--requests={r}"));
+            }
+            if let Some(l) = a.limits.as_ref().filter(|l| !l.is_empty()) {
+                v.push(format!("--limits={l}"));
+            }
+            v
+        }
+        "deletePod" => vec![s("delete"), s("pod"), need(a.pod.as_deref().or(a.name.as_deref()), "pod")?],
+        "deleteWorkload" => vec![s("delete"), s(wk), tgt()?],
+        "cordon" => return Ok(vec![s("cordon"), need(a.node.as_deref(), "node")?]),
+        "uncordon" => return Ok(vec![s("uncordon"), need(a.node.as_deref(), "node")?]),
+        "drain" => return Ok(vec![s("drain"), need(a.node.as_deref(), "node")?, s("--ignore-daemonsets"), s("--delete-emptydir-data")]),
+        "suspendCronJob" | "resumeCronJob" => {
+            let p = json!({"spec": {"suspend": a.kind == "suspendCronJob"}}).to_string();
+            let mut v = vec![s("patch"), s("cronjob"), tgt()?];
+            v.extend(ns.iter().cloned());
+            v.extend([s("--type=merge"), s("-p"), p]);
+            return Ok(v);
+        }
+        "triggerCronJob" => {
+            let t = tgt()?;
+            let job = a.pod.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| format!("{t}-manual-{}", chrono::Utc::now().format("%H%M%S")));
+            vec![s("create"), s("job"), job, format!("--from=cronjob/{t}")]
+        }
+        "createNamespace" => return Ok(vec![s("create"), s("namespace"), tgt()?]),
+        "deleteNamespace" => return Ok(vec![s("delete"), s("namespace"), tgt()?]),
+        "deleteResource" => {
+            let rk = a.resource_kind.as_deref().unwrap_or("").to_lowercase();
+            if rk.is_empty() {
+                return Err("missing resourceKind".into());
+            }
+            let name = tgt()?;
+            if ["pv", "persistentvolume", "clusterrole", "clusterrolebinding"].contains(&rk.as_str()) {
+                return Ok(vec![s("delete"), s(if rk == "persistentvolume" { "pv" } else { &rk }), name]);
+            }
+            let k = match rk.as_str() {
+                "svc" => "service",
+                "ing" => "ingress",
+                "cm" => "configmap",
+                "persistentvolumeclaim" => "pvc",
+                "order" => "orders.acme.cert-manager.io",
+                "challenge" => "challenges.acme.cert-manager.io",
+                "certificaterequest" => "certificaterequests.cert-manager.io",
+                "certificate" => "certificates.cert-manager.io",
+                other => other,
+            };
+            vec![s("delete"), s(k), name]
+        }
+        "linkCatalogApp" => {
+            let mut v = vec![s("annotate"), format!("{wk}/{}", tgt()?), format!("rigel.dev/catalog-app={}", a.app_id.as_deref().unwrap_or(""))];
+            if let Some(c) = a.container.as_ref().filter(|c| !c.is_empty()) {
+                v.push(format!("rigel.dev/catalog-container={c}"));
+            }
+            v.extend(ns.iter().cloned());
+            v.push(s("--overwrite"));
+            return Ok(v);
+        }
+        "unlinkCatalogApp" => vec![s("annotate"), format!("{wk}/{}", tgt()?), s("rigel.dev/catalog-app-"), s("rigel.dev/catalog-container-")],
+        "linkSourceRepo" => {
+            let mut v = vec![
+                s("annotate"),
+                format!("{wk}/{}", tgt()?),
+                format!("rigel.dev/source-repo={}", a.source.as_deref().unwrap_or("")),
+                format!("rigel.dev/source-path={}", a.file_path.as_deref().unwrap_or(".")),
+            ];
+            v.extend(ns.iter().cloned());
+            v.push(s("--overwrite"));
+            return Ok(v);
+        }
+        "unlinkSourceRepo" => vec![s("annotate"), format!("{wk}/{}", tgt()?), s("rigel.dev/source-repo-"), s("rigel.dev/source-path-")],
+        "setImagePullSecrets" => {
+            let list: Vec<Value> = a.image_pull_secrets.iter().flatten().map(|n| json!({"name": n})).collect();
+            let p = json!({"spec": {"template": {"spec": {"imagePullSecrets": list}}}}).to_string();
+            let mut v = vec![s("patch"), format!("{wk}/{}", tgt()?)];
+            v.extend(ns.iter().cloned());
+            v.extend([s("--type=merge"), s("-p"), p]);
+            return Ok(v);
+        }
+        "setEnvRef" => {
+            let c = need(a.container.as_deref(), "container")?;
+            let env: Vec<Value> = a
+                .env_refs
+                .iter()
+                .flatten()
+                .map(|r| {
+                    let r2 = json!({"name": r.resource_name, "key": r.key});
+                    let vf = if r.source == "configMap" { json!({"configMapKeyRef": r2}) } else { json!({"secretKeyRef": r2}) };
+                    json!({"name": r.name, "valueFrom": vf})
+                })
+                .collect();
+            let p = json!({"spec": {"template": {"spec": {"containers": [{"name": c, "env": env}]}}}}).to_string();
+            let mut v = vec![s("patch"), format!("{wk}/{}", tgt()?)];
+            v.extend(ns.iter().cloned());
+            v.extend([s("--type=strategic"), s("-p"), p]);
+            return Ok(v);
+        }
+        "annotate" | "label" => {
+            let pairs = if a.kind == "annotate" { &a.annotations } else { &a.labels };
+            let kv: Vec<String> = pairs
+                .iter()
+                .flatten()
+                .map(|(k, v)| match v {
+                    Some(v) => format!("{k}={v}"),
+                    None => format!("{k}-"),
+                })
+                .collect();
+            if kv.is_empty() {
+                return Err(format!("{} needs at least one key", a.kind));
+            }
+            let mut v = vec![a.kind.clone(), format!("{wk}/{}", tgt()?)];
+            v.extend(ns.iter().cloned());
+            v.push(s("--overwrite"));
+            v.extend(kv);
+            return Ok(v);
+        }
+        "command" => {
+            let args: Vec<String> = a.args.iter().flatten().filter(|s| !s.is_empty()).cloned().collect();
+            if args.is_empty() {
+                return Err("empty command".into());
+            }
+            if args[0] == "kubectl" {
+                return Err("args must not include the kubectl binary".into());
+            }
+            if let Some(f) = args.iter().find(|x| FORBIDDEN_FLAGS.iter().any(|f| *x == f || x.starts_with(&format!("{f}=")))) {
+                return Err(format!("{f} would aim the command at a different cluster or identity"));
+            }
+            return Ok(args);
+        }
+        "applyManifest" => {
+            need(a.manifest.as_deref(), "manifest")?;
+            vec![s("apply"), s("-f"), s("-")]
+        }
+        "sshCommand" => {
+            if a.sudo == Some(true) {
+                return Err("sudo over ssh needs a password prompt, which the GPUI build doesn't have yet".into());
+            }
+            return Ok(vec![s("-o"), s("BatchMode=yes"), need(a.host.as_deref(), "host")?, s("--"), need(a.command.as_deref(), "command")?]);
+        }
+        "purge" => return Err("removing an app (purge) isn't in the GPUI build yet".into()),
+        "proposeRepoFix" | "mergePullRequest" | "adoptWorkload" => return Err(format!("{} isn't in the GPUI build yet", a.kind)),
+        k => return Err(format!("unsupported action kind: {k}")),
+    };
+    v.extend(ns);
+    Ok(v)
+}
+
+/// The full argv that runs, program first.
+pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
+    let args = build_args(a)?;
+    let mut v = vec![a.program().to_string()];
+    if a.program() == "kubectl" && !context.is_empty() {
+        v.push("--context".into());
+        v.push(context.into());
+    }
+    v.extend(args);
+    Ok(v)
+}
+
+/// Shell-style rendering for the sheet, so the command can be copied as is.
+pub fn shell_quote(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| {
+            if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,@%+".contains(c)) {
+                a.clone()
+            } else {
+                format!("'{}'", a.replace('\'', r"'\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// GUI apps on macOS start with a short PATH, so look in the usual places too.
+fn find_program(name: &str) -> PathBuf {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        dirs.push(d.into());
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(&home).join(".rd/bin"));
+        dirs.push(PathBuf::from(home).join(".local/bin"));
+    }
+    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| name.into())
+}
+
+pub struct RunResult {
+    pub ok: bool,
+    pub output: String,
+}
+
+/// Blocking: call from a background task.
+pub fn execute(argv: &[String], stdin: Option<&str>) -> RunResult {
+    use std::io::Write;
+    let mut cmd = Command::new(find_program(&argv[0]));
+    cmd.args(&argv[1..]).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return RunResult { ok: false, output: format!("could not start {}: {e}", argv[0]) },
+    };
+    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let _ = pipe.write_all(input.as_bytes());
+    }
+    match child.wait_with_output() {
+        Ok(o) => {
+            let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
+            let err = String::from_utf8_lossy(&o.stderr);
+            if !err.trim().is_empty() {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&err);
+            }
+            RunResult { ok: o.status.success(), output: text.trim_end().to_string() }
+        }
+        Err(e) => RunResult { ok: false, output: e.to_string() },
+    }
+}
+
+// ── confirm sheet ──────────────────────────────────────────────────────────
+
+pub enum RunState {
+    Ready,
+    Running,
+    Done(RunResult),
+}
+
+pub struct Confirm {
+    pub action: Action,
+    pub context: String,
+    pub demo: bool,
+    pub replicas: Option<Entity<TextInput>>,
+    pub state: RunState,
+    _subs: Vec<Subscription>,
+}
+
+impl Confirm {
+    /// The action as it will run, with the sheet's own fields applied.
+    fn resolved(&self, cx: &gpui::App) -> Action {
+        let mut a = self.action.clone();
+        if let Some(r) = &self.replicas {
+            a.replicas = r.read(cx).text().trim().parse().ok();
+        }
+        a
+    }
+    pub fn argv(&self, cx: &gpui::App) -> Result<Vec<String>, String> {
+        full_argv(&self.resolved(cx), &self.context)
+    }
+}
+
+/// Open the confirm sheet for `action`. This is the only way to run one.
+pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx: &mut Context<RigelApp>) {
+    let mut subs = Vec::new();
+    let replicas = (action.kind == "scale").then(|| {
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new("replicas", cx);
+            i.set_text(&action.replicas.map(|r| r.to_string()).unwrap_or_default(), cx);
+            i
+        });
+        subs.push(cx.subscribe_in(&input, window, |this: &mut RigelApp, _, ev: &InputEvent, window, cx| {
+            match ev {
+                InputEvent::Submit => run(this, cx),
+                InputEvent::Cancel => close(this, window, cx),
+                _ => {}
+            }
+            cx.notify();
+        }));
+        window.focus(&input.focus_handle(cx), cx);
+        input
+    });
+    if replicas.is_none() {
+        window.focus(&app.focus_handle(), cx);
+    }
+    app.confirm = Some(Confirm {
+        context: app.kube_context(),
+        demo: app.is_demo(),
+        action,
+        replicas,
+        state: RunState::Ready,
+        _subs: subs,
+    });
+    cx.notify();
+}
+
+pub fn close(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) {
+    if matches!(app.confirm.as_ref().map(|c| &c.state), Some(RunState::Running)) {
+        return;
+    }
+    app.confirm = None;
+    window.focus(&app.focus_handle(), cx);
+    cx.notify();
+}
+
+pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
+    let Some(c) = app.confirm.as_mut() else { return };
+    if !matches!(c.state, RunState::Ready) || c.demo {
+        return;
+    }
+    let a = c.resolved(cx);
+    let Ok(argv) = full_argv(&a, &c.context) else { return };
+    c.state = RunState::Running;
+    let stdin = if a.kind == "applyManifest" { a.manifest.clone() } else { None };
+    let task = cx.background_spawn(async move { execute(&argv, stdin.as_deref()) });
+    cx.spawn(async move |this, cx| {
+        let res = task.await;
+        let _ = this.update(cx, |app, cx| {
+            if let Some(c) = app.confirm.as_mut() {
+                c.state = RunState::Done(res);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
+    let argv = c.argv(cx);
+    let destructive = c.action.destructive();
+    let tone = if destructive { t::bad() } else { t::accent() };
+    let cmd_text: SharedString = match &argv {
+        Ok(v) => shell_quote(v).into(),
+        Err(e) => format!("Can't run this: {e}").into(),
+    };
+    let running = matches!(c.state, RunState::Running);
+    let done = matches!(c.state, RunState::Done(_));
+    let can_run = argv.is_ok() && !c.demo && matches!(c.state, RunState::Ready);
+
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(18.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(icon(if destructive { "triangle-alert" } else { "play" }, 16., tone))
+                .child(sans(15.).font_weight(FontWeight::BOLD).flex_1().truncate().child(c.action.title())),
+        )
+        .child(sans(12.).text_color(t::fg2()).child(if c.context.is_empty() {
+            "Runs against the current kubeconfig context.".to_string()
+        } else {
+            format!("Runs against context {}. This exact command will run:", c.context)
+        }));
+
+    if let Some(r) = &c.replicas {
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(sans(12.).text_color(t::fg2()).w(px(70.)).child("Replicas"))
+                .child(
+                    div()
+                        .w(px(100.))
+                        .h(px(30.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(4.8))
+                        .bg(t::sunken())
+                        .border_1()
+                        .border_color(t::border_strong())
+                        .font_family(t::MONO)
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .child(r.clone()),
+                ),
+        );
+    }
+
+    body = body.child(
+        div()
+            .id("confirm-cmd")
+            .p(px(12.))
+            .rounded(px(6.))
+            .bg(t::sunken())
+            .border_1()
+            .border_color(if argv.is_ok() { t::border() } else { t::bad() })
+            .max_h(px(160.))
+            .overflow_y_scroll()
+            .child(mono(12.).text_color(if argv.is_ok() { t::fg() } else { t::bad() }).child(cmd_text)),
+    );
+
+    if let Some(m) = c.action.manifest.as_ref().filter(|_| c.action.kind == "applyManifest") {
+        body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
+            div()
+                .id("confirm-manifest")
+                .p(px(12.))
+                .rounded(px(6.))
+                .bg(t::sunken())
+                .border_1()
+                .border_color(t::border())
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .child(mono(11.).text_color(t::fg2()).child(m.clone())),
+        );
+    }
+
+    if c.demo {
+        body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));
+    }
+    if let RunState::Done(r) = &c.state {
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(icon(if r.ok { "circle-check" } else { "circle-alert" }, 14., if r.ok { t::ok() } else { t::bad() }))
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(if r.ok { t::ok() } else { t::bad() }).child(if r.ok { "Done" } else { "Failed" })),
+        );
+        if !r.output.is_empty() {
+            body = body.child(
+                div()
+                    .id("confirm-out")
+                    .p(px(12.))
+                    .rounded(px(6.))
+                    .bg(t::sunken())
+                    .border_1()
+                    .border_color(t::border())
+                    .max_h(px(200.))
+                    .overflow_y_scroll()
+                    .child(mono(11.).text_color(t::fg2()).child(r.output.clone())),
+            );
+        }
+    }
+
+    let run_btn = div()
+        .id("confirm-run")
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(30.))
+        .px(px(14.))
+        .rounded(px(4.8))
+        .bg(if can_run { tone } else { t::white_a(0x0d) })
+        .text_color(if can_run { t::inverse() } else { t::fg3() })
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(12.8))
+        .when(can_run, |d| d.cursor_pointer())
+        .child(if running { "Running…" } else if destructive { "Run anyway" } else { "Run" })
+        .on_click(cx.listener(|this, _, _, cx| run(this, cx)));
+
+    let footer = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(18.))
+        .py(px(12.))
+        .border_t_1()
+        .border_color(t::border())
+        .child(ui::kbd("esc"))
+        .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
+        .child(div().flex_1())
+        .child(ui::button("confirm-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, window, cx| close(this, window, cx))))
+        .when(!done, |d| d.child(run_btn));
+
+    div()
+        .id("confirm-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(gpui::rgba(0x00000099))
+        .flex()
+        .justify_center()
+        .items_start()
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| close(this, window, cx)))
+        .child(
+            div()
+                .id("confirm")
+                .mt(px(120.))
+                .w(px(620.))
+                .rounded(px(10.))
+                .bg(t::elevated())
+                .border_1()
+                .border_color(if destructive { t::bad() } else { t::border_strong() })
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(body)
+                .child(footer),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(v: Value) -> Action {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn argv_table() {
+        let cases: Vec<(Value, &str)> = vec![
+            (json!({"kind":"restart","name":"api","namespace":"web"}), "rollout restart deployment/api -n web"),
+            (json!({"kind":"restart","deployment":"api","namespace":"web","resourceKind":"statefulset"}), "rollout restart statefulset/api -n web"),
+            (json!({"kind":"scale","name":"api","namespace":"web","replicas":3}), "scale deployment/api --replicas=3 -n web"),
+            (json!({"kind":"rollback","name":"api","namespace":"web"}), "rollout undo deployment/api -n web"),
+            (json!({"kind":"setEnv","name":"api","namespace":"web","env":{"B":"2","A":"1"},"unsetEnv":["C"]}), "set env deployment/api -n web A=1 B=2 C-"),
+            (json!({"kind":"setImage","name":"api","namespace":"web","container":"app","image":"nginx:1.27"}), "set image deployment/api app=nginx:1.27 -n web"),
+            (json!({"kind":"setResources","name":"api","namespace":"web","container":"app","requests":"cpu=100m","limits":""}), "set resources deployment/api -c app --requests=cpu=100m -n web"),
+            (json!({"kind":"deletePod","pod":"api-1","namespace":"web"}), "delete pod api-1 -n web"),
+            (json!({"kind":"cordon","node":"n1"}), "cordon n1"),
+            (json!({"kind":"drain","node":"n1"}), "drain n1 --ignore-daemonsets --delete-emptydir-data"),
+            (json!({"kind":"suspendCronJob","name":"cj","namespace":"ops"}), r#"patch cronjob cj -n ops --type=merge -p {"spec":{"suspend":true}}"#),
+            (json!({"kind":"triggerCronJob","name":"cj","namespace":"ops","pod":"cj-manual-1"}), "create job cj-manual-1 --from=cronjob/cj -n ops"),
+            (json!({"kind":"deleteResource","name":"x","namespace":"web","resourceKind":"svc"}), "delete service x -n web"),
+            (json!({"kind":"deleteResource","name":"x","namespace":"web","resourceKind":"clusterrole"}), "delete clusterrole x"),
+            (json!({"kind":"label","name":"api","namespace":"web","labels":{"b":null,"a":"1"}}), "label deployment/api -n web --overwrite a=1 b-"),
+            (json!({"kind":"command","args":["get","pods","","-A"]}), "get pods -A"),
+        ];
+        for (v, want) in cases {
+            assert_eq!(build_args(&a(v.clone())).unwrap().join(" "), want, "{v}");
+        }
+    }
+
+    #[test]
+    fn guards() {
+        assert!(build_args(&a(json!({"kind":"command","args":["--context=prod","delete","ns","x"]}))).is_err());
+        assert!(build_args(&a(json!({"kind":"command","args":["kubectl","get","pods"]}))).is_err());
+        assert!(build_args(&a(json!({"kind":"scale","name":"api"}))).is_err());
+        assert!(build_args(&a(json!({"kind":"purge","name":"api"}))).is_err());
+        assert!(build_args(&a(json!({"kind":"bogus"}))).is_err());
+        assert!(a(json!({"kind":"deletePod","destructive":false})).destructive());
+        assert!(!a(json!({"kind":"restart"})).destructive());
+    }
+
+    #[test]
+    fn context_and_quoting() {
+        let argv = full_argv(&a(json!({"kind":"suspendCronJob","name":"cj","namespace":"ops"})), "prod").unwrap();
+        assert_eq!(shell_quote(&argv), r#"kubectl --context prod patch cronjob cj -n ops --type=merge -p '{"spec":{"suspend":true}}'"#);
+    }
+
+    #[test]
+    fn extracts_blocks() {
+        let md = "Try this:\n```action\n{\"kind\":\"restart\",\"label\":\"Restart api\",\"name\":\"api\",\"namespace\":\"web\"}\n```\n\
+                  ```action\n{not json}\n```\n\
+                  ```action\n{\"kind\":\"applyManifest\",\"label\":\"Apply\"}\n```\n```yaml\nkind: Namespace\nmetadata:\n  name: x\n```\n\
+                  ```action\n{\"kind\":\"restart\",\"name\":\"nolabel\"}\n```\n";
+        let v = extract_blocks(md);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].name.as_deref(), Some("api"));
+        assert_eq!(v[1].manifest.as_deref(), Some("kind: Namespace\nmetadata:\n  name: x"));
+    }
+}
