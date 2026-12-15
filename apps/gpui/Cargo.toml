@@ -11,9 +11,10 @@ path = "src/main.rs"
 
 [dependencies]
 gpui = "=0.3.0"
+# font-kit is the macOS text backend: without it GPUI on Mac draws no text at all.
 # x11 is only used on Linux (and is how the prototype is screenshotted in CI-like
 # sandboxes); it's a no-op on macOS, which uses Metal.
-gpui_platform = { version = "=0.3.0", features = ["x11"] }
+gpui_platform = { version = "=0.3.0", features = ["x11", "font-kit"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 futures = "0.3"
