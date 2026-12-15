@@ -37,7 +37,91 @@ use crate::ui::{icon, icon_button, mono, sans};
 pub enum ChatPaneEvent {
     /// The user clicked an action button: open the confirm sheet for it.
     RunAction(SuggestedAction),
+    /// The composer opened an @-mention picker: send `set_mentions` the live resources.
+    WantMentions,
     Close,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MentionKind {
+    Deployment,
+    Pod,
+    Node,
+}
+
+/// An @-mention candidate (`MentionCandidate` in mentions.ts).
+#[derive(Clone, Debug)]
+pub struct MentionCandidate {
+    pub kind: MentionKind,
+    pub name: String,
+    pub namespace: Option<String>,
+}
+
+/// The composer's open typeahead (`computeTrigger`).
+enum Trigger {
+    Command(Vec<usize>),
+    Mention { start: usize, items: Vec<MentionCandidate> },
+}
+
+/// `filterCommands`: exact/prefix name matches above alias and description matches.
+fn filter_commands(query: &str) -> Vec<usize> {
+    let q = query.to_lowercase();
+    let mut ranked: Vec<(u8, usize)> = CHAT_COMMANDS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (name, _, desc))| {
+            let aliases: &[&str] = if *name == "help" { &["?"] } else if *name == "logs" { &["tail"] } else { &[] };
+            let r = if q.is_empty() || *name == q {
+                0
+            } else if name.starts_with(&q) {
+                1
+            } else if aliases.iter().any(|a| a.starts_with(&q)) {
+                2
+            } else if desc.to_lowercase().contains(&q) {
+                3
+            } else {
+                return None;
+            };
+            Some((r, i))
+        })
+        .collect();
+    ranked.sort_by_key(|(r, _)| *r);
+    ranked.into_iter().map(|(_, i)| i).collect()
+}
+
+/// `filterMentions`: rank by name match, deployments boosted, top 8.
+pub fn filter_mentions(candidates: &[MentionCandidate], query: &str) -> Vec<MentionCandidate> {
+    let rank = |k: MentionKind| match k {
+        MentionKind::Deployment => 0,
+        MentionKind::Pod => 1,
+        MentionKind::Node => 2,
+    };
+    let q = query.to_lowercase();
+    if q.is_empty() {
+        let mut v = candidates.to_vec();
+        v.sort_by(|a, b| if a.kind == b.kind { a.name.cmp(&b.name) } else { rank(a.kind).cmp(&rank(b.kind)) });
+        v.truncate(8);
+        return v;
+    }
+    let mut scored: Vec<(i64, &MentionCandidate)> = Vec::new();
+    for c in candidates {
+        let name = c.name.to_lowercase();
+        let ns = c.namespace.clone().unwrap_or_default().to_lowercase();
+        let best = if name == q {
+            1000
+        } else if name.starts_with(&q) {
+            500
+        } else if let Some(i) = name.find(&q) {
+            200 - i as i64
+        } else if ns.contains(&q) {
+            50
+        } else {
+            continue;
+        };
+        scored.push((best + if c.kind == MentionKind::Deployment { 20 } else { 0 }, c));
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.into_iter().take(8).map(|(_, c)| c.clone()).collect()
 }
 
 /// A tool call and its result, carried on a system message (`ToolActivity`).
@@ -180,6 +264,10 @@ pub struct ChatPane {
     open_thinking: HashSet<String>,
     history: Option<Vec<ChatHistoryEntry>>,
     suggestions: Vec<SuggestedPrompt>,
+    mentions: Vec<MentionCandidate>,
+    mentions_at: Option<Instant>,
+    trigger: Option<Trigger>,
+    trigger_sel: usize,
     /// Bumped by New chat / Stop so a dropped turn's late events are ignored.
     generation: u64,
 }
@@ -190,10 +278,27 @@ impl ChatPane {
     /// `context` is the kubectl context the app is showing; `None` means the
     /// kubeconfig's current context, resolved when a turn starts.
     pub fn new(context: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("Ask Rigel…  (/ for commands)", cx));
+        let input = cx.new(|cx| TextInput::new("Ask Rigel…  (/ for commands, @ to mention a resource)", cx));
         cx.subscribe_in(&input, window, |this, _input, ev: &InputEvent, _w, cx| {
-            if let InputEvent::Submit = ev {
-                this.handle_send(cx);
+            match ev {
+                InputEvent::Changed => this.update_trigger(cx),
+                InputEvent::Submit => {
+                    if this.trigger_len() > 0 {
+                        this.pick_trigger(cx);
+                    } else {
+                        this.handle_send(cx);
+                    }
+                }
+                InputEvent::Up | InputEvent::Down if this.trigger_len() > 0 => {
+                    let n = this.trigger_len();
+                    this.trigger_sel = if matches!(ev, InputEvent::Up) { (this.trigger_sel + n - 1) % n } else { (this.trigger_sel + 1) % n };
+                    cx.notify();
+                }
+                InputEvent::Cancel => {
+                    this.trigger = None;
+                    cx.notify();
+                }
+                _ => {}
             }
         })
         .detach();
@@ -214,6 +319,10 @@ impl ChatPane {
             open_thinking: HashSet::new(),
             history: None,
             suggestions: Vec::new(),
+            mentions: Vec::new(),
+            mentions_at: None,
+            trigger: None,
+            trigger_sel: 0,
             generation: 0,
         };
         // A relaunch restores the most recent conversation, like a refresh in Electron.
@@ -243,6 +352,66 @@ impl ChatPane {
             self.context = context;
             self.reset_conversation(cx);
         }
+    }
+
+    /// The live resources for @-mentions (deployments, pods, nodes).
+    pub fn set_mentions(&mut self, mentions: Vec<MentionCandidate>, cx: &mut Context<Self>) {
+        self.mentions = mentions;
+        self.update_trigger(cx);
+    }
+
+    fn trigger_len(&self) -> usize {
+        match &self.trigger {
+            Some(Trigger::Command(v)) => v.len(),
+            Some(Trigger::Mention { items, .. }) => items.len(),
+            None => 0,
+        }
+    }
+
+    /// `computeTrigger` with the caret at the end of the text.
+    fn update_trigger(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().to_string();
+        let mut next = None;
+        if text.starts_with('/') && !text.contains(char::is_whitespace) {
+            let items = filter_commands(&text[1..]);
+            if !items.is_empty() {
+                next = Some(Trigger::Command(items));
+            }
+        } else if let Some(at) = text.rfind('@') {
+            let prev_ok = at == 0 || text[..at].ends_with(char::is_whitespace);
+            let frag = &text[at + 1..];
+            if prev_ok && !frag.contains(char::is_whitespace) {
+                // Ask the app for fresh resources at most every 10s while picking.
+                if self.mentions_at.is_none_or(|t| t.elapsed().as_secs() >= 10) {
+                    self.mentions_at = Some(Instant::now());
+                    cx.emit(ChatPaneEvent::WantMentions);
+                }
+                let items = filter_mentions(&self.mentions, frag);
+                if !items.is_empty() {
+                    next = Some(Trigger::Mention { start: at, items });
+                }
+            }
+        }
+        if next.is_none() || self.trigger.is_none() {
+            self.trigger_sel = 0;
+        }
+        self.trigger = next;
+        self.trigger_sel = self.trigger_sel.min(self.trigger_len().saturating_sub(1));
+        cx.notify();
+    }
+
+    fn pick_trigger(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().to_string();
+        let new_text = match &self.trigger {
+            Some(Trigger::Command(items)) => items.get(self.trigger_sel).map(|&i| format!("/{} ", CHAT_COMMANDS[i].0)),
+            Some(Trigger::Mention { start, items }) => items.get(self.trigger_sel).map(|c| format!("{}{} ", &text[..*start], c.name)),
+            None => None,
+        };
+        self.trigger = None;
+        if let Some(t) = new_text {
+            self.input.update(cx, |i, cx| i.set_text(t, cx));
+        }
+        cx.notify();
     }
 
     pub fn is_running(&self) -> bool {
@@ -550,7 +719,8 @@ impl Render for ChatPane {
             .bg(t::elevated())
             .child(self.render_header(cx))
             .child(body)
-            .when(!running && !self.suggestions.is_empty(), |d| d.child(self.render_chips(cx)))
+            .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
+            .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
             .child(self.render_composer(running, cx))
     }
 }
@@ -822,6 +992,60 @@ impl ChatPane {
             );
         }
         card.into_any_element()
+    }
+
+    fn render_trigger(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().flex().flex_col().mx(px(14.)).p(px(4.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border_strong());
+        let row = |i: usize, sel: bool| {
+            div()
+                .id(("trig", i))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .h(px(28.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .when(sel, |d| d.bg(t::white_a(0x12)))
+                .hover(|s| s.bg(t::hover()))
+        };
+        match &self.trigger {
+            Some(Trigger::Command(items)) => {
+                for (k, &i) in items.iter().enumerate() {
+                    let (name, arg, desc) = CHAT_COMMANDS[i];
+                    list = list.child(
+                        row(k, k == self.trigger_sel)
+                            .child(mono(12.).text_color(t::fg()).child(format!("/{name}{}", arg.map(|a| format!(" {a}")).unwrap_or_default())))
+                            .child(sans(11.5).text_color(t::fg3()).child(desc))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.trigger_sel = k;
+                                this.pick_trigger(cx);
+                            })),
+                    );
+                }
+            }
+            Some(Trigger::Mention { items, .. }) => {
+                for (k, c) in items.iter().enumerate() {
+                    let label = match c.kind {
+                        MentionKind::Deployment => "DEPLOY",
+                        MentionKind::Pod => "POD",
+                        MentionKind::Node => "NODE",
+                    };
+                    list = list.child(
+                        row(k, k == self.trigger_sel)
+                            .child(mono(9.5).w(px(44.)).text_color(t::fg3()).child(label))
+                            .child(mono(12.).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg()).child(c.name.clone()))
+                            .children(c.namespace.clone().map(|ns| mono(10.5).text_color(t::fg3()).child(ns)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.trigger_sel = k;
+                                this.pick_trigger(cx);
+                            })),
+                    );
+                }
+            }
+            None => {}
+        }
+        list.into_any_element()
     }
 
     fn render_chips(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1209,6 +1433,19 @@ fn markdown(md: &str) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_and_mention_filters() {
+        let names: Vec<&str> = filter_commands("re").iter().map(|&i| CHAT_COMMANDS[i].0).collect();
+        assert_eq!(names, ["restart"]);
+        assert_eq!(CHAT_COMMANDS[filter_commands("tail")[0]].0, "logs");
+        let c = |kind, name: &str, ns: Option<&str>| MentionCandidate { kind, name: name.into(), namespace: ns.map(String::from) };
+        let all = vec![c(MentionKind::Pod, "api-7f9", Some("prod")), c(MentionKind::Deployment, "api", Some("prod")), c(MentionKind::Node, "k8s", None)];
+        let got: Vec<String> = filter_mentions(&all, "api").into_iter().map(|m| m.name).collect();
+        assert_eq!(got, ["api", "api-7f9"]);
+        assert_eq!(filter_mentions(&all, "")[0].name, "api");
+        assert_eq!(filter_mentions(&all, "prod").len(), 2);
+    }
 
     #[test]
     fn markdown_blocks() {

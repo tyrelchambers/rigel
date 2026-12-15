@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::actions::{self, Action};
-use crate::chat::{ChatPane, ChatPaneEvent};
+use crate::chat::{ChatPane, ChatPaneEvent, MentionCandidate, MentionKind};
 use crate::input::{InputEvent, TextInput};
 use crate::model::{Key, age, split_image};
 use crate::panels::{self, Cell, Filter, Panel, RowId, RowView, js};
@@ -199,6 +199,13 @@ impl RigelApp {
         cx.subscribe_in(&chat, window, |this, _chat, ev: &ChatPaneEvent, window, cx| {
             match ev {
                 ChatPaneEvent::Close => this.chat_open = false,
+                ChatPaneEvent::WantMentions => {
+                    let mut m: Vec<MentionCandidate> = Vec::new();
+                    m.extend(this.store.deployments.values().map(|d| MentionCandidate { kind: MentionKind::Deployment, name: d.name.clone(), namespace: Some(d.namespace.clone()) }));
+                    m.extend(this.store.pods.values().map(|p| MentionCandidate { kind: MentionKind::Pod, name: p.name.clone(), namespace: Some(p.namespace.clone()) }));
+                    m.extend(this.store.nodes.values().map(|n| MentionCandidate { kind: MentionKind::Node, name: n.name.clone(), namespace: None }));
+                    this.chat.update(cx, |c, cx| c.set_mentions(m, cx));
+                }
                 ChatPaneEvent::RunAction(a) => match serde_json::from_value::<Action>(a.raw.clone()) {
                     Ok(action) => {
                         this.chat_action = Some(a.label.clone());
