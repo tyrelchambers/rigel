@@ -8,6 +8,7 @@
 mod app;
 mod assets;
 mod kinds;
+mod input;
 mod model;
 mod panels;
 mod source;
@@ -41,6 +42,7 @@ fn main() {
         cx.text_system()
             .add_fonts(theme::FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect())
             .expect("bundled fonts");
+        input::bind_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),

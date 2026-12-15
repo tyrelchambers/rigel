@@ -4868,6 +4868,7 @@ dependencies = [
  "rand 0.9.5",
  "serde_json",
  "tokio",
+ "unicode-segmentation",
 ]
 
 [[package]]

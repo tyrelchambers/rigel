@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba, ScrollEvent,
+    AnyElement, App, Context, Entity, FocusHandle, Subscription, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba, ScrollEvent,
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+use crate::input::{InputEvent, TextInput};
 use crate::model::{Key, age, split_image};
 use crate::panels::{self, Cell, Filter, Panel, RowId, RowView, js};
 use crate::source::{LogTail, Source, Tx, Update};
@@ -38,7 +39,6 @@ enum Item {
 }
 
 struct Palette {
-    query: String,
     cursor: usize,
 }
 
@@ -65,6 +65,9 @@ pub struct RigelApp {
 
     query: String,
     search_active: bool,
+    search_input: Entity<TextInput>,
+    palette_input: Entity<TextInput>,
+    _subs: Vec<Subscription>,
     tab: Option<usize>,
     sort: HashMap<Panel, (usize, bool)>,
     grouped: bool,
@@ -133,6 +136,59 @@ impl RigelApp {
 
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let search_input = cx.new(|cx| TextInput::new(Panel::Overview.info().search, cx));
+        let palette_input = cx.new(|cx| TextInput::new("Jump to a page, deployment, pod, node or service…", cx));
+        let subs = vec![
+            cx.subscribe_in(&search_input, window, |this, input, ev: &InputEvent, window, cx| {
+                match ev {
+                    InputEvent::Changed => this.query = input.read(cx).text().to_string(),
+                    InputEvent::Submit | InputEvent::Down => {
+                        window.focus(&this.focus, cx);
+                        this.move_cursor(if this.cursor.is_none() { 1 } else { 0 });
+                    }
+                    InputEvent::Cancel => {
+                        input.update(cx, |i, cx| i.set_text("", cx));
+                        window.focus(&this.focus, cx);
+                    }
+                    InputEvent::Up => {}
+                }
+                cx.notify();
+            }),
+            cx.subscribe_in(&palette_input, window, |this, _input, ev: &InputEvent, window, cx| {
+                match ev {
+                    InputEvent::Changed => {
+                        if let Some(p) = &mut this.palette {
+                            p.cursor = 0;
+                        }
+                    }
+                    InputEvent::Up => {
+                        if let Some(p) = &mut this.palette {
+                            p.cursor = p.cursor.saturating_sub(1);
+                        }
+                    }
+                    InputEvent::Down => {
+                        let n = this.palette_hits(cx).len();
+                        if let Some(p) = &mut this.palette {
+                            p.cursor = (p.cursor + 1).min(n.saturating_sub(1));
+                        }
+                    }
+                    InputEvent::Submit => {
+                        let hits = this.palette_hits(cx);
+                        let c = this.palette.as_ref().map_or(0, |p| p.cursor);
+                        if let Some(h) = hits.get(c.min(hits.len().saturating_sub(1))).cloned() {
+                            this.open_hit(h);
+                            this.after_navigate(window, cx);
+                        }
+                        window.focus(&this.focus, cx);
+                    }
+                    InputEvent::Cancel => {
+                        this.palette = None;
+                        window.focus(&this.focus, cx);
+                    }
+                }
+                cx.notify();
+            }),
+        ];
         let mut app = RigelApp {
             store: Store::default(),
             source,
@@ -148,6 +204,9 @@ impl RigelApp {
             chat_open: true,
             query: String::new(),
             search_active: false,
+            search_input,
+            palette_input,
+            _subs: subs,
             tab: None,
             sort: HashMap::new(),
             grouped: true,
@@ -302,7 +361,6 @@ impl RigelApp {
         self.tab = None;
         self.cursor = None;
         self.query.clear();
-        self.search_active = false;
         self.launcher_open = false;
         self.ns_open = false;
         self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -363,9 +421,11 @@ impl RigelApp {
         }
     }
 
-    fn palette_hits(&self) -> Vec<Hit> {
-        let Some(p) = &self.palette else { return Vec::new() };
-        let q = p.query.to_lowercase();
+    fn palette_hits(&self, cx: &App) -> Vec<Hit> {
+        if self.palette.is_none() {
+            return Vec::new();
+        }
+        let q = self.palette_input.read(cx).text().to_lowercase();
         let mut hits: Vec<Hit> = Panel::ALL
             .iter()
             .filter(|p| q.is_empty() || p.title().to_lowercase().contains(&q))
@@ -404,71 +464,62 @@ impl RigelApp {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = Some(Palette { cursor: 0 });
+        self.palette_input.update(cx, |i, cx| i.set_text("", cx));
+        let f = self.palette_input.focus_handle(cx);
+        window.focus(&f, cx);
+    }
+
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let f = self.search_input.focus_handle(cx);
+        window.focus(&f, cx);
+    }
+
+    /// Keep the search box in step with the page after any navigation.
+    fn after_navigate(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = self.panel.info().search;
+        self.search_input.update(cx, |i, cx| {
+            i.set_placeholder(placeholder);
+            if !i.text().is_empty() {
+                i.set_text("", cx);
+            }
+        });
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let m = ks.modifiers;
         let key = ks.key.as_str();
+        let before = self.panel;
         if m.platform || m.control {
             match key {
                 "k" => {
-                    self.palette = if self.palette.is_some() { None } else { Some(Palette { query: String::new(), cursor: 0 }) };
+                    if self.palette.is_some() {
+                        self.palette = None;
+                        window.focus(&self.focus, cx);
+                    } else {
+                        self.open_palette(window, cx);
+                    }
                 }
                 "j" => self.chat_open = !self.chat_open,
-                "f" => self.search_active = true,
+                "f" => self.focus_search(window, cx),
                 "[" => self.go_back(),
                 "]" => self.go_forward(),
                 _ => return,
             }
-            cx.notify();
-            return;
-        }
-        if let Some(p) = &mut self.palette {
-            match key {
-                "escape" => self.palette = None,
-                "backspace" => {
-                    p.query.pop();
-                    p.cursor = 0;
-                }
-                "down" => p.cursor += 1,
-                "up" => p.cursor = p.cursor.saturating_sub(1),
-                "enter" => {
-                    let hits = self.palette_hits();
-                    let c = self.palette.as_ref().map_or(0, |p| p.cursor);
-                    if let Some(h) = hits.get(c.min(hits.len().saturating_sub(1))).cloned() {
-                        self.open_hit(h);
-                    }
-                }
-                _ => {
-                    if let Some(c) = &ks.key_char {
-                        p.query.push_str(c);
-                        p.cursor = 0;
-                    }
-                }
+            if self.panel != before {
+                self.after_navigate(window, cx);
             }
             cx.notify();
             return;
         }
-        if self.search_active {
-            match key {
-                "escape" => {
-                    self.search_active = false;
-                    self.query.clear();
-                }
-                "enter" | "down" => self.search_active = false,
-                "backspace" => {
-                    self.query.pop();
-                }
-                _ => {
-                    if let Some(c) = &ks.key_char {
-                        self.query.push_str(c);
-                    }
-                }
-            }
-            cx.notify();
+        // Typing in a text field: leave the keys to it.
+        if !self.focus.is_focused(window) {
             return;
         }
         match key {
-            "/" => self.search_active = true,
+            "/" => self.focus_search(window, cx),
             "1" => self.navigate(Panel::Overview),
             "2" => self.navigate(Panel::Deployments),
             "3" => self.navigate(Panel::Pods),
@@ -494,6 +545,9 @@ impl RigelApp {
             }
             "l" => self.open_logs(cx),
             _ => return,
+        }
+        if self.panel != before {
+            self.after_navigate(window, cx);
         }
         cx.notify();
     }
@@ -545,6 +599,14 @@ impl Focusable for RigelApp {
 
 impl Render for RigelApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.search_active = self.search_input.focus_handle(cx).is_focused(window);
+        let (placeholder, text_empty) = {
+            let i = self.search_input.read(cx);
+            (i.placeholder_text() == self.panel.info().search, i.text().is_empty())
+        };
+        if !placeholder || (self.query.is_empty() && !text_empty) {
+            self.after_navigate(window, cx);
+        }
         self.refresh_items();
         let fps = self.fps();
         let page = match self.panel {
@@ -686,8 +748,8 @@ impl RigelApp {
                     .child(icon("search", 14., t::fg3()))
                     .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child("Search…"))
                     .child(ui::kbd("Ctrl+K"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.palette = Some(Palette { query: String::new(), cursor: 0 });
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_palette(window, cx);
                         cx.notify();
                     })),
             )
@@ -1034,7 +1096,7 @@ impl RigelApp {
 
     fn render_palette(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.as_ref().unwrap();
-        let hits = self.palette_hits();
+        let hits = self.palette_hits(cx);
         let cursor = p.cursor.min(hits.len().saturating_sub(1));
         let mut list = div().id("palette-list").flex().flex_col().max_h(px(420.)).overflow_y_scroll().p(px(6.));
         for (i, h) in hits.iter().enumerate() {
@@ -1068,11 +1130,7 @@ impl RigelApp {
                     })),
             );
         }
-        let q = if p.query.is_empty() {
-            sans(14.).text_color(t::fg3()).child("Jump to a page, deployment, pod, node or service…")
-        } else {
-            mono(14.).child(format!("{}▏", p.query))
-        };
+        let q = div().flex_1().font_family(t::MONO).text_size(px(14.)).line_height(px(20.)).child(self.palette_input.clone());
         div()
             .id("palette-backdrop")
             .absolute()
@@ -1153,15 +1211,17 @@ impl RigelApp {
             .border_color(if self.search_active { t::accent() } else { t::border() })
             .cursor_text()
             .child(icon("search", 16., t::fg2()))
-            .child(if self.query.is_empty() && !self.search_active {
-                sans(12.).text_color(t::fg3()).truncate().child(info.search)
-            } else {
-                mono(12.).truncate().child(format!("{}{}", self.query, if self.search_active { "▏" } else { "" }))
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.search_active = true;
-                cx.notify();
-            }));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .font_family(t::SANS)
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .child(self.search_input.clone()),
+            );
+
         let total = self.rows.len();
         let header = self
             .page_header(info.title, Some(total))
