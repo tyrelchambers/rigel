@@ -452,7 +452,7 @@ mod demo {
         };
         json!({
             "metadata": {"namespace": d.ns, "name": format!("{}-{}-{:05x}", d.name, d.hash, i * 7919 % 0xfffff),
-                         "creationTimestamp": ts(age),
+                         "creationTimestamp": ts(age), "labels": {"app": d.name},
                          "ownerReferences": [{"kind": "ReplicaSet", "name": format!("{}-{}", d.name, d.hash)}]},
             "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image}]},
             "status": {"phase": if broken.is_some() {"Pending"} else {"Running"}, "podIP": format!("10.42.{}.{}", i / 250 % 250, i % 250),

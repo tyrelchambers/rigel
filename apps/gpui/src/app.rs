@@ -14,6 +14,7 @@ use gpui::{
 
 use crate::actions::{self, Action};
 use crate::input::{InputEvent, TextInput};
+use crate::logs_page::LogsPage;
 use crate::model::{Key, age, split_image};
 use crate::panels::{self, Cell, Filter, Panel, RowId, RowView, js};
 use crate::source::{LogTail, Source, Tx, Update};
@@ -64,6 +65,7 @@ pub struct RigelApp {
     palette: Option<Palette>,
     chat_open: bool,
     pub(crate) confirm: Option<actions::Confirm>,
+    logs_page: Entity<LogsPage>,
 
     query: String,
     search_active: bool,
@@ -191,6 +193,9 @@ impl RigelApp {
                 cx.notify();
             }),
         ];
+        let logs_page = cx.new(|cx| LogsPage::new(source.clone(), window, cx));
+        let mut subs = subs;
+        subs.push(cx.observe(&logs_page, |_, _, cx| cx.notify()));
         let mut app = RigelApp {
             store: Store::default(),
             source,
@@ -204,6 +209,7 @@ impl RigelApp {
             launcher_open: false,
             palette: None,
             confirm: None,
+            logs_page,
             chat_open: true,
             query: String::new(),
             search_active: false,
@@ -257,6 +263,11 @@ impl RigelApp {
     fn ensure_kinds(&self) {
         for k in self.panel.kinds() {
             self.source.ensure(k);
+        }
+        if self.panel == Panel::Logs {
+            for k in LogsPage::KINDS {
+                self.source.ensure(k);
+            }
         }
         self.source.ensure("namespaces");
     }
@@ -481,6 +492,9 @@ impl RigelApp {
 
     /// Keep the search box in step with the page after any navigation.
     fn after_navigate(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel != Panel::Logs {
+            self.logs_page.update(cx, |p, _| p.stop());
+        }
         let placeholder = self.panel.info().search;
         self.search_input.update(cx, |i, cx| {
             i.set_placeholder(placeholder);
@@ -623,6 +637,15 @@ impl Render for RigelApp {
         let fps = self.fps();
         let page = match self.panel {
             Panel::Overview => self.render_overview(cx),
+            Panel::Logs => {
+                let store = &self.store;
+                let ns = &self.ns;
+                self.logs_page.update(cx, |p, cx| {
+                    p.sync(store, ns, cx);
+                    p.take_pending(store);
+                    p.render_page(cx)
+                })
+            }
             p if p.is_list() => self.render_list_page(cx),
             _ => self.render_placeholder(),
         };
