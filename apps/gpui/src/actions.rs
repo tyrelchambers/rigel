@@ -359,7 +359,7 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
             }
             return Ok(ssh::argv(&host, &command, sudo));
         }
-        "purge" => return Err("removing an app (purge) isn't in the GPUI build yet".into()),
+        "purge" => return Err("purge opens its own sheet".into()),
         "proposeRepoFix" | "mergePullRequest" | "adoptWorkload" => return Err(format!("{} isn't in the GPUI build yet", a.kind)),
         k => return Err(format!("unsupported action kind: {k}")),
     };
@@ -716,6 +716,11 @@ impl Confirm {
 
 /// Open the confirm sheet for `action`. This is the only way to run one.
 pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx: &mut Context<RigelApp>) {
+    // Purge has its own typed-name sheet (PurgeSheet.tsx).
+    if action.kind == "purge" {
+        crate::purge::open(app, &action, window, cx);
+        return;
+    }
     let mut subs = Vec::new();
     let replicas = (action.kind == "scale").then(|| {
         let input = cx.new(|cx| {

@@ -16,6 +16,7 @@ mod logs_page;
 mod input;
 mod model;
 mod panels;
+mod purge;
 mod source;
 mod store;
 mod theme;

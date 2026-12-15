@@ -71,6 +71,7 @@ pub struct RigelApp {
     pub(crate) chat_action: Option<String>,
     pub(crate) confirm: Option<actions::Confirm>,
     pub(crate) batch: Option<actions::BatchConfirm>,
+    pub(crate) purge: Option<crate::purge::PurgeSheet>,
     logs_page: Entity<LogsPage>,
     forwards: Entity<Forwards>,
 
@@ -241,6 +242,7 @@ impl RigelApp {
             palette: None,
             confirm: None,
             batch: None,
+            purge: None,
             logs_page,
             forwards,
             chat_open: true,
@@ -544,6 +546,12 @@ impl RigelApp {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let before = self.panel;
+        if self.purge.is_some() {
+            if key == "escape" {
+                crate::purge::close(self, window, cx);
+            }
+            return;
+        }
         if self.batch.is_some() {
             if key == "escape" {
                 actions::close_batch(self, window, cx);
@@ -735,6 +743,9 @@ impl Render for RigelApp {
         }
         if let Some(b) = &self.batch {
             root = root.child(actions::render_batch(b, cx));
+        }
+        if let Some(p) = &self.purge {
+            root = root.child(crate::purge::render(p, cx));
         }
         root
     }
