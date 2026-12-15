@@ -12,6 +12,7 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+use crate::actions::{self, Action};
 use crate::input::{InputEvent, TextInput};
 use crate::model::{Key, age, split_image};
 use crate::panels::{self, Cell, Filter, Panel, RowId, RowView, js};
@@ -62,6 +63,7 @@ pub struct RigelApp {
     launcher_open: bool,
     palette: Option<Palette>,
     chat_open: bool,
+    pub(crate) confirm: Option<actions::Confirm>,
 
     query: String,
     search_active: bool,
@@ -201,6 +203,7 @@ impl RigelApp {
             ns_open: false,
             launcher_open: false,
             palette: None,
+            confirm: None,
             chat_open: true,
             query: String::new(),
             search_active: false,
@@ -492,6 +495,15 @@ impl RigelApp {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let before = self.panel;
+        if self.confirm.is_some() {
+            match key {
+                "escape" => actions::close(self, window, cx),
+                // Enter never runs a delete or drain: that takes a click.
+                "enter" if self.focus.is_focused(window) && !self.confirm.as_ref().is_some_and(|c| c.action.destructive()) => actions::run(self, cx),
+                _ => {}
+            }
+            return;
+        }
         if m.platform || m.control {
             match key {
                 "k" => {
@@ -654,11 +666,29 @@ impl Render for RigelApp {
         if self.palette.is_some() {
             root = root.child(self.render_palette(cx));
         }
+        if let Some(c) = &self.confirm {
+            root = root.child(actions::render_sheet(c, cx));
+        }
         root
     }
 }
 
 impl RigelApp {
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+    pub(crate) fn kube_context(&self) -> String {
+        if self.source.demo { String::new() } else { self.store.context.clone() }
+    }
+    pub(crate) fn is_demo(&self) -> bool {
+        self.source.demo
+    }
+    fn action_button(&self, id: &'static str, ic: &'static str, label: &'static str, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        ui::button(id, Some(ic), label).on_click(cx.listener(move |this, _, window, cx| {
+            actions::open_confirm(this, action.clone(), window, cx);
+        }))
+    }
+
     // ── chrome ─────────────────────────────────────────────────────────────
 
     fn render_topbar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1747,8 +1777,10 @@ impl RigelApp {
                 dot_color = panels::pod_color(p);
                 sub = format!("Created {} on {}", ago(p.created), if p.node.is_empty() { "no node yet" } else { &p.node });
                 labels = p.labels.clone();
+                let del = Action { pod: Some(p.name.clone()), ..Action::named("deletePod", &p.namespace, "") };
                 buttons = buttons
                     .child(ui::button("logs-btn", Some("scroll-text"), "Logs").on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))))
+                    .child(self.action_button("delete-pod", "trash-2", "Delete", Action { name: None, ..del }, cx))
                     .when(self.drawer_tab == DrawerTab::Logs, |d| {
                         d.child(ui::button("details-btn", Some("info"), "Details").on_click(cx.listener(|this, _, _, cx| {
                             this.drawer_tab = DrawerTab::Details;
@@ -1811,6 +1843,16 @@ impl RigelApp {
                 let (h, why) = s.health(d);
                 dot_color = panels::health_color(h);
                 sub = format!("Created {}", ago(d.created));
+                let (ns, nm) = (d.namespace.as_str(), d.name.as_str());
+                buttons = buttons
+                    .child(self.action_button("restart", "refresh-cw", "Restart", Action::named("restart", ns, nm), cx))
+                    .child(self.action_button("scale", "sliders-horizontal", "Scale", Action { replicas: Some(d.desired), ..Action::named("scale", ns, nm) }, cx))
+                    .child(self.action_button("rollback", "history", "Roll back", Action::named("rollback", ns, nm), cx))
+                    .child(if d.paused {
+                        self.action_button("resume", "play", "Resume", Action::named("resume", ns, nm), cx)
+                    } else {
+                        self.action_button("pause", "square-dashed", "Pause", Action::named("pause", ns, nm), cx)
+                    });
                 let mut details = kv_list()
                     .child(kv_text("Replicas", &format!("{} ready of {} · {} updated", d.ready, d.desired, d.updated)))
                     .child(kv_text("Health", if why.is_empty() { h.label() } else { &why }))
@@ -1852,6 +1894,14 @@ impl RigelApp {
                 let Some(n) = s.nodes.get(key) else { return self.drawer_gone(cx) };
                 dot_color = if n.ready { t::ok() } else { t::bad() };
                 sub = format!("Joined {} · {}", ago(n.created), n.version);
+                let node = |k: &str| Action { node: Some(n.name.clone()), ..Action::new(k) };
+                buttons = buttons
+                    .child(if n.unschedulable {
+                        self.action_button("uncordon", "lock-open", "Uncordon", node("uncordon"), cx)
+                    } else {
+                        self.action_button("cordon", "lock", "Cordon", node("cordon"), cx)
+                    })
+                    .child(self.action_button("drain", "arrow-down", "Drain", node("drain"), cx));
                 let mut details = kv_list()
                     .child(kv_text("Roles", &if n.roles.is_empty() { "worker".into() } else { n.roles.join(", ") }))
                     .child(kv_text("Internal IP", &n.ip))
