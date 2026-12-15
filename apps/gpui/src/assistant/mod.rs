@@ -5,3 +5,4 @@ pub mod blocks;
 pub mod bridge;
 pub mod policy;
 mod prompt;
+pub mod suggestions;

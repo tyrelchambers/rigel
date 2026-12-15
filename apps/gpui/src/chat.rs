@@ -1,13 +1,22 @@
-//! The assistant pane: transcript, markdown, tool-call cards, action/question
-//! buttons and the composer. One `claude` turn at a time runs through
-//! `assistant::bridge`; the conversation continues with `--resume`.
+//! The assistant pane, ported from apps/web/src/shell/ChatPane.tsx: transcript,
+//! markdown, tool-call cards, action/question buttons and the composer. One
+//! agent turn at a time runs through `assistant::bridge`, and the conversation
+//! continues with `--resume` (one CLI session id per agent, as in Electron).
+//!
+//! The message model is Electron's `ChatMessage` list, so the rules carry over
+//! unchanged: text deltas join the last assistant message with a blank line,
+//! tool calls are system messages carrying a card, thinking is stamped onto the
+//! last assistant message at the end of the turn, and conversations are saved
+//! (newest 50, last 200 messages each) and the most recent is restored at launch.
 //!
 //! Actions the model proposes are not run here: the pane emits
 //! `ChatPaneEvent::RunAction` and the app opens its confirm sheet. When that
 //! finishes, the app calls `report_action_result`, which shows the outcome and
 //! hands it back to the same session so the model can verify and continue.
 
-use std::time::Instant;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
@@ -16,9 +25,11 @@ use gpui::{
     StyledText, TextRun, Window, div, prelude::*, px,
 };
 use pulldown_cmark::{BlockQuoteKind, Event as Md, Options, Parser, Tag, TagEnd};
+use serde::{Deserialize, Serialize};
 
 use crate::assistant::blocks::{self, SuggestedAction, SuggestedQuestion};
 use crate::assistant::bridge::{self, AgentEvent, MODELS, Turn, TurnOpts};
+use crate::assistant::suggestions::{self, Kind as ChipKind, SuggestedPrompt};
 use crate::input::{InputEvent, TextInput};
 use crate::theme::{self as t, MONO, SANS};
 use crate::ui::{icon, icon_button, mono, sans};
@@ -29,75 +40,208 @@ pub enum ChatPaneEvent {
     Close,
 }
 
-enum Part {
-    Text(String),
-    Thinking { text: String, open: bool },
-    Tool { id: String, name: String, command: Option<String>, description: Option<String>, input: String, result: Option<(bool, String)>, open: bool },
+/// A tool call and its result, carried on a system message (`ToolActivity`).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolActivity {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, rename = "inputJSON")]
+    pub input_json: String,
+    /// "running" | "ok" | "error"
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
-enum Msg {
-    User(String),
-    Assistant(Vec<Part>),
-    /// A ✓/✗ line after an approved action ran.
-    System { ok: bool, text: String },
-    Error(String),
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub id: String,
+    /// "user" | "assistant" | "system"
+    pub role: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<ToolActivity>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatHistoryEntry {
+    pub id: String,
+    pub title: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub session_by_agent: HashMap<String, String>,
+    pub messages: Vec<ChatMessage>,
+}
+
+const EMPTY_TURN_NOTICE: &str = "⚠︎ The assistant finished without replying. Try again, or start a new chat if it keeps happening.";
+const THINKING_VERBS: [&str; 5] = ["Thinking", "Investigating", "Reasoning", "Inspecting", "Working"];
+const MAX_SESSIONS: usize = 50;
+const MAX_MESSAGES: usize = 200;
+/// The only agent this build runs; sessions are still keyed per agent like Electron.
+const AGENT: &str = "claude";
+
+/// Chat slash commands (`CHAT_COMMANDS`). /help and /clear are handled here;
+/// the rest go to the model as the prompt, as in Electron.
+const CHAT_COMMANDS: [(&str, Option<&str>, &str); 6] = [
+    ("help", None, "Show available commands"),
+    ("clear", None, "Clear the visible chat history"),
+    ("investigate", None, "Audit cluster health"),
+    ("logs", Some("<deployment>"), "Open the Logs tab tailing a deployment"),
+    ("restart", Some("<deployment>"), "Rollout-restart a deployment"),
+    ("describe", Some("<type> <name>"), "Paste a kubectl describe into chat"),
+];
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn new_id() -> String {
+    use rand::Rng;
+    let mut r = rand::rng();
+    format!("{:016x}{:016x}", r.random::<u64>(), r.random::<u64>())
+}
+
+fn make_message(role: &str, text: impl Into<String>) -> ChatMessage {
+    ChatMessage { id: new_id(), role: role.into(), text: text.into(), thinking: None, thinking_seconds: None, tool: None }
+}
+
+fn history_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join("Library/Application Support/Rigel/gpui-chat-sessions.json"))
+}
+
+fn load_sessions() -> Vec<ChatHistoryEntry> {
+    let Some(p) = history_path() else { return Vec::new() };
+    let Ok(raw) = std::fs::read_to_string(p) else { return Vec::new() };
+    let mut v: Vec<ChatHistoryEntry> = serde_json::from_str(&raw).unwrap_or_default();
+    v.retain(|e| !e.messages.is_empty());
+    v.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    v
+}
+
+fn save_sessions(list: &[ChatHistoryEntry]) {
+    let Some(p) = history_path() else { return };
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_string(list) {
+        let _ = std::fs::write(p, json);
+    }
+}
+
+fn derive_title(messages: &[ChatMessage]) -> String {
+    let first = messages.iter().find(|m| m.role == "user").map(|m| m.text.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    if first.is_empty() {
+        "New conversation".into()
+    } else if first.chars().count() > 64 {
+        format!("{}…", first.chars().take(64).collect::<String>())
+    } else {
+        first
+    }
+}
+
+fn age(ms: u64) -> String {
+    let s = now_ms().saturating_sub(ms) / 1000;
+    match s {
+        0..60 => "just now".into(),
+        60..3600 => format!("{}m ago", s / 60),
+        3600..86400 => format!("{}h ago", s / 3600),
+        _ => format!("{}d ago", s / 86400),
+    }
 }
 
 pub struct ChatPane {
-    messages: Vec<Msg>,
+    messages: Vec<ChatMessage>,
+    conversation_id: String,
+    created_at: u64,
+    session_by_agent: HashMap<String, String>,
     input: Entity<TextInput>,
     turn: Option<Turn>,
     started: Option<Instant>,
-    session_id: Option<String>,
+    live_thinking: String,
     context: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     scroll: ScrollHandle,
-    /// Bumped by "New chat" so a stopped turn's late events are dropped.
+    open_tools: HashSet<String>,
+    open_thinking: HashSet<String>,
+    history: Option<Vec<ChatHistoryEntry>>,
+    suggestions: Vec<SuggestedPrompt>,
+    /// Bumped by New chat / Stop so a dropped turn's late events are ignored.
     generation: u64,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
 
-const SUGGESTIONS: [&str; 3] = [
-    "Investigate the cluster and tell me what needs attention.",
-    "Summarize the warnings from the last hour.",
-    "Which workloads are using the most CPU and memory?",
-];
-
 impl ChatPane {
     /// `context` is the kubectl context the app is showing; `None` means the
     /// kubeconfig's current context, resolved when a turn starts.
     pub fn new(context: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("Ask Rigel…", cx));
-        cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _w, cx| {
+        let input = cx.new(|cx| TextInput::new("Ask Rigel…  (/ for commands)", cx));
+        cx.subscribe_in(&input, window, |this, _input, ev: &InputEvent, _w, cx| {
             if let InputEvent::Submit = ev {
-                let text = input.read(cx).text().trim().to_string();
-                if !text.is_empty() && this.turn.is_none() {
-                    input.update(cx, |i, cx| i.set_text("", cx));
-                    this.ask(text, cx);
-                }
+                this.handle_send(cx);
             }
         })
         .detach();
-        ChatPane {
+        let mut pane = ChatPane {
             messages: Vec::new(),
+            conversation_id: new_id(),
+            created_at: now_ms(),
+            session_by_agent: HashMap::new(),
             input,
             turn: None,
             started: None,
-            session_id: None,
+            live_thinking: String::new(),
             context,
             model: None,
             effort: None,
             scroll: ScrollHandle::new(),
+            open_tools: HashSet::new(),
+            open_thinking: HashSet::new(),
+            history: None,
+            suggestions: Vec::new(),
             generation: 0,
+        };
+        // A relaunch restores the most recent conversation, like a refresh in Electron.
+        if let Some(e) = load_sessions().into_iter().next() {
+            pane.restore(e);
         }
+        // Suggestion chips refresh every 30s (useSuggestions' refetchInterval).
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(ctx) = this.update(cx, |p, _| p.context.clone()) else { break };
+                let chips = cx.background_executor().spawn(async move { suggestions::fetch(ctx.as_deref()) }).await;
+                if this.update(cx, |p, cx| {
+                    p.suggestions = chips;
+                    cx.notify();
+                }).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+            }
+        })
+        .detach();
+        pane
     }
 
     pub fn set_context(&mut self, context: Option<String>, cx: &mut Context<Self>) {
         if self.context != context {
             self.context = context;
-            self.new_chat(cx);
+            self.reset_conversation(cx);
         }
     }
 
@@ -105,64 +249,143 @@ impl ChatPane {
         self.turn.is_some()
     }
 
-    /// Send a message as the user (also used by "Investigate" buttons elsewhere).
-    pub fn ask(&mut self, prompt: String, cx: &mut Context<Self>) {
-        self.messages.push(Msg::User(prompt.clone()));
-        self.run(prompt, cx);
+    /// The handoff other panels use ("Investigate", "Ask Rigel"): `new_thread`
+    /// starts a new conversation, `fresh_session` keeps the transcript but starts
+    /// a new CLI session. `display` is what the bubble shows, when it differs.
+    pub fn submit(&mut self, prompt: String, display: Option<String>, new_thread: bool, fresh_session: bool, cx: &mut Context<Self>) {
+        if prompt.trim().is_empty() {
+            return;
+        }
+        if new_thread {
+            self.reset_conversation(cx);
+        }
+        self.messages.push(make_message("user", display.unwrap_or_else(|| prompt.clone())));
+        let session = if new_thread || fresh_session { None } else { self.session_by_agent.get(AGENT).cloned() };
+        self.run(prompt, session, cx);
     }
 
-    /// Show how an approved action went and feed it back to the session.
+    /// Send what the user typed (`handleSend`), handling /clear and /help locally.
+    fn handle_send(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().trim().to_string();
+        if text.is_empty() || self.turn.is_some() {
+            return;
+        }
+        self.input.update(cx, |i, cx| i.set_text("", cx));
+        if text == "/clear" {
+            self.reset_conversation(cx);
+            return;
+        }
+        if text == "/help" || text == "/?" {
+            let lines: Vec<String> = CHAT_COMMANDS
+                .iter()
+                .map(|(n, arg, d)| format!("- `/{n}{}` — {d}", arg.map(|a| format!(" {a}")).unwrap_or_default()))
+                .collect();
+            self.messages.push(make_message("system", format!("Available commands:\n{}", lines.join("\n"))));
+            self.persist();
+            cx.notify();
+            return;
+        }
+        self.submit(text, None, false, false, cx);
+    }
+
+    /// Show how an approved action went and feed it back to the same session
+    /// (`visibleSummary` + `chatFeedback`).
     pub fn report_action_result(&mut self, label: &str, command: &str, code: i32, stdout: &str, stderr: &str, cx: &mut Context<Self>) {
-        let short = |s: &str| {
+        let clip = |s: &str| {
             let s = s.trim();
             if s.chars().count() > 400 { format!("{}…", s.chars().take(400).collect::<String>()) } else { s.to_string() }
         };
         let text = if code == 0 {
-            let out = short(stdout);
-            format!("{label} — {}", if out.is_empty() { "ok".into() } else { out })
+            let body = clip(stdout);
+            format!("✓ {label} — {}", if body.is_empty() { "ok".into() } else { body })
         } else {
-            format!("{label} failed (exit {code}):\n{}", short(stderr))
+            format!("✗ {label} failed (exit {code}):\n{}", clip(stderr))
         };
-        self.messages.push(Msg::System { ok: code == 0, text });
+        self.messages.push(make_message("system", text));
         let feedback = blocks::action_feedback(command, code, stdout, stderr);
         if self.turn.is_none() {
-            self.run(feedback, cx);
+            let session = self.session_by_agent.get(AGENT).cloned();
+            self.run(feedback, session, cx);
         } else {
+            self.persist();
             cx.notify();
         }
     }
 
-    pub fn new_chat(&mut self, cx: &mut Context<Self>) {
+    fn reset_conversation(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.turn.take() {
             t.stop();
         }
         self.generation += 1;
+        self.conversation_id = new_id();
+        self.created_at = now_ms();
         self.messages.clear();
-        self.session_id = None;
+        self.session_by_agent.clear();
         self.started = None;
+        self.live_thinking.clear();
+        self.history = None;
         cx.notify();
+    }
+
+    fn restore(&mut self, e: ChatHistoryEntry) {
+        self.conversation_id = e.id;
+        self.created_at = e.created_at;
+        self.messages = e.messages;
+        self.session_by_agent = e.session_by_agent;
+        if self.session_by_agent.is_empty() {
+            if let Some(s) = e.session_id {
+                self.session_by_agent.insert(AGENT.into(), s);
+            }
+        }
+    }
+
+    fn persist(&self) {
+        if self.messages.is_empty() {
+            return;
+        }
+        let start = self.messages.len().saturating_sub(MAX_MESSAGES);
+        let entry = ChatHistoryEntry {
+            id: self.conversation_id.clone(),
+            title: derive_title(&self.messages),
+            created_at: self.created_at,
+            updated_at: now_ms(),
+            session_id: self.session_by_agent.get(AGENT).cloned(),
+            session_by_agent: self.session_by_agent.clone(),
+            messages: self.messages[start..].to_vec(),
+        };
+        let mut list: Vec<ChatHistoryEntry> = load_sessions().into_iter().filter(|e| e.id != entry.id).collect();
+        list.insert(0, entry);
+        list.truncate(MAX_SESSIONS);
+        save_sessions(&list);
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
-        if let Some(t) = &self.turn {
+        if let Some(t) = self.turn.take() {
             t.stop();
         }
+        self.generation += 1;
+        self.started = None;
+        self.live_thinking.clear();
+        self.messages.push(make_message("system", "⏹ Stopped by user."));
+        self.persist();
         cx.notify();
     }
 
-    fn run(&mut self, prompt: String, cx: &mut Context<Self>) {
+    fn run(&mut self, prompt: String, session_id: Option<String>, cx: &mut Context<Self>) {
         let context = self.context.clone().or_else(|| kube::config::Kubeconfig::read().ok().and_then(|k| k.current_context));
-        let opts = TurnOpts { context, session_id: self.session_id.clone(), model: self.model.clone(), effort: self.effort.clone() };
+        let opts = TurnOpts { context, session_id, model: self.model.clone(), effort: self.effort.clone() };
         let (tx, mut rx) = unbounded::<AgentEvent>();
         self.turn = Some(bridge::start(prompt, opts, tx));
         self.started = Some(Instant::now());
-        self.messages.push(Msg::Assistant(Vec::new()));
+        self.live_thinking.clear();
+        self.history = None;
         self.scroll.scroll_to_bottom();
+        self.persist();
         let generation = self.generation;
-        // Tick the "Working… Ns" line once a second while the turn runs.
+        // Tick the elapsed time and the rotating verb while the turn runs.
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                 let running = this.update(cx, |pane, cx| {
                     cx.notify();
                     pane.turn.is_some() && pane.generation == generation
@@ -198,54 +421,49 @@ impl ChatPane {
         cx.notify();
     }
 
-    fn current(&mut self) -> &mut Vec<Part> {
-        if !matches!(self.messages.last(), Some(Msg::Assistant(_))) {
-            self.messages.push(Msg::Assistant(Vec::new()));
-        }
-        match self.messages.last_mut() {
-            Some(Msg::Assistant(p)) => p,
-            _ => unreachable!(),
-        }
-    }
-
     fn apply(&mut self, e: AgentEvent) {
         match e {
-            AgentEvent::Session(id) => self.session_id = Some(id),
-            AgentEvent::Text(text) => {
-                // Each assistant message is a separate block of prose.
-                let parts = self.current();
-                match parts.last_mut() {
-                    Some(Part::Text(s)) => {
-                        s.push_str("\n\n");
-                        s.push_str(&text);
+            AgentEvent::Session(id) => {
+                self.session_by_agent.insert(AGENT.into(), id);
+            }
+            AgentEvent::Thinking(text) => self.live_thinking.push_str(&text),
+            AgentEvent::Text(delta) => match self.messages.last_mut() {
+                Some(last) if last.role == "assistant" => {
+                    if !last.text.is_empty() && !delta.is_empty() {
+                        last.text.push_str("\n\n");
                     }
-                    _ => parts.push(Part::Text(text)),
+                    last.text.push_str(&delta);
                 }
-            }
-            AgentEvent::Thinking(text) => {
-                if !text.trim().is_empty() {
-                    self.current().push(Part::Thinking { text, open: false });
-                }
-            }
+                _ => self.messages.push(make_message("assistant", delta)),
+            },
             AgentEvent::Tool { id, name, command, description, input } => {
-                self.current().push(Part::Tool { id, name, command, description, input, result: None, open: false })
+                let mut m = make_message("system", "");
+                m.tool = Some(ToolActivity { id, name, command, description, input_json: input, status: "running".into(), output: None });
+                self.messages.push(m);
             }
             AgentEvent::ToolResult { id, error, output } => {
-                for m in self.messages.iter_mut().rev() {
-                    if let Msg::Assistant(parts) = m {
-                        if let Some(Part::Tool { result, .. }) = parts.iter_mut().find(|p| matches!(p, Part::Tool { id: i, .. } if *i == id)) {
-                            // A permission denial arrives after the CLI's own result; keep the denial.
-                            if result.is_none() || error {
-                                *result = Some((error, output));
-                            }
-                            break;
-                        }
+                for m in &mut self.messages {
+                    if let Some(t) = m.tool.as_mut().filter(|t| t.id == id) {
+                        t.status = if error { "error".into() } else { "ok".into() };
+                        t.output = Some(output.clone());
                     }
                 }
             }
-            AgentEvent::Done => self.finish(),
-            AgentEvent::Error(msg) => {
-                self.messages.push(Msg::Error(msg));
+            AgentEvent::Done => {
+                let secs = self.started.map_or(0, |s| (s.elapsed().as_millis() as f64 / 1000.0).round() as u64);
+                if !self.live_thinking.trim().is_empty() {
+                    if let Some(last) = self.messages.last_mut().filter(|m| m.role == "assistant") {
+                        last.thinking = Some(std::mem::take(&mut self.live_thinking));
+                        last.thinking_seconds = Some(secs);
+                    }
+                }
+                if self.messages.last().is_some_and(|m| m.role == "user") {
+                    self.messages.push(make_message("system", EMPTY_TURN_NOTICE));
+                }
+                self.finish();
+            }
+            AgentEvent::Error(text) => {
+                self.messages.push(make_message("system", format!("⚠︎ {text}")));
                 self.finish();
             }
         }
@@ -254,31 +472,22 @@ impl ChatPane {
     fn finish(&mut self) {
         self.turn = None;
         self.started = None;
-        // Drop an empty assistant bubble (a turn that only errored).
-        if let Some(pos) = self.messages.iter().rposition(|m| matches!(m, Msg::Assistant(p) if p.is_empty())) {
-            self.messages.remove(pos);
-        }
+        self.live_thinking.clear();
+        self.persist();
     }
 
+    /// "Copy conversation" (`transcript`): role-labeled, action blocks hidden.
     fn transcript(&self) -> String {
-        let mut out = Vec::new();
-        for m in &self.messages {
-            match m {
-                Msg::User(s) => out.push(format!("**You:** {s}")),
-                Msg::Assistant(parts) => {
-                    for p in parts {
-                        match p {
-                            Part::Text(s) => out.push(blocks::parse(s).display),
-                            Part::Tool { command: Some(c), .. } => out.push(format!("`$ {c}`")),
-                            _ => {}
-                        }
-                    }
-                }
-                Msg::System { ok, text } => out.push(format!("{} {text}", if *ok { "✓" } else { "✗" })),
-                Msg::Error(e) => out.push(format!("Error: {e}")),
-            }
-        }
-        out.join("\n\n")
+        self.messages
+            .iter()
+            .filter(|m| m.tool.is_none())
+            .map(|m| match m.role.as_str() {
+                "user" => format!("You: {}", m.text),
+                "assistant" => format!("Rigel: {}", blocks::parse(&m.text).display),
+                _ => format!("System: {}", m.text),
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
     }
 
     fn cycle_model(&mut self) {
@@ -305,24 +514,33 @@ impl ChatPane {
 impl Render for ChatPane {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let running = self.turn.is_some();
-        let mut body = div().id("chat-scroll").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.scroll).px(px(14.)).py(px(12.)).gap(px(14.));
-        if self.messages.is_empty() {
-            body = body.child(self.render_empty(cx));
-        }
-        let last = self.messages.len().saturating_sub(1);
-        for (mi, m) in self.messages.iter().enumerate() {
-            body = body.child(match m {
-                Msg::User(s) => user_bubble(s),
-                Msg::Assistant(parts) => self.render_assistant(mi, parts, running && mi == last, cx),
-                Msg::System { ok, text } => system_line(*ok, text),
-                Msg::Error(e) => error_line(e),
-            });
-        }
-        if running {
-            let secs = self.started.map_or(0, |s| s.elapsed().as_secs());
-            body = body.child(
-                div().flex().items_center().gap(px(8.)).child(icon("sparkles", 13., t::accent())).child(sans(12.).text_color(t::fg3()).child(format!("Working… {secs}s"))),
-            );
+        let mut body = div().id("chat-scroll").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.scroll).px(px(14.)).py(px(12.)).gap(px(12.));
+        if let Some(list) = &self.history {
+            body = body.child(self.render_history(list, cx));
+        } else {
+            let last_assistant = self.messages.iter().rposition(|m| m.role == "assistant");
+            for (mi, m) in self.messages.iter().enumerate() {
+                body = body.child(match m.role.as_str() {
+                    "user" => user_bubble(&m.text),
+                    "assistant" => self.render_assistant(mi, m, running && Some(mi) == last_assistant, cx),
+                    _ => match &m.tool {
+                        Some(tool) => self.tool_card(tool, cx),
+                        None => system_line(&m.text),
+                    },
+                });
+            }
+            if running {
+                let started = self.started.map_or(0, |s| s.elapsed().as_millis());
+                let verb = THINKING_VERBS[(started / 2500) as usize % THINKING_VERBS.len()];
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon("sparkles", 13., t::accent()))
+                        .child(sans(12.).text_color(t::fg3()).child(format!("{verb}… {}s", (started as f64 / 1000.).round() as u64))),
+                );
+            }
         }
 
         div()
@@ -332,12 +550,14 @@ impl Render for ChatPane {
             .bg(t::elevated())
             .child(self.render_header(cx))
             .child(body)
+            .when(!running && !self.suggestions.is_empty(), |d| d.child(self.render_chips(cx)))
             .child(self.render_composer(running, cx))
     }
 }
 
 impl ChatPane {
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.session_by_agent.get(AGENT).map(|s| s.chars().take(8).collect::<String>());
         div()
             .flex()
             .flex_none()
@@ -349,108 +569,119 @@ impl ChatPane {
             .border_color(t::border())
             .child(icon("sparkles", 16., t::accent()))
             .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
+            .children(session.map(|s| mono(10.).text_color(t::fg3()).child(s)))
             .child(div().flex_1())
             .child(icon_button("chat-copy", "copy", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.transcript()));
             })))
-            .child(icon_button("chat-new", "square-pen", 22., t::accent()).on_click(cx.listener(|this, _, _, cx| this.new_chat(cx))))
+            .child(icon_button("chat-new", "square-pen", 22., t::accent()).on_click(cx.listener(|this, _, _, cx| this.reset_conversation(cx))))
+            .child(icon_button("chat-history", "history", 22., if self.history.is_some() { t::accent() } else { t::fg2() }).on_click(cx.listener(|this, _, _, cx| {
+                this.history = if this.history.is_some() { None } else { Some(load_sessions()) };
+                cx.notify();
+            })))
             .child(icon_button("chat-close", "x", 22., t::fg2()).on_click(cx.listener(|_, _, _, cx| cx.emit(ChatPaneEvent::Close))))
             .into_any_element()
     }
 
-    fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .pt(px(24.))
-            .child(div().flex().items_center().gap(px(8.)).child(icon("sparkles", 18., t::accent())).child(sans(15.).font_weight(FontWeight::BOLD).child("Ask about your cluster")))
-            .child(
-                sans(12.)
-                    .text_color(t::fg2())
-                    .line_height(px(18.))
-                    .child("Rigel investigates with read-only kubectl. Anything that changes the cluster comes back as a button you confirm first."),
-            );
-        for (i, s) in SUGGESTIONS.iter().enumerate() {
+    fn render_history(&self, list: &[ChatHistoryEntry], cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div().flex().flex_col().gap(px(4.)).child(sans(10.).font_weight(FontWeight::BOLD).text_color(t::fg3()).pb(px(4.)).child("CHAT HISTORY"));
+        if list.is_empty() {
+            col = col.child(sans(12.).text_color(t::fg3()).child("No saved conversations yet."));
+        }
+        for (i, e) in list.iter().enumerate() {
+            let entry = e.clone();
+            let id = e.id.clone();
+            let current = e.id == self.conversation_id;
             col = col.child(
-                sans(12.)
-                    .id(("suggest", i))
+                div()
+                    .id(("hist", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .px(px(10.))
                     .py(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(t::border())
-                    .text_color(t::fg())
+                    .rounded(px(6.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(t::hover()).border_color(t::border_strong()))
-                    .child(*s)
+                    .when(current, |d| d.bg(t::white_a(0x0d)))
+                    .hover(|s| s.bg(t::hover()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(sans(12.).text_color(t::fg()).overflow_hidden().text_ellipsis().whitespace_nowrap().child(e.title.clone()))
+                            .child(sans(11.).text_color(t::fg3()).child(format!("{} · {} messages", age(e.updated_at), e.messages.len()))),
+                    )
+                    .child(icon_button(("hist-del", i), "trash-2", 22., t::fg3()).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let list: Vec<ChatHistoryEntry> = load_sessions().into_iter().filter(|e| e.id != id).collect();
+                        save_sessions(&list);
+                        this.history = Some(list);
+                        cx.notify();
+                    })))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.turn.is_none() {
-                            this.ask(SUGGESTIONS[i].to_string(), cx);
+                        if let Some(t) = this.turn.take() {
+                            t.stop();
                         }
+                        this.generation += 1;
+                        this.restore(entry.clone());
+                        this.history = None;
+                        this.scroll.scroll_to_bottom();
+                        cx.notify();
                     })),
             );
         }
         col.into_any_element()
     }
 
-    fn render_assistant(&self, mi: usize, parts: &[Part], streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_assistant(&self, mi: usize, m: &ChatMessage, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
         let mut col = div().flex().flex_col().gap(px(8.)).min_w(px(0.));
-        for (pi, p) in parts.iter().enumerate() {
-            match p {
-                Part::Text(s) => {
-                    let parsed = blocks::parse(s);
-                    if !parsed.display.is_empty() {
-                        col = col.child(markdown(&parsed.display));
-                    }
-                    for (ai, a) in parsed.actions.iter().enumerate() {
-                        col = col.child(self.action_button(mi, pi, ai, a, streaming, cx));
-                    }
-                    for (qi, q) in parsed.questions.iter().enumerate() {
-                        col = col.child(self.question_card(mi, pi, qi, q, streaming, cx));
-                    }
-                    for a in &parsed.alerts {
-                        col = col.child(alert_card(&a.label));
-                    }
-                }
-                Part::Thinking { text, open } => {
-                    let open = *open;
-                    col = col.child(
-                        div()
+        if let (Some(thinking), Some(secs)) = (&m.thinking, m.thinking_seconds) {
+            let open = self.open_thinking.contains(&m.id);
+            let id = m.id.clone();
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        sans(11.)
+                            .id(("think", mi))
                             .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                sans(11.)
-                                    .id(("think", mi * 1000 + pi))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .text_color(t::fg3())
-                                    .cursor_pointer()
-                                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t::fg3()))
-                                    .child("Thinking")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(Msg::Assistant(ps)) = this.messages.get_mut(mi) {
-                                            if let Some(Part::Thinking { open, .. }) = ps.get_mut(pi) {
-                                                *open = !*open;
-                                            }
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(open, |d| d.child(sans(12.).text_color(t::fg3()).line_height(px(18.)).pl(px(18.)).child(text.clone()))),
-                    );
-                }
-                Part::Tool { name, command, description, input, result, open, .. } => {
-                    col = col.child(tool_card(mi, pi, name, command.as_deref(), description.as_deref(), input, result.as_ref(), *open, cx));
-                }
-            }
+                            .items_center()
+                            .gap(px(6.))
+                            .text_color(t::fg3())
+                            .cursor_pointer()
+                            .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t::fg3()))
+                            .child(format!("Thought for {secs}s"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.open_thinking.remove(&id) {
+                                    this.open_thinking.insert(id.clone());
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .when(open, |d| d.child(sans(12.).text_color(t::fg3()).line_height(px(18.)).pl(px(18.)).child(thinking.clone()))),
+            );
+        }
+        let parsed = blocks::parse(&m.text);
+        if !parsed.display.is_empty() {
+            col = col.child(markdown(&parsed.display));
+        }
+        for (ai, a) in parsed.actions.iter().enumerate() {
+            col = col.child(self.action_button(mi, ai, a, streaming, cx));
+        }
+        for (qi, q) in parsed.questions.iter().enumerate() {
+            col = col.child(self.question_card(mi, qi, q, streaming, cx));
+        }
+        for a in &parsed.alerts {
+            col = col.child(alert_card(&a.label));
         }
         col.into_any_element()
     }
 
-    fn action_button(&self, mi: usize, pi: usize, ai: usize, a: &SuggestedAction, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn action_button(&self, mi: usize, ai: usize, a: &SuggestedAction, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
         let destructive = a.destructive();
         let color = if destructive { t::bad() } else { t::accent() };
         let action = a.clone();
@@ -458,7 +689,7 @@ impl ChatPane {
             .flex()
             .child(
                 sans(12.)
-                    .id(("action", mi * 100_000 + pi * 100 + ai))
+                    .id(("action", mi * 100 + ai))
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -483,14 +714,14 @@ impl ChatPane {
             .into_any_element()
     }
 
-    fn question_card(&self, mi: usize, pi: usize, qi: usize, q: &SuggestedQuestion, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn question_card(&self, mi: usize, qi: usize, q: &SuggestedQuestion, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
         let mut opts = div().flex().flex_wrap().gap(px(6.));
         for (oi, o) in q.options.iter().enumerate() {
             let question = q.question.clone();
             let option = o.clone();
             opts = opts.child(
                 sans(12.)
-                    .id(("opt", mi * 1_000_000 + pi * 10_000 + qi * 100 + oi))
+                    .id(("opt", mi * 10_000 + qi * 100 + oi))
                     .px(px(10.))
                     .h(px(28.))
                     .flex()
@@ -507,7 +738,8 @@ impl ChatPane {
                             return;
                         }
                         if option.fields.is_empty() {
-                            this.ask(blocks::question_answer(&question, &option, &[]), cx);
+                            // An answer to the model's own question stays in the same session.
+                            this.submit(blocks::question_answer(&question, &option, &[]), None, false, false, cx);
                         } else {
                             // Options with free-text fields: prefill the answer and let the user finish it.
                             let names: Vec<String> = option.fields.iter().map(|f| format!("{}: ", f.name)).collect();
@@ -532,19 +764,110 @@ impl ChatPane {
             .into_any_element()
     }
 
+    fn tool_card(&self, tool: &ToolActivity, cx: &mut Context<Self>) -> AnyElement {
+        let (label, ic, color) = match tool.status.as_str() {
+            "ok" => ("Done", "circle-check", t::ok()),
+            "error" => ("Error", "circle-alert", t::bad()),
+            _ => ("Running", "activity", t::fg3()),
+        };
+        let open = self.open_tools.contains(&tool.id);
+        let id = tool.id.clone();
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(t::border())
+            .bg(t::sunken())
+            .child(
+                div()
+                    .id(SharedString::from(format!("tool-{}", tool.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .h(px(28.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t::hover()))
+                    .child(icon("settings", 12., t::fg3()))
+                    .child(mono(11.5).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(tool.name.clone()))
+                    .child(sans(11.5).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg3()).child(tool.description.clone().unwrap_or_default()))
+                    .child(div().flex().flex_none().items_center().gap(px(4.)).child(icon(ic, 12., color)).child(sans(11.).text_color(t::fg2()).child(label)))
+                    .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., t::fg3()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.open_tools.remove(&id) {
+                            this.open_tools.insert(id.clone());
+                        }
+                        cx.notify();
+                    })),
+            );
+        if open {
+            let cmd = tool.command.clone().unwrap_or_else(|| tool.input_json.clone());
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .px(px(10.))
+                    .pb(px(8.))
+                    .child(div().px(px(8.)).py(px(4.)).rounded(px(4.)).bg(t::sunken()).child(mono(11.).text_color(t::fg()).line_height(px(16.)).child(format!("$ {cmd}"))))
+                    .children(tool.output.as_ref().map(|out| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(sans(9.5).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(if tool.status == "error" { "ERROR" } else { "OUTPUT" }))
+                            .child(div().px(px(8.)).py(px(4.)).rounded(px(4.)).bg(t::white_a(0x08)).child(mono(10.5).text_color(if tool.status == "error" { t::bad() } else { t::fg2() }).line_height(px(15.)).child(if out.is_empty() { "(no output)".to_string() } else { out.clone() })))
+                    })),
+            );
+        }
+        card.into_any_element()
+    }
+
+    fn render_chips(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut row = div().id("chips").flex().flex_none().gap(px(6.)).px(px(12.)).py(px(6.)).border_t_1().border_color(t::border()).overflow_x_scroll();
+        for (i, p) in self.suggestions.iter().enumerate() {
+            let (ic, color) = match p.kind {
+                ChipKind::Pod => ("triangle-alert", t::bad()),
+                ChipKind::Deploy => ("layers", t::warn()),
+                ChipKind::Warn => ("circle-alert", t::bad()),
+                ChipKind::Node => ("server", t::warn()),
+                ChipKind::Investigate => ("sparkles", t::accent()),
+            };
+            let prompt = p.prompt.clone();
+            row = row.child(
+                sans(11.)
+                    .id(("chip", i))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(5.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(with_alpha(color, 0x4d))
+                    .bg(with_alpha(color, 0x1f))
+                    .text_color(color)
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .child(icon(ic, 11., color))
+                    .child(p.label.clone())
+                    // A chip keeps the transcript but starts a fresh CLI session.
+                    .on_click(cx.listener(move |this, _, _, cx| this.submit(prompt.clone(), None, false, true, cx))),
+            );
+        }
+        row.into_any_element()
+    }
+
     fn render_composer(&self, running: bool, cx: &mut Context<Self>) -> AnyElement {
         let model_label = self.model.as_ref().and_then(|m| MODELS.iter().find(|(id, _)| id == m)).map_or("Default model", |(_, l)| *l);
         let effort_label = self.effort.clone().map_or("Default effort".to_string(), |e| format!("Effort: {e}"));
         let send = if running {
             icon_button("chat-stop", "square-dashed", 26., t::fg()).bg(t::white_a(0x17)).on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
         } else {
-            icon_button("chat-send", "arrow-up", 26., t::inverse()).bg(t::accent()).hover(|s| s.bg(t::accent())).on_click(cx.listener(|this, _, _, cx| {
-                let text = this.input.read(cx).text().trim().to_string();
-                if !text.is_empty() {
-                    this.input.update(cx, |i, cx| i.set_text("", cx));
-                    this.ask(text, cx);
-                }
-            }))
+            icon_button("chat-send", "arrow-up", 26., t::inverse()).bg(t::accent()).hover(|s| s.bg(t::accent())).on_click(cx.listener(|this, _, _, cx| this.handle_send(cx)))
         };
         div()
             .flex_none()
@@ -622,28 +945,18 @@ fn user_bubble(s: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn system_line(ok: bool, text: &str) -> AnyElement {
-    let c = if ok { t::ok() } else { t::bad() };
-    div()
-        .flex()
-        .gap(px(8.))
-        .child(icon(if ok { "circle-check" } else { "circle-alert" }, 14., c))
-        .child(mono(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).line_height(px(17.)).child(text.to_string()))
-        .into_any_element()
-}
-
-fn error_line(e: &str) -> AnyElement {
-    div()
-        .flex()
-        .gap(px(8.))
-        .p(px(10.))
-        .rounded(px(8.))
-        .bg(with_alpha(t::bad(), 0x1a))
-        .border_1()
-        .border_color(with_alpha(t::bad(), 0x4d))
-        .child(icon("circle-alert", 14., t::bad()))
-        .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg()).line_height(px(18.)).child(e.to_string()))
-        .into_any_element()
+/// System messages: a muted, pre-wrapped box (Electron's system bubble).
+/// /help output is markdown, so it renders as markdown.
+fn system_line(text: &str) -> AnyElement {
+    if text.is_empty() {
+        return div().into_any_element();
+    }
+    let body = if text.starts_with("Available commands:") {
+        markdown(text)
+    } else {
+        sans(11.5).text_color(t::fg2()).line_height(px(16.)).child(text.to_string()).into_any_element()
+    };
+    div().w_full().min_w(px(0.)).px(px(10.)).py(px(6.)).rounded(px(6.)).border_1().border_color(t::border()).bg(t::white_a(0x06)).child(body).into_any_element()
 }
 
 fn alert_card(label: &str) -> AnyElement {
@@ -664,73 +977,6 @@ fn alert_card(label: &str) -> AnyElement {
                 .child(sans(11.).text_color(t::fg3()).child("Alert rules are created from the Electron app for now.")),
         )
         .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn tool_card(
-    mi: usize,
-    pi: usize,
-    name: &str,
-    command: Option<&str>,
-    description: Option<&str>,
-    input: &str,
-    result: Option<&(bool, String)>,
-    open: bool,
-    cx: &mut Context<ChatPane>,
-) -> AnyElement {
-    let (status, color) = match result {
-        None => ("running", t::accent()),
-        Some((true, out)) if out.starts_with("Denied") || out.contains("denied:") || out.contains("can't run unattended") => ("denied", t::bad()),
-        Some((true, _)) => ("failed", t::warn()),
-        Some((false, _)) => ("done", t::ok()),
-    };
-    let title = description.map(String::from).or_else(|| command.map(String::from)).unwrap_or_else(|| name.to_string());
-    let mut card = div()
-        .flex()
-        .flex_col()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(t::border())
-        .bg(t::sunken())
-        .child(
-            div()
-                .id(("tool", mi * 1000 + pi))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(10.))
-                .h(px(30.))
-                .cursor_pointer()
-                .hover(|s| s.bg(t::hover()))
-                .child(icon(if name == "Bash" { "terminal" } else { "puzzle" }, 13., t::fg2()))
-                .child(sans(12.).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg()).child(title))
-                .child(div().size(px(7.)).rounded_full().bg(color))
-                .child(sans(11.).text_color(t::fg3()).child(status))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(Msg::Assistant(ps)) = this.messages.get_mut(mi) {
-                        if let Some(Part::Tool { open, .. }) = ps.get_mut(pi) {
-                            *open = !*open;
-                        }
-                    }
-                    cx.notify();
-                })),
-        );
-    if open {
-        let cmd = command.map(String::from).unwrap_or_else(|| input.to_string());
-        card = card.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .px(px(10.))
-                .py(px(8.))
-                .border_t_1()
-                .border_color(t::border())
-                .child(mono(11.5).text_color(t::accent()).line_height(px(16.)).child(format!("$ {cmd}")))
-                .children(result.map(|(_, out)| mono(11.5).text_color(t::fg2()).line_height(px(16.)).child(if out.is_empty() { "(no output)".to_string() } else { out.clone() }))),
-        );
-    }
-    card.into_any_element()
 }
 
 // ── markdown ───────────────────────────────────────────────────────────────
