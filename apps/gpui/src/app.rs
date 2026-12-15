@@ -16,6 +16,7 @@ use crate::actions::{self, Action};
 use crate::chat::{ChatPane, ChatPaneEvent};
 use crate::input::{InputEvent, TextInput};
 use crate::logs_page::LogsPage;
+use crate::forwards::{Forwards, Status as FwdStatus};
 use crate::model::{Key, age, split_image};
 use crate::panels::{self, Cell, Filter, Panel, RowId, RowView, js};
 use crate::source::{LogTail, Source, Tx, Update};
@@ -70,6 +71,7 @@ pub struct RigelApp {
     pub(crate) chat_action: Option<String>,
     pub(crate) confirm: Option<actions::Confirm>,
     logs_page: Entity<LogsPage>,
+    forwards: Entity<Forwards>,
 
     query: String,
     search_active: bool,
@@ -200,6 +202,8 @@ impl RigelApp {
         let logs_page = cx.new(|cx| LogsPage::new(source.clone(), window, cx));
         let mut subs = subs;
         subs.push(cx.observe(&logs_page, |_, _, cx| cx.notify()));
+        let forwards = cx.new(Forwards::new);
+        subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
         cx.subscribe_in(&chat, window, |this, _chat, ev: &ChatPaneEvent, window, cx| {
             match ev {
@@ -229,6 +233,7 @@ impl RigelApp {
             palette: None,
             confirm: None,
             logs_page,
+            forwards,
             chat_open: true,
             chat,
             chat_action: None,
@@ -909,6 +914,57 @@ impl RigelApp {
                     ),
             )
             .into_any_element()
+    }
+
+    fn render_forward_ports(&self, key: &Key, v: &serde_json::Value, cx: &mut Context<Self>) -> AnyElement {
+        let fw = self.forwards.read(cx);
+        let mut rows = div().flex().flex_col().gap(px(8.));
+        let ports = v["spec"]["ports"].as_array().cloned().unwrap_or_default();
+        if ports.is_empty() || js(v, &["spec", "type"]) == "ExternalName" {
+            rows = rows.child(sans(12.).text_color(t::fg3()).child("No ports to forward."));
+        }
+        for (i, p) in ports.iter().enumerate() {
+            let Some(port) = p["port"].as_u64().map(|x| x as u16) else { continue };
+            let label = format!("{}{}/{}", p["name"].as_str().map(|n| format!("{n} · ")).unwrap_or_default(), port, p["protocol"].as_str().unwrap_or("TCP"));
+            let active = fw.find(&key.0, "svc", &key.1, port);
+            let mut row = div().flex().items_center().gap(px(10.)).min_h(px(30.)).child(mono(12.).flex_1().truncate().child(label));
+            match active {
+                Some(f) => {
+                    let (id, url) = (f.id, f.url());
+                    let (color, text) = match &f.status {
+                        FwdStatus::Starting => (t::warn(), format!("starting on :{}", f.local)),
+                        FwdStatus::Running => (t::ok(), format!("localhost:{}", f.local)),
+                        FwdStatus::Failed(e) => (t::bad(), e.clone()),
+                    };
+                    row = row
+                        .child(dot(color, false).size(px(6.)))
+                        .child(mono(11.5).max_w(px(180.)).truncate().text_color(color).child(text))
+                        .when(f.status == FwdStatus::Running, |d| {
+                            d.child(ui::button(SharedString::from(format!("open-{i}")), Some("globe"), "Open").on_click(move |_, _, cx| cx.open_url(&url)))
+                        })
+                        .child(ui::button(SharedString::from(format!("stop-{i}")), None, if matches!(f.status, FwdStatus::Failed(_)) { "Dismiss" } else { "Stop" }).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.forwards.update(cx, |f, cx| f.stop(id, cx));
+                            },
+                        )));
+                }
+                None => {
+                    let (ns, name, ctx) = (key.0.clone(), key.1.clone(), self.kube_context());
+                    let demo = self.source.demo;
+                    row = row.child(
+                        ui::button(SharedString::from(format!("fwd-{i}")), Some("arrow-right-left"), "Forward")
+                            .when(demo, |d| d.opacity(0.5))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !demo {
+                                    this.forwards.update(cx, |f, cx| f.start(&ctx, &ns, "svc", &name, port, cx));
+                                }
+                            })),
+                    );
+                }
+            }
+            rows = rows.child(row);
+        }
+        section("Port-forward", rows).into_any_element()
     }
 
     fn render_status(&self, fps: usize) -> AnyElement {
@@ -1937,6 +1993,9 @@ impl RigelApp {
                     details = details.child(kv_text("Keys", &keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")));
                 }
                 body = body.child(section("Details", details));
+                if other == "services" {
+                    body = body.child(self.render_forward_ports(key, v, cx));
+                }
             }
         }
         if !labels.is_empty() {

@@ -385,7 +385,7 @@ pub fn shell_quote(argv: &[String]) -> String {
 }
 
 /// GUI apps on macOS start with a short PATH, so look in the usual places too.
-fn find_program(name: &str) -> PathBuf {
+pub fn find_program(name: &str) -> PathBuf {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         dirs.push(d.into());
