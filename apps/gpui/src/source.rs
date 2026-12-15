@@ -1,330 +1,370 @@
-//! Where cluster data comes from. Both sources push `Update`s into one channel
-//! that the UI drains on the main thread, batching everything that arrived
-//! since the last frame.
+//! Where cluster data comes from. Every source pushes `Update`s into one channel
+//! that the UI drains on the main thread, applying everything that arrived since
+//! the last wake as one batch. Objects are parsed off the main thread.
 //!
-//! * `kubectl` mode mirrors `apps/server/src/watchManager.ts`: per kind, one
-//!   LIST for an authoritative snapshot, then `--watch-only --output-watch-events`.
-//! * `demo` mode fabricates a large, busy cluster so the renderer can be felt
+//! * Live mode talks to the API server directly with kube-rs, using your
+//!   kubeconfig (exec auth plugins included). One watch per kind, started when a
+//!   panel first needs it, instead of one `kubectl` process (~50 MB each) per kind.
+//! * Demo mode fabricates a large, busy cluster so the renderer can be felt
 //!   without one (thousands of pods, constant churn, a firehose log tail).
 
-use std::io::{BufRead, BufReader, Read};
-use std::process::{Child, Command, Stdio};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
 use chrono::Utc;
 use futures::channel::mpsc::UnboundedSender;
+use futures::{AsyncBufReadExt, StreamExt, TryStreamExt};
+use kube::api::{Api, ApiResource, DynamicObject, GroupVersionKind, ListParams, LogParams};
+use kube::config::{KubeConfigOptions, Kubeconfig};
+use kube::runtime::{WatchStreamExt, watcher};
+use kube::{Client, Config};
 use rand::Rng;
 use serde_json::{Value, json};
 
+use crate::kinds::{KindSpec, spec};
 use crate::model::{Deployment, Event, Key, Node, Pod, key_of};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Kind {
-    Pods,
-    Deployments,
-    Nodes,
-    Events,
-}
-
-impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Pods, Kind::Deployments, Kind::Nodes, Kind::Events];
-    fn resource(self) -> &'static str {
-        match self {
-            Kind::Pods => "pods",
-            Kind::Deployments => "deployments",
-            Kind::Nodes => "nodes",
-            Kind::Events => "events",
-        }
-    }
-}
+/// A kind's short name from `kinds::KINDS` ("pods", "ingresses", ...).
+pub type Kind = &'static str;
 
 pub enum Obj {
     Pod(Pod),
     Deployment(Deployment),
     Node(Node),
     Event(Event),
+    /// Every other kind is kept as JSON; panels read the fields they show.
+    Raw(Key, Value),
 }
 
 impl Obj {
-    fn parse(kind: Kind, v: &Value) -> Obj {
+    pub fn parse(kind: Kind, v: Value) -> Obj {
         match kind {
-            Kind::Pods => Obj::Pod(Pod::from_json(v)),
-            Kind::Deployments => Obj::Deployment(Deployment::from_json(v)),
-            Kind::Nodes => Obj::Node(Node::from_json(v)),
-            Kind::Events => Obj::Event(Event::from_json(v)),
+            "pods" => Obj::Pod(Pod::from_json(&v)),
+            "deployments" => Obj::Deployment(Deployment::from_json(&v)),
+            "nodes" => Obj::Node(Node::from_json(&v)),
+            "events" => Obj::Event(Event::from_json(&v)),
+            _ => Obj::Raw(key_of(&v), strip(v)),
         }
     }
 }
 
+/// Drop managedFields: large, and nothing shows them.
+fn strip(mut v: Value) -> Value {
+    if let Some(m) = v.get_mut("metadata").and_then(|m| m.as_object_mut()) {
+        m.remove("managedFields");
+    }
+    v
+}
+
 pub enum Update {
     Snapshot(Kind, Vec<Obj>),
-    Upsert(Obj),
+    Upsert(Kind, Obj),
     Delete(Kind, Key),
     /// (namespace, pod) -> (cpu millicores, memory MiB)
     Metrics(Vec<(Key, f32, f32)>),
+    /// node -> (cpu millicores, memory MiB)
+    NodeMetrics(Vec<(String, f32, f32)>),
     LogLines(u64, Vec<String>),
     Status(Kind, String),
+    Context(String),
 }
 
 pub type Tx = UnboundedSender<Update>;
+
+/// Watched from startup; everything else starts when a panel first needs it.
+pub const CORE_KINDS: [Kind; 4] = ["pods", "deployments", "nodes", "events"];
 
 #[derive(Clone)]
 pub struct Source {
     pub demo: bool,
     pub demo_pods: usize,
     pub context: Option<String>,
+    inner: Arc<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    tx: OnceLock<Tx>,
+    client: OnceLock<Client>,
+    started: Mutex<HashSet<Kind>>,
+}
+
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("kube")
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    })
 }
 
 impl Source {
-    pub fn describe(&self) -> String {
-        if self.demo {
-            format!("demo cluster · {} pods", self.demo_pods)
-        } else {
-            self.context
-                .clone()
-                .unwrap_or_else(|| current_context().unwrap_or_else(|| "kubectl".into()))
-        }
+    pub fn new(demo: bool, demo_pods: usize, context: Option<String>) -> Self {
+        Source { demo, demo_pods, context, inner: Arc::default() }
     }
 
     pub fn start(&self, tx: Tx) {
+        let _ = self.inner.tx.set(tx.clone());
         if self.demo {
             let n = self.demo_pods;
+            let _ = tx.unbounded_send(Update::Context("demo".into()));
             thread::spawn(move || demo::run(n, tx));
             return;
         }
-        for kind in Kind::ALL {
-            let tx = tx.clone();
-            let ctx = self.context.clone();
-            thread::spawn(move || watch_loop(kind, ctx, tx));
+        let me = self.clone();
+        runtime().spawn(async move {
+            let ctx = me
+                .context
+                .clone()
+                .or_else(|| Kubeconfig::read().ok().and_then(|k| k.current_context));
+            let _ = tx.unbounded_send(Update::Context(ctx.clone().unwrap_or_else(|| "in-cluster".into())));
+            let opts = KubeConfigOptions { context: ctx, ..Default::default() };
+            let config = match Config::from_kubeconfig(&opts).await {
+                Ok(c) => Ok(c),
+                Err(e) => Config::incluster().map_err(|_| e.to_string()),
+            };
+            let client = match config.and_then(|c| Client::try_from(c).map_err(|e| e.to_string())) {
+                Ok(c) => c,
+                Err(e) => {
+                    for k in CORE_KINDS {
+                        let _ = tx.unbounded_send(Update::Status(k, format!("kubeconfig: {e}")));
+                    }
+                    return;
+                }
+            };
+            let _ = me.inner.client.set(client.clone());
+            let pending: Vec<Kind> = me.inner.started.lock().unwrap().drain().collect();
+            for k in CORE_KINDS.into_iter().chain(pending) {
+                me.ensure(k);
+            }
+            runtime().spawn(metrics_loop(client, tx));
+        });
+    }
+
+    /// Start watching a kind if nothing is watching it yet. Before the client is
+    /// ready the request is remembered and started once it is.
+    pub fn ensure(&self, kind: Kind) {
+        if self.demo {
+            return;
         }
-        let ctx = self.context.clone();
-        thread::spawn(move || metrics_loop(ctx, tx));
+        let mut started = self.inner.started.lock().unwrap();
+        if !started.insert(kind) {
+            return;
+        }
+        let (Some(client), Some(tx)) = (self.inner.client.get().cloned(), self.inner.tx.get().cloned()) else {
+            return;
+        };
+        if let Some(k) = spec(kind) {
+            runtime().spawn(watch_kind(client, k, tx));
+        }
     }
 
     /// Start tailing a pod's logs; returns a handle that stops the tail when dropped.
     pub fn tail_logs(&self, session: u64, pod: &Pod, tx: Tx) -> LogTail {
         let stop = Arc::new(AtomicBool::new(false));
-        let child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
         if self.demo {
             let stop2 = stop.clone();
             let name = pod.name.clone();
             thread::spawn(move || demo::logs(session, name, stop2, tx));
-        } else {
-            let mut cmd = kubectl(&self.context);
-            cmd.args([
-                "logs",
-                "-f",
-                "--tail=2000",
-                "--all-containers",
-                "--prefix",
-                "-n",
-                &pod.namespace,
-                &pod.name,
-            ]);
-            let child2 = child.clone();
-            let stop2 = stop.clone();
-            thread::spawn(move || {
-                let Ok(mut proc) = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
-                    let _ = tx.unbounded_send(Update::LogLines(
-                        session,
-                        vec!["failed to start kubectl logs".into()],
-                    ));
-                    return;
-                };
-                let out = proc.stdout.take().unwrap();
-                *child2.lock().unwrap() = Some(proc);
-                pump_lines(session, out, &stop2, &tx);
-            });
+            return LogTail { stop, task: None };
         }
-        LogTail { stop, child }
+        let Some(client) = self.inner.client.get().cloned() else {
+            let _ = tx.unbounded_send(Update::LogLines(session, vec!["not connected yet".into()]));
+            return LogTail { stop, task: None };
+        };
+        let api: Api<k8s_openapi::api::core::v1::Pod> = Api::namespaced(client, &pod.namespace);
+        let name = pod.name.clone();
+        let containers: Vec<String> = pod.containers.iter().map(|c| c.name.clone()).collect();
+        let prefix = containers.len() > 1;
+        let task = runtime().spawn(async move {
+            let tails = containers.into_iter().map(|c| {
+                let (api, name, tx) = (api.clone(), name.clone(), tx.clone());
+                async move {
+                    let lp = LogParams {
+                        container: Some(c.clone()),
+                        follow: true,
+                        tail_lines: Some(2000),
+                        ..Default::default()
+                    };
+                    match api.log_stream(&name, &lp).await {
+                        Ok(stream) => {
+                            let mut lines = stream.lines().ready_chunks(512);
+                            while let Some(chunk) = lines.next().await {
+                                let batch: Vec<String> = chunk
+                                    .into_iter()
+                                    .filter_map(Result::ok)
+                                    .map(|l| if prefix { format!("[{c}] {l}") } else { l })
+                                    .collect();
+                                if tx.unbounded_send(Update::LogLines(session, batch)).is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx.unbounded_send(Update::LogLines(session, vec![format!("[{c}] {e}")]));
+                        }
+                    }
+                }
+            });
+            futures::future::join_all(tails).await;
+        });
+        LogTail { stop, task: Some(task) }
     }
 }
 
 pub struct LogTail {
     stop: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<Child>>>,
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for LogTail {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(mut c) = self.child.lock().unwrap().take() {
-            let _ = c.kill();
-            let _ = c.wait();
+        if let Some(t) = self.task.take() {
+            t.abort();
         }
     }
 }
 
-/// Read lines and forward them in small batches (one channel message per ~16ms
-/// worth of output rather than per line).
-fn pump_lines(session: u64, out: impl Read, stop: &AtomicBool, tx: &Tx) {
-    let mut reader = BufReader::new(out);
-    let mut batch = Vec::new();
-    let mut last = std::time::Instant::now();
-    let mut line = String::new();
-    while !stop.load(Ordering::Relaxed) {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => batch.push(line.trim_end().to_string()),
-        }
-        if last.elapsed() > Duration::from_millis(16) || batch.len() > 500 {
-            if tx
-                .unbounded_send(Update::LogLines(session, std::mem::take(&mut batch)))
-                .is_err()
-            {
-                return;
-            }
-            last = std::time::Instant::now();
-        }
-    }
-    if !batch.is_empty() {
-        let _ = tx.unbounded_send(Update::LogLines(session, batch));
-    }
+fn api_resource(k: &KindSpec) -> ApiResource {
+    ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk(k.group, k.version, k.kind), k.plural())
 }
 
-fn kubectl(context: &Option<String>) -> Command {
-    let mut cmd = Command::new("kubectl");
-    // Apps launched outside a shell on macOS don't get Homebrew on PATH.
-    let path = std::env::var("PATH").unwrap_or_default();
-    cmd.env("PATH", format!("{path}:/opt/homebrew/bin:/usr/local/bin"));
-    if let Some(c) = context {
-        cmd.args(["--context", c]);
-    }
-    cmd
-}
-
-fn current_context() -> Option<String> {
-    let out = kubectl(&None)
-        .args(["config", "current-context"])
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-fn watch_loop(kind: Kind, context: Option<String>, tx: Tx) {
-    let mut backoff = 1;
+async fn watch_kind(client: Client, k: &'static KindSpec, tx: Tx) {
+    let api: Api<DynamicObject> = Api::all_with(client, &api_resource(k));
+    let cfg = watcher::Config::default().page_size(500);
+    let mut stream = watcher(api, cfg).default_backoff().boxed();
+    let mut buf: Vec<Obj> = Vec::new();
+    let mut live = false;
+    let to_value = |o: DynamicObject| serde_json::to_value(o).unwrap_or(Value::Null);
     loop {
-        // Phase 1: LIST
-        let out = kubectl(&context)
-            .args(["get", kind.resource(), "--all-namespaces", "-o", "json"])
-            .stdin(Stdio::null())
-            .output();
-        let ok = match out {
-            Ok(o) if o.status.success() => {
-                let v: Value = serde_json::from_slice(&o.stdout).unwrap_or(Value::Null);
-                let items = v["items"]
-                    .as_array()
-                    .map(|a| a.iter().map(|x| Obj::parse(kind, x)).collect())
-                    .unwrap_or_default();
-                if tx.unbounded_send(Update::Snapshot(kind, items)).is_err() {
-                    return;
+        let msg = match stream.try_next().await {
+            Ok(Some(watcher::Event::Init)) => {
+                buf.clear();
+                continue;
+            }
+            Ok(Some(watcher::Event::InitApply(o))) => {
+                buf.push(Obj::parse(k.name, to_value(o)));
+                continue;
+            }
+            Ok(Some(watcher::Event::InitDone)) => {
+                if !live {
+                    live = true;
+                    let _ = tx.unbounded_send(Update::Status(k.name, "live".into()));
                 }
-                let _ = tx.unbounded_send(Update::Status(kind, "live".into()));
-                true
+                Update::Snapshot(k.name, std::mem::take(&mut buf))
             }
-            Ok(o) => {
-                let msg = String::from_utf8_lossy(&o.stderr)
-                    .lines()
-                    .next()
-                    .unwrap_or("kubectl failed")
-                    .to_string();
-                let _ = tx.unbounded_send(Update::Status(kind, msg));
-                false
-            }
+            Ok(Some(watcher::Event::Apply(o))) => Update::Upsert(k.name, Obj::parse(k.name, to_value(o))),
+            Ok(Some(watcher::Event::Delete(o))) => Update::Delete(k.name, key_of(&to_value(o))),
+            Ok(None) => return,
             Err(e) => {
-                let _ = tx.unbounded_send(Update::Status(kind, format!("kubectl not found: {e}")));
-                false
+                live = false;
+                let msg = e.to_string();
+                let s = if msg.contains("404") || msg.contains("NotFound") || msg.contains("not found") {
+                    "not installed".to_string()
+                } else if msg.contains("403") || msg.contains("orbidden") {
+                    "forbidden".to_string()
+                } else {
+                    msg
+                };
+                Update::Status(k.name, s)
             }
         };
-        if ok {
-            backoff = 1;
-            // Phase 2: delta stream (a concatenated stream of JSON documents).
-            let child = kubectl(&context)
-                .args([
-                    "get",
-                    kind.resource(),
-                    "--all-namespaces",
-                    "--watch-only",
-                    "--output-watch-events",
-                    "-o",
-                    "json",
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn();
-            if let Ok(mut child) = child {
-                let stdout = child.stdout.take().unwrap();
-                let alive = parse_watch_stream(kind, BufReader::new(stdout), |msg| {
-                    tx.unbounded_send(msg).is_ok()
-                });
-                if !alive {
-                    let _ = child.kill();
-                    return;
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+        if tx.unbounded_send(msg).is_err() {
+            return;
         }
-        thread::sleep(Duration::from_secs(backoff));
-        backoff = (backoff * 2).min(30);
     }
 }
 
-/// Parse `kubectl get --watch-only --output-watch-events -o json`: a stream of
-/// pretty-printed `{"type": ..., "object": ...}` documents back to back.
-/// Returns false if `emit` asked to stop.
-fn parse_watch_stream(kind: Kind, reader: impl Read, mut emit: impl FnMut(Update) -> bool) -> bool {
-    for ev in serde_json::Deserializer::from_reader(reader).into_iter::<Value>() {
-        let Ok(ev) = ev else { break };
-        let obj = &ev["object"];
-        let msg = match ev["type"].as_str() {
-            Some("DELETED") => Update::Delete(kind, key_of(obj)),
-            Some("ADDED") | Some("MODIFIED") => Update::Upsert(Obj::parse(kind, obj)),
-            _ => continue,
-        };
-        if !emit(msg) {
-            return false;
-        }
+/// A Kubernetes CPU quantity in millicores.
+pub fn cpu_milli(q: &str) -> f32 {
+    if let Some(n) = q.strip_suffix('n') {
+        n.parse::<f32>().unwrap_or(0.0) / 1_000_000.0
+    } else if let Some(u) = q.strip_suffix('u') {
+        u.parse::<f32>().unwrap_or(0.0) / 1_000.0
+    } else if let Some(m) = q.strip_suffix('m') {
+        m.parse().unwrap_or(0.0)
+    } else {
+        q.parse::<f32>().unwrap_or(0.0) * 1000.0
     }
-    true
 }
 
-/// `kubectl top pods` every 10s, if metrics-server is installed.
-fn metrics_loop(context: Option<String>, tx: Tx) {
+/// A Kubernetes memory quantity in MiB.
+pub fn mem_mi(q: &str) -> f32 {
+    const UNITS: [(&str, f64); 10] = [
+        ("Ki", 1024.0),
+        ("Mi", 1048576.0),
+        ("Gi", 1073741824.0),
+        ("Ti", 1099511627776.0),
+        ("k", 1e3),
+        ("K", 1e3),
+        ("M", 1e6),
+        ("G", 1e9),
+        ("T", 1e12),
+        ("", 1.0),
+    ];
+    for (suffix, mult) in UNITS {
+        if let Some(n) = q.strip_suffix(suffix) {
+            if let Ok(v) = n.parse::<f64>() {
+                return (v * mult / 1048576.0) as f32;
+            }
+        }
+    }
+    0.0
+}
+
+/// metrics.k8s.io every 10s. Keeps retrying when metrics-server is missing or
+/// still warming up, so CPU shows up as soon as it's available.
+async fn metrics_loop(client: Client, tx: Tx) {
+    let gvk = |kind| GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", kind);
+    let pod_api: Api<DynamicObject> =
+        Api::all_with(client.clone(), &ApiResource::from_gvk_with_plural(&gvk("PodMetrics"), "pods"));
+    let node_api: Api<DynamicObject> =
+        Api::all_with(client, &ApiResource::from_gvk_with_plural(&gvk("NodeMetrics"), "nodes"));
     loop {
-        if let Ok(o) = kubectl(&context)
-            .args(["top", "pods", "--all-namespaces", "--no-headers"])
-            .output()
-        {
-            if o.status.success() {
-                let text = String::from_utf8_lossy(&o.stdout);
-                let rows = text
-                    .lines()
-                    .filter_map(|l| {
-                        let f: Vec<&str> = l.split_whitespace().collect();
-                        if f.len() < 4 {
-                            return None;
+        match pod_api.list(&ListParams::default()).await {
+            Ok(list) => {
+                let rows = list
+                    .items
+                    .into_iter()
+                    .map(|m| {
+                        let v = serde_json::to_value(m).unwrap_or(Value::Null);
+                        let (mut cpu, mut mem) = (0.0, 0.0);
+                        for c in v["containers"].as_array().into_iter().flatten() {
+                            cpu += cpu_milli(c["usage"]["cpu"].as_str().unwrap_or("0"));
+                            mem += mem_mi(c["usage"]["memory"].as_str().unwrap_or("0"));
                         }
-                        let cpu = f[2].trim_end_matches('m').parse::<f32>().ok()?;
-                        let mem = f[3].trim_end_matches("Mi").parse::<f32>().unwrap_or(0.0);
-                        Some(((f[0].to_string(), f[1].to_string()), cpu, mem))
+                        (key_of(&v), cpu, mem)
                     })
                     .collect();
                 if tx.unbounded_send(Update::Metrics(rows)).is_err() {
                     return;
                 }
-            } else {
-                return; // no metrics-server: leave CPU columns empty
             }
+            Err(e) => log::info!("pod metrics: {e}"),
         }
-        thread::sleep(Duration::from_secs(10));
+        if let Ok(list) = node_api.list(&ListParams::default()).await {
+            let rows = list
+                .items
+                .into_iter()
+                .map(|m| {
+                    let v = serde_json::to_value(m).unwrap_or(Value::Null);
+                    (
+                        v["metadata"]["name"].as_str().unwrap_or_default().to_string(),
+                        cpu_milli(v["usage"]["cpu"].as_str().unwrap_or("0")),
+                        mem_mi(v["usage"]["memory"].as_str().unwrap_or("0")),
+                    )
+                })
+                .collect();
+            let _ = tx.unbounded_send(Update::NodeMetrics(rows));
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
 }
 
@@ -445,7 +485,7 @@ mod demo {
                 })))
             })
             .collect();
-        let _ = tx.unbounded_send(Update::Snapshot(Kind::Nodes, node_objs));
+        let _ = tx.unbounded_send(Update::Snapshot("nodes", node_objs));
 
         // Deployments: special cases first, then filler sized to hit total_pods.
         let mut deps: Vec<Dep> = Vec::new();
@@ -535,7 +575,7 @@ mod demo {
             n += 1;
         }
         let _ = tx.unbounded_send(Update::Snapshot(
-            Kind::Deployments,
+            "deployments",
             deps.iter()
                 .map(|d| Obj::Deployment(Deployment::from_json(&dep_json(d))))
                 .collect(),
@@ -567,13 +607,13 @@ mod demo {
                 i += 1;
             }
         }
-        let _ = tx.unbounded_send(Update::Snapshot(Kind::Pods, pods));
+        let _ = tx.unbounded_send(Update::Snapshot("pods", pods));
         let mut events: Vec<Obj> = Vec::new();
         for k in 0..400 {
             events.push(Obj::Event(fake_event(&deps, k, rng.random_range(5..7200))));
         }
-        let _ = tx.unbounded_send(Update::Snapshot(Kind::Events, events));
-        for k in Kind::ALL {
+        let _ = tx.unbounded_send(Update::Snapshot("events", events));
+        for k in CORE_KINDS {
             let _ = tx.unbounded_send(Update::Status(k, "live".into()));
         }
 
@@ -629,7 +669,7 @@ mod demo {
             }
             if tick % 3 == 0 {
                 ev_id += 1;
-                let _ = tx.unbounded_send(Update::Upsert(Obj::Event(fake_event(&deps, ev_id, 0))));
+                let _ = tx.unbounded_send(Update::Upsert("events", Obj::Event(fake_event(&deps, ev_id, 0))));
             }
             // Crashlooping pods restart every ~5s.
             if tick % 20 == 0 {
@@ -642,7 +682,7 @@ mod demo {
                     Some("CrashLoopBackOff"),
                     d.age,
                 );
-                let _ = tx.unbounded_send(Update::Upsert(Obj::Pod(Pod::from_json(&crash))));
+                let _ = tx.unbounded_send(Update::Upsert("pods", Obj::Pod(Pod::from_json(&crash))));
             }
             // web-frontend keeps rolling 2/4 -> 4/4 -> back to 2/4.
             if tick % 24 == 0 {
@@ -653,7 +693,7 @@ mod demo {
                     d.ready + 1
                 };
                 d.updated = d.ready;
-                let _ = tx.unbounded_send(Update::Upsert(Obj::Deployment(Deployment::from_json(
+                let _ = tx.unbounded_send(Update::Upsert("deployments", Obj::Deployment(Deployment::from_json(
                     &dep_json(d),
                 ))));
             }
@@ -793,27 +833,26 @@ mod tests {
     }"#;
 
     #[test]
-    fn watch_stream_of_pretty_documents() {
-        let stream = format!(
-            "{{\n  \"type\": \"ADDED\",\n  \"object\": {POD}\n}}\n{{\"type\": \"DELETED\", \"object\": {POD}}}\n{{\"type\": \"BOOKMARK\", \"object\": {{}}}}"
-        );
-        let mut got = Vec::new();
-        assert!(parse_watch_stream(Kind::Pods, stream.as_bytes(), |u| {
-            got.push(u);
-            true
-        }));
-        assert_eq!(got.len(), 2);
-        match &got[0] {
-            Update::Upsert(Obj::Pod(p)) => {
+    fn quantities() {
+        assert_eq!(cpu_milli("250m"), 250.0);
+        assert_eq!(cpu_milli("2"), 2000.0);
+        assert!((cpu_milli("123456789n") - 123.456_79).abs() < 0.01);
+        assert_eq!(mem_mi("128Mi"), 128.0);
+        assert_eq!(mem_mi("1Gi"), 1024.0);
+        assert!((mem_mi("65536Ki") - 64.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn pod_parse() {
+        let v: Value = serde_json::from_str(POD).unwrap();
+        match Obj::parse("pods", v) {
+            Obj::Pod(p) => {
                 assert_eq!(p.status, "CrashLoopBackOff");
                 assert_eq!(p.restarts, 14);
                 assert_eq!(p.deployment_name(), Some("api-gateway"));
             }
-            _ => panic!("expected pod upsert"),
+            _ => panic!("expected pod"),
         }
-        assert!(
-            matches!(&got[1], Update::Delete(Kind::Pods, (ns, n)) if ns == "prod" && n == "api-gateway-7d9f8b6c5-x2k4p")
-        );
     }
 
     #[test]
@@ -822,12 +861,12 @@ mod tests {
         let pod: Value = serde_json::from_str(POD).unwrap();
         let dep: Value = serde_json::from_str(DEPLOY).unwrap();
         store.apply(Update::Snapshot(
-            Kind::Pods,
-            vec![Obj::parse(Kind::Pods, &pod)],
+            "pods",
+            vec![Obj::parse("pods", pod)],
         ));
         store.apply(Update::Snapshot(
-            Kind::Deployments,
-            vec![Obj::parse(Kind::Deployments, &dep)],
+            "deployments",
+            vec![Obj::parse("deployments", dep)],
         ));
         let d = store.deployments.values().next().unwrap();
         let (h, why) = store.health(d);

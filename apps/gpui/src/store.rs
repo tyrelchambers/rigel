@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::model::{Deployment, Event, Health, Key, Node, Pod};
+use serde_json::Value;
+
 use crate::source::{Kind, Obj, Update};
 
 const CPU_HISTORY: usize = 32;
@@ -14,7 +16,12 @@ pub struct Store {
     pub deployments: BTreeMap<Key, Deployment>,
     pub nodes: BTreeMap<Key, Node>,
     pub events: BTreeMap<Key, Event>,
+    /// Every other kind, as JSON, by kind name.
+    pub raw: HashMap<Kind, BTreeMap<Key, Value>>,
+    /// node name -> (cpu millicores, memory MiB)
+    pub node_usage: HashMap<String, (f32, f32)>,
     pub status: HashMap<Kind, String>,
+    pub context: String,
     /// Bumped on every change; views cache derived lists against it.
     pub generation: u64,
     pub has_metrics: bool,
@@ -26,36 +33,41 @@ impl Store {
         match u {
             Update::Snapshot(kind, items) => {
                 // Keep CPU history across resyncs so sparklines don't blank.
-                let old_cpu: HashMap<Key, Vec<f32>> = if kind == Kind::Pods {
+                let old_cpu: HashMap<Key, (Vec<f32>, f32)> = if kind == "pods" {
                     std::mem::take(&mut self.pods)
                         .into_iter()
-                        .map(|(k, p)| (k, p.cpu))
+                        .map(|(k, p)| (k, (p.cpu, p.mem_mi)))
                         .collect()
                 } else {
                     HashMap::new()
                 };
                 match kind {
-                    Kind::Deployments => self.deployments.clear(),
-                    Kind::Nodes => self.nodes.clear(),
-                    Kind::Events => self.events.clear(),
-                    Kind::Pods => {}
+                    "deployments" => self.deployments.clear(),
+                    "nodes" => self.nodes.clear(),
+                    "events" => self.events.clear(),
+                    "pods" => {}
+                    other => {
+                        self.raw.insert(other, BTreeMap::new());
+                    }
                 }
                 for o in items {
-                    self.upsert(o);
+                    self.upsert(kind, o);
                 }
-                for (k, cpu) in old_cpu {
+                for (k, (cpu, mem)) in old_cpu {
                     if let Some(p) = self.pods.get_mut(&k) {
                         p.cpu = cpu;
+                        p.mem_mi = mem;
                     }
                 }
             }
-            Update::Upsert(o) => self.upsert(o),
+            Update::Upsert(kind, o) => self.upsert(kind, o),
             Update::Delete(kind, k) => {
                 match kind {
-                    Kind::Pods => self.pods.remove(&k).map(|_| ()),
-                    Kind::Deployments => self.deployments.remove(&k).map(|_| ()),
-                    Kind::Nodes => self.nodes.remove(&("".into(), k.1)).map(|_| ()),
-                    Kind::Events => self.events.remove(&k).map(|_| ()),
+                    "pods" => self.pods.remove(&k).map(|_| ()),
+                    "deployments" => self.deployments.remove(&k).map(|_| ()),
+                    "nodes" => self.nodes.remove(&("".into(), k.1)).map(|_| ()),
+                    "events" => self.events.remove(&k).map(|_| ()),
+                    other => self.raw.get_mut(other).and_then(|m| m.remove(&k)).map(|_| ()),
                 };
             }
             Update::Metrics(rows) => {
@@ -70,14 +82,18 @@ impl Store {
                     }
                 }
             }
+            Update::NodeMetrics(rows) => {
+                self.node_usage = rows.into_iter().map(|(n, c, m)| (n, (c, m))).collect();
+            }
             Update::Status(kind, s) => {
                 self.status.insert(kind, s);
             }
+            Update::Context(c) => self.context = c,
             Update::LogLines(..) => {}
         }
     }
 
-    fn upsert(&mut self, o: Obj) {
+    fn upsert(&mut self, kind: Kind, o: Obj) {
         match o {
             Obj::Pod(mut p) => {
                 let k = (p.namespace.clone(), p.name.clone());
@@ -97,7 +113,16 @@ impl Store {
             Obj::Event(e) => {
                 self.events.insert((e.namespace.clone(), e.name.clone()), e);
             }
+            Obj::Raw(k, v) => {
+                self.raw.entry(kind).or_default().insert(k, v);
+            }
         }
+    }
+
+    /// Objects of a raw kind, or an empty map if it hasn't loaded.
+    pub fn of(&self, kind: Kind) -> &BTreeMap<Key, Value> {
+        static EMPTY: BTreeMap<Key, Value> = BTreeMap::new();
+        self.raw.get(kind).unwrap_or(&EMPTY)
     }
 
     pub fn namespaces(&self) -> Vec<(String, usize)> {

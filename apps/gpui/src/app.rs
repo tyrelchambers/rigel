@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::model::{Health, Key, Pod, PodState, age, split_image};
-use crate::source::{Kind, LogTail, Source, Tx, Update};
+use crate::source::{CORE_KINDS, LogTail, Source, Tx, Update};
 use crate::store::Store;
 use crate::theme::{self as t, MONO};
 
@@ -131,15 +131,15 @@ impl RigelApp {
         .detach();
 
         // Age columns tick even when the cluster is quiet.
-        cx.spawn(async move |this, cx| {
+        { cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
+                cx.background_executor().timer(Duration::from_secs(10)).await;
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
             }
         })
-        .detach();
+        .detach(); }
 
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -552,7 +552,7 @@ impl RigelApp {
                     .cursor_pointer()
                     .when(active, |d| d.bg(t::accent_dim()).text_color(t::accent()))
                     .when(!active, |d| {
-                        d.text_color(t::fg2()).hover(|s| s.bg(t::row_hover()))
+                        d.text_color(t::fg2()).hover(|s| s.bg(t::hover()))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_panel(p);
@@ -603,7 +603,7 @@ impl RigelApp {
                     .cursor_pointer()
                     .when(active, |d| d.bg(t::elevated()).text_color(t::fg()))
                     .when(!active, |d| {
-                        d.text_color(t::fg2()).hover(|s| s.bg(t::row_hover()))
+                        d.text_color(t::fg2()).hover(|s| s.bg(t::hover()))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ns = ns.clone();
@@ -730,14 +730,14 @@ impl RigelApp {
     }
 
     fn render_status(&self, fps: usize) -> AnyElement {
-        let live = Kind::ALL.iter().all(|k| {
+        let live = CORE_KINDS.iter().all(|k| {
             self.store
                 .status
                 .get(k)
                 .map(|s| s == "live")
                 .unwrap_or(false)
         });
-        let err = Kind::ALL
+        let err = CORE_KINDS
             .iter()
             .find_map(|k| self.store.status.get(k).filter(|s| *s != "live").cloned());
         div()
@@ -757,7 +757,7 @@ impl RigelApp {
                     .items_center()
                     .gap_2()
                     .child(dot(if live { t::ok() } else { t::warn() }))
-                    .child(self.source.describe()),
+                    .child(self.store.context.clone()),
             )
             .children(err.map(|e| div().text_color(t::warn()).child(e)))
             .child(div().flex_1())
@@ -871,7 +871,7 @@ impl RigelApp {
                     .p_2()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(t::row_hover()))
+                    .hover(|s| s.bg(t::hover()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select(Some(sel.clone()));
                         cx.notify();
@@ -1058,7 +1058,7 @@ impl RigelApp {
                         .py_2()
                         .cursor_pointer()
                         .when(selected, |d| d.bg(t::elevated()))
-                        .hover(|s| s.bg(t::row_hover()))
+                        .hover(|s| s.bg(t::hover()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.select(Some(sel.clone()));
                             cx.notify();
@@ -1227,7 +1227,7 @@ impl RigelApp {
                                 .cursor_pointer()
                                 .when(selected, |d| d.bg(t::accent_dim()))
                                 .when(cursor && !selected, |d| d.bg(t::elevated()))
-                                .hover(|s| s.bg(t::row_hover()))
+                                .hover(|s| s.bg(t::hover()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.cursor = ix;
                                     this.select(Some(sel.clone()));
@@ -1616,7 +1616,7 @@ impl RigelApp {
             .rounded(px(4.))
             .cursor_pointer()
             .text_color(t::fg3())
-            .hover(|s| s.bg(t::row_hover()).text_color(t::fg()))
+            .hover(|s| s.bg(t::hover()).text_color(t::fg()))
             .child("esc ✕")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.select(None);
@@ -1857,7 +1857,7 @@ impl RigelApp {
                             .px_2()
                             .rounded(px(4.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(t::row_hover()))
+                            .hover(|s| s.bg(t::hover()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select(Some(sel.clone()));
                                 cx.notify();

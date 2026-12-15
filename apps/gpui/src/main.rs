@@ -6,6 +6,8 @@
 //!   cargo run --release -- --demo --pods 20000
 
 mod app;
+mod assets;
+mod kinds;
 mod model;
 mod source;
 mod store;
@@ -27,11 +29,11 @@ fn main() {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
-    let source = source::Source {
-        demo: args.iter().any(|a| a == "--demo"),
-        demo_pods: flag("--pods").and_then(|n| n.parse().ok()).unwrap_or(5000),
-        context: flag("--context"),
-    };
+    let source = source::Source::new(
+        args.iter().any(|a| a == "--demo"),
+        flag("--pods").and_then(|n| n.parse().ok()).unwrap_or(5000),
+        flag("--context"),
+    );
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_action(|_: &Quit, cx| cx.quit());
