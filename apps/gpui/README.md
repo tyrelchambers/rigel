@@ -6,6 +6,8 @@ GPU-rendered app. This is not a replacement for the Electron app, which is untou
 
 ![Deployments](screenshots/deployments.png)
 
+![Pods with the detail drawer](screenshots/pods-drawer.png)
+
 ## Run it on your Mac
 
 You need Xcode's command line tools and `rustup`:
@@ -27,61 +29,72 @@ cargo run --release -- --demo --pods 20000   # stress it
 
 The first build downloads Rust 1.100 (pinned in `rust-toolchain.toml`; GPUI 0.3 needs it)
 and compiles GPUI. Expect a few minutes for that, then seconds after. Always use
-`--release` to judge speed: debug builds are not representative.
-
-Live mode shells out to `kubectl`, the same way the Electron app's server does, so it
-uses your kubeconfig and whatever auth plugins you already have. CPU columns fill in
-if metrics-server is installed (`kubectl top`).
+`--reLive mode talks to the API server directly with [kube-rs](https://kube.rs), using your
+kubeconfig, including exec auth plugins and `HTTPS_PROXY`. It's one process: no `kubectl`
+subprocesses. Each page starts the watches it needs the first time you open it. CPU and
+memory come from `metrics.k8s.io` when metrics-server is installed, and it keeps retrying
+if metrics-server is still warming up.
 
 ## Keys
 
 | Key | Does |
 | --- | --- |
-| `1` to `5` | Overview, Deployments, Pods, Nodes, Events |
-| `/` or `cmd-f` | Search (type, `enter` to finish, `esc` to cancel) |
-| `j` / `k` or arrows | Move in the pod list |
-| `enter` | Open the pod drawer |
+| `ctrl-k` / `cmd-k` | Command palette: jump to any page, deployment, pod, node or service |
+| `/` | Search the current list (type, `enter` to finish, `esc` to clear) |
+| `j` / `k` or arrows | Move in the list |
+| `enter` | Open the detail drawer |
 | `l` | Tail the selected pod's logs |
-| `esc` | Close the drawer, or clear the search |
+| `esc` | Close the drawer or menu, or clear the search |
+| `ctrl-j` | Show or hide the assistant pane |
+| `ctrl-[` / `ctrl-]` | Back and forward |
+| `1` to `5` | Overview, Deployments, Pods, Nodes, Events |
 | `cmd-q` | Quit |
+
+The grid button at the bottom of the rail opens the page launcher, like the Electron app.
 
 ## What's ported
 
-- **Shell**: sidebar nav with counts, namespace scoping, search, status bar.
-- **Overview**: node, pod, deployment and warning totals, needs-attention list, recent warnings.
-- **Deployments**: the health-grouped redesign (needs attention, rolling out, paused or
-  at 0, healthy) with filter chips and a detail drawer listing its pods.
-- **Pods**: a virtualised table (only visible rows are built, so 20k pods scroll like
-  20), live CPU sparklines, sort by CPU, restarts or age, keyboard navigation, a detail
-  drawer with containers, and a **live log tail** (`kubectl logs -f`, capped at 100k lines,
+- **Shell**, laid out like Rigel: 42px top bar with back/forward, namespace picker,
+  issues badge and search; the cluster rail with the page launcher; the assistant pane
+  frame; the status bar with keyboard hints. Manrope, Geist and Lucide icons are bundled.
+- **One grouped list for every page**, matching the web app: title, count, search, group
+  and sort controls, filter tabs with counts, collapsible group cards, coloured status
+  dots and sub-lines. It's virtualised, so 20,000 pods scroll like 20.
+- **Pages**: Overview, Issues, Workloads (StatefulSets, DaemonSets, Jobs, CronJobs),
+  Deployments, Pods (with live CPU sparklines), Services, Ingresses, ConfigMaps, Secrets
+  (key names only), Storage (claims, volumes, classes), Namespaces, Access (who is bound
+  to what), Nodes, Events, Certificates (cert-manager) and Databases (CloudNativePG plus
+  Postgres/Redis/MySQL workloads).
+- **Detail drawer** for any row: containers, links to the deployment and node, labels,
+  annotations and the raw object, and a **live log tail** for pods (capped at 100k lines,
   follows until you scroll up).
-- **Nodes**: readiness, pressure, cordoned, pods per node, CPU used against allocatable.
-- **Events**: virtualised, newest first, warnings-only toggle.
-- **Data**: one LIST then `--watch-only` stream per kind, exactly like
-  `apps/server/src/watchManager.ts`, with backoff on failure. Updates are batched and
-  applied once per wake on the main thread; the status bar shows how long each batch took.
 
 ## What isn't
 
-- **The Ask Rigel chat pane.** The biggest gap. Streaming markdown, tool-call cards and
+- **Chat.** The pane is there as a frame only. Streaming markdown, tool-call cards and
   action blocks need a text/markdown stack GPUI doesn't ship with.
-- **Any mutation.** No restart, scale, delete, edit or port-forward, so no confirm sheet either.
-  The prototype is read-only on purpose.
-- The other ~25 panels (Services, Ingresses, Secrets, Storage, RBAC, Helm, Apps, Assistant,
-  Settings and so on), the cluster rail, onboarding, accounts and billing, auto-update.
-- A real text input. Search is a minimal type-to-filter box with no cursor or selection.
-- Bundled fonts and icons. It uses the system font and Menlo instead of Manrope and Geist.
+- **Any mutation.** No restart, scale, delete, edit, install or port-forward, so no confirm
+  sheet either. Apps, Helm, Logs and Settings open a placeholder.
+- Right-sizing, Connectivity, onboarding, accounts and billing, auto-update.
+- A real text input. Search is type-to-filter with no cursor or selection.
 - Packaging as a signed `.app`/`.dmg`. It runs from `cargo run`.
 
 ## Layout
 
 ```
-src/main.rs    window, args, quit binding
-src/app.rs     the root view and every panel
-src/model.rs   Pod / Deployment / Node / Event parsed from kubectl JSON
+src/main.rs    window, args, fonts and icons
+src/app.rs     the shell, overview, grouped list, drawer, palette and launcher
+src/panels.rs  every page: which kinds it watches, how rows group, what each row shows
+src/ui.rs      icons, pills, buttons, selects, sparklines
+src/model.rs   typed Pod / Deployment / Node / Event
 src/store.rs   the in-memory cache and deployment health rules
-src/source.rs  kubectl watchers, metrics, log tails, and the demo generator
+src/source.rs  kube-rs watches, metrics, log streams, and the demo generator
+src/kinds.rs   every resource kind the prototype can watch
+src/theme.rs   Rigel's midnight palette and bundled fonts
+```
+
+enerator
 src/theme.rs   Rigel's midnight palette tokens
 ```
 
-`cargo test` covers the watch-stream parser and the health classification.
+`cargo test` covers object parsing, quantity parsing and the health classification.

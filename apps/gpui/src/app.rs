@@ -1,71 +1,51 @@
-//! The single root view: sidebar, header, the active panel, an optional detail
-//! drawer, and a status bar. Every panel reads straight from `Store`.
+//! The root view, laid out like Rigel's desktop app: a 42px top bar, a 56px
+//! cluster rail, the page, an optional 480px detail drawer, the assistant pane
+//! frame and a 24px status bar. Every page reads straight from `Store`.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, FontWeight, KeyDownEvent, Rgba, ScrollEvent,
-    ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, App, Context, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba, ScrollEvent,
+    ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
-use crate::model::{Health, Key, Pod, PodState, age, split_image};
-use crate::source::{CORE_KINDS, LogTail, Source, Tx, Update};
+use crate::model::{Key, age, split_image};
+use crate::panels::{self, Cell, Filter, Panel, RowId, RowView, js};
+use crate::source::{LogTail, Source, Tx, Update};
 use crate::store::Store;
-use crate::theme::{self as t, MONO};
+use crate::theme::{self as t};
+use crate::ui::{self, ago, dot, icon, icon_button, mono, ns_pill, sans};
 
-const ROW_H: f32 = 34.0;
+const ITEM_H: f32 = 46.0;
 const MAX_LOG_LINES: usize = 100_000;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Panel {
-    Overview,
-    Deployments,
-    Pods,
-    Nodes,
-    Events,
-}
-
-impl Panel {
-    const ALL: [Panel; 5] = [
-        Panel::Overview,
-        Panel::Deployments,
-        Panel::Pods,
-        Panel::Nodes,
-        Panel::Events,
-    ];
-    fn title(self) -> &'static str {
-        match self {
-            Panel::Overview => "Overview",
-            Panel::Deployments => "Deployments",
-            Panel::Pods => "Pods",
-            Panel::Nodes => "Nodes",
-            Panel::Events => "Events",
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-enum Selection {
-    Pod(Key),
-    Deployment(Key),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum PodSort {
-    Name,
-    Restarts,
-    Cpu,
-    Age,
-}
+const DRAWER_W: f32 = 480.0;
+const CHAT_W: f32 = 360.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DrawerTab {
     Details,
     Logs,
+}
+
+/// One line of a grouped list: a group's header or a row (index into `rows`).
+#[derive(Clone, Copy)]
+enum Item {
+    Header(usize),
+    Row(usize, bool),
+}
+
+struct Palette {
+    query: String,
+    cursor: usize,
+}
+
+#[derive(Clone)]
+enum Hit {
+    Page(Panel),
+    Row(Panel, RowId),
 }
 
 pub struct RigelApp {
@@ -75,22 +55,31 @@ pub struct RigelApp {
     focus: FocusHandle,
 
     panel: Panel,
+    back: Vec<Panel>,
+    fwd: Vec<Panel>,
     ns: Option<String>,
+    ns_open: bool,
+    launcher_open: bool,
+    palette: Option<Palette>,
+    chat_open: bool,
+
     query: String,
     search_active: bool,
-    health_filter: Option<Health>,
-    warnings_only: bool,
-    pod_sort: PodSort,
+    tab: Option<usize>,
+    sort: HashMap<Panel, (usize, bool)>,
+    grouped: bool,
+    collapsed: HashMap<Panel, HashSet<usize>>,
 
-    pod_rows: Vec<Key>,
-    event_rows: Vec<Key>,
-    rows_key: (u64, String, Option<String>, PodSort, bool),
-    pods_scroll: UniformListScrollHandle,
-    events_scroll: UniformListScrollHandle,
-    cursor: usize,
+    rows: Vec<(usize, RowId)>,
+    counts: Vec<usize>,
+    items: Vec<Item>,
+    items_key: Option<(u64, Panel, String, Option<String>, Option<usize>, (usize, bool), bool, usize)>,
+    list_scroll: UniformListScrollHandle,
+    cursor: Option<usize>,
 
-    selected: Option<Selection>,
+    selected: Option<RowId>,
     drawer_tab: DrawerTab,
+    open_sections: HashSet<&'static str>,
     logs: VecDeque<SharedString>,
     log_session: u64,
     log_tail: Option<LogTail>,
@@ -98,6 +87,7 @@ pub struct RigelApp {
     follow: bool,
 
     last_batch: (usize, Duration),
+    last_build: Duration,
     frames: VecDeque<Instant>,
 }
 
@@ -130,8 +120,8 @@ impl RigelApp {
         })
         .detach();
 
-        // Age columns tick even when the cluster is quiet.
-        { cx.spawn(async move |this, cx| {
+        // Ages tick even when the cluster is quiet.
+        cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(10)).await;
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -139,38 +129,49 @@ impl RigelApp {
                 }
             }
         })
-        .detach(); }
+        .detach();
 
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        RigelApp {
+        let mut app = RigelApp {
             store: Store::default(),
             source,
             tx,
             focus,
             panel: Panel::Overview,
+            back: Vec::new(),
+            fwd: Vec::new(),
             ns: None,
+            ns_open: false,
+            launcher_open: false,
+            palette: None,
+            chat_open: true,
             query: String::new(),
             search_active: false,
-            health_filter: None,
-            warnings_only: false,
-            pod_sort: PodSort::Name,
-            pod_rows: Vec::new(),
-            event_rows: Vec::new(),
-            rows_key: (u64::MAX, String::new(), None, PodSort::Name, false),
-            pods_scroll: UniformListScrollHandle::new(),
-            events_scroll: UniformListScrollHandle::new(),
-            cursor: 0,
+            tab: None,
+            sort: HashMap::new(),
+            grouped: true,
+            collapsed: HashMap::new(),
+            rows: Vec::new(),
+            counts: Vec::new(),
+            items: Vec::new(),
+            items_key: None,
+            list_scroll: UniformListScrollHandle::new(),
+            cursor: None,
             selected: None,
             drawer_tab: DrawerTab::Details,
+            open_sections: HashSet::new(),
             logs: VecDeque::new(),
             log_session: 0,
             log_tail: None,
             logs_scroll: UniformListScrollHandle::new(),
             follow: true,
             last_batch: (0, Duration::ZERO),
+            last_build: Duration::ZERO,
             frames: VecDeque::new(),
-        }
+        };
+        app.ensure_kinds();
+        app
     }
 
     fn apply(&mut self, u: Update) {
@@ -184,89 +185,141 @@ impl RigelApp {
                     self.logs.pop_front();
                 }
                 if self.follow && !self.logs.is_empty() {
-                    self.logs_scroll
-                        .scroll_to_item(self.logs.len() - 1, ScrollStrategy::Bottom);
+                    self.logs_scroll.scroll_to_item(self.logs.len() - 1, ScrollStrategy::Bottom);
                 }
             }
             other => self.store.apply(other),
         }
     }
 
-    // ── derived rows ───────────────────────────────────────────────────────
-
-    fn matches(&self, ns: &str, text: &[&str]) -> bool {
-        if let Some(f) = &self.ns {
-            if f != ns {
-                return false;
-            }
+    fn ensure_kinds(&self) {
+        for k in self.panel.kinds() {
+            self.source.ensure(k);
         }
-        if self.query.is_empty() {
-            return true;
-        }
-        let q = self.query.to_lowercase();
-        text.iter().any(|s| s.to_lowercase().contains(&q))
+        self.source.ensure("namespaces");
     }
 
-    fn refresh_rows(&mut self) {
-        let key = (
-            self.store.generation,
-            self.query.clone(),
-            self.ns.clone(),
-            self.pod_sort,
-            self.warnings_only,
-        );
-        if key == self.rows_key {
+    // ── derived list ───────────────────────────────────────────────────────
+
+    fn sort_of(&self) -> (usize, bool) {
+        self.sort.get(&self.panel).copied().unwrap_or((0, false))
+    }
+
+    fn collapsed_set(&mut self) -> &mut HashSet<usize> {
+        let p = self.panel;
+        self.collapsed.entry(p).or_insert_with(|| p.collapsed().iter().copied().collect())
+    }
+
+    fn refresh_items(&mut self) {
+        if !self.panel.is_list() {
             return;
         }
-        self.rows_key = key;
-        let mut pods: Vec<(&Key, &Pod)> = self
-            .store
-            .pods
-            .iter()
-            .filter(|(_, p)| {
-                self.matches(&p.namespace, &[&p.name, &p.namespace, &p.node, &p.status])
-            })
-            .collect();
-        match self.pod_sort {
-            PodSort::Name => {}
-            PodSort::Restarts => pods.sort_by(|a, b| b.1.restarts.cmp(&a.1.restarts)),
-            PodSort::Cpu => pods.sort_by(|a, b| {
-                let ca = a.1.cpu.last().copied().unwrap_or(0.0);
-                let cb = b.1.cpu.last().copied().unwrap_or(0.0);
-                cb.total_cmp(&ca)
-            }),
-            PodSort::Age => pods.sort_by(|a, b| b.1.created.cmp(&a.1.created)),
+        let collapsed_hash = {
+            let p = self.panel;
+            let set = self.collapsed.get(&p).cloned().unwrap_or_else(|| p.collapsed().iter().copied().collect());
+            set.iter().fold(0usize, |a, g| a | 1 << g)
+        };
+        let key = (
+            self.store.generation,
+            self.panel,
+            self.query.clone(),
+            self.ns.clone(),
+            self.tab,
+            self.sort_of(),
+            self.grouped,
+            collapsed_hash,
+        );
+        if self.items_key.as_ref() == Some(&key) {
+            return;
         }
-        self.pod_rows = pods.into_iter().map(|(k, _)| k.clone()).collect();
-        if self.cursor >= self.pod_rows.len() {
-            self.cursor = self.pod_rows.len().saturating_sub(1);
+        let started = Instant::now();
+        self.items_key = Some(key);
+        let (sort, desc) = self.sort_of();
+        let q = self.query.to_lowercase();
+        let rows = panels::build(
+            self.panel,
+            &self.store,
+            &Filter { ns: self.ns.as_deref(), query: &q, sort, desc },
+        );
+        let ngroups = self.panel.groups().len().max(1);
+        let mut counts = vec![0; ngroups];
+        for (g, _) in &rows {
+            counts[*g] += 1;
         }
-        let mut events: Vec<(&Key, _)> = self
-            .store
-            .events
+        let collapsed = self.collapsed_set().clone();
+        let mut items = Vec::with_capacity(rows.len() + ngroups);
+        let visible: Vec<usize> = rows
             .iter()
-            .filter(|(_, e)| {
-                (!self.warnings_only || e.warning)
-                    && self.matches(&e.namespace, &[&e.reason, &e.message, &e.object])
-            })
-            .map(|(k, e)| (k, e.last))
+            .enumerate()
+            .filter(|(_, (g, _))| self.tab.is_none_or(|t| t == *g))
+            .map(|(i, _)| i)
             .collect();
-        events.sort_by(|a, b| b.1.cmp(&a.1));
-        self.event_rows = events.into_iter().map(|(k, _)| k.clone()).collect();
+        if self.grouped {
+            let mut i = 0;
+            while i < visible.len() {
+                let g = rows[visible[i]].0;
+                items.push(Item::Header(g));
+                let start = i;
+                while i < visible.len() && rows[visible[i]].0 == g {
+                    i += 1;
+                }
+                if !collapsed.contains(&g) {
+                    for j in start..i {
+                        items.push(Item::Row(visible[j], j + 1 == i));
+                    }
+                }
+            }
+        } else {
+            items.push(Item::Header(usize::MAX));
+            let n = visible.len();
+            for (j, ix) in visible.into_iter().enumerate() {
+                items.push(Item::Row(ix, j + 1 == n));
+            }
+        }
+        self.rows = rows;
+        self.counts = counts;
+        self.items = items;
+        if let Some(c) = self.cursor {
+            if c >= self.items.len() {
+                self.cursor = None;
+            }
+        }
+        self.last_build = started.elapsed();
     }
 
-    // ── interaction ────────────────────────────────────────────────────────
+    // ── navigation and interaction ─────────────────────────────────────────
 
-    fn select(&mut self, sel: Option<Selection>) {
+    fn navigate(&mut self, p: Panel) {
+        if p != self.panel {
+            self.back.push(self.panel);
+            self.fwd.clear();
+        }
+        self.go(p);
+    }
+
+    fn go(&mut self, p: Panel) {
+        self.panel = p;
+        self.tab = None;
+        self.cursor = None;
+        self.query.clear();
+        self.search_active = false;
+        self.launcher_open = false;
+        self.ns_open = false;
+        self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.ensure_kinds();
+    }
+
+    fn select(&mut self, sel: Option<RowId>) {
         if self.selected != sel {
             self.drawer_tab = DrawerTab::Details;
             self.log_tail = None;
+            self.open_sections.clear();
         }
         self.selected = sel;
     }
 
     fn open_logs(&mut self, cx: &mut Context<Self>) {
-        let Some(Selection::Pod(k)) = &self.selected else {
+        let Some(("pods", k)) = &self.selected else {
             return;
         };
         let Some(pod) = self.store.pods.get(k) else {
@@ -276,35 +329,130 @@ impl RigelApp {
         self.log_session += 1;
         self.logs.clear();
         self.follow = true;
-        self.log_tail = Some(
-            self.source
-                .tail_logs(self.log_session, pod, self.tx.clone()),
-        );
+        self.log_tail = Some(self.source.tail_logs(self.log_session, pod, self.tx.clone()));
         cx.notify();
     }
 
-    fn set_panel(&mut self, p: Panel) {
-        self.panel = p;
-        self.cursor = 0;
+    fn move_cursor(&mut self, delta: isize) {
+        let rows: Vec<usize> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| matches!(it, Item::Row(..)))
+            .map(|(i, _)| i)
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        let pos = self.cursor.and_then(|c| rows.iter().position(|r| *r == c));
+        let next = match pos {
+            None => 0,
+            Some(p) => (p as isize + delta).clamp(0, rows.len() as isize - 1) as usize,
+        };
+        self.cursor = Some(rows[next]);
+        self.list_scroll.scroll_to_item(rows[next], ScrollStrategy::Nearest);
+        if self.selected.is_some() {
+            self.select(self.row_at(rows[next]));
+        }
+    }
+
+    fn row_at(&self, item: usize) -> Option<RowId> {
+        match self.items.get(item)? {
+            Item::Row(ix, _) => self.rows.get(*ix).map(|r| r.1.clone()),
+            _ => None,
+        }
+    }
+
+    fn palette_hits(&self) -> Vec<Hit> {
+        let Some(p) = &self.palette else { return Vec::new() };
+        let q = p.query.to_lowercase();
+        let mut hits: Vec<Hit> = Panel::ALL
+            .iter()
+            .filter(|p| q.is_empty() || p.title().to_lowercase().contains(&q))
+            .map(|p| Hit::Page(*p))
+            .collect();
+        if q.len() >= 2 {
+            let mut add = |panel, id: RowId, hits: &mut Vec<Hit>| {
+                if hits.len() < 60 {
+                    hits.push(Hit::Row(panel, id));
+                }
+            };
+            for k in self.store.deployments.keys().filter(|k| k.1.contains(&q)) {
+                add(Panel::Deployments, ("deployments", k.clone()), &mut hits);
+            }
+            for k in self.store.nodes.keys().filter(|k| k.1.contains(&q)) {
+                add(Panel::Nodes, ("nodes", k.clone()), &mut hits);
+            }
+            for k in self.store.of("services").keys().filter(|k| k.1.contains(&q)) {
+                add(Panel::Services, ("services", k.clone()), &mut hits);
+            }
+            for k in self.store.pods.keys().filter(|k| k.1.contains(&q)) {
+                add(Panel::Pods, ("pods", k.clone()), &mut hits);
+            }
+        }
+        hits
+    }
+
+    fn open_hit(&mut self, hit: Hit) {
+        self.palette = None;
+        match hit {
+            Hit::Page(p) => self.navigate(p),
+            Hit::Row(p, id) => {
+                self.navigate(p);
+                self.select(Some(id));
+            }
+        }
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let m = ks.modifiers;
+        let key = ks.key.as_str();
         if m.platform || m.control {
-            if ks.key == "f" || ks.key == "k" {
-                self.search_active = true;
-                cx.notify();
+            match key {
+                "k" => {
+                    self.palette = if self.palette.is_some() { None } else { Some(Palette { query: String::new(), cursor: 0 }) };
+                }
+                "j" => self.chat_open = !self.chat_open,
+                "f" => self.search_active = true,
+                "[" => self.go_back(),
+                "]" => self.go_forward(),
+                _ => return,
             }
+            cx.notify();
+            return;
+        }
+        if let Some(p) = &mut self.palette {
+            match key {
+                "escape" => self.palette = None,
+                "backspace" => {
+                    p.query.pop();
+                    p.cursor = 0;
+                }
+                "down" => p.cursor += 1,
+                "up" => p.cursor = p.cursor.saturating_sub(1),
+                "enter" => {
+                    let hits = self.palette_hits();
+                    let c = self.palette.as_ref().map_or(0, |p| p.cursor);
+                    if let Some(h) = hits.get(c.min(hits.len().saturating_sub(1))).cloned() {
+                        self.open_hit(h);
+                    }
+                }
+                _ => {
+                    if let Some(c) = &ks.key_char {
+                        p.query.push_str(c);
+                        p.cursor = 0;
+                    }
+                }
+            }
+            cx.notify();
             return;
         }
         if self.search_active {
-            match ks.key.as_str() {
+            match key {
                 "escape" => {
                     self.search_active = false;
-                    if self.query.is_empty() {
-                        self.query.clear();
-                    }
+                    self.query.clear();
                 }
                 "enter" | "down" => self.search_active = false,
                 "backspace" => {
@@ -319,38 +467,30 @@ impl RigelApp {
             cx.notify();
             return;
         }
-        match ks.key.as_str() {
+        match key {
             "/" => self.search_active = true,
-            "1" => self.set_panel(Panel::Overview),
-            "2" => self.set_panel(Panel::Deployments),
-            "3" => self.set_panel(Panel::Pods),
-            "4" => self.set_panel(Panel::Nodes),
-            "5" => self.set_panel(Panel::Events),
+            "1" => self.navigate(Panel::Overview),
+            "2" => self.navigate(Panel::Deployments),
+            "3" => self.navigate(Panel::Pods),
+            "4" => self.navigate(Panel::Nodes),
+            "5" => self.navigate(Panel::Events),
             "escape" => {
-                if self.selected.is_some() {
+                if self.launcher_open || self.ns_open {
+                    self.launcher_open = false;
+                    self.ns_open = false;
+                } else if self.selected.is_some() {
                     self.select(None);
                 } else {
                     self.query.clear();
                 }
             }
-            "j" | "down" if self.panel == Panel::Pods => {
-                self.cursor = (self.cursor + 1).min(self.pod_rows.len().saturating_sub(1));
-                self.pods_scroll
-                    .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
-                if self.selected.is_some() {
-                    self.select(self.pod_rows.get(self.cursor).cloned().map(Selection::Pod));
+            "j" | "down" => self.move_cursor(1),
+            "k" | "up" => self.move_cursor(-1),
+            "enter" => {
+                if let Some(c) = self.cursor {
+                    let id = self.row_at(c);
+                    self.select(id);
                 }
-            }
-            "k" | "up" if self.panel == Panel::Pods => {
-                self.cursor = self.cursor.saturating_sub(1);
-                self.pods_scroll
-                    .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
-                if self.selected.is_some() {
-                    self.select(self.pod_rows.get(self.cursor).cloned().map(Selection::Pod));
-                }
-            }
-            "enter" if self.panel == Panel::Pods => {
-                self.select(self.pod_rows.get(self.cursor).cloned().map(Selection::Pod));
             }
             "l" => self.open_logs(cx),
             _ => return,
@@ -358,17 +498,40 @@ impl RigelApp {
         cx.notify();
     }
 
+    fn go_back(&mut self) {
+        if let Some(p) = self.back.pop() {
+            self.fwd.push(self.panel);
+            self.go(p);
+        }
+    }
+
+    fn go_forward(&mut self) {
+        if let Some(p) = self.fwd.pop() {
+            self.back.push(self.panel);
+            self.go(p);
+        }
+    }
+
     fn fps(&mut self) -> usize {
         let now = Instant::now();
         self.frames.push_back(now);
-        while self
-            .frames
-            .front()
-            .is_some_and(|f| now - *f > Duration::from_secs(1))
-        {
+        while self.frames.front().is_some_and(|f| now - *f > Duration::from_secs(1)) {
             self.frames.pop_front();
         }
         self.frames.len()
+    }
+
+    fn warnings_last_hour(&self) -> Vec<&crate::model::Event> {
+        let cutoff = chrono::Utc::now() - chrono::Duration::hours(1);
+        let mut w: Vec<_> = self
+            .store
+            .events
+            .values()
+            .filter(|e| e.warning && e.last.is_some_and(|l| l > cutoff))
+            .filter(|e| self.ns.as_ref().is_none_or(|n| n == &e.namespace))
+            .collect();
+        w.sort_by(|a, b| b.last.cmp(&a.last));
+        w
     }
 }
 
@@ -378,1588 +541,1423 @@ impl Focusable for RigelApp {
     }
 }
 
-// ── small building blocks ──────────────────────────────────────────────────
-
-fn dot(color: Rgba) -> gpui::Div {
-    div().size(px(7.)).rounded_full().bg(color).flex_none()
-}
-
-fn mono() -> gpui::Div {
-    div().font_family(MONO).text_xs()
-}
-
-fn pill(text: impl Into<SharedString>) -> gpui::Div {
-    mono()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(t::border_strong())
-        .text_color(t::fg2())
-        .child(text.into())
-}
-
-fn health_color(h: Health) -> Rgba {
-    match h {
-        Health::Attention => t::bad(),
-        Health::Rolling => t::accent(),
-        Health::Held => t::warn(),
-        Health::Healthy => t::ok(),
-    }
-}
-
-fn pod_color(p: &Pod) -> Rgba {
-    if p.is_broken() {
-        t::bad()
-    } else if p.status == "Terminating" || p.phase == PodState::Pending {
-        t::warn()
-    } else if p.phase == PodState::Succeeded {
-        t::fg3()
-    } else if p.ready.0 < p.ready.1 {
-        t::warn()
-    } else {
-        t::ok()
-    }
-}
-
-fn replica_bar(ready: i64, desired: i64, color: Rgba) -> gpui::Div {
-    let frac = if desired == 0 {
-        0.0
-    } else {
-        (ready as f32 / desired as f32).clamp(0.0, 1.0)
-    };
-    div()
-        .w(px(72.))
-        .h(px(5.))
-        .rounded_full()
-        .bg(if desired == 0 {
-            t::border_strong()
-        } else {
-            t::bad()
-        })
-        .child(
-            div()
-                .h_full()
-                .rounded_full()
-                .w(px(72. * frac))
-                .bg(if frac >= 1.0 { t::ok() } else { color }),
-        )
-}
-
-fn sparkline(samples: &[f32]) -> gpui::Div {
-    let max = samples.iter().copied().fold(1.0f32, f32::max);
-    let mut row = div().flex().items_end().gap(px(1.)).h(px(16.)).w(px(96.));
-    let pad = 32usize.saturating_sub(samples.len());
-    for _ in 0..pad {
-        row = row.child(div().w(px(2.)).h(px(1.)).bg(t::border()));
-    }
-    for s in samples {
-        let h = (s / max * 16.0).max(1.0);
-        row = row.child(div().w(px(2.)).h(px(h)).bg(t::accent()));
-    }
-    row
-}
-
-fn header_cell(label: &'static str, w: Option<f32>) -> gpui::Div {
-    let d = div().text_xs().text_color(t::fg3()).child(label);
-    match w {
-        Some(w) => d.w(px(w)).flex_none(),
-        None => d.flex_1().min_w(px(180.)),
-    }
-}
-
-fn card(title: &'static str) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_4()
-        .rounded(px(8.))
-        .bg(t::elevated())
-        .border_1()
-        .border_color(t::border())
-        .child(div().text_xs().text_color(t::fg3()).child(title))
-}
-
-// ── render ─────────────────────────────────────────────────────────────────
+// ── rendering ──────────────────────────────────────────────────────────────
 
 impl Render for RigelApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh_rows();
+        self.refresh_items();
         let fps = self.fps();
-        let main = match self.panel {
+        let page = match self.panel {
             Panel::Overview => self.render_overview(cx),
-            Panel::Deployments => self.render_deployments(cx),
-            Panel::Pods => self.render_pods(cx),
-            Panel::Nodes => self.render_nodes(cx),
-            Panel::Events => self.render_events(cx),
+            p if p.is_list() => self.render_list_page(cx),
+            _ => self.render_placeholder(),
         };
-        let drawer = self
-            .selected
-            .clone()
-            .map(|s| self.render_drawer(s, window, cx));
-        div()
+        let drawer = self.selected.clone().map(|s| self.render_drawer(s, window, cx));
+        let mut root = div()
             .id("root")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
+            .relative()
             .flex()
+            .flex_col()
             .bg(t::surface())
             .text_color(t::fg())
-            .text_sm()
-            .child(self.render_sidebar(cx))
+            .font_family(t::SANS)
+            .text_size(px(13.))
+            .child(self.render_topbar(cx))
             .child(
                 div()
                     .flex()
-                    .flex_col()
                     .flex_1()
-                    .min_w(px(0.))
-                    .child(self.render_header(cx))
+                    .min_h(px(0.))
+                    .child(self.render_rail(cx))
                     .child(
                         div()
-                            .flex_1()
-                            .min_h(px(0.))
                             .flex()
-                            .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(main))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(div().flex().flex_col().flex_1().min_w(px(0.)).child(page))
                             .children(drawer),
                     )
-                    .child(self.render_status(fps)),
+                    .when(self.chat_open, |d| d.child(self.render_chat(cx))),
             )
+            .child(self.render_status(fps));
+        if self.launcher_open {
+            root = root.child(self.render_launcher(cx));
+        }
+        if self.ns_open {
+            root = root.child(self.render_ns_menu(cx));
+        }
+        if self.palette.is_some() {
+            root = root.child(self.render_palette(cx));
+        }
+        root
     }
 }
 
 impl RigelApp {
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let counts = [
-            None,
-            Some(self.store.deployments.len()),
-            Some(self.store.pods.len()),
-            Some(self.store.nodes.len()),
-            Some(self.store.events.len()),
-        ];
-        let mut nav = div().flex().flex_col().gap(px(2.)).px_2();
-        for (i, p) in Panel::ALL.into_iter().enumerate() {
-            let active = self.panel == p;
-            nav = nav.child(
-                div()
-                    .id(("nav", i))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_2()
-                    .py(px(6.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .when(active, |d| d.bg(t::accent_dim()).text_color(t::accent()))
-                    .when(!active, |d| {
-                        d.text_color(t::fg2()).hover(|s| s.bg(t::hover()))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_panel(p);
-                        cx.notify();
-                    }))
-                    .child(p.title())
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .text_xs()
-                            .text_color(t::fg3())
-                            .children(counts[i].map(|c| c.to_string()))
-                            .child(
-                                mono()
-                                    .text_color(t::border_strong())
-                                    .child(format!("{}", i + 1)),
-                            ),
-                    ),
-            );
-        }
-        let mut ns_list = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(1.))
-            .px_2()
-            .pb_4();
-        let mut all = vec![(None, self.store.pods.len())];
-        all.extend(
-            self.store
-                .namespaces()
-                .into_iter()
-                .map(|(n, c)| (Some(n), c)),
-        );
-        for (i, (ns, count)) in all.into_iter().enumerate() {
-            let active = self.ns == ns;
-            let label = ns.clone().unwrap_or_else(|| "All namespaces".into());
-            ns_list = ns_list.child(
-                div()
-                    .id(("ns", i))
-                    .flex()
-                    .justify_between()
-                    .px_2()
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .text_xs()
-                    .cursor_pointer()
-                    .when(active, |d| d.bg(t::elevated()).text_color(t::fg()))
-                    .when(!active, |d| {
-                        d.text_color(t::fg2()).hover(|s| s.bg(t::hover()))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ns = ns.clone();
-                        cx.notify();
-                    }))
-                    .child(label)
-                    .child(div().text_color(t::fg3()).child(count.to_string())),
-            );
-        }
+    // ── chrome ─────────────────────────────────────────────────────────────
+
+    fn render_topbar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let alarm = panels::issues(&self.store).iter().any(|i| i.0 == 0);
+        let ns_label = self.ns.clone().unwrap_or_else(|| "All namespaces".into());
         div()
-            .w(px(220.))
-            .flex_none()
             .flex()
-            .flex_col()
-            .gap_3()
-            .bg(t::sunken())
-            .border_r_1()
+            .flex_none()
+            .items_center()
+            .h(px(42.))
+            .px(px(12.))
+            .gap(px(4.))
+            .bg(t::surface())
+            .border_b_1()
             .border_color(t::border())
-            .pt_4()
+            .child(
+                icon_button("back", "arrow-left", 28., if self.back.is_empty() { t::fg3() } else { t::fg() })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.go_back();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                icon_button("fwd", "arrow-right", 28., if self.fwd.is_empty() { t::fg3() } else { t::fg() })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.go_forward();
+                        cx.notify();
+                    })),
+            )
             .child(
                 div()
-                    .px_4()
-                    .pb_2()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(div().size(px(10.)).rounded_full().bg(t::accent()))
-                    .child(div().font_weight(FontWeight::BOLD).child("Rigel"))
-                    .child(pill("GPUI")),
-            )
-            .child(nav)
-            .child(
-                div()
-                    .px_4()
-                    .pt_2()
-                    .text_xs()
-                    .text_color(t::fg3())
-                    .child("NAMESPACES"),
+                    .gap(px(6.))
+                    .ml(px(8.))
+                    .child(icon("square-dashed", 12., t::fg3()))
+                    .child(sans(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child("Namespace")),
             )
             .child(
+                div().ml(px(8.)).child(
+                    ui::select("ns", ns_label, 180., 28.)
+                        .font_family(t::MONO)
+                        .rounded(px(4.))
+                        .border_color(t::border_strong())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ns_open = !this.ns_open;
+                            this.launcher_open = false;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(div().flex_1())
+            .when(alarm, |d| {
+                d.child(
+                    div()
+                        .id("alarm")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(28.))
+                        .mr(px(12.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(t::warn())
+                        .bg(rgba_a(t::warn(), 0x1f))
+                        .cursor_pointer()
+                        .child(icon("triangle-alert", 14., t::warn()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(Panel::Issues);
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
                 div()
-                    .id("ns-list")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(ns_list),
+                    .id("search")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(28.))
+                    .pl(px(10.))
+                    .pr(px(4.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t::border_strong())
+                    .cursor_pointer()
+                    .child(icon("search", 14., t::fg3()))
+                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child("Search…"))
+                    .child(ui::kbd("Ctrl+K"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.palette = Some(Palette { query: String::new(), cursor: 0 });
+                        cx.notify();
+                    })),
             )
             .into_any_element()
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let count = match self.panel {
-            Panel::Pods => Some(self.pod_rows.len()),
-            Panel::Events => Some(self.event_rows.len()),
-            Panel::Deployments => Some(
-                self.store
-                    .deployments
-                    .values()
-                    .filter(|d| self.matches(&d.namespace, &[&d.name]))
-                    .count(),
-            ),
-            Panel::Nodes => Some(self.store.nodes.len()),
-            Panel::Overview => None,
-        };
-        let search_text: SharedString = if self.query.is_empty() && !self.search_active {
-            "Search  ( / )".into()
-        } else {
-            format!(
-                "{}{}",
-                self.query,
-                if self.search_active { "▏" } else { "" }
-            )
-            .into()
+    fn render_rail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let tile = |id: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(38.))
+                .rounded(px(10.))
+                .cursor_pointer()
         };
         div()
             .flex()
+            .flex_col()
+            .flex_none()
             .items_center()
-            .justify_between()
-            .h(px(56.))
-            .px_6()
-            .border_b_1()
+            .w(px(56.))
+            .bg(t::sunken())
+            .border_r_1()
             .border_color(t::border())
             .child(
                 div()
+                    .relative()
+                    .w_full()
                     .flex()
-                    .items_center()
-                    .gap_3()
+                    .justify_center()
+                    .pt(px(10.))
+                    .child(div().absolute().left_0().top(px(19.)).w(px(4.)).h(px(20.)).rounded_r(px(2.)).bg(t::accent()))
                     .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.panel.title()),
-                    )
-                    .children(count.map(|c| pill(c.to_string())))
-                    .children(self.ns.clone().map(|n| pill(format!("ns: {n}")))),
+                        tile("cluster")
+                            .bg(t::elevated())
+                            .border_1()
+                            .border_color(t::border())
+                            .child(icon("monitor", 18., t::fg()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.navigate(Panel::Overview);
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
+                div().pt(px(10.)).child(
+                    tile("add")
+                        .border_1()
+                        .border_dashed()
+                        .border_color(t::border_strong())
+                        .child(icon("plus", 18., t::fg2())),
+                ),
+            )
+            .child(div().flex_1())
+            .child(
                 div()
-                    .id("search")
-                    .w(px(320.))
-                    .px_3()
-                    .py(px(6.))
-                    .rounded(px(6.))
-                    .bg(t::sunken())
-                    .border_1()
-                    .border_color(if self.search_active {
-                        t::accent()
-                    } else {
-                        t::border()
-                    })
-                    .text_color(if self.query.is_empty() && !self.search_active {
-                        t::fg3()
-                    } else {
-                        t::fg()
-                    })
-                    .cursor_text()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.search_active = true;
-                        cx.notify();
-                    }))
-                    .child(search_text),
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(t::border())
+                    .child(
+                        div()
+                            .id("launcher")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(38.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if self.launcher_open { t::accent() } else { t::border_strong() })
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t::hover()))
+                            .child(icon("layout-grid", 16., if self.launcher_open { t::accent() } else { t::fg2() }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.launcher_open = !this.launcher_open;
+                                this.ns_open = false;
+                                cx.notify();
+                            })),
+                    ),
             )
             .into_any_element()
     }
 
     fn render_status(&self, fps: usize) -> AnyElement {
-        let live = CORE_KINDS.iter().all(|k| {
-            self.store
-                .status
-                .get(k)
-                .map(|s| s == "live")
-                .unwrap_or(false)
-        });
-        let err = CORE_KINDS
+        let live = ["pods", "deployments", "nodes", "events"]
             .iter()
-            .find_map(|k| self.store.status.get(k).filter(|s| *s != "live").cloned());
+            .all(|k| self.store.status.get(k).is_some_and(|s| s == "live"));
+        let err = self
+            .store
+            .status
+            .iter()
+            .filter(|(k, _)| matches!(**k, "pods" | "deployments" | "nodes" | "events"))
+            .find_map(|(_, s)| (s != "live").then(|| s.clone()));
+        let sep = || div().text_color(t::fg3()).child("·");
+        let chip = |k: &'static str, label: &'static str| {
+            div().flex().items_center().gap(px(5.)).child(ui::kbd(k)).child(sans(11.).text_color(t::fg2()).child(label))
+        };
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap_4()
-            .h(px(26.))
-            .px_4()
+            .gap(px(10.))
+            .h(px(24.))
+            .px(px(12.))
+            .bg(t::sunken())
             .border_t_1()
             .border_color(t::border())
-            .bg(t::sunken())
-            .text_xs()
-            .text_color(t::fg3())
+            .font_family(t::MONO)
+            .text_size(px(11.))
+            .text_color(t::fg2())
+            .child(if self.store.context.is_empty() { "connecting…".to_string() } else { self.store.context.clone() })
+            .child(sep())
+            .child(format!("pods {}", self.store.pods.len()))
+            .child(sep())
+            .child(format!("nodes {}", self.store.nodes.len()))
+            .children(err.map(|e| div().text_color(t::warn()).truncate().max_w(px(520.)).child(e)))
+            .child(div().flex_1())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(dot(if live { t::ok() } else { t::warn() }))
-                    .child(self.store.context.clone()),
+                    .gap(px(5.))
+                    .child(dot(if live { t::ok() } else { t::warn() }, false).size(px(6.)))
+                    .child(if live { "api: live" } else { "api: syncing" }),
             )
-            .children(err.map(|e| div().text_color(t::warn()).child(e)))
-            .child(div().flex_1())
-            .child(format!(
-                "{} objects",
-                self.store.pods.len()
-                    + self.store.deployments.len()
-                    + self.store.nodes.len()
-                    + self.store.events.len()
-            ))
-            .child(format!(
-                "last batch: {} updates applied in {:.2} ms",
-                self.last_batch.0,
-                self.last_batch.1.as_secs_f64() * 1000.0
-            ))
-            .child(format!("{fps} renders/s"))
+            .child(
+                div().text_color(t::fg3()).child(format!(
+                    "{} updates in {:.2} ms · list {:.2} ms · {fps} fps",
+                    self.last_batch.0,
+                    self.last_batch.1.as_secs_f64() * 1000.,
+                    self.last_build.as_secs_f64() * 1000.,
+                )),
+            )
+            .child(chip("Ctrl+K", "Commands"))
+            .child(chip("/", "Search"))
+            .child(chip("Ctrl+J", if self.chat_open { "Hide chat" } else { "Show chat" }))
             .into_any_element()
     }
 
-    // ── Overview ───────────────────────────────────────────────────────────
-
-    fn render_overview(&self, cx: &mut Context<Self>) -> AnyElement {
-        let s = &self.store;
-        let in_ns = |ns: &str| self.ns.as_deref().is_none_or(|f| f == ns);
-        let pods: Vec<&Pod> = s.pods.values().filter(|p| in_ns(&p.namespace)).collect();
-        let running = pods
-            .iter()
-            .filter(|p| p.phase == PodState::Running && !p.is_broken())
-            .count();
-        let pending = pods
-            .iter()
-            .filter(|p| p.phase == PodState::Pending && !p.is_broken())
-            .count();
-        let failing = pods.iter().filter(|p| p.is_broken()).count();
-        let nodes_ready = s.nodes.values().filter(|n| n.ready).count();
-        let mut by_health = [0usize; 4];
-        let mut attention = Vec::new();
-        for (k, d) in s.deployments.iter().filter(|(_, d)| in_ns(&d.namespace)) {
-            let (h, why) = s.health(d);
-            by_health[h as usize] += 1;
-            if h == Health::Attention {
-                attention.push((k.clone(), why));
-            }
-        }
-        let hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
-        let mut warnings: Vec<_> = s
-            .events
-            .values()
-            .filter(|e| e.warning && in_ns(&e.namespace))
-            .collect();
-        warnings.sort_by(|a, b| b.last.cmp(&a.last));
-        let warn_hour = warnings
-            .iter()
-            .filter(|e| e.last.is_some_and(|l| l > hour_ago))
-            .count();
-
-        let big = |n: String| div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(n);
-        let sub = |s: String| div().text_xs().text_color(t::fg2()).child(s);
-        let stats =
-            div()
-                .flex()
-                .gap_4()
-                .child(
-                    card("NODES")
-                        .flex_1()
-                        .child(big(format!("{nodes_ready}/{}", s.nodes.len())))
-                        .child(sub("ready".into())),
-                )
-                .child(
-                    card("PODS")
-                        .flex_1()
-                        .child(big(running.to_string()))
-                        .child(sub(format!(
-                            "running · {pending} pending · {failing} failing"
-                        ))),
-                )
-                .child(
-                    card("DEPLOYMENTS")
-                        .flex_1()
-                        .child(big(by_health.iter().sum::<usize>().to_string()))
-                        .child(div().flex().gap_3().text_xs().children(
-                            Health::ALL.into_iter().map(|h| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(dot(health_color(h)))
-                                    .child(by_health[h as usize].to_string())
-                            }),
-                        )),
-                )
-                .child(
-                    card("WARNINGS")
-                        .flex_1()
-                        .child(big(warn_hour.to_string()))
-                        .child(sub("in the last hour".into())),
-                );
-
-        let mut att = card("NEEDS ATTENTION").flex_1();
-        if attention.is_empty() {
-            att = att.child(sub("Nothing is broken.".into()));
-        }
-        for (i, (k, why)) in attention.into_iter().take(10).enumerate() {
-            let sel = Selection::Deployment(k.clone());
-            att = att.child(
-                div()
-                    .id(("att", i))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .p_2()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t::hover()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select(Some(sel.clone()));
-                        cx.notify();
-                    }))
-                    .child(dot(t::bad()))
-                    .child(mono().text_sm().child(k.1.clone()))
-                    .child(pill(k.0.clone()))
-                    .child(div().text_xs().text_color(t::bad()).child(why)),
-            );
-        }
-        let mut ev = card("RECENT WARNINGS").flex_1();
-        for e in warnings.into_iter().take(10) {
-            ev = ev.child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .text_xs()
-                    .child(
-                        div()
-                            .w(px(36.))
-                            .flex_none()
-                            .text_color(t::fg3())
-                            .child(age(e.last)),
-                    )
-                    .child(
-                        div()
-                            .w(px(120.))
-                            .flex_none()
-                            .text_color(t::warn())
-                            .child(e.reason.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_color(t::fg2())
-                            .truncate()
-                            .child(e.message.clone()),
-                    ),
-            );
-        }
+    fn render_chat(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .id("overview")
-            .overflow_y_scroll()
-            .size_full()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(CHAT_W))
+            .bg(t::elevated())
+            .border_l_1()
+            .border_color(t::border_strong())
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(42.))
+                    .px(px(14.))
+                    .child(icon("sparkles", 16., t::accent()))
+                    .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
+                    .child(div().flex_1())
+                    .child(icon_button("c1", "copy", 22., t::fg2()))
+                    .child(icon_button("c2", "square-pen", 22., t::accent()))
+                    .child(icon_button("c3", "history", 22., t::fg2()))
+                    .child(
+                        icon_button("c4", "x", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                            this.chat_open = false;
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .child(
+                div().px(px(14.)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(14.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(t::border_strong())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(icon("sparkles", 15., t::accent()))
+                                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Chat isn't in the GPUI prototype")),
+                        )
+                        .child(
+                            sans(12.)
+                                .text_color(t::fg2())
+                                .line_height(px(18.))
+                                .child("This build is a read-only look at the native renderer. The assistant, terminal and every action that changes the cluster stay in the Electron app for now."),
+                        ),
+                ),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .px(px(14.))
+                    .pb(px(12.))
                     .flex()
                     .flex_col()
-                    .flex_none()
-                    .gap_4()
-                    .p_6()
-                    .child(stats)
+                    .gap(px(10.))
+                    .child(
+                        div().flex().child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .px(px(8.))
+                                .h(px(24.))
+                                .rounded(px(4.))
+                                .bg(rgba_a(t::accent(), 0x1f))
+                                .border_1()
+                                .border_color(rgba_a(t::accent(), 0x4d))
+                                .child(icon("sparkles", 12., t::accent()))
+                                .child(sans(12.).text_color(t::accent()).child("Investigate cluster")),
+                        ),
+                    )
                     .child(
                         div()
-                            .flex()
-                            .gap_4()
-                            .items_start()
-                            .child(att.min_w(px(0.)))
-                            .child(ev.min_w(px(0.)).overflow_hidden()),
+                            .h(px(112.))
+                            .p(px(10.))
+                            .rounded(px(10.))
+                            .bg(t::sunken())
+                            .border_1()
+                            .border_color(t::border())
+                            .child(sans(12.).text_color(t::fg3()).child("Chat runs in the Electron app")),
                     ),
             )
             .into_any_element()
     }
 
-    // ── Deployments (grouped by health) ────────────────────────────────────
-
-    fn render_deployments(&self, cx: &mut Context<Self>) -> AnyElement {
-        let s = &self.store;
-        let mut groups: [Vec<(Key, String)>; 4] = Default::default();
-        for (k, d) in &s.deployments {
-            let img = d.images.first().map(String::as_str).unwrap_or("");
-            if !self.matches(&d.namespace, &[&d.name, &d.namespace, img]) {
-                continue;
+    fn render_launcher(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut sections: Vec<(&'static str, Vec<Panel>)> = Vec::new();
+        for p in Panel::ALL {
+            let s = p.info().section;
+            match sections.iter_mut().find(|(n, _)| *n == s) {
+                Some((_, v)) => v.push(p),
+                None => sections.push((s, vec![p])),
             }
-            let (h, why) = s.health(d);
-            groups[h as usize].push((k.clone(), why));
         }
-        let total: usize = groups.iter().map(Vec::len).sum();
-        let mut chips = div()
-            .flex()
-            .gap_2()
-            .px_6()
-            .py_3()
-            .border_b_1()
-            .border_color(t::border());
-        let chip = |label: String, active: bool, color: Option<Rgba>| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py(px(4.))
-                .rounded(px(6.))
-                .border_1()
-                .cursor_pointer()
-                .border_color(if active { t::fg3() } else { t::border() })
-                .when(active, |d| d.bg(t::elevated()))
-                .children(color.map(dot))
-                .child(label)
-        };
-        chips = chips.child(
-            chip(format!("All  {total}"), self.health_filter.is_none(), None)
-                .id("chip-all")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.health_filter = None;
-                    cx.notify();
-                })),
-        );
-        for h in Health::ALL {
-            chips = chips.child(
-                chip(
-                    format!("{}  {}", h.chip(), groups[h as usize].len()),
-                    self.health_filter == Some(h),
-                    Some(health_color(h)),
-                )
-                .id(("chip", h as usize))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.health_filter = Some(h);
-                    cx.notify();
-                })),
-            );
-        }
-
-        let head = div()
-            .flex()
-            .gap_4()
-            .px_6()
-            .py_2()
-            .child(header_cell("STATUS", Some(140.)))
-            .child(header_cell("NAME", None))
-            .child(header_cell("NAMESPACE", Some(120.)))
-            .when(self.selected.is_none(), |d| {
-                d.child(header_cell("IMAGE", Some(260.)))
-            })
-            .child(header_cell("REPLICAS", Some(120.)))
-            .child(header_cell("AGE", Some(50.)));
-        let mut body = div().flex().flex_col().flex_none().gap_3().px_4().pb_6();
-        let mut row_id = 0usize;
-        for h in Health::ALL {
-            let rows = &groups[h as usize];
-            if rows.is_empty() || self.health_filter.is_some_and(|f| f != h) {
-                continue;
-            }
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .pt_2()
-                    .child(dot(health_color(h)))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(h.label()))
-                    .child(div().text_color(t::fg3()).child(rows.len().to_string())),
-            );
-            let mut group = div()
-                .flex()
-                .flex_col()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(t::border())
-                .overflow_hidden();
-            for (k, why) in rows {
-                let d = &s.deployments[k];
-                let selected = self.selected == Some(Selection::Deployment(k.clone()));
-                let (repo, tag) = split_image(d.images.first().map(String::as_str).unwrap_or(""));
-                let status_label = match h {
-                    Health::Held if d.paused => "Paused",
-                    Health::Held => "Scaled to 0",
-                    Health::Attention => "Failing",
-                    Health::Rolling => "Rolling out",
-                    Health::Healthy => "Healthy",
-                };
-                let c = health_color(h);
-                let sel = Selection::Deployment(k.clone());
-                row_id += 1;
-                group = group.child(
+        let mut body = div().flex().flex_wrap().gap(px(18.)).p(px(16.));
+        for (name, pages) in sections {
+            let mut col = div().flex().flex_col().gap(px(2.)).w(px(170.)).child(div().pb(px(6.)).child(ui::section_title(name)));
+            for p in pages {
+                let active = p == self.panel;
+                let info = p.info();
+                col = col.child(
                     div()
-                        .id(("dep", row_id))
+                        .id(SharedString::from(format!("l-{}", info.title)))
                         .flex()
                         .items_center()
-                        .gap_4()
-                        .px_2()
-                        .py_2()
+                        .gap(px(8.))
+                        .h(px(30.))
+                        .px(px(8.))
+                        .rounded(px(6.))
                         .cursor_pointer()
-                        .when(selected, |d| d.bg(t::elevated()))
+                        .when(active, |d| d.bg(t::accent_dim()))
                         .hover(|s| s.bg(t::hover()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.select(Some(sel.clone()));
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .w(px(140.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_color(if h == Health::Healthy { t::fg2() } else { c })
-                                .child(dot(c))
-                                .child(status_label),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(180.))
-                                .min_w(px(0.))
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    mono()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .truncate()
-                                        .child(d.name.clone()),
-                                )
-                                .when(!why.is_empty(), |el| {
-                                    el.child(
-                                        div()
-                                            .text_xs()
-                                            .truncate()
-                                            .text_color(if h == Health::Attention {
-                                                t::bad()
-                                            } else {
-                                                t::fg3()
-                                            })
-                                            .child(why.clone()),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .w(px(120.))
-                                .flex_none()
-                                .flex()
-                                .child(pill(d.namespace.clone())),
-                        )
-                        .when(self.selected.is_none(), |el| {
-                            el.child(
-                                div()
-                                    .w(px(260.))
-                                    .flex_none()
-                                    .flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        mono()
-                                            .text_color(t::fg3())
-                                            .truncate()
-                                            .child(repo.to_string()),
-                                    )
-                                    .child(mono().text_color(t::accent()).child(tag.to_string())),
-                            )
+                        .child(icon(info.icon, 15., if active { t::accent() } else { t::fg2() }))
+                        .child(sans(13.).text_color(if active { t::accent() } else { t::fg() }).child(info.title))
+                        .when(!p.is_list() && p != Panel::Overview, |d| {
+                            d.child(div().flex_1()).child(sans(10.).text_color(t::fg3()).child("Electron"))
                         })
-                        .child(
-                            div()
-                                .w(px(120.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(replica_bar(d.ready, d.desired, c))
-                                .child(
-                                    mono()
-                                        .text_color(if d.ready < d.desired { c } else { t::fg() })
-                                        .child(format!("{}/{}", d.ready, d.desired)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(50.))
-                                .flex_none()
-                                .text_color(t::fg2())
-                                .child(age(d.created)),
-                        ),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.navigate(p);
+                            cx.notify();
+                        })),
                 );
             }
-            body = body.child(group);
+            body = body.child(col);
         }
         div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(chips)
-            .child(head)
-            .child(
-                div()
-                    .id("deploy-list")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(body),
-            )
+            .absolute()
+            .left(px(64.))
+            .bottom(px(32.))
+            .w(px(600.))
+            .rounded(px(10.))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border_strong())
+            .shadow_lg()
+            .child(body)
             .into_any_element()
     }
 
-    // ── Pods (virtualised) ─────────────────────────────────────────────────
-
-    fn render_pods(&self, cx: &mut Context<Self>) -> AnyElement {
-        let sort_cell =
-            |label: &'static str, w: Option<f32>, sort: PodSort, cx: &mut Context<Self>| {
-                let active = self.pod_sort == sort;
-                header_cell(label, w)
-                    .id(label)
-                    .cursor_pointer()
-                    .when(active, |d| d.text_color(t::accent()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.pod_sort = sort;
-                        cx.notify();
-                    }))
-            };
-        let head = div()
-            .flex()
-            .gap_4()
-            .px_6()
-            .py_2()
-            .border_b_1()
-            .border_color(t::border())
-            .child(header_cell("STATUS", Some(150.)))
-            .child(sort_cell("NAME", None, PodSort::Name, cx))
-            .child(header_cell("NAMESPACE", Some(110.)))
-            .child(header_cell("READY", Some(50.)))
-            .child(sort_cell("RESTARTS", Some(64.), PodSort::Restarts, cx))
-            .child(sort_cell("CPU", Some(160.), PodSort::Cpu, cx))
-            .when(self.selected.is_none(), |d| {
-                d.child(header_cell("NODE", Some(80.)))
-            })
-            .child(sort_cell("AGE", Some(44.), PodSort::Age, cx));
-        let list = uniform_list(
-            "pods",
-            self.pod_rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _w, cx| {
-                range
-                    .filter_map(|ix| {
-                        let k = this.pod_rows.get(ix)?;
-                        let p = this.store.pods.get(k)?;
-                        let selected = this.selected.as_ref() == Some(&Selection::Pod(k.clone()));
-                        let cursor = this.cursor == ix;
-                        let c = pod_color(p);
-                        let cpu = p.cpu.last().copied();
-                        let sel = Selection::Pod(k.clone());
-                        Some(
-                            div()
-                                .id(ix)
-                                .w_full()
-                                .h(px(ROW_H))
-                                .flex()
-                                .items_center()
-                                .gap_4()
-                                .px_6()
-                                .border_b_1()
-                                .border_color(t::border())
-                                .cursor_pointer()
-                                .when(selected, |d| d.bg(t::accent_dim()))
-                                .when(cursor && !selected, |d| d.bg(t::elevated()))
-                                .hover(|s| s.bg(t::hover()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.cursor = ix;
-                                    this.select(Some(sel.clone()));
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .w(px(150.))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_color(if c == t::ok() { t::fg2() } else { c })
-                                        .child(dot(c))
-                                        .child(div().truncate().child(p.status.clone())),
-                                )
-                                .child(
-                                    mono()
-                                        .flex_1()
-                                        .min_w(px(180.))
-                                        .truncate()
-                                        .child(p.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(110.))
-                                        .flex_none()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(t::fg2())
-                                        .child(p.namespace.clone()),
-                                )
-                                .child(
-                                    mono()
-                                        .w(px(50.))
-                                        .flex_none()
-                                        .child(format!("{}/{}", p.ready.0, p.ready.1)),
-                                )
-                                .child(
-                                    mono()
-                                        .w(px(64.))
-                                        .flex_none()
-                                        .text_color(if p.restarts > 5 {
-                                            t::bad()
-                                        } else if p.restarts > 0 {
-                                            t::warn()
-                                        } else {
-                                            t::fg3()
-                                        })
-                                        .child(p.restarts.to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(160.))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(sparkline(&p.cpu))
-                                        .child(
-                                            mono().text_color(t::fg2()).child(
-                                                cpu.map(|c| format!("{c:.0}m"))
-                                                    .unwrap_or_else(|| "—".into()),
-                                            ),
-                                        ),
-                                )
-                                .when(this.selected.is_none(), |d| {
-                                    d.child(
-                                        mono()
-                                            .w(px(80.))
-                                            .flex_none()
-                                            .truncate()
-                                            .text_color(t::fg3())
-                                            .child(p.node.clone()),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .w(px(44.))
-                                        .flex_none()
-                                        .text_xs()
-                                        .text_color(t::fg2())
-                                        .child(age(p.created)),
-                                )
-                                .into_any_element(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.pods_scroll)
-        .flex_1();
-        div()
+    fn render_ns_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut names: Vec<(String, usize)> = self.store.namespaces();
+        for (_, n) in self.store.of("namespaces").keys() {
+            if !names.iter().any(|(x, _)| x == n) {
+                names.push((n.clone(), 0));
+            }
+        }
+        names.sort();
+        let mut list = div()
+            .id("ns-menu")
             .flex()
             .flex_col()
-            .size_full()
-            .child(head)
-            .child(list)
-            .child(
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .p(px(4.));
+        let entries = std::iter::once((None, self.store.pods.len())).chain(names.into_iter().map(|(n, c)| (Some(n), c)));
+        for (i, (ns, count)) in entries.enumerate() {
+            let active = ns == self.ns;
+            let label = ns.clone().unwrap_or_else(|| "All namespaces".into());
+            list = list.child(
                 div()
-                    .px_6()
-                    .py_1()
-                    .text_xs()
-                    .text_color(t::fg3())
-                    .child("j/k or ↑/↓ to move · enter opens · l tails logs · click CPU / RESTARTS / AGE to sort"),
-            )
-            .into_any_element()
-    }
-
-    // ── Nodes ──────────────────────────────────────────────────────────────
-
-    fn render_nodes(&self, _cx: &mut Context<Self>) -> AnyElement {
-        let mut per_node: std::collections::HashMap<&str, (usize, f32)> = Default::default();
-        for p in self.store.pods.values() {
-            let e = per_node.entry(p.node.as_str()).or_default();
-            e.0 += 1;
-            e.1 += p.cpu.last().copied().unwrap_or(0.0);
-        }
-        let head = div()
-            .flex()
-            .gap_4()
-            .px_6()
-            .py_2()
-            .border_b_1()
-            .border_color(t::border())
-            .child(header_cell("STATUS", Some(140.)))
-            .child(header_cell("NAME", None))
-            .child(header_cell("ROLES", Some(120.)))
-            .child(header_cell("PODS", Some(60.)))
-            .child(header_cell("CPU USED", Some(190.)))
-            .child(header_cell("MEMORY", Some(80.)))
-            .child(header_cell("VERSION", Some(80.)))
-            .child(header_cell("IP", Some(100.)))
-            .child(header_cell("AGE", Some(44.)));
-        let mut body = div().flex().flex_col().flex_none();
-        for n in self
-            .store
-            .nodes
-            .values()
-            .filter(|n| self.matches("", &[&n.name, &n.ip]))
-        {
-            let (pods, cpu_m) = per_node.get(n.name.as_str()).copied().unwrap_or_default();
-            let cores: f32 = n.cpu.trim_end_matches('m').parse().unwrap_or(0.0)
-                * if n.cpu.ends_with('m') { 0.001 } else { 1.0 };
-            let frac = if cores > 0.0 {
-                (cpu_m / 1000.0 / cores).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let (label, c) = if !n.ready {
-                ("NotReady".to_string(), t::bad())
-            } else if let Some(p) = n.pressure.first() {
-                (p.clone(), t::warn())
-            } else if n.unschedulable {
-                ("Cordoned".to_string(), t::warn())
-            } else {
-                ("Ready".to_string(), t::ok())
-            };
-            body =
-                body.child(
-                    div()
-                        .h(px(ROW_H))
-                        .flex()
-                        .items_center()
-                        .gap_4()
-                        .px_6()
-                        .border_b_1()
-                        .border_color(t::border())
-                        .child(
-                            div()
-                                .w(px(140.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_color(if c == t::ok() { t::fg2() } else { c })
-                                .child(dot(c))
-                                .child(label),
-                        )
-                        .child(mono().flex_1().min_w(px(0.)).child(n.name.clone()))
-                        .child(
-                            div()
-                                .w(px(120.))
-                                .flex_none()
-                                .flex()
-                                .gap_1()
-                                .children(n.roles.iter().map(|r| pill(r.clone()))),
-                        )
-                        .child(mono().w(px(60.)).flex_none().child(pods.to_string()))
-                        .child(
-                            div()
-                                .w(px(190.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .w(px(80.))
-                                        .flex_none()
-                                        .h(px(5.))
-                                        .rounded_full()
-                                        .bg(t::border_strong())
-                                        .child(
-                                            div().h_full().rounded_full().w(px(80. * frac)).bg(
-                                                if frac > 0.85 { t::bad() } else { t::accent() },
-                                            ),
-                                        ),
-                                )
-                                .child(mono().text_color(t::fg2()).child(format!(
-                                    "{:.1}/{} cores",
-                                    cpu_m / 1000.0,
-                                    n.cpu
-                                ))),
-                        )
-                        .child(
-                            mono()
-                                .w(px(80.))
-                                .flex_none()
-                                .text_color(t::fg2())
-                                .child(n.memory.clone()),
-                        )
-                        .child(
-                            mono()
-                                .w(px(80.))
-                                .flex_none()
-                                .text_color(t::fg2())
-                                .child(n.version.clone()),
-                        )
-                        .child(
-                            mono()
-                                .w(px(100.))
-                                .flex_none()
-                                .text_color(t::fg3())
-                                .child(n.ip.clone()),
-                        )
-                        .child(
-                            div()
-                                .w(px(44.))
-                                .flex_none()
-                                .text_xs()
-                                .text_color(t::fg2())
-                                .child(age(n.created)),
-                        ),
-                );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(head)
-            .child(
-                div()
-                    .id("nodes")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(body),
-            )
-            .into_any_element()
-    }
-
-    // ── Events (virtualised) ───────────────────────────────────────────────
-
-    fn render_events(&self, cx: &mut Context<Self>) -> AnyElement {
-        let toggle = div()
-            .flex()
-            .gap_2()
-            .px_6()
-            .py_3()
-            .border_b_1()
-            .border_color(t::border())
-            .child(
-                div()
-                    .id("warn-toggle")
+                    .id(("ns", i))
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .border_1()
+                    .justify_between()
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(4.))
                     .cursor_pointer()
-                    .border_color(if self.warnings_only {
-                        t::warn()
-                    } else {
-                        t::border()
-                    })
-                    .child(dot(t::warn()))
-                    .child("Warnings only")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.warnings_only = !this.warnings_only;
+                    .when(active, |d| d.bg(t::accent_dim()).text_color(t::accent()))
+                    .hover(|s| s.bg(t::hover()))
+                    .child(mono(12.).child(label))
+                    .child(mono(11.).text_color(t::fg3()).child(count.to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.ns = ns.clone();
+                        this.ns_open = false;
                         cx.notify();
                     })),
             );
-        let list = uniform_list(
-            "events",
-            self.event_rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _w, _cx| {
-                range
-                    .filter_map(|ix| {
-                        let e = this.store.events.get(this.event_rows.get(ix)?)?;
-                        Some(
-                            div()
-                                .w_full()
-                                .h(px(ROW_H))
-                                .flex()
-                                .items_center()
-                                .gap_4()
-                                .px_6()
-                                .border_b_1()
-                                .border_color(t::border())
-                                .child(
-                                    div()
-                                        .w(px(44.))
-                                        .flex_none()
-                                        .text_xs()
-                                        .text_color(t::fg3())
-                                        .child(age(e.last)),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(140.))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_color(if e.warning { t::warn() } else { t::fg2() })
-                                        .child(dot(if e.warning { t::warn() } else { t::fg3() }))
-                                        .child(e.reason.clone()),
-                                )
-                                .child(
-                                    mono()
-                                        .w(px(240.))
-                                        .flex_none()
-                                        .truncate()
-                                        .child(e.object.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(100.))
-                                        .flex_none()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(t::fg2())
-                                        .child(e.namespace.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .truncate()
-                                        .text_color(t::fg2())
-                                        .child(e.message.clone()),
-                                )
-                                .child(
-                                    mono()
-                                        .w(px(30.))
-                                        .flex_none()
-                                        .text_color(t::fg3())
-                                        .child(format!("×{}", e.count)),
-                                )
-                                .into_any_element(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.events_scroll)
-        .flex_1();
+        }
         div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(toggle)
+            .absolute()
+            .top(px(38.))
+            .left(px(172.))
+            .w(px(240.))
+            .rounded(px(6.))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border_strong())
+            .shadow_lg()
             .child(list)
             .into_any_element()
     }
 
-    // ── Drawer ─────────────────────────────────────────────────────────────
-
-    fn render_drawer(&self, sel: Selection, _w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let close = div()
-            .id("close")
-            .px_2()
-            .rounded(px(4.))
-            .cursor_pointer()
-            .text_color(t::fg3())
-            .hover(|s| s.bg(t::hover()).text_color(t::fg()))
-            .child("esc ✕")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.select(None);
-                cx.notify();
-            }));
-        let kv = |k: &'static str, v: String| {
-            div()
-                .flex()
-                .gap_3()
-                .py(px(3.))
-                .child(
-                    div()
-                        .w(px(90.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(t::fg3())
-                        .child(k),
-                )
-                .child(mono().flex_1().min_w(px(0.)).truncate().child(v))
+    fn render_palette(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.as_ref().unwrap();
+        let hits = self.palette_hits();
+        let cursor = p.cursor.min(hits.len().saturating_sub(1));
+        let mut list = div().id("palette-list").flex().flex_col().max_h(px(420.)).overflow_y_scroll().p(px(6.));
+        for (i, h) in hits.iter().enumerate() {
+            let (ic, title, hint) = match h {
+                Hit::Page(p) => (p.info().icon, p.title().to_string(), "Page".to_string()),
+                Hit::Row(p, (_, (ns, name))) => (
+                    p.info().icon,
+                    name.clone(),
+                    if ns.is_empty() { p.title().trim_end_matches('s').to_string() } else { format!("{} · {ns}", p.title().trim_end_matches('s')) },
+                ),
+            };
+            let h2 = h.clone();
+            list = list.child(
+                div()
+                    .id(("hit", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(32.))
+                    .px(px(10.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .when(i == cursor, |d| d.bg(t::accent_dim()))
+                    .hover(|s| s.bg(t::hover()))
+                    .child(icon(ic, 15., if i == cursor { t::accent() } else { t::fg2() }))
+                    .child(mono(12.).font_weight(FontWeight::MEDIUM).flex_1().truncate().child(title))
+                    .child(sans(11.).text_color(t::fg3()).child(hint))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_hit(h2.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        let q = if p.query.is_empty() {
+            sans(14.).text_color(t::fg3()).child("Jump to a page, deployment, pod, node or service…")
+        } else {
+            mono(14.).child(format!("{}▏", p.query))
         };
-        let shell = div()
-            .w(px(480.))
-            .flex_none()
+        div()
+            .id("palette-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(gpui::rgba(0x00000080))
             .flex()
-            .flex_col()
-            .bg(t::elevated())
-            .border_l_1()
-            .border_color(t::border_strong());
-        match sel {
-            Selection::Pod(k) => {
-                let Some(p) = self.store.pods.get(&k) else {
-                    return shell
-                        .p_4()
-                        .child(close)
-                        .child("Pod is gone.")
-                        .into_any_element();
-                };
-                let tab = |label: &'static str, which: DrawerTab, active: bool| {
-                    div()
-                        .id(label)
-                        .px_3()
-                        .py(px(6.))
-                        .cursor_pointer()
-                        .border_b_2()
-                        .border_color(if active {
-                            t::accent()
-                        } else {
-                            gpui::transparent_black().into()
-                        })
-                        .text_color(if active { t::fg() } else { t::fg3() })
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| match which {
-                            DrawerTab::Logs => this.open_logs(cx),
-                            DrawerTab::Details => {
-                                this.drawer_tab = DrawerTab::Details;
-                                this.log_tail = None;
-                                cx.notify();
-                            }
-                        }))
-                };
-                let c = pod_color(p);
-                let header = div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_4()
-                    .border_b_1()
-                    .border_color(t::border())
+            .justify_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.palette = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id("palette")
+                    .mt(px(80.))
+                    .w(px(600.))
+                    .h_auto()
+                    .max_h(px(480.))
+                    .rounded(px(10.))
+                    .bg(t::elevated())
+                    .border_1()
+                    .border_color(t::border_strong())
+                    .shadow_lg()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .flex()
-                            .justify_between()
-                            .child(div().text_xs().text_color(t::fg3()).child("POD"))
-                            .child(close),
-                    )
-                    .child(
-                        mono()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(p.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .items_center()
-                            .child(dot(c))
-                            .child(div().text_color(c).child(p.status.clone()))
-                            .child(pill(p.namespace.clone())),
-                    );
-                let tabs = div()
-                    .flex()
-                    .px_2()
-                    .border_b_1()
-                    .border_color(t::border())
-                    .child(tab(
-                        "Details",
-                        DrawerTab::Details,
-                        self.drawer_tab == DrawerTab::Details,
-                    ))
-                    .child(tab(
-                        "Logs",
-                        DrawerTab::Logs,
-                        self.drawer_tab == DrawerTab::Logs,
-                    ));
-                let body = match self.drawer_tab {
-                    DrawerTab::Details => {
-                        let mut d = div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .p_4()
-                            .gap_1()
-                            .child(kv("Node", p.node.clone()))
-                            .child(kv("Pod IP", p.ip.clone()))
-                            .child(kv("Owner", p.owner.clone()))
-                            .child(kv("Ready", format!("{}/{}", p.ready.0, p.ready.1)))
-                            .child(kv("Restarts", p.restarts.to_string()))
-                            .child(kv("Age", age(p.created)))
-                            .child(kv(
-                                "CPU",
-                                p.cpu
-                                    .last()
-                                    .map(|c| format!("{c:.0}m"))
-                                    .unwrap_or_else(|| "no metrics".into()),
-                            ))
-                            .child(kv(
-                                "Memory",
-                                if p.mem_mi > 0.0 {
-                                    format!("{:.0}Mi", p.mem_mi)
-                                } else {
-                                    "no metrics".into()
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .pt_4()
-                                    .pb_1()
-                                    .text_xs()
-                                    .text_color(t::fg3())
-                                    .child("CPU (last 32 samples)"),
-                            )
-                            .child(sparkline(&p.cpu).w(px(440.)).h(px(40.)))
-                            .child(
-                                div()
-                                    .pt_4()
-                                    .pb_1()
-                                    .text_xs()
-                                    .text_color(t::fg3())
-                                    .child("CONTAINERS"),
-                            );
-                        for ct in &p.containers {
-                            d = d.child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .p_3()
-                                    .mb_2()
-                                    .rounded(px(6.))
-                                    .bg(t::surface())
-                                    .border_1()
-                                    .border_color(t::border())
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .justify_between()
-                                            .child(mono().text_sm().child(ct.name.clone()))
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(if ct.state == "running" {
-                                                        t::ok()
-                                                    } else {
-                                                        t::bad()
-                                                    })
-                                                    .child(ct.state.clone()),
-                                            ),
-                                    )
-                                    .child(
-                                        mono()
-                                            .text_color(t::fg3())
-                                            .truncate()
-                                            .child(ct.image.clone()),
-                                    )
-                                    .children(ct.last_exit.clone().map(|l| {
-                                        div().text_xs().text_color(t::warn()).child(format!(
-                                            "last exit: {l} · {} restarts",
-                                            ct.restarts
-                                        ))
-                                    })),
-                            );
-                        }
-                        div()
-                            .id("pod-details")
-                            .overflow_y_scroll()
-                            .flex_1()
-                            .min_h(px(0.))
-                            .child(d)
-                            .into_any_element()
-                    }
-                    DrawerTab::Logs => self.render_logs(cx),
-                };
-                shell
-                    .child(header)
-                    .child(tabs)
-                    .child(body)
-                    .into_any_element()
-            }
-            Selection::Deployment(k) => {
-                let Some(d) = self.store.deployments.get(&k) else {
-                    return shell
-                        .p_4()
-                        .child(close)
-                        .child("Deployment is gone.")
-                        .into_any_element();
-                };
-                let (h, why) = self.store.health(d);
-                let c = health_color(h);
-                let pods: Vec<(&Key, &Pod)> = self
-                    .store
-                    .pods
-                    .range((d.namespace.clone(), d.name.clone())..)
-                    .take_while(|((ns, n), _)| ns == &d.namespace && n.starts_with(&d.name))
-                    .filter(|(_, p)| p.deployment_name() == Some(d.name.as_str()))
-                    .collect();
-                let mut list = div().flex().flex_col();
-                for (i, (pk, p)) in pods.iter().take(200).enumerate() {
-                    let sel = Selection::Pod((*pk).clone());
-                    let pc = pod_color(p);
-                    list = list.child(
-                        div()
-                            .id(("dpod", i))
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .py(px(5.))
-                            .px_2()
-                            .rounded(px(4.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t::hover()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select(Some(sel.clone()));
-                                cx.notify();
-                            }))
-                            .child(dot(pc))
-                            .child(
-                                mono()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .child(p.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(if pc == t::ok() { t::fg3() } else { pc })
-                                    .child(p.status.clone()),
-                            )
-                            .child(sparkline(&p.cpu).w(px(64.))),
-                    );
-                }
-                shell
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .p_4()
+                            .gap(px(10.))
+                            .h(px(48.))
+                            .px(px(14.))
                             .border_b_1()
                             .border_color(t::border())
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_between()
-                                    .child(div().text_xs().text_color(t::fg3()).child("DEPLOYMENT"))
-                                    .child(close),
-                            )
-                            .child(
-                                mono()
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(d.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(dot(c))
-                                    .child(div().text_color(c).child(h.label()))
-                                    .child(pill(d.namespace.clone())),
-                            )
-                            .when(!why.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(if h == Health::Attention {
-                                            t::bad()
-                                        } else {
-                                            t::fg2()
-                                        })
-                                        .child(why),
-                                )
-                            }),
+                            .child(icon("search", 16., t::fg2()))
+                            .child(q),
                     )
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    // ── pages ──────────────────────────────────────────────────────────────
+
+    fn page_header(&self, title: &'static str, count: Option<usize>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.))
+            .h(px(62.))
+            .px(px(20.))
+            .child(sans(18.).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(icon("info", 16., t::fg3()))
+            .children(count.map(ui::count_pill))
+            .child(div().flex_1())
+    }
+
+    fn render_list_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let info = self.panel.info();
+        let (sort, desc) = self.sort_of();
+        let sorts = self.panel.sorts();
+        let search = div()
+            .id("list-search")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .flex_shrink(1.)
+            .min_w(px(120.))
+            .w(px(224.))
+            .h(px(36.))
+            .px(px(12.))
+            .rounded(px(6.))
+            .bg(t::sunken())
+            .border_1()
+            .border_color(if self.search_active { t::accent() } else { t::border() })
+            .cursor_text()
+            .child(icon("search", 16., t::fg2()))
+            .child(if self.query.is_empty() && !self.search_active {
+                sans(12.).text_color(t::fg3()).truncate().child(info.search)
+            } else {
+                mono(12.).truncate().child(format!("{}{}", self.query, if self.search_active { "▏" } else { "" }))
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.search_active = true;
+                cx.notify();
+            }));
+        let total = self.rows.len();
+        let header = self
+            .page_header(info.title, Some(total))
+            .child(search)
+            .when(self.panel.groups().len() > 1 && self.selected.is_none(), |d| {
+                d.child(
+                    ui::select("group", if self.grouped { "Group: Health" } else { "Group: None" }, 152., 36.).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.grouped = !this.grouped;
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
+            .child(
+                ui::select("sort", format!("Sort: {}", sorts[sort.min(sorts.len() - 1)]), 142., 36.).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let n = this.panel.sorts().len();
+                        let e = this.sort.entry(this.panel).or_insert((0, false));
+                        e.0 = (e.0 + 1) % n;
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                div()
+                    .id("dir")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(36.))
+                    .rounded(px(6.))
+                    .bg(t::sunken())
+                    .border_1()
+                    .border_color(t::border())
+                    .cursor_pointer()
+                    .child(icon(if desc { "arrow-down" } else { "arrow-up" }, 16., t::fg()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let e = this.sort.entry(this.panel).or_insert((0, false));
+                        e.1 = !e.1;
+                        cx.notify();
+                    })),
+            );
+
+        // Filter tabs.
+        let mut tabs = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .h(px(46.))
+            .px(px(20.))
+            .border_b_1()
+            .border_color(t::border());
+        let tab = |id: usize, label: &'static str, count: Option<usize>, active: bool| {
+            div()
+                .id(("tab", id))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(26.))
+                .px(px(10.))
+                .rounded(px(4.8))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if active { t::border_strong() } else { t::transparent() })
+                .when(active, |d| d.bg(t::elevated()))
+                .hover(|s| s.bg(t::hover()))
+                .child(
+                    sans(12.)
+                        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                        .text_color(if active { t::fg() } else { t::fg2() })
+                        .child(label),
+                )
+                .children(count.map(|n| mono(11.).text_color(t::fg3()).child(n.to_string())))
+        };
+        tabs = tabs.child(tab(usize::MAX, "All", None, self.tab.is_none()).on_click(cx.listener(|this, _, _, cx| {
+            this.tab = None;
+            cx.notify();
+        })));
+        for (g, label) in self.panel.groups().iter().enumerate() {
+            tabs = tabs.child(
+                tab(g, label, Some(self.counts.get(g).copied().unwrap_or(0)), self.tab == Some(g)).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.tab = if this.tab == Some(g) { None } else { Some(g) };
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+
+        let loading = self.panel.kinds().iter().chain(match self.panel {
+            Panel::Deployments => ["deployments"].iter(),
+            Panel::Pods => ["pods"].iter(),
+            Panel::Nodes => ["nodes"].iter(),
+            Panel::Events => ["events"].iter(),
+            _ => [].iter(),
+        });
+        let mut status: Option<String> = None;
+        for k in loading {
+            match self.store.status.get(k).map(String::as_str) {
+                Some("live") => {}
+                Some("not installed") if self.panel == Panel::Certificates => {
+                    status = Some("No certificates found. cert-manager may not be installed.".into())
+                }
+                Some("not installed") if self.panel == Panel::Databases => {}
+                Some(s) => status = Some(format!("{k}: {s}")),
+                _ if status.is_none() && !self.store.raw.contains_key(k) && !self.store.status.contains_key(k) && !self.source.demo => {
+                    status = Some("Loading…".into())
+                }
+                _ => {}
+            }
+        }
+
+        let body: AnyElement = if self.items.is_empty() {
+            div()
+                .p(px(20.))
+                .child(sans(12.).text_color(t::fg2()).child(status.unwrap_or_else(|| {
+                    if self.query.is_empty() { format!("No {} found.", info.title.to_lowercase()) } else { "Nothing matches.".into() }
+                })))
+                .into_any_element()
+        } else {
+            uniform_list(
+                "rows",
+                self.items.len(),
+                cx.processor(|this, range: std::ops::Range<usize>, _w, cx| {
+                    range.map(|ix| this.render_item(ix, cx)).collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.list_scroll)
+            .flex_1()
+            .pb(px(20.))
+            .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(tabs)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_item(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        match self.items[ix] {
+            Item::Header(g) => {
+                let collapsed = self.collapsed.get(&self.panel).map_or_else(|| self.panel.collapsed().contains(&g), |s| s.contains(&g));
+                let label = self.panel.groups().get(g).copied().unwrap_or("All");
+                let count = if g == usize::MAX { self.items.len() - 1 } else { self.counts[g] };
+                div()
+                    .id(("h", ix))
+                    .w_full()
+                    .h(px(ITEM_H))
+                    .pt(px(12.))
+                    .flex()
+                    .flex_col()
                     .child(
                         div()
-                            .id("dep-body")
-                            .overflow_y_scroll()
+                            .id(("hb", ix))
+                            .mx(px(20.))
                             .flex_1()
-                            .min_h(px(0.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_none()
-                                    .gap_1()
-                                    .p_4()
-                                    .child(kv(
-                                        "Replicas",
-                                        format!(
-                                            "{} ready · {} updated · {} desired",
-                                            d.ready, d.updated, d.desired
-                                        ),
-                                    ))
-                                    .child(kv("Selector", d.selector.clone()))
-                                    .children(d.images.iter().map(|i| kv("Image", i.clone())))
-                                    .child(kv("Age", age(d.created)))
-                                    .child(
-                                        div()
-                                            .pt_4()
-                                            .pb_1()
-                                            .text_xs()
-                                            .text_color(t::fg3())
-                                            .child(format!("PODS ({})", pods.len())),
-                                    )
-                                    .child(list),
-                            ),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(14.))
+                            .bg(if collapsed { t::white_a(0x0f) } else { t::elevated() })
+                            .border_1()
+                            .border_color(t::border())
+                            .map(|d| if collapsed { d.rounded(px(8.4)) } else { d.rounded_t(px(8.4)) })
+                            .cursor_pointer()
+                            .child(icon(if collapsed { "chevron-right" } else { "chevron-down" }, 12., t::fg2()))
+                            .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(label))
+                            .child(mono(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(count.to_string()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let set = this.collapsed_set();
+                                if !set.remove(&g) {
+                                    set.insert(g);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            }
+            Item::Row(r, last) => {
+                let id = self.rows[r].1.clone();
+                let view = match self.panel {
+                    Panel::Databases => panels::database_row(&self.store, &id),
+                    Panel::Issues => panels::issue_row(&self.store, &id),
+                    _ => panels::row(&self.store, &id),
+                };
+                let selected = self.selected.as_ref() == Some(&id);
+                let cursor = self.cursor == Some(ix);
+                let inner = div()
+                    .id(("r", ix))
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .pl(px(12.))
+                    .pr(px(12.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if selected { t::accent() } else { t::transparent() })
+                    .when(selected, |d| d.bg(t::accent_dim()))
+                    .when(cursor && !selected, |d| d.bg(t::hover()))
+                    .hover(|s| s.bg(t::hover()))
+                    .cursor_pointer()
+                    .children(view.map(|v| self.row_contents(v)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.cursor = Some(ix);
+                        let sel = Some(id.clone());
+                        this.select(if this.selected == sel { None } else { sel });
+                        cx.notify();
+                    }));
+                div()
+                    .id(("rw", ix))
+                    .w_full()
+                    .h(px(ITEM_H))
+                    .flex()
+                    .px(px(20.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .border_x_1()
+                            .border_color(t::border())
+                            .px(px(7.))
+                            .pt(px(3.))
+                            .pb(px(if last { 6. } else { 3. }))
+                            .when(last, |d| d.border_b_1().rounded_b(px(8.4)))
+                            .child(inner),
                     )
                     .into_any_element()
             }
         }
+    }
+
+    fn row_contents(&self, v: RowView) -> impl IntoElement {
+        let narrow = self.selected.is_some();
+        let mut name = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(180.))
+            .overflow_hidden()
+            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).truncate().child(v.name));
+        if let Some((sub, c)) = v.sub {
+            name = name.child(sans(11.).text_color(c).truncate().child(sub));
+        }
+        let mut row = div().flex().flex_1().items_center().gap(px(16.)).min_w(px(0.)).child(dot(v.dot, v.hollow)).child(name);
+        for cell in v.cells.into_iter().filter(|c| !narrow || c.keep_narrow()) {
+            row = row.child(render_cell(cell));
+        }
+        row
+    }
+
+    fn render_placeholder(&self) -> AnyElement {
+        let info = self.panel.info();
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(self.page_header(info.title, None).border_b_1().border_color(t::border()))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .size(px(46.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(t::accent_dim())
+                            .child(icon(info.icon, 20., t::accent())),
+                    )
+                    .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Not in the GPUI prototype"))
+                    .child(
+                        sans(12.)
+                            .text_color(t::fg2())
+                            .max_w(px(420.))
+                            .text_center()
+                            .line_height(px(18.))
+                            .child("This page installs, edits or runs things, or needs Rigel's server. The prototype is read-only, so it stays in the Electron app for now."),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // ── overview ───────────────────────────────────────────────────────────
+
+    fn render_overview(&self, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.store;
+        let ns_ok = |ns: &str| self.ns.as_ref().is_none_or(|n| n == ns);
+        let pods: Vec<_> = s.pods.values().filter(|p| ns_ok(&p.namespace)).collect();
+        let deps = s.deployments.values().filter(|d| ns_ok(&d.namespace)).count();
+        let ready_nodes = s.nodes.values().filter(|n| n.ready).count();
+        let dbs = s.of("clusters.postgresql.cnpg.io").len()
+            + s.of("statefulsets").values().filter(|v| {
+                v["metadata"]["ownerReferences"][0]["kind"] != "Cluster"
+                    && {
+                        let img = panels::js(&v["spec"]["template"]["spec"]["containers"][0], &["image"]);
+                        img.contains("postgres") || img.contains("redis")
+                    }
+            }).count();
+        let mut by_group = [0usize; 4];
+        for p in &pods {
+            by_group[panels::pod_group(p)] += 1;
+        }
+        let stat = |id: &'static str, ic: &'static str, value: String, label: &'static str, extra: Option<AnyElement>, to: Panel| {
+            div()
+                .id(id)
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(10.))
+                .h(px(36.))
+                .cursor_pointer()
+                .child(icon(ic, 16., t::fg3()))
+                .child(mono(20.).font_weight(FontWeight::BOLD).child(value))
+                .child(sans(14.).text_color(t::fg2()).child(label))
+                .children(extra)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.navigate(to);
+                    cx.notify();
+                }))
+        };
+        let vsep = || div().w(px(1.)).h(px(24.)).bg(t::border());
+        let pod_dots = div()
+            .flex()
+            .gap(px(3.))
+            .child(dot(t::ok(), false).size(px(6.)).when(by_group[2] == 0, |d| d.bg(t::border_strong())))
+            .child(dot(t::warn(), false).size(px(6.)).when(by_group[1] == 0, |d| d.bg(t::border_strong())))
+            .child(dot(t::bad(), false).size(px(6.)).when(by_group[0] == 0, |d| d.bg(t::border_strong())))
+            .into_any_element();
+        let strip = div()
+            .flex()
+            .items_center()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(10.))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border())
+            .child(stat("s1", "layers", deps.to_string(), "Deployments", None, Panel::Deployments))
+            .child(vsep())
+            .child(stat("s2", "box", pods.len().to_string(), "Pods", Some(pod_dots), Panel::Pods))
+            .child(vsep())
+            .child(stat("s3", "server", format!("{ready_nodes}/{}", s.nodes.len()), "Nodes", None, Panel::Nodes))
+            .child(vsep())
+            .child(stat("s4", "database", dbs.to_string(), "Databases", None, Panel::Databases))
+            .child(vsep())
+            .child(stat("s5", "activity", s.events.len().to_string(), "Events", None, Panel::Events));
+
+        // Node overview: CPU and memory per node, or why it's empty.
+        let mut nodes = div().flex().flex_col().gap(px(10.));
+        if s.node_usage.is_empty() {
+            nodes = nodes.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(28.))
+                    .child(div().w(px(28.)).h(px(1.)).bg(t::border_strong()))
+                    .child(sans(12.).text_color(t::fg2()).child(
+                        if self.source.demo { "Waiting for the first metrics sample…" } else { "Live node metrics aren't available. Install metrics-server to see CPU and memory." },
+                    )),
+            );
+        } else {
+            for n in s.nodes.values().take(16) {
+                let (cpu, mem) = s.node_usage.get(&n.name).copied().unwrap_or_default();
+                let cpu_pct = cpu / crate::source::cpu_milli(&n.cpu).max(1.) * 100.;
+                let mem_pct = mem / crate::source::mem_mi(&n.memory).max(1.) * 100.;
+                let bar = |pct: f32| {
+                    div()
+                        .flex_1()
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(t::border())
+                        .child(div().h_full().rounded_full().w(gpui::relative(pct.clamp(0., 100.) / 100.)).bg(if pct > 85. { t::bad() } else if pct > 70. { t::warn() } else { t::accent() }))
+                };
+                nodes = nodes.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(dot(if n.ready { t::ok() } else { t::bad() }, false))
+                        .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(180.)).truncate().child(n.name.clone()))
+                        .child(sans(11.).text_color(t::fg3()).w(px(28.)).child("CPU"))
+                        .child(bar(cpu_pct))
+                        .child(mono(11.).text_color(t::fg2()).w(px(40.)).child(format!("{cpu_pct:.0}%")))
+                        .child(sans(11.).text_color(t::fg3()).w(px(28.)).child("MEM"))
+                        .child(bar(mem_pct))
+                        .child(mono(11.).text_color(t::fg2()).w(px(40.)).child(format!("{mem_pct:.0}%"))),
+                );
+            }
+        }
+
+        let warnings = self.warnings_last_hour();
+        let mut warn_list = div().flex().flex_col().gap(px(8.));
+        if warnings.is_empty() {
+            warn_list = warn_list.child(sans(12.).text_color(t::fg2()).child("No warning events."));
+        }
+        for e in warnings.iter().take(8) {
+            warn_list = warn_list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(dot(t::warn(), false))
+                    .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::warn()).w(px(130.)).truncate().child(e.reason.clone()))
+                    .child(mono(11.).w(px(240.)).truncate().child(e.object.clone()))
+                    .child(sans(12.).text_color(t::fg2()).flex_1().truncate().child(e.message.clone()))
+                    .child(sans(11.).text_color(t::fg3()).child(ago(e.last))),
+            );
+        }
+
+        let issues = panels::issues(s);
+        let mut issue_list = div().flex().flex_col().gap(px(4.));
+        if issues.is_empty() {
+            issue_list = issue_list.child(sans(12.).text_color(t::fg2()).child("Nothing needs attention."));
+        }
+        for (i, (sev, title, _, detail, id)) in issues.into_iter().filter(|i| ns_ok(&i.4.1.0)).take(8).enumerate() {
+            let target = match id.0 {
+                "deployments" => Panel::Deployments,
+                "nodes" => Panel::Nodes,
+                "persistentvolumeclaims" => Panel::Storage,
+                "ingresses" => Panel::Ingresses,
+                _ => Panel::Issues,
+            };
+            issue_list = issue_list.child(
+                div()
+                    .id(("iss", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(34.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t::hover()))
+                    .child(dot([t::bad(), t::warn(), t::accent()][sev], false))
+                    .child(sans(13.).font_weight(FontWeight::SEMIBOLD).w(px(210.)).truncate().child(title))
+                    .child(mono(11.).text_color(t::fg2()).w(px(220.)).truncate().child(id.1.1.clone()))
+                    .child(sans(12.).text_color(t::fg2()).flex_1().truncate().child(detail))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate(target);
+                        this.select(Some(id.clone()));
+                        cx.notify();
+                    })),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(self.page_header("Overview", None))
+            .child(
+                div().id("overview-scroll").flex_1().overflow_y_scroll().child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap(px(20.))
+                        .px(px(24.))
+                        .pb(px(24.))
+                        .child(strip)
+                        .child(card("server", "Needs attention", None, issue_list))
+                        .child(card("server", "Node overview", None, nodes))
+                        .child(card("triangle-alert", "Recent warnings", Some("Last hour"), warn_list)),
+                ),
+            )
+            .into_any_element()
+    }
+
+    // ── drawer ─────────────────────────────────────────────────────────────
+
+    fn render_drawer(&self, id: RowId, _w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.store;
+        let (kind, key) = &id;
+        let mut dot_color = t::fg3();
+        let mut sub = String::new();
+        let mut body = div().flex().flex_col();
+        let mut buttons = div().flex().gap(px(8.));
+        let mut raw: Option<&serde_json::Value> = None;
+        let mut labels: Vec<(String, String)> = Vec::new();
+
+        let link = |cx: &mut Context<Self>, i: &'static str, label: String, to: Panel, target: RowId| {
+            div()
+                .id(SharedString::from(format!("link-{label}")))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(26.))
+                .px(px(8.))
+                .rounded(px(4.))
+                .bg(t::white_a(0x0d))
+                .border_1()
+                .border_color(t::border_strong())
+                .cursor_pointer()
+                .child(icon(i, 13., t::fg2()))
+                .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(label))
+                .child(icon("arrow-right", 13., t::fg2()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.navigate(to);
+                    this.select(Some(target.clone()));
+                    cx.notify();
+                }))
+        };
+
+        match *kind {
+            "pods" => {
+                let Some(p) = s.pods.get(key) else { return self.drawer_gone(cx) };
+                dot_color = panels::pod_color(p);
+                sub = format!("Created {} on {}", ago(p.created), if p.node.is_empty() { "no node yet" } else { &p.node });
+                labels = p.labels.clone();
+                buttons = buttons
+                    .child(ui::button("logs-btn", Some("scroll-text"), "Logs").on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))))
+                    .when(self.drawer_tab == DrawerTab::Logs, |d| {
+                        d.child(ui::button("details-btn", Some("info"), "Details").on_click(cx.listener(|this, _, _, cx| {
+                            this.drawer_tab = DrawerTab::Details;
+                            this.log_tail = None;
+                            cx.notify();
+                        })))
+                    });
+                if self.drawer_tab == DrawerTab::Logs {
+                    return self.drawer_frame(dot_color, key, sub, buttons, self.render_logs(cx), cx);
+                }
+                let mut containers = div().flex().flex_col().gap(px(10.));
+                for c in &p.containers {
+                    let (repo, tag) = split_image(&c.image);
+                    let color = if c.state == "running" && c.ready { t::ok() } else if c.state == "running" || c.state == "Completed" { t::warn() } else { t::bad() };
+                    containers = containers.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(dot(color, false).size(px(6.)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(c.name.clone()))
+                                    .child(mono(11.).text_color(t::fg2()).child(format!("{repo}:{tag}")))
+                                    .when(c.state != "running", |d| {
+                                        d.child(sans(11.).text_color(color).child(match &c.last_exit {
+                                            Some(l) => format!("{} · last exit {l}", c.state),
+                                            None => c.state.clone(),
+                                        }))
+                                    }),
+                            )
+                            .child(icon("rotate-cw", 12., t::fg3()))
+                            .child(mono(11.).text_color(if c.restarts > 0 { t::warn() } else { t::fg3() }).child(c.restarts.to_string())),
+                    );
+                }
+                let mut details = kv_list();
+                if let Some(d) = p.deployment_name().filter(|_| p.owner_kind == "ReplicaSet") {
+                    let k = (p.namespace.clone(), d.to_string());
+                    if s.deployments.contains_key(&k) {
+                        details = details.child(kv("Deployment", link(cx, "layers", d.to_string(), Panel::Deployments, ("deployments", k)).into_any_element()));
+                    }
+                }
+                if !p.node.is_empty() {
+                    details = details.child(kv("Node", link(cx, "server", p.node.clone(), Panel::Nodes, ("nodes", (String::new(), p.node.clone()))).into_any_element()));
+                }
+                details = details
+                    .child(kv_text("Pod IP", if p.ip.is_empty() { "—" } else { &p.ip }))
+                    .child(kv_text("Status", &p.status))
+                    .child(kv_text("Restarts", &p.restarts.to_string()));
+                if !p.cpu.is_empty() {
+                    details = details.child(kv("CPU", div().flex().items_center().gap(px(10.)).child(ui::sparkline(&p.cpu, 120.)).child(mono(12.).child(format!("{:.0}m · {:.0} MiB", p.cpu.last().unwrap(), p.mem_mi))).into_any_element()));
+                }
+                body = body.child(section("Container", containers)).child(section("Details", details));
+            }
+            "deployments" => {
+                let Some(d) = s.deployments.get(key) else { return self.drawer_gone(cx) };
+                let (h, why) = s.health(d);
+                dot_color = panels::health_color(h);
+                sub = format!("Created {}", ago(d.created));
+                let mut details = kv_list()
+                    .child(kv_text("Replicas", &format!("{} ready of {} · {} updated", d.ready, d.desired, d.updated)))
+                    .child(kv_text("Health", if why.is_empty() { h.label() } else { &why }))
+                    .child(kv_text("Selector", &d.selector));
+                for img in &d.images {
+                    details = details.child(kv_text("Image", img));
+                }
+                let mut pods = div().flex().flex_col().gap(px(2.));
+                for (k, p) in s.pods.range((d.namespace.clone(), d.name.clone())..).take_while(|(k, _)| k.0 == d.namespace && k.1.starts_with(&d.name)) {
+                    if p.deployment_name() != Some(d.name.as_str()) {
+                        continue;
+                    }
+                    let target: RowId = ("pods", k.clone());
+                    pods = pods.child(
+                        div()
+                            .id(SharedString::from(format!("dp-{}", p.name)))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .h(px(28.))
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t::hover()))
+                            .child(dot(panels::pod_color(p), false).size(px(6.)))
+                            .child(mono(12.).flex_1().truncate().child(p.name.clone()))
+                            .child(sans(11.).text_color(t::fg2()).child(p.status.clone()))
+                            .child(mono(11.).text_color(t::fg3()).child(age(p.created)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.navigate(Panel::Pods);
+                                this.select(Some(target.clone()));
+                                cx.notify();
+                            })),
+                    );
+                }
+                body = body.child(section("Details", details)).child(section("Pods", pods));
+            }
+            "nodes" => {
+                let Some(n) = s.nodes.get(key) else { return self.drawer_gone(cx) };
+                dot_color = if n.ready { t::ok() } else { t::bad() };
+                sub = format!("Joined {} · {}", ago(n.created), n.version);
+                let mut details = kv_list()
+                    .child(kv_text("Roles", &if n.roles.is_empty() { "worker".into() } else { n.roles.join(", ") }))
+                    .child(kv_text("Internal IP", &n.ip))
+                    .child(kv_text("Allocatable", &format!("{} CPU · {}", n.cpu, n.memory)))
+                    .child(kv_text("Scheduling", if n.unschedulable { "Cordoned" } else { "Accepting pods" }));
+                if let Some((c, m)) = s.node_usage.get(&n.name) {
+                    details = details.child(kv_text("Usage", &format!("{c:.0}m CPU · {:.1} GiB", m / 1024.)));
+                }
+                if !n.pressure.is_empty() {
+                    details = details.child(kv_text("Pressure", &n.pressure.join(", ")));
+                }
+                let pods: Vec<_> = s.pods.values().filter(|p| p.node == n.name).collect();
+                let mut list = div().flex().flex_col().gap(px(2.));
+                for p in pods.iter().take(200) {
+                    list = list.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .h(px(24.))
+                            .child(dot(panels::pod_color(p), false).size(px(6.)))
+                            .child(mono(12.).flex_1().truncate().child(p.name.clone()))
+                            .child(ns_pill(p.namespace.clone())),
+                    );
+                }
+                body = body.child(section("Details", details)).child(section(if pods.len() > 200 { "Pods (first 200)" } else { "Pods" }, list));
+            }
+            "events" => {
+                let Some(e) = s.events.get(key) else { return self.drawer_gone(cx) };
+                dot_color = if e.warning { t::warn() } else { t::fg3() };
+                sub = format!("{} · {}", e.reason, ago(e.last));
+                body = body.child(section(
+                    "Details",
+                    kv_list()
+                        .child(kv_text("Object", &e.object))
+                        .child(kv_text("Count", &e.count.to_string()))
+                        .child(kv_text("Message", &e.message)),
+                ));
+            }
+            "subjects" | "secrets-missing" | "configmaps-missing" => {
+                dot_color = t::bad();
+                sub = match *kind {
+                    "subjects" => "Who this is bound to".into(),
+                    _ => "Referenced but doesn't exist".into(),
+                };
+            }
+            other => {
+                let Some(v) = s.of(other).get(key) else { return self.drawer_gone(cx) };
+                raw = Some(v);
+                dot_color = t::ok();
+                sub = format!("Created {}", ago(panels::created(v)));
+                labels = v["metadata"]["labels"]
+                    .as_object()
+                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
+                    .unwrap_or_default();
+                let mut details = kv_list().child(kv_text("Kind", crate::kinds::spec(other).map_or(other, |k| k.kind)));
+                if other == "secrets" {
+                    details = details.child(kv_text("Type", js(v, &["type"])));
+                    let keys: Vec<&String> = v["data"].as_object().map(|m| m.keys().collect()).unwrap_or_default();
+                    details = details.child(kv_text("Keys", &keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")));
+                } else if other == "configmaps" {
+                    let keys: Vec<&String> = v["data"].as_object().map(|m| m.keys().collect()).unwrap_or_default();
+                    details = details.child(kv_text("Keys", &keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")));
+                }
+                body = body.child(section("Details", details));
+            }
+        }
+        if !labels.is_empty() {
+            let open = self.open_sections.contains("labels");
+            let mut l = div().flex().flex_wrap().gap(px(6.));
+            if open {
+                for (k, v) in &labels {
+                    l = l.child(ns_pill(format!("{k}={v}")));
+                }
+            }
+            body = body.child(collapsible("labels", "Labels", Some(labels.len()), open, l, cx));
+        }
+        if let Some(v) = raw {
+            let ann = v["metadata"]["annotations"].as_object().map_or(0, |m| m.len());
+            if ann > 0 {
+                let open = self.open_sections.contains("annotations");
+                let mut l = div().flex().flex_col().gap(px(4.));
+                if open {
+                    for (k, val) in v["metadata"]["annotations"].as_object().unwrap() {
+                        let val = val.as_str().unwrap_or_default();
+                        l = l.child(mono(11.).text_color(t::fg2()).child(format!("{k}: {}", if val.len() > 160 { &val[..160] } else { val })));
+                    }
+                }
+                body = body.child(collapsible("annotations", "Annotations", Some(ann), open, l, cx));
+            }
+            let open = self.open_sections.contains("raw");
+            let mut l = div().flex().flex_col();
+            if open {
+                let mut v = v.clone();
+                if *kind == "secrets" {
+                    if let Some(d) = v.get_mut("data").and_then(|d| d.as_object_mut()) {
+                        for val in d.values_mut() {
+                            *val = serde_json::Value::String("••••••".into());
+                        }
+                    }
+                }
+                let text = serde_json::to_string_pretty(&v).unwrap_or_default();
+                for line in text.lines().take(400) {
+                    l = l.child(mono(11.).text_color(t::fg2()).whitespace_nowrap().child(line.to_string()));
+                }
+            }
+            body = body.child(collapsible("raw", "Raw spec", None, open, l, cx));
+        }
+        let content = div().id("drawer-scroll").flex_1().overflow_y_scroll().child(body.flex_none()).into_any_element();
+        self.drawer_frame(dot_color, key, sub, buttons, content, cx)
+    }
+
+    fn drawer_gone(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .w(px(DRAWER_W))
+            .flex_none()
+            .p(px(20.))
+            .bg(t::elevated())
+            .border_l_1()
+            .border_color(t::border())
+            .child(sans(12.).text_color(t::fg2()).child("This object is gone."))
+            .child(
+                div().pt(px(10.)).child(ui::button("close-gone", Some("x"), "Close").on_click(cx.listener(|this, _, _, cx| {
+                    this.select(None);
+                    cx.notify();
+                }))),
+            )
+            .into_any_element()
+    }
+
+    fn drawer_frame(&self, color: Rgba, key: &Key, sub: String, buttons: gpui::Div, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(DRAWER_W))
+            .bg(t::elevated())
+            .border_l_1()
+            .border_color(t::border())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .p(px(18.))
+                    .border_b_1()
+                    .border_color(t::border())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(dot(color, false))
+                            .child(mono(16.).font_weight(FontWeight::BOLD).truncate().child(key.1.clone()))
+                            .when(!key.0.is_empty(), |d| d.child(ns_pill(key.0.clone())))
+                            .child(div().flex_1())
+                            .child(icon_button("close", "x", 26., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                                this.select(None);
+                                cx.notify();
+                            }))),
+                    )
+                    .child(sans(12.).text_color(t::fg2()).child(sub))
+                    .child(buttons),
+            )
+            .child(content)
+            .into_any_element()
     }
 
     fn render_logs(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1967,30 +1965,28 @@ impl RigelApp {
             .flex()
             .items_center()
             .justify_between()
-            .px_4()
-            .py_1()
-            .text_xs()
-            .text_color(t::fg3())
-            .child(format!("{} lines", self.logs.len()))
+            .h(px(32.))
+            .px(px(14.))
+            .border_b_1()
+            .border_color(t::border())
+            .child(mono(11.).text_color(t::fg3()).child(format!("{} lines", self.logs.len())))
             .child(
                 div()
                     .id("follow")
-                    .px_2()
+                    .px(px(8.))
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
                     .rounded(px(4.))
                     .cursor_pointer()
                     .border_1()
-                    .border_color(if self.follow {
-                        t::accent()
-                    } else {
-                        t::border()
-                    })
-                    .text_color(if self.follow { t::accent() } else { t::fg3() })
-                    .child(if self.follow { "following" } else { "follow" })
+                    .border_color(if self.follow { rgba_a(t::accent(), 0x4d) } else { t::border_strong() })
+                    .bg(if self.follow { rgba_a(t::accent(), 0x1f) } else { t::transparent() })
+                    .child(sans(11.).text_color(if self.follow { t::accent() } else { t::fg2() }).child(if self.follow { "Following" } else { "Follow" }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.follow = !this.follow;
                         if this.follow && !this.logs.is_empty() {
-                            this.logs_scroll
-                                .scroll_to_item(this.logs.len() - 1, ScrollStrategy::Bottom);
+                            this.logs_scroll.scroll_to_item(this.logs.len() - 1, ScrollStrategy::Bottom);
                         }
                         cx.notify();
                     })),
@@ -2009,17 +2005,7 @@ impl RigelApp {
                         } else {
                             t::fg2()
                         };
-                        Some(
-                            mono()
-                                .w_full()
-                                .px_4()
-                                .h(px(18.))
-                                .whitespace_nowrap()
-                                .truncate()
-                                .text_color(color)
-                                .child(line.clone())
-                                .into_any_element(),
-                        )
+                        Some(mono(11.).w_full().px(px(14.)).h(px(18.)).whitespace_nowrap().truncate().text_color(color).child(line.clone()).into_any_element())
                     })
                     .collect::<Vec<_>>()
             }),
@@ -2044,4 +2030,155 @@ impl RigelApp {
             .child(list)
             .into_any_element()
     }
+}
+
+// ── free helpers ───────────────────────────────────────────────────────────
+
+fn rgba_a(c: Rgba, a: u8) -> Rgba {
+    Rgba { a: a as f32 / 255., ..c }
+}
+
+fn render_cell(cell: Cell) -> AnyElement {
+    match cell {
+        Cell::Text { text, w, color, mono: m } => (if m { mono(11.) } else { sans(12.) })
+            .w(px(w))
+            .flex_none()
+            .truncate()
+            .text_color(color)
+            .child(text)
+            .into_any_element(),
+        Cell::Image { repo, tag, w } => mono(11.)
+            .w(px(w))
+            .flex_none()
+            .flex()
+            .overflow_hidden()
+            .child(div().text_color(t::fg2()).truncate().child(repo))
+            .child(div().flex_none().child(tag))
+            .into_any_element(),
+        Cell::Ns(ns) => div().w(px(110.)).flex_none().flex().child(ns_pill(ns)).into_any_element(),
+        Cell::Bar { ready, desired, color } => div().w(px(48.)).flex_none().child(ui::replica_bar(ready, desired, color)).into_any_element(),
+        Cell::Ready(text) => mono(11.)
+            .w(px(56.))
+            .flex_none()
+            .flex()
+            .justify_end()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t::fg2())
+            .child(text)
+            .into_any_element(),
+        Cell::Spark(samples) => ui::sparkline(&samples, 96.).into_any_element(),
+        Cell::Restarts(n) => div()
+            .w(px(44.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(icon("rotate-cw", 11., if n > 0 { t::warn() } else { t::fg3() }))
+            .child(mono(11.).text_color(if n > 0 { t::warn() } else { t::fg3() }).child(n.to_string()))
+            .into_any_element(),
+    }
+}
+
+fn card(ic: &'static str, title: &'static str, chip: Option<&'static str>, body: gpui::Div) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .p(px(18.))
+        .rounded(px(10.))
+        .bg(t::elevated())
+        .border_1()
+        .border_color(t::border())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .size(px(30.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(t::white_a(0x12))
+                        .child(icon(ic, 16., t::fg())),
+                )
+                .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().flex_1())
+                .children(chip.map(|c| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(30.))
+                        .px(px(10.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(t::border_strong())
+                        .child(icon("history", 13., t::fg2()))
+                        .child(sans(12.).text_color(t::fg2()).child(c))
+                })),
+        )
+        .child(body)
+}
+
+fn section(title: &'static str, body: impl IntoElement) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(16.))
+        .border_b_1()
+        .border_color(t::border())
+        .child(ui::section_title(title))
+        .child(body)
+}
+
+fn collapsible(id: &'static str, title: &'static str, count: Option<usize>, open: bool, body: gpui::Div, cx: &mut Context<RigelApp>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .border_b_1()
+        .border_color(t::border())
+        .child(
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(37.))
+                .px(px(18.))
+                .cursor_pointer()
+                .hover(|s| s.bg(t::hover()))
+                .child(icon(if open { "chevron-down" } else { "chevron-right" }, 13., t::fg2()))
+                .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(title))
+                .children(count.map(|n| mono(11.).text_color(t::fg3()).child(n.to_string())))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.open_sections.remove(id) {
+                        this.open_sections.insert(id);
+                    }
+                    cx.notify();
+                })),
+        )
+        .when(open, |d| d.child(body.px(px(18.)).pb(px(14.))))
+        .into_any_element()
+}
+
+fn kv_list() -> gpui::Div {
+    div().flex().flex_col().gap(px(10.))
+}
+
+fn kv(label: &'static str, value: AnyElement) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(sans(11.).text_color(t::fg3()).w(px(110.)).flex_none().child(label))
+        .child(value)
+}
+
+fn kv_text(label: &'static str, value: &str) -> gpui::Div {
+    kv(label, mono(12.).flex_1().text_color(t::fg()).child(value.to_string()).into_any_element())
 }

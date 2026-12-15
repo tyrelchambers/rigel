@@ -1,0 +1,255 @@
+//! Small building blocks that mirror the web app's components: icons, pills,
+//! keyboard chips, buttons, selects and section titles.
+
+use gpui::{
+    Div, FontWeight, Rgba, SharedString, Stateful, Svg, div, prelude::*, px, svg,
+};
+
+use crate::theme::{self as t, MONO, SANS};
+
+/// A Lucide icon from `assets/icons`, tinted with `color`.
+pub fn icon(name: &'static str, size: f32, color: Rgba) -> Svg {
+    svg()
+        .path(SharedString::new_static(icon_path(name)))
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+fn icon_path(name: &'static str) -> &'static str {
+    // The asset source answers "icons/<name>.svg"; keep the strings static.
+    match name {
+        "activity" => "icons/activity.svg",
+        "app-window" => "icons/app-window.svg",
+        "arrow-down" => "icons/arrow-down.svg",
+        "arrow-left" => "icons/arrow-left.svg",
+        "arrow-right" => "icons/arrow-right.svg",
+        "arrow-right-left" => "icons/arrow-right-left.svg",
+        "arrow-up" => "icons/arrow-up.svg",
+        "bell" => "icons/bell.svg",
+        "box" => "icons/box.svg",
+        "boxes" => "icons/boxes.svg",
+        "calendar" => "icons/calendar.svg",
+        "chevron-down" => "icons/chevron-down.svg",
+        "chevron-right" => "icons/chevron-right.svg",
+        "chevron-up" => "icons/chevron-up.svg",
+        "circle-alert" => "icons/circle-alert.svg",
+        "circle-check" => "icons/circle-check.svg",
+        "clock" => "icons/clock.svg",
+        "copy" => "icons/copy.svg",
+        "cpu" => "icons/cpu.svg",
+        "database" => "icons/database.svg",
+        "ellipsis" => "icons/ellipsis.svg",
+        "eye" => "icons/eye.svg",
+        "file-input" => "icons/file-input.svg",
+        "file-plus" => "icons/file-plus.svg",
+        "file-text" => "icons/file-text.svg",
+        "folder-tree" => "icons/folder-tree.svg",
+        "gauge" => "icons/gauge.svg",
+        "git-branch" => "icons/git-branch.svg",
+        "globe" => "icons/globe.svg",
+        "hard-drive" => "icons/hard-drive.svg",
+        "history" => "icons/history.svg",
+        "info" => "icons/info.svg",
+        "key-round" => "icons/key-round.svg",
+        "layers" => "icons/layers.svg",
+        "layout-grid" => "icons/layout-grid.svg",
+        "list-checks" => "icons/list-checks.svg",
+        "lock-open" => "icons/lock-open.svg",
+        "lock" => "icons/lock.svg",
+        "memory-stick" => "icons/memory-stick.svg",
+        "monitor" => "icons/monitor.svg",
+        "network" => "icons/network.svg",
+        "package" => "icons/package.svg",
+        "play" => "icons/play.svg",
+        "plus" => "icons/plus.svg",
+        "puzzle" => "icons/puzzle.svg",
+        "receipt" => "icons/receipt.svg",
+        "refresh-cw" => "icons/refresh-cw.svg",
+        "rotate-cw" => "icons/rotate-cw.svg",
+        "scroll-text" => "icons/scroll-text.svg",
+        "search" => "icons/search.svg",
+        "server" => "icons/server.svg",
+        "settings" => "icons/settings.svg",
+        "shield-check" => "icons/shield-check.svg",
+        "signpost" => "icons/signpost.svg",
+        "sliders-horizontal" => "icons/sliders-horizontal.svg",
+        "sparkles" => "icons/sparkles.svg",
+        "square-dashed" => "icons/square-dashed.svg",
+        "square-pen" => "icons/square-pen.svg",
+        "terminal" => "icons/terminal.svg",
+        "trash-2" => "icons/trash-2.svg",
+        "triangle-alert" => "icons/triangle-alert.svg",
+        "user-lock" => "icons/user-lock.svg",
+        "users" => "icons/users.svg",
+        "workflow" => "icons/workflow.svg",
+        _ => "icons/x.svg",
+    }
+}
+
+pub fn sans(size: f32) -> Div {
+    div().font_family(SANS).text_size(px(size))
+}
+
+pub fn mono(size: f32) -> Div {
+    div().font_family(MONO).text_size(px(size))
+}
+
+/// Status dot. Hollow for things that are idle on purpose (scaled to 0, finished).
+pub fn dot(color: Rgba, hollow: bool) -> Div {
+    let d = div().size(px(8.)).flex_none().rounded_full();
+    if hollow {
+        d.border(px(1.5)).border_color(t::fg3())
+    } else {
+        d.bg(color)
+    }
+}
+
+/// Namespace pill: Geist 10/500 on sunken, subtle border.
+pub fn ns_pill(text: impl Into<SharedString>) -> Div {
+    mono(10.)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t::fg2())
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(px(3.6))
+        .bg(t::sunken())
+        .border_1()
+        .border_color(t::border())
+        .child(text.into())
+}
+
+/// Count pill next to a page title.
+pub fn count_pill(n: usize) -> Div {
+    mono(12.)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t::fg2())
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(4.))
+        .bg(t::white_a(0x0d))
+        .border_1()
+        .border_color(t::border())
+        .child(n.to_string())
+}
+
+pub fn kbd(text: &'static str) -> Div {
+    mono(10.)
+        .text_color(t::fg3())
+        .px(px(4.))
+        .py(px(1.))
+        .rounded(px(3.))
+        .bg(t::elevated())
+        .border_1()
+        .border_color(t::border_strong())
+        .child(text)
+}
+
+/// Secondary button: white 5% fill, strong border.
+pub fn button(id: &'static str, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
+    sans(12.8)
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(30.))
+        .px(px(10.))
+        .rounded(px(4.8))
+        .bg(t::white_a(0x0d))
+        .border_1()
+        .border_color(t::border_strong())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t::fg())
+        .cursor_pointer()
+        .hover(|s| s.bg(t::white_a(0x17)))
+        .children(icon_name.map(|n| icon(n, 14., t::fg())))
+        .child(label.into())
+}
+
+/// Square icon button (header back/forward, sort direction, chat tools).
+pub fn icon_button(id: impl Into<gpui::ElementId>, name: &'static str, size: f32, color: Rgba) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|s| s.bg(t::hover()))
+        .child(icon(name, (size * 0.55).round(), color))
+}
+
+/// A select-looking box ("Group: Health ⌄").
+pub fn select(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, w: f32, h: f32) -> Stateful<Div> {
+    sans(12.)
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .w(px(w))
+        .h(px(h))
+        .px(px(12.))
+        .rounded(px(6.))
+        .bg(t::sunken())
+        .border_1()
+        .border_color(t::border())
+        .text_color(t::fg())
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .hover(|s| s.border_color(t::border_strong()))
+        .child(label.into())
+        .child(icon("chevron-down", 14., t::fg2()))
+}
+
+/// Uppercase section label in drawers and cards.
+pub fn section_title(text: &'static str) -> Div {
+    sans(10.)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t::fg3())
+        .child(text.to_uppercase())
+}
+
+/// Replica bar: 48x6, green when full, colored by health otherwise.
+pub fn replica_bar(ready: i64, desired: i64, color: Rgba) -> Div {
+    let frac = if desired <= 0 { 0.0 } else { (ready as f32 / desired as f32).clamp(0.0, 1.0) };
+    div()
+        .w(px(48.))
+        .h(px(6.))
+        .flex_none()
+        .rounded_full()
+        .bg(t::border())
+        .child(
+            div()
+                .h_full()
+                .w(px(48. * frac))
+                .rounded_full()
+                .bg(if frac >= 1.0 { t::ok() } else { color }),
+        )
+}
+
+/// CPU sparkline from the last samples, scaled to the largest.
+pub fn sparkline(samples: &[f32], w: f32) -> Div {
+    let n = (w / 3.) as usize;
+    let max = samples.iter().copied().fold(1.0f32, f32::max);
+    let mut row = div().flex().items_end().gap(px(1.)).h(px(16.)).w(px(w)).flex_none();
+    let start = samples.len().saturating_sub(n);
+    for _ in samples.len() - start..n {
+        row = row.child(div().w(px(2.)).h(px(1.)).bg(t::border()));
+    }
+    for v in &samples[start..] {
+        let h = (v / max * 16.).max(1.5);
+        row = row.child(div().w(px(2.)).h(px(h)).rounded(px(1.)).bg(t::accent()));
+    }
+    row
+}
+
+/// "12m ago" the way the web app writes ages.
+pub fn ago(t: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    match t {
+        None => "—".into(),
+        Some(_) => format!("{} ago", crate::model::age(t)),
+    }
+}

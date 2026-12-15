@@ -9,9 +9,11 @@ mod app;
 mod assets;
 mod kinds;
 mod model;
+mod panels;
 mod source;
 mod store;
 mod theme;
+mod ui;
 
 use gpui::{
     App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px,
@@ -35,7 +37,10 @@ fn main() {
         flag("--context"),
     );
 
-    gpui_platform::application().run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+        cx.text_system()
+            .add_fonts(theme::FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect())
+            .expect("bundled fonts");
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),

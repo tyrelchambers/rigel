@@ -72,6 +72,10 @@ pub struct Pod {
     /// Last ~32 CPU samples in millicores (from `kubectl top` or the demo).
     pub cpu: Vec<f32>,
     pub mem_mi: f32,
+    /// ConfigMaps, Secrets and PVCs the pod mounts or reads, as "cm/x", "secret/x", "pvc/x".
+    pub refs: Vec<String>,
+    pub labels: Vec<(String, String)>,
+    pub owner_kind: String,
 }
 
 impl Pod {
@@ -151,7 +155,59 @@ impl Pod {
             .as_str()
             .unwrap_or_default()
             .to_string();
+        let mut refs = Vec::new();
+        for vol in v["spec"]["volumes"].as_array().into_iter().flatten() {
+            if let Some(n) = vol["configMap"]["name"].as_str() {
+                refs.push(format!("cm/{n}"));
+            }
+            if let Some(n) = vol["secret"]["secretName"].as_str() {
+                refs.push(format!("secret/{n}"));
+            }
+            if let Some(n) = vol["persistentVolumeClaim"]["claimName"].as_str() {
+                refs.push(format!("pvc/{n}"));
+            }
+            for src in vol["projected"]["sources"].as_array().into_iter().flatten() {
+                if let Some(n) = src["configMap"]["name"].as_str() {
+                    refs.push(format!("cm/{n}"));
+                }
+                if let Some(n) = src["secret"]["name"].as_str() {
+                    refs.push(format!("secret/{n}"));
+                }
+            }
+        }
+        for c in v["spec"]["containers"].as_array().into_iter().flatten() {
+            for e in c["envFrom"].as_array().into_iter().flatten() {
+                if let Some(n) = e["configMapRef"]["name"].as_str() {
+                    refs.push(format!("cm/{n}"));
+                }
+                if let Some(n) = e["secretRef"]["name"].as_str() {
+                    refs.push(format!("secret/{n}"));
+                }
+            }
+            for e in c["env"].as_array().into_iter().flatten() {
+                if let Some(n) = e["valueFrom"]["configMapKeyRef"]["name"].as_str() {
+                    refs.push(format!("cm/{n}"));
+                }
+                if let Some(n) = e["valueFrom"]["secretKeyRef"]["name"].as_str() {
+                    refs.push(format!("secret/{n}"));
+                }
+            }
+        }
+        for p in v["spec"]["imagePullSecrets"].as_array().into_iter().flatten() {
+            if let Some(n) = p["name"].as_str() {
+                refs.push(format!("secret/{n}"));
+            }
+        }
+        refs.sort();
+        refs.dedup();
+        let labels = v["metadata"]["labels"]
+            .as_object()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
+            .unwrap_or_default();
         Pod {
+            refs,
+            labels,
+            owner_kind: v["metadata"]["ownerReferences"][0]["kind"].as_str().unwrap_or_default().to_string(),
             namespace: s(v, &["metadata", "namespace"]),
             name: s(v, &["metadata", "name"]),
             node: s(v, &["spec", "nodeName"]),
