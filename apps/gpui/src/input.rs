@@ -76,6 +76,12 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 impl TextInput {
+    /// Password field: shows one '*' per byte (so cursor offsets still line
+    /// up) and refuses copy and cut.
+    pub fn set_masked(&mut self, masked: bool) {
+        self.masked = masked;
+    }
+
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         TextInput {
             focus_handle: cx.focus_handle(),
@@ -87,6 +93,7 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            masked: false,
         }
     }
 
@@ -123,6 +130,7 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    masked: bool,
 }
 
 impl TextInput {
@@ -234,6 +242,9 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
@@ -241,6 +252,9 @@ impl TextInput {
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
@@ -591,6 +605,8 @@ impl Element for TextElement {
 
         let (display_text, text_color) = if content.is_empty() {
             (input.placeholder.clone(), t::fg3().into())
+        } else if input.masked {
+            (SharedString::from("*".repeat(content.len())), style.color)
         } else {
             (content, style.color)
         };

@@ -8,6 +8,7 @@
 mod actions;
 mod app;
 mod assets;
+mod forwards;
 mod assistant;
 mod chat;
 mod kinds;

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, MouseButton, SharedString, Subscription, Window, div, px};
+use gpui::{AnyElement, Context, Entity, Focusable, Rgba, FontWeight, MouseButton, SharedString, Subscription, Window, div, px};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -345,10 +345,19 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
             vec![s("apply"), s("-f"), s("-")]
         }
         "sshCommand" => {
-            if a.sudo == Some(true) {
-                return Err("sudo over ssh needs a password prompt, which the GPUI build doesn't have yet".into());
+            let host = need(a.host.as_deref().map(str::trim), "host")?;
+            let command = need(a.command.as_deref().map(str::trim), "command")?;
+            let sudo = a.sudo == Some(true);
+            if command.starts_with('-') {
+                return Err("sshCommand command can't start with -".into());
             }
-            return Ok(vec![s("-o"), s("BatchMode=yes"), need(a.host.as_deref(), "host")?, s("--"), need(a.command.as_deref(), "command")?]);
+            if sudo && (command == "sudo" || command.starts_with("sudo ") || command.starts_with("sudo\t")) {
+                return Err("With \"sudo\": true, write the command without the sudo prefix; Rigel adds it.".into());
+            }
+            if !ssh::enabled_hosts().iter().any(|h| *h == host) {
+                return Err(format!("{host} isn't enabled in Settings > AI agents > SSH hosts"));
+            }
+            return Ok(ssh::argv(&host, &command, sudo));
         }
         "purge" => return Err("removing an app (purge) isn't in the GPUI build yet".into()),
         "proposeRepoFix" | "mergePullRequest" | "adoptWorkload" => return Err(format!("{} isn't in the GPUI build yet", a.kind)),
@@ -361,6 +370,9 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
 /// The full argv that runs, program first.
 pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
     let args = build_args(a)?;
+    if a.kind == "sshCommand" {
+        return Ok(args);
+    }
     let mut v = vec![a.program().to_string()];
     if a.program() == "kubectl" && !context.is_empty() {
         v.push("--context".into());
@@ -385,7 +397,7 @@ pub fn shell_quote(argv: &[String]) -> String {
 }
 
 /// GUI apps on macOS start with a short PATH, so look in the usual places too.
-fn find_program(name: &str) -> PathBuf {
+pub fn find_program(name: &str) -> PathBuf {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         dirs.push(d.into());
@@ -400,6 +412,90 @@ fn find_program(name: &str) -> PathBuf {
 pub struct RunResult {
     pub ok: bool,
     pub output: String,
+}
+
+/// Run an ssh sudo action: the remote `sudo -S` prompt is answered with the
+/// password once, then stdin is closed. Markers are cut from the output.
+/// Mirrors the SudoGate in apps/server/src/actionRunManager.ts.
+pub fn execute_sudo(argv: &[String], password: &str) -> RunResult {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+    let mut cmd = Command::new(find_program(&argv[0]));
+    cmd.args(&argv[1..]).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return RunResult { ok: false, output: format!("could not start {}: {e}", argv[0]) },
+    };
+    let stdin = Arc::new(Mutex::new(child.stdin.take()));
+    let secret = Arc::new(Mutex::new(Some(password.to_string())));
+    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (stdin2, secret2) = (stdin.clone(), secret.clone());
+    let out_thread = std::thread::spawn(move || {
+        let mut text = String::new();
+        let mut buf = [0u8; 8192];
+        while let Ok(n) = out.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            // Any stdout means sudo is past its prompt.
+            stdin2.lock().unwrap().take();
+            secret2.lock().unwrap().take();
+            text.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        text
+    });
+    let mut errtext = String::new();
+    let mut pending = String::new();
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = err.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        pending.push_str(&String::from_utf8_lossy(&buf[..n]));
+        loop {
+            let p = pending.find(ssh::SUDO_PROMPT_MARKER);
+            let o = pending.find(ssh::SUDO_OK_MARKER);
+            match (p, o) {
+                (None, None) => break,
+                (_, Some(o)) if p.is_none_or(|p| o < p) => {
+                    pending.replace_range(o..o + ssh::SUDO_OK_MARKER.len(), "");
+                    stdin.lock().unwrap().take();
+                    secret.lock().unwrap().take();
+                }
+                (Some(p), _) => {
+                    let start = if pending[..p].ends_with("[sudo: ") { p - "[sudo: ".len() } else { p };
+                    let mut rest = pending[p + ssh::SUDO_PROMPT_MARKER.len()..].to_string();
+                    if let Some(r) = rest.strip_prefix("] Password: ").or_else(|| rest.strip_prefix("] Password:")) {
+                        rest = r.to_string();
+                    }
+                    pending = format!("{}{}", &pending[..start], rest);
+                    let mut si = stdin.lock().unwrap();
+                    if let (Some(pipe), Some(pw)) = (si.as_mut(), secret.lock().unwrap().take()) {
+                        let _ = pipe.write_all(format!("{pw}\n").as_bytes());
+                    }
+                    si.take();
+                }
+                _ => break,
+            }
+        }
+        // Keep a possible partial marker; flush whole lines.
+        if let Some(nl) = pending.rfind('\n') {
+            errtext.push_str(&pending[..=nl]);
+            pending = pending[nl + 1..].to_string();
+        }
+    }
+    errtext.push_str(&pending);
+    stdin.lock().unwrap().take();
+    let outtext = out_thread.join().unwrap_or_default();
+    let status = child.wait();
+    let mut text = outtext;
+    if !errtext.trim().is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&errtext);
+    }
+    RunResult { ok: status.map(|s| s.success()).unwrap_or(false), output: text.trim_end().to_string() }
 }
 
 /// Blocking: call from a background task.
@@ -430,6 +526,160 @@ pub fn execute(argv: &[String], stdin: Option<&str>) -> RunResult {
     }
 }
 
+/// SSH hosts and argv, ported from apps/server/src/ssh.ts and sshPolicy.ts.
+pub mod ssh {
+    use std::path::{Path, PathBuf};
+
+    pub const SUDO_PROMPT_MARKER: &str = "[rigel-sudo-prompt]";
+    pub const SUDO_OK_MARKER: &str = "[rigel-sudo-ok]";
+    pub const BATCH_ARGS: [&str; 7] = ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+
+    fn q(s: &str) -> String {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
+
+    pub fn argv(host: &str, command: &str, sudo: bool) -> Vec<String> {
+        let remote = if sudo {
+            format!(
+                "sh -c {}",
+                q(&format!("sudo -S -p {} -v && printf %s {} >&2 && exec </dev/null && sudo -n -- sh -c {}", q(SUDO_PROMPT_MARKER), q(SUDO_OK_MARKER), q(command)))
+            )
+        } else {
+            command.to_string()
+        };
+        let mut v = vec!["ssh".to_string()];
+        v.extend(BATCH_ARGS.iter().map(|s| s.to_string()));
+        v.extend(["--".into(), host.into(), remote]);
+        v
+    }
+
+    /// `Host` aliases (no wildcards) and `Include`s from an ssh config.
+    pub fn parse_config(text: &str) -> (Vec<String>, Vec<String>) {
+        let (mut aliases, mut includes) = (Vec::new(), Vec::new());
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (key, rest) = match line.find(|c: char| c.is_whitespace() || c == '=') {
+                Some(i) => (&line[..i], line[i..].trim_start_matches(|c: char| c.is_whitespace() || c == '=')),
+                None => continue,
+            };
+            let mut values = Vec::new();
+            let mut it = rest.chars().peekable();
+            while it.peek().is_some() {
+                while it.peek().is_some_and(|c| c.is_whitespace()) {
+                    it.next();
+                }
+                let Some(&c) = it.peek() else { break };
+                let mut v = String::new();
+                if c == '"' {
+                    it.next();
+                    for c in it.by_ref() {
+                        if c == '"' {
+                            break;
+                        }
+                        v.push(c);
+                    }
+                } else {
+                    while let Some(&c) = it.peek() {
+                        if c.is_whitespace() {
+                            break;
+                        }
+                        v.push(c);
+                        it.next();
+                    }
+                    if v.starts_with('#') {
+                        break;
+                    }
+                }
+                values.push(v);
+            }
+            match key.to_lowercase().as_str() {
+                "host" => aliases.extend(values.into_iter().filter(|v| !v.contains(['*', '?', '!']))),
+                "include" => includes.extend(values),
+                _ => {}
+            }
+        }
+        (aliases, includes)
+    }
+
+    fn home() -> PathBuf {
+        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    }
+
+    fn expand(inc: &str, ssh_dir: &Path) -> Vec<PathBuf> {
+        let p = if let Some(r) = inc.strip_prefix("~/") { home().join(r) } else if Path::new(inc).is_absolute() { PathBuf::from(inc) } else { ssh_dir.join(inc) };
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !name.contains('*') {
+            return vec![p];
+        }
+        // Wildcards in the last component only (the common `config.d/*`).
+        let (pre, post) = name.split_once('*').unwrap();
+        let mut out: Vec<PathBuf> = std::fs::read_dir(p.parent().unwrap_or(Path::new(".")))
+            .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).filter(|e| e.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with(pre) && n.ends_with(post) })).collect())
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    pub fn aliases() -> Vec<String> {
+        let ssh_dir = home().join(".ssh");
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        fn visit(path: PathBuf, depth: usize, ssh_dir: &Path, seen: &mut Vec<PathBuf>, out: &mut Vec<String>) {
+            if depth > 5 || seen.contains(&path) {
+                return;
+            }
+            seen.push(path.clone());
+            let Ok(text) = std::fs::read_to_string(&path) else { return };
+            let (aliases, includes) = parse_config(&text);
+            for a in aliases {
+                if !out.contains(&a) {
+                    out.push(a);
+                }
+            }
+            for inc in includes {
+                for p in expand(&inc, ssh_dir) {
+                    visit(p, depth + 1, ssh_dir, seen, out);
+                }
+            }
+        }
+        visit(ssh_dir.join("config"), 0, &ssh_dir, &mut seen, &mut out);
+        out
+    }
+
+    /// Where Electron keeps ssh-hosts.json: its userData dir, else ~/.rigel.
+    pub fn enabled_file() -> Vec<PathBuf> {
+        let mut v = Vec::new();
+        if let Some(d) = std::env::var_os("RIGEL_USER_DATA_DIR") {
+            v.push(PathBuf::from(d).join("ssh-hosts.json"));
+        }
+        v.push(home().join("Library/Application Support/Rigel/ssh-hosts.json"));
+        v.push(home().join(".config/Rigel/ssh-hosts.json"));
+        v.push(home().join(".rigel/ssh-hosts.json"));
+        v
+    }
+
+    /// Hosts the user enabled in Settings that still exist in ~/.ssh/config.
+    pub fn enabled_hosts() -> Vec<String> {
+        let known = aliases();
+        for f in enabled_file() {
+            if let Ok(text) = std::fs::read_to_string(&f) {
+                let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                return v["enabled"].as_array().into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| known.iter().any(|k| k == h)).map(String::from).collect();
+            }
+        }
+        Vec::new()
+    }
+}
+
+/// Kinds that can't run in a batch: they have their own flows. Same set as
+/// isBatchable in apps/web/src/panels/chat/chatLogic.ts.
+pub fn is_batchable(a: &Action) -> bool {
+    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix") && !(a.kind == "sshCommand" && a.sudo == Some(true))
+}
+
 // ── confirm sheet ──────────────────────────────────────────────────────────
 
 pub enum RunState {
@@ -443,6 +693,9 @@ pub struct Confirm {
     pub context: String,
     pub demo: bool,
     pub replicas: Option<Entity<TextInput>>,
+    /// sudo sshCommand only. Lives in the sheet, never logged or sent anywhere
+    /// but the remote sudo prompt.
+    pub password: Option<Entity<TextInput>>,
     pub state: RunState,
     _subs: Vec<Subscription>,
 }
@@ -481,7 +734,25 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         window.focus(&input.focus_handle(cx), cx);
         input
     });
-    if replicas.is_none() {
+    let sudo = action.kind == "sshCommand" && action.sudo == Some(true);
+    let password = sudo.then(|| {
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new("sudo password", cx);
+            i.set_masked(true);
+            i
+        });
+        subs.push(cx.subscribe_in(&input, window, |this: &mut RigelApp, _, ev: &InputEvent, window, cx| {
+            match ev {
+                InputEvent::Submit => run(this, cx),
+                InputEvent::Cancel => close(this, window, cx),
+                _ => {}
+            }
+            cx.notify();
+        }));
+        window.focus(&input.focus_handle(cx), cx);
+        input
+    });
+    if replicas.is_none() && password.is_none() {
         window.focus(&app.focus_handle(), cx);
     }
     app.confirm = Some(Confirm {
@@ -489,6 +760,7 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         demo: app.is_demo(),
         action,
         replicas,
+        password,
         state: RunState::Ready,
         _subs: subs,
     });
@@ -515,7 +787,16 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     let argv_shown = argv.clone();
     c.state = RunState::Running;
     let stdin = if a.kind == "applyManifest" { a.manifest.clone() } else { None };
-    let task = cx.background_spawn(async move { execute(&argv, stdin.as_deref()) });
+    let password = c.password.as_ref().map(|p| p.read(cx).text().to_string());
+    if let Some(p) = &c.password {
+        p.update(cx, |i, cx| i.set_text("", cx));
+    }
+    let task = cx.background_spawn(async move {
+        match password {
+            Some(pw) => execute_sudo(&argv, &pw),
+            None => execute(&argv, stdin.as_deref()),
+        }
+    });
     cx.spawn(async move |this, cx| {
         let res = task.await;
         let _ = this.update(cx, |app, cx| {
@@ -533,7 +814,13 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
 pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     let argv = c.argv(cx);
     let destructive = c.action.destructive();
-    let tone = if destructive { t::bad() } else { t::accent() };
+    let tone = if destructive {
+        t::bad()
+    } else if c.password.is_some() {
+        t::sudo()
+    } else {
+        t::accent()
+    };
     let cmd_text: SharedString = match &argv {
         Ok(v) => shell_quote(v).into(),
         Err(e) => format!("Can't run this: {e}").into(),
@@ -555,7 +842,9 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .child(icon(if destructive { "triangle-alert" } else { "play" }, 16., tone))
                 .child(sans(15.).font_weight(FontWeight::BOLD).flex_1().truncate().child(c.action.title())),
         )
-        .child(sans(12.).text_color(t::fg2()).child(if c.context.is_empty() {
+        .child(sans(12.).text_color(t::fg2()).child(if let Some(h) = c.action.host.as_ref().filter(|_| c.action.kind == "sshCommand") {
+            format!("This is the exact command that will run on {h}{}:", if c.password.is_some() { " with sudo" } else { "" })
+        } else if c.context.is_empty() {
             "Runs against the current kubeconfig context.".to_string()
         } else {
             format!("Runs against context {}. This exact command will run:", c.context)
@@ -587,6 +876,31 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         );
     }
 
+    if let (Some(pw), Some(h)) = (&c.password, c.action.host.as_ref()) {
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(sans(12.).font_weight(FontWeight::MEDIUM).child(format!("Sudo password for {h}")))
+                .child(
+                    div()
+                        .h(px(32.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(t::sunken())
+                        .border_1()
+                        .border_color(t::sudo())
+                        .font_family(t::MONO)
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .child(pw.clone()),
+                )
+                .child(sans(11.).text_color(t::fg3()).child("Leave empty if sudo doesn't ask for a password on this host.")),
+        );
+    }
     body = body.child(
         div()
             .id("confirm-cmd")
@@ -701,6 +1015,224 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         .into_any_element()
 }
 
+// ── batch confirm ──────────────────────────────────────────────────────────
+
+/// What a batch ran: (exact shell-quoted command, ok, output), in order.
+pub type BatchRan = Vec<(String, bool, String)>;
+type BatchDone = Box<dyn FnOnce(&mut RigelApp, BatchRan, Vec<String>, &mut Context<RigelApp>)>;
+
+pub enum BatchState {
+    Ready,
+    Running(usize),
+    Done,
+}
+
+/// Runs several chat actions after one review, like BatchConfirmSheet.tsx:
+/// each command is shown, they run in order and stop at the first failure.
+pub struct BatchConfirm {
+    pub actions: Vec<Action>,
+    pub argvs: Vec<Result<Vec<String>, String>>,
+    /// Labels of the actions that can't be batched (they need their own sheet).
+    pub skipped: Vec<String>,
+    pub ran: BatchRan,
+    pub demo: bool,
+    pub state: BatchState,
+    on_done: Option<BatchDone>,
+}
+
+/// Open the batch sheet. Non-batchable kinds (purge, applyManifest,
+/// proposeRepoFix, sudo ssh) are left out and reported back as skipped.
+/// `on_done` runs once the batch has finished (or stopped at a failure).
+pub fn open_batch_confirm(
+    app: &mut RigelApp,
+    actions: Vec<Action>,
+    window: &mut Window,
+    cx: &mut Context<RigelApp>,
+    on_done: impl FnOnce(&mut RigelApp, BatchRan, Vec<String>, &mut Context<RigelApp>) + 'static,
+) {
+    let context = app.kube_context();
+    let (batch, skip): (Vec<Action>, Vec<Action>) = actions.into_iter().partition(is_batchable);
+    let argvs = batch.iter().map(|a| full_argv(a, &context)).collect();
+    app.batch = Some(BatchConfirm {
+        actions: batch,
+        argvs,
+        skipped: skip.iter().map(|a| a.title()).collect(),
+        ran: Vec::new(),
+        demo: app.is_demo(),
+        state: BatchState::Ready,
+        on_done: Some(Box::new(on_done)),
+    });
+    window.focus(&app.focus_handle(), cx);
+    cx.notify();
+}
+
+pub fn close_batch(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) {
+    if matches!(app.batch.as_ref().map(|b| &b.state), Some(BatchState::Running(_))) {
+        return;
+    }
+    app.batch = None;
+    window.focus(&app.focus_handle(), cx);
+    cx.notify();
+}
+
+pub fn run_batch(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
+    let Some(b) = app.batch.as_mut() else { return };
+    if !matches!(b.state, BatchState::Ready) || b.demo || b.actions.is_empty() || b.argvs.iter().any(Result::is_err) {
+        return;
+    }
+    let jobs: Vec<Vec<String>> = b.argvs.iter().map(|a| a.clone().unwrap()).collect();
+    b.state = BatchState::Running(0);
+    cx.spawn(async move |this, cx| {
+        for (i, argv) in jobs.into_iter().enumerate() {
+            let shown = shell_quote(&argv);
+            let res = cx.background_spawn(async move { execute(&argv, None) }).await;
+            let ok = res.ok;
+            let alive = this.update(cx, |app, cx| {
+                if let Some(b) = app.batch.as_mut() {
+                    b.ran.push((shown, res.ok, res.output));
+                    b.state = BatchState::Running(i + 1);
+                }
+                cx.notify();
+            });
+            if alive.is_err() || !ok {
+                break;
+            }
+        }
+        let _ = this.update(cx, |app, cx| {
+            let Some(b) = app.batch.as_mut() else { return };
+            b.state = BatchState::Done;
+            let (ran, skipped, done) = (b.ran.clone(), b.skipped.clone(), b.on_done.take());
+            if let Some(f) = done {
+                f(app, ran, skipped, cx);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement {
+    let destructive = b.actions.iter().any(Action::destructive);
+    let tone = if destructive { t::bad() } else { t::accent() };
+    let n = b.actions.len();
+    let running = matches!(b.state, BatchState::Running(_));
+    let done = matches!(b.state, BatchState::Done);
+    let failed = b.ran.iter().any(|r| !r.1);
+    let can_run = n > 0 && !b.demo && matches!(b.state, BatchState::Ready) && b.argvs.iter().all(Result::is_ok);
+    let mut list = div().id("batch-list").flex().flex_col().gap(px(8.)).max_h(px(360.)).overflow_y_scroll();
+    for (i, (a, argv)) in b.actions.iter().zip(&b.argvs).enumerate() {
+        let result = b.ran.get(i);
+        let status: Option<(Rgba, &str)> = match result {
+            Some((_, true, _)) => Some((t::ok(), "done")),
+            Some((_, false, _)) => Some((t::bad(), "failed")),
+            None if matches!(b.state, BatchState::Running(j) if j == i) => Some((t::accent(), "running")),
+            None if failed => Some((t::fg3(), "not run")),
+            None => None,
+        };
+        list = list.child(
+            div()
+                .flex()
+                .flex_col()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t::border())
+                .bg(t::sunken())
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(12.))
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(t::border())
+                        .child(icon("terminal", 12., t::fg3()))
+                        .child(sans(11.5).font_weight(FontWeight::SEMIBOLD).flex_1().truncate().child(a.title()))
+                        .when(a.destructive(), |d| d.child(sans(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::bad()).child("DESTRUCTIVE")))
+                        .children(status.map(|(c, s)| sans(10.5).font_weight(FontWeight::SEMIBOLD).text_color(c).child(s))),
+                )
+                .child(match argv {
+                    Ok(v) => mono(11.5).px(px(12.)).py(px(8.)).child(format!("$ {}", shell_quote(v))),
+                    Err(e) => sans(11.5).px(px(12.)).py(px(8.)).text_color(t::bad()).child(e.clone()),
+                })
+                .children(
+                    result
+                        .filter(|r| !r.2.is_empty())
+                        .map(|r| mono(10.5).px(px(12.)).pb(px(8.)).text_color(if r.1 { t::fg2() } else { t::bad() }).child(r.2.clone())),
+                ),
+        );
+    }
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(18.))
+        .child(sans(15.).font_weight(FontWeight::BOLD).child(format!("Run {n} action{}", if n == 1 { "" } else { "s" })))
+        .child(sans(12.).text_color(t::fg2()).child("Review each command before it runs. They run in order and stop at the first failure. This cannot be undone."))
+        .child(list);
+    if !b.skipped.is_empty() {
+        body = body.child(sans(11.5).text_color(t::fg3()).child(format!("Not in this batch (each needs its own sheet): {}", b.skipped.join(", "))));
+    }
+    if b.demo {
+        body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));
+    }
+    let run_btn = div()
+        .id("batch-run")
+        .flex()
+        .items_center()
+        .h(px(30.))
+        .px(px(14.))
+        .rounded(px(4.8))
+        .bg(if can_run { tone } else { t::white_a(0x0d) })
+        .text_color(if can_run { t::inverse() } else { t::fg3() })
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(12.8))
+        .when(can_run, |d| d.cursor_pointer())
+        .child(if running { "Running…".to_string() } else { format!("Run all ({n})") })
+        .on_click(cx.listener(|this, _, _, cx| run_batch(this, cx)));
+    let footer = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(18.))
+        .py(px(12.))
+        .border_t_1()
+        .border_color(t::border())
+        .child(ui::kbd("esc"))
+        .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
+        .child(div().flex_1())
+        .child(ui::button("batch-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, window, cx| close_batch(this, window, cx))))
+        .when(!done, |d| d.child(run_btn));
+    div()
+        .id("batch-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(gpui::rgba(0x00000099))
+        .flex()
+        .justify_center()
+        .items_start()
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| close_batch(this, window, cx)))
+        .child(
+            div()
+                .id("batch")
+                .mt(px(100.))
+                .w(px(660.))
+                .rounded(px(10.))
+                .bg(t::elevated())
+                .border_1()
+                .border_color(if destructive { t::bad() } else { t::border_strong() })
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(body)
+                .child(footer),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -749,6 +1281,25 @@ mod tests {
     fn context_and_quoting() {
         let argv = full_argv(&a(json!({"kind":"suspendCronJob","name":"cj","namespace":"ops"})), "prod").unwrap();
         assert_eq!(shell_quote(&argv), r#"kubectl --context prod patch cronjob cj -n ops --type=merge -p '{"spec":{"suspend":true}}'"#);
+    }
+
+    #[test]
+    fn ssh_argv_matches_electron() {
+        assert_eq!(
+            ssh::argv("pi", "uptime", false).join(" "),
+            "ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -- pi uptime"
+        );
+        let v = ssh::argv("pi", "apt-get update", true);
+        let want = r#"sh -c 'sudo -S -p '\''[rigel-sudo-prompt]'\'' -v && printf %s '\''[rigel-sudo-ok]'\'' >&2 && exec </dev/null && sudo -n -- sh -c '\''apt-get update'\'''"#;
+        assert_eq!(v.last().unwrap(), want);
+        let (al, inc) = ssh::parse_config("Host pi nas *.lan\n  HostName 10.0.0.2\nInclude config.d/*\nhost = \"quoted one\" # c\n");
+        assert_eq!(al, vec!["pi", "nas", "quoted one"]);
+        assert_eq!(inc, vec!["config.d/*"]);
+        assert!(build_args(&a(json!({"kind":"sshCommand","host":"pi","command":"sudo ls","sudo":true}))).is_err());
+        assert!(build_args(&a(json!({"kind":"sshCommand","host":"pi","command":"-x"}))).is_err());
+        assert!(!is_batchable(&a(json!({"kind":"sshCommand","sudo":true}))));
+        assert!(!is_batchable(&a(json!({"kind":"applyManifest"}))));
+        assert!(is_batchable(&a(json!({"kind":"restart"}))));
     }
 
     #[test]

@@ -146,7 +146,7 @@ pub fn kbd(text: &'static str) -> Div {
 }
 
 /// Secondary button: white 5% fill, strong border.
-pub fn button(id: &'static str, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub fn button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
     sans(12.8)
         .id(id)
         .flex()
