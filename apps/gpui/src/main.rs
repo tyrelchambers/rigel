@@ -32,6 +32,11 @@ actions!(rigel, [Quit]);
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args: Vec<String> = std::env::args().collect();
+    // The guarded kubectl/helm/ssh shim; checked first and only as the first
+    // argument, since the agent's own args follow it.
+    if args.get(1).is_some_and(|a| a == "--guard") {
+        std::process::exit(assistant::guard::run_guard(&args[2..]));
+    }
     if args.iter().any(|a| a == "--pretooluse-hook") {
         assistant::policy::run_hook();
         return;

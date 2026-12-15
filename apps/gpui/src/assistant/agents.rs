@@ -1,0 +1,332 @@
+//! The AI agents Rigel can drive and their per-cluster auth config, ported from
+//! `apps/server/src/agentRegistry.ts`, `agentModels.ts` and the read side of
+//! `agentConfig.ts`.
+//!
+//! The config lives in the cluster's `rigel-user-config` Secret (namespace
+//! $HELMSMAN_NAMESPACE or "default"): `agents.json` holds the active agent and
+//! any API keys, `claude-oauth-token` the Claude subscription token. Provider
+//! logins (codex/gemini/opencode auth files) stay with the vendor CLIs.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+// ── registry (agentRegistry.ts) ────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStatus {
+    Available,
+    ComingSoon,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AgentDescriptor {
+    pub id: &'static str,
+    /// Product name, e.g. "Claude Code".
+    pub label: &'static str,
+    pub vendor: &'static str,
+    pub status: AgentStatus,
+    /// "subscription" | "apiKey", in display order.
+    pub auth_methods: &'static [&'static str],
+    pub install_url: &'static str,
+    pub install_label: &'static str,
+}
+
+const AGENTS: [AgentDescriptor; 4] = [
+    AgentDescriptor {
+        id: "claude",
+        label: "Claude Code",
+        vendor: "Anthropic",
+        status: AgentStatus::Available,
+        auth_methods: &["subscription", "apiKey"],
+        install_url: "https://docs.anthropic.com/en/docs/claude-code/overview",
+        install_label: "Install Claude Code",
+    },
+    AgentDescriptor {
+        id: "codex",
+        label: "Codex",
+        vendor: "OpenAI",
+        status: AgentStatus::Available,
+        auth_methods: &["subscription", "apiKey"],
+        install_url: "https://github.com/openai/codex",
+        install_label: "Install Codex",
+    },
+    AgentDescriptor {
+        id: "gemini",
+        label: "Gemini",
+        vendor: "Google",
+        status: AgentStatus::Available,
+        auth_methods: &["subscription", "apiKey"],
+        install_url: "https://github.com/google-gemini/gemini-cli",
+        install_label: "Install Gemini CLI",
+    },
+    AgentDescriptor {
+        id: "opencode",
+        label: "OpenCode",
+        vendor: "OpenCode",
+        status: AgentStatus::Available,
+        // Login-managed (`opencode providers login`): no Rigel-managed key.
+        auth_methods: &["subscription"],
+        install_url: "https://opencode.ai",
+        install_label: "Install OpenCode",
+    },
+];
+
+pub fn list_agents() -> &'static [AgentDescriptor] {
+    &AGENTS
+}
+
+pub fn get_agent(id: &str) -> Option<&'static AgentDescriptor> {
+    AGENTS.iter().find(|a| a.id == id)
+}
+
+// ── models (agentModels.ts) ────────────────────────────────────────────────
+
+/// Claude model ids (`ALLOWED_MODELS`) and the bare aliases the CLI accepts.
+pub const CLAUDE_MODELS: [&str; 4] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001", "claude-fable-5-1"];
+const CLAUDE_ALIASES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
+pub const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// Curated: the codex CLI has no list-models command.
+pub const CODEX_MODELS: [&str; 3] = ["gpt-5-codex", "gpt-5.4", "gpt-5"];
+pub const CODEX_EFFORTS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
+/// Curated: gemini-cli has no list-models command (and no effort lever).
+pub const GEMINI_MODELS: [&str; 4] = ["gemini-3-pro", "gemini-3-flash", "gemini-2.5-pro", "gemini-2.5-flash"];
+/// OpenCode `--variant` levels.
+pub const OPENCODE_EFFORTS: [&str; 3] = ["low", "medium", "high"];
+
+/// A model string the `claude` CLI accepts. The other runners use it to skip a
+/// stale Claude selection rather than pass it as their own `-m`.
+pub fn is_claude_model(model: &str) -> bool {
+    CLAUDE_MODELS.contains(&model) || CLAUDE_ALIASES.contains(&model)
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AgentModels {
+    pub models: Vec<String>,
+    pub efforts: Vec<String>,
+}
+
+/// `parseOpencodeModels`: deduped, sorted `provider/model` lines.
+pub fn parse_opencode_models(stdout: &str) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for raw in stdout.split('\n') {
+        let line = super::policy::js_trim(raw);
+        if line.is_empty() || line.contains(super::policy::js_space) {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('/').collect();
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+            continue;
+        }
+        if !seen.iter().any(|s| s == line) {
+            seen.push(line.to_string());
+        }
+    }
+    // JS sort: by UTF-16 code units.
+    seen.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    seen
+}
+
+/// `captureCliStdout`: a short-lived listing command's stdout, "" when it
+/// can't start; killed after 10 s.
+fn capture_cli_stdout(cmd: &str, args: &[&str]) -> String {
+    let Ok(mut child) = Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+        return String::new();
+    };
+    let mut stdout = child.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().ok().flatten().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.wait();
+    String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned()
+}
+
+/// `agentModels`: what the composer's picker offers for an agent. opencode's
+/// models are discovered live (`opencode models`), so this can block.
+pub fn agent_models(id: &str) -> AgentModels {
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    match id {
+        "claude" => AgentModels { models: v(&CLAUDE_MODELS), efforts: v(&CLAUDE_EFFORTS) },
+        "codex" => AgentModels { models: v(&CODEX_MODELS), efforts: v(&CODEX_EFFORTS) },
+        "gemini" => AgentModels { models: v(&GEMINI_MODELS), efforts: Vec::new() },
+        "opencode" => AgentModels { models: parse_opencode_models(&capture_cli_stdout("opencode", &["models"])), efforts: v(&OPENCODE_EFFORTS) },
+        _ => AgentModels::default(),
+    }
+}
+
+// ── per-cluster config (agentConfig.ts) ────────────────────────────────────
+
+const USER_CONFIG_SECRET: &str = "rigel-user-config";
+const AGENTS_CONFIG_KEY: &str = "agents.json";
+const CLAUDE_TOKEN_KEY: &str = "claude-oauth-token";
+
+/// The `rigel-user-config` Secret's keys, decoded. Empty when the cluster
+/// can't be read or the Secret doesn't exist.
+#[derive(Debug, Clone, Default)]
+pub struct UserConfig {
+    pub data: HashMap<String, String>,
+}
+
+impl UserConfig {
+    fn get(&self, key: &str) -> &str {
+        self.data.get(key).map_or("", String::as_str)
+    }
+
+    pub fn agents(&self) -> AgentsConfig {
+        parse_agents_config(self.get(AGENTS_CONFIG_KEY))
+    }
+}
+
+/// Read `rigel-user-config` through the kubeconfig `context` (`readUserConfig`).
+pub fn read_user_config(context: Option<&str>) -> UserConfig {
+    use k8s_openapi::api::core::v1::Secret;
+    use kube::config::KubeConfigOptions;
+    let ns = std::env::var("HELMSMAN_NAMESPACE").unwrap_or_else(|_| "default".into());
+    let read = || -> Option<HashMap<String, String>> {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        rt.block_on(async {
+            let opts = KubeConfigOptions { context: context.map(String::from), ..Default::default() };
+            let config = kube::Config::from_kubeconfig(&opts).await.ok()?;
+            let client = kube::Client::try_from(config).ok()?;
+            let secret = kube::Api::<Secret>::namespaced(client, &ns).get_opt(USER_CONFIG_SECRET).await.ok()??;
+            Some(
+                secret
+                    .data
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(k, v)| (k, String::from_utf8_lossy(&v.0).into_owned()))
+                    .collect(),
+            )
+        })
+    };
+    UserConfig { data: read().unwrap_or_default() }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AgentAuthEntry {
+    /// "subscription" | "apiKey"
+    pub auth_method: Option<String>,
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentsConfig {
+    pub active_agent_id: String,
+    pub agents: HashMap<String, AgentAuthEntry>,
+}
+
+/// `parseAgentsConfig`: unparseable or missing = Claude, no keys.
+pub fn parse_agents_config(blob: &str) -> AgentsConfig {
+    let default = || AgentsConfig { active_agent_id: "claude".into(), agents: HashMap::new() };
+    let blob = if blob.is_empty() { "{}" } else { blob };
+    let Ok(parsed) = serde_json::from_str::<Value>(blob) else { return default() };
+    if parsed.is_null() {
+        return default();
+    }
+    let active_agent_id = match &parsed["activeAgentId"] {
+        Value::Null => "claude".to_string(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let agents = parsed["agents"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(id, e)| {
+            let s = |k: &str| e[k].as_str().map(String::from);
+            (id.clone(), AgentAuthEntry { auth_method: s("authMethod"), api_key: s("apiKey") })
+        })
+        .collect();
+    AgentsConfig { active_agent_id, agents }
+}
+
+/// The env vars to launch an agent's CLI with, per its active auth method
+/// (`claudeAuthEnv` / `codexAuthEnv` / `geminiAuthEnv` / `opencodeAuthEnv`).
+/// Subscriptions read the vendor CLI's own login, except Claude's token, where
+/// CLAUDE_CODE_OAUTH_TOKEN wins over the one saved in the Secret.
+pub fn auth_env(agent_id: &str, config: &UserConfig) -> Vec<(String, String)> {
+    let cfg = config.agents();
+    let api_key = cfg
+        .agents
+        .get(agent_id)
+        .filter(|e| e.auth_method.as_deref() == Some("apiKey"))
+        .and_then(|e| e.api_key.clone())
+        .filter(|k| !k.is_empty());
+    let var = match agent_id {
+        "claude" => "ANTHROPIC_API_KEY",
+        // `codex exec` reads CODEX_API_KEY, not OPENAI_API_KEY.
+        "codex" => "CODEX_API_KEY",
+        "gemini" => "GEMINI_API_KEY",
+        _ => return Vec::new(),
+    };
+    if let Some(key) = api_key {
+        return vec![(var.into(), key)];
+    }
+    if agent_id != "claude" {
+        return Vec::new();
+    }
+    let env_token = std::env::var("CLAUDE_CODE_OAUTH_TOKEN").ok().map(|t| super::policy::js_trim(&t).to_string()).filter(|t| !t.is_empty());
+    let token = env_token.or_else(|| Some(super::policy::js_trim(config.get(CLAUDE_TOKEN_KEY)).to_string()).filter(|t| !t.is_empty()));
+    token.map(|t| vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), t)]).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry() {
+        let ids: Vec<&str> = list_agents().iter().map(|a| a.id).collect();
+        assert_eq!(ids, ["claude", "codex", "gemini", "opencode"]);
+        assert!(list_agents().iter().all(|a| a.status == AgentStatus::Available && !a.auth_methods.is_empty()));
+        assert_eq!(get_agent("gemini").unwrap().auth_methods, ["subscription", "apiKey"]);
+        assert_eq!(get_agent("opencode").unwrap().auth_methods, ["subscription"]);
+        assert!(get_agent("openrouter").is_none());
+    }
+
+    #[test]
+    fn opencode_models() {
+        let out = "anthropic/claude-opus-4\n\nopenai/gpt-5\nanthropic/claude-opus-4\nSome header\nbad/two/slashes\n/x\ny/\n  openai/gpt-4o  \n";
+        assert_eq!(parse_opencode_models(out), ["anthropic/claude-opus-4", "openai/gpt-4o", "openai/gpt-5"]);
+        assert!(parse_opencode_models("\n  \n\t\n").is_empty());
+    }
+
+    #[test]
+    fn models_per_agent() {
+        assert_eq!(agent_models("claude").efforts, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(agent_models("codex").models, ["gpt-5-codex", "gpt-5.4", "gpt-5"]);
+        assert!(agent_models("gemini").efforts.is_empty());
+        assert_eq!(agent_models("nope"), AgentModels::default());
+    }
+
+    #[test]
+    fn agents_config_and_auth_env() {
+        assert_eq!(parse_agents_config("").active_agent_id, "claude");
+        assert_eq!(parse_agents_config("{").active_agent_id, "claude");
+        assert_eq!(parse_agents_config("null").active_agent_id, "claude");
+        let cfg = UserConfig {
+            data: [(
+                AGENTS_CONFIG_KEY.to_string(),
+                r#"{"activeAgentId":"codex","agents":{"codex":{"authMethod":"apiKey","apiKey":"sk-1"},"gemini":{"authMethod":"subscription","apiKey":"g"}}}"#.to_string(),
+            )]
+            .into(),
+        };
+        assert_eq!(cfg.agents().active_agent_id, "codex");
+        assert_eq!(auth_env("codex", &cfg), vec![("CODEX_API_KEY".to_string(), "sk-1".to_string())]);
+        assert!(auth_env("gemini", &cfg).is_empty());
+        assert!(auth_env("opencode", &cfg).is_empty());
+    }
+}

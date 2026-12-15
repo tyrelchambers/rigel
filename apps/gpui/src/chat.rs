@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::assistant::blocks::{self, SuggestedAction, SuggestedQuestion};
 use crate::assistant::bridge::{self, AgentEvent, MODELS, Turn, TurnOpts};
 use crate::assistant::suggestions::{self, Kind as ChipKind, SuggestedPrompt};
+use crate::assistant::agents;
 use crate::input::{InputEvent, TextInput};
 use crate::theme::{self as t, MONO, SANS};
 use crate::ui::{icon, icon_button, mono, sans};
@@ -37,6 +38,8 @@ use crate::ui::{icon, icon_button, mono, sans};
 pub enum ChatPaneEvent {
     /// The user clicked an action button: open the confirm sheet for it.
     RunAction(SuggestedAction),
+    /// "Run selected (N)": open the batch confirm for these (all batchable).
+    RunBatch(Vec<SuggestedAction>),
     /// The composer opened an @-mention picker: send `set_mentions` the live resources.
     WantMentions,
     Close,
@@ -174,8 +177,6 @@ const EMPTY_TURN_NOTICE: &str = "⚠︎ The assistant finished without replying.
 const THINKING_VERBS: [&str; 5] = ["Thinking", "Investigating", "Reasoning", "Inspecting", "Working"];
 const MAX_SESSIONS: usize = 50;
 const MAX_MESSAGES: usize = 200;
-/// The only agent this build runs; sessions are still keyed per agent like Electron.
-const AGENT: &str = "claude";
 
 /// Chat slash commands (`CHAT_COMMANDS`). /help and /clear are handled here;
 /// the rest go to the model as the prompt, as in Electron.
@@ -187,6 +188,20 @@ const CHAT_COMMANDS: [(&str, Option<&str>, &str); 6] = [
     ("restart", Some("<deployment>"), "Rollout-restart a deployment"),
     ("describe", Some("<type> <name>"), "Paste a kubectl describe into chat"),
 ];
+
+/// The visible ✓/✗ line after an action ran (`visibleSummary`).
+fn visible_summary(title: &str, code: i32, stdout: &str, stderr: &str) -> String {
+    let clip = |s: &str| {
+        let s = s.trim();
+        if s.chars().count() > 400 { format!("{}…", s.chars().take(400).collect::<String>()) } else { s.to_string() }
+    };
+    if code == 0 {
+        let body = clip(stdout);
+        format!("✓ {title} — {}", if body.is_empty() { "ok".into() } else { body })
+    } else {
+        format!("✗ {title} failed (exit {code}):\n{}", clip(stderr))
+    }
+}
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -252,16 +267,23 @@ pub struct ChatPane {
     conversation_id: String,
     created_at: u64,
     session_by_agent: HashMap<String, String>,
+    /// The agent turns run on (agents.json `activeAgentId`) and its picker lists.
+    active_agent: String,
+    agent_models: Vec<String>,
+    agent_efforts: Vec<String>,
     input: Entity<TextInput>,
     turn: Option<Turn>,
     started: Option<Instant>,
     live_thinking: String,
+    thinking_open: bool,
     context: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     scroll: ScrollHandle,
     open_tools: HashSet<String>,
     open_thinking: HashSet<String>,
+    /// Per assistant message: action indexes unticked from the batch.
+    deselected: HashMap<String, HashSet<usize>>,
     history: Option<Vec<ChatHistoryEntry>>,
     suggestions: Vec<SuggestedPrompt>,
     mentions: Vec<MentionCandidate>,
@@ -295,8 +317,13 @@ impl ChatPane {
                     cx.notify();
                 }
                 InputEvent::Cancel => {
-                    this.trigger = None;
-                    cx.notify();
+                    // Esc closes the typeahead, else interrupts a running turn.
+                    if this.trigger.is_some() {
+                        this.trigger = None;
+                        cx.notify();
+                    } else if this.turn.is_some() {
+                        this.stop(cx);
+                    }
                 }
                 _ => {}
             }
@@ -307,16 +334,21 @@ impl ChatPane {
             conversation_id: new_id(),
             created_at: now_ms(),
             session_by_agent: HashMap::new(),
+            active_agent: "claude".into(),
+            agent_models: bridge::MODELS.iter().map(|(id, _)| id.to_string()).collect(),
+            agent_efforts: bridge::EFFORTS.iter().map(|e| e.to_string()).collect(),
             input,
             turn: None,
             started: None,
             live_thinking: String::new(),
+            thinking_open: false,
             context,
             model: None,
             effort: None,
             scroll: ScrollHandle::new(),
             open_tools: HashSet::new(),
             open_thinking: HashSet::new(),
+            deselected: HashMap::new(),
             history: None,
             suggestions: Vec::new(),
             mentions: Vec::new(),
@@ -333,9 +365,24 @@ impl ChatPane {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(ctx) = this.update(cx, |p, _| p.context.clone()) else { break };
-                let chips = cx.background_executor().spawn(async move { suggestions::fetch(ctx.as_deref()) }).await;
+                let (chips, agent, models) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let agent = agents::read_user_config(ctx.as_deref()).agents().active_agent_id;
+                        let models = agents::agent_models(&agent);
+                        (suggestions::fetch(ctx.as_deref()), agent, models)
+                    })
+                    .await;
                 if this.update(cx, |p, cx| {
                     p.suggestions = chips;
+                    if p.active_agent != agent {
+                        // Another agent's model/effort picks don't carry over.
+                        p.model = None;
+                        p.effort = None;
+                    }
+                    p.active_agent = agent;
+                    p.agent_models = models.models;
+                    p.agent_efforts = models.efforts;
                     cx.notify();
                 }).is_err() {
                     break;
@@ -429,7 +476,7 @@ impl ChatPane {
             self.reset_conversation(cx);
         }
         self.messages.push(make_message("user", display.unwrap_or_else(|| prompt.clone())));
-        let session = if new_thread || fresh_session { None } else { self.session_by_agent.get(AGENT).cloned() };
+        let session = if new_thread || fresh_session { None } else { self.session_by_agent.get(&self.active_agent).cloned() };
         self.run(prompt, session, cx);
     }
 
@@ -459,21 +506,34 @@ impl ChatPane {
 
     /// Show how an approved action went and feed it back to the same session
     /// (`visibleSummary` + `chatFeedback`).
-    pub fn report_action_result(&mut self, label: &str, command: &str, code: i32, stdout: &str, stderr: &str, cx: &mut Context<Self>) {
-        let clip = |s: &str| {
-            let s = s.trim();
-            if s.chars().count() > 400 { format!("{}…", s.chars().take(400).collect::<String>()) } else { s.to_string() }
-        };
-        let text = if code == 0 {
-            let body = clip(stdout);
-            format!("✓ {label} — {}", if body.is_empty() { "ok".into() } else { body })
+    /// After a confirmed batch ran (in order, stopping at the first failure):
+    /// a ▶︎ line and a ✓/✗ summary per action, then one `batchFeedback` turn.
+    /// `ran` holds (label, exact command, ok, output).
+    pub fn report_batch_result(&mut self, ran: Vec<(String, String, bool, String)>, skipped: Vec<String>, cx: &mut Context<Self>) {
+        let mut runs = Vec::new();
+        for (label, command, ok, output) in ran {
+            self.messages.push(make_message("system", format!("▶︎ {command}")));
+            let (stdout, stderr) = if ok { (output, String::new()) } else { (String::new(), output) };
+            let code = if ok { 0 } else { 1 };
+            self.messages.push(make_message("system", visible_summary(&label, code, &stdout, &stderr)));
+            runs.push(blocks::BatchRun { command, code, stdout, stderr });
+        }
+        let feedback = blocks::batch_feedback(&runs, &skipped);
+        let session = self.session_by_agent.get(&self.active_agent).cloned();
+        if self.turn.is_none() {
+            self.run(feedback, session, cx);
         } else {
-            format!("✗ {label} failed (exit {code}):\n{}", clip(stderr))
-        };
+            self.persist();
+            cx.notify();
+        }
+    }
+
+    pub fn report_action_result(&mut self, label: &str, command: &str, code: i32, stdout: &str, stderr: &str, cx: &mut Context<Self>) {
+        let text = visible_summary(label, code, stdout, stderr);
         self.messages.push(make_message("system", text));
         let feedback = blocks::action_feedback(command, code, stdout, stderr);
         if self.turn.is_none() {
-            let session = self.session_by_agent.get(AGENT).cloned();
+            let session = self.session_by_agent.get(&self.active_agent).cloned();
             self.run(feedback, session, cx);
         } else {
             self.persist();
@@ -503,7 +563,7 @@ impl ChatPane {
         self.session_by_agent = e.session_by_agent;
         if self.session_by_agent.is_empty() {
             if let Some(s) = e.session_id {
-                self.session_by_agent.insert(AGENT.into(), s);
+                self.session_by_agent.insert(self.active_agent.clone(), s);
             }
         }
     }
@@ -518,7 +578,7 @@ impl ChatPane {
             title: derive_title(&self.messages),
             created_at: self.created_at,
             updated_at: now_ms(),
-            session_id: self.session_by_agent.get(AGENT).cloned(),
+            session_id: self.session_by_agent.get(&self.active_agent).cloned(),
             session_by_agent: self.session_by_agent.clone(),
             messages: self.messages[start..].to_vec(),
         };
@@ -542,7 +602,14 @@ impl ChatPane {
 
     fn run(&mut self, prompt: String, session_id: Option<String>, cx: &mut Context<Self>) {
         let context = self.context.clone().or_else(|| kube::config::Kubeconfig::read().ok().and_then(|k| k.current_context));
-        let opts = TurnOpts { context, session_id, model: self.model.clone(), effort: self.effort.clone() };
+        let opts = TurnOpts {
+            context,
+            session_id,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            ssh_hosts: crate::actions::ssh::enabled_hosts(),
+            ..Default::default()
+        };
         let (tx, mut rx) = unbounded::<AgentEvent>();
         self.turn = Some(bridge::start(prompt, opts, tx));
         self.started = Some(Instant::now());
@@ -593,7 +660,7 @@ impl ChatPane {
     fn apply(&mut self, e: AgentEvent) {
         match e {
             AgentEvent::Session(id) => {
-                self.session_by_agent.insert(AGENT.into(), id);
+                self.session_by_agent.insert(self.active_agent.clone(), id);
             }
             AgentEvent::Thinking(text) => self.live_thinking.push_str(&text),
             AgentEvent::Text(delta) => match self.messages.last_mut() {
@@ -660,21 +727,19 @@ impl ChatPane {
     }
 
     fn cycle_model(&mut self) {
-        let i = self.model.as_ref().and_then(|m| MODELS.iter().position(|(id, _)| id == m));
-        self.model = match i {
-            None => Some(MODELS[0].0.into()),
-            Some(i) if i + 1 < MODELS.len() => Some(MODELS[i + 1].0.into()),
-            Some(_) => None,
-        };
+        self.model = cycle(&self.agent_models, self.model.take());
     }
 
     fn cycle_effort(&mut self) {
-        let i = self.effort.as_ref().and_then(|e| bridge::EFFORTS.iter().position(|x| x == e));
-        self.effort = match i {
-            None => Some(bridge::EFFORTS[0].into()),
-            Some(i) if i + 1 < bridge::EFFORTS.len() => Some(bridge::EFFORTS[i + 1].into()),
-            Some(_) => None,
-        };
+        self.effort = cycle(&self.agent_efforts, self.effort.take());
+    }
+}
+
+/// Next value in `list`, then back to the agent's default (None).
+fn cycle(list: &[String], cur: Option<String>) -> Option<String> {
+    match cur.and_then(|c| list.iter().position(|x| *x == c)) {
+        None => list.first().cloned(),
+        Some(i) => list.get(i + 1).cloned(),
     }
 }
 
@@ -698,18 +763,6 @@ impl Render for ChatPane {
                     },
                 });
             }
-            if running {
-                let started = self.started.map_or(0, |s| s.elapsed().as_millis());
-                let verb = THINKING_VERBS[(started / 2500) as usize % THINKING_VERBS.len()];
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(icon("sparkles", 13., t::accent()))
-                        .child(sans(12.).text_color(t::fg3()).child(format!("{verb}… {}s", (started as f64 / 1000.).round() as u64))),
-                );
-            }
         }
 
         div()
@@ -719,6 +772,7 @@ impl Render for ChatPane {
             .bg(t::elevated())
             .child(self.render_header(cx))
             .child(body)
+            .when(running, |d| d.child(self.render_thinking_pane(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
             .child(self.render_composer(running, cx))
@@ -727,7 +781,7 @@ impl Render for ChatPane {
 
 impl ChatPane {
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let session = self.session_by_agent.get(AGENT).map(|s| s.chars().take(8).collect::<String>());
+        let session = self.session_by_agent.get(&self.active_agent).map(|s| s.chars().take(8).collect::<String>());
         div()
             .flex()
             .flex_none()
@@ -839,8 +893,8 @@ impl ChatPane {
         if !parsed.display.is_empty() {
             col = col.child(markdown(&parsed.display));
         }
-        for (ai, a) in parsed.actions.iter().enumerate() {
-            col = col.child(self.action_button(mi, ai, a, streaming, cx));
+        if !parsed.actions.is_empty() {
+            col = col.child(self.action_list(mi, &m.id, &parsed.actions, streaming, cx));
         }
         for (qi, q) in parsed.questions.iter().enumerate() {
             col = col.child(self.question_card(mi, qi, q, streaming, cx));
@@ -851,36 +905,131 @@ impl ChatPane {
         col.into_any_element()
     }
 
+    /// `SuggestedActionList`: the buttons, plus batch checkboxes and
+    /// All / None / Run selected (N) when two or more are batchable.
+    fn action_list(&self, mi: usize, msg_id: &str, actions: &[SuggestedAction], streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+        let batchable: Vec<usize> = actions.iter().enumerate().filter(|(_, a)| a.batchable()).map(|(i, _)| i).collect();
+        let show_batch = batchable.len() >= 2;
+        let off = self.deselected.get(msg_id).cloned().unwrap_or_default();
+        let selected: Vec<usize> = batchable.iter().copied().filter(|i| !off.contains(i)).collect();
+        let mut list = div().flex().flex_col().gap(px(4.)).mt(px(4.));
+        for (ai, a) in actions.iter().enumerate() {
+            let mut row = div().flex().items_center().gap(px(6.));
+            if show_batch && a.batchable() {
+                let on = !off.contains(&ai);
+                let color = if a.destructive() { t::bad() } else { t::accent() };
+                let id = msg_id.to_string();
+                row = row.child(
+                    div()
+                        .id(("batch-tick", mi * 100 + ai))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(with_alpha(color, 0x66))
+                        .when(on, |d| d.bg(with_alpha(color, 0x26)).child(icon("circle-check", 11., color)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let set = this.deselected.entry(id.clone()).or_default();
+                            if !set.remove(&ai) {
+                                set.insert(ai);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            list = list.child(row.child(div().flex_1().child(self.action_button(mi, ai, a, streaming, cx))));
+        }
+        if show_batch {
+            let mini = |id: &'static str, label: String, disabled: bool| {
+                sans(11.)
+                    .id((id, mi))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(t::border_strong())
+                    .text_color(if disabled { t::fg3() } else { t::fg2() })
+                    .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(t::hover())))
+                    .child(label)
+            };
+            let all_on = selected.len() == batchable.len();
+            let (id_all, id_none) = (msg_id.to_string(), msg_id.to_string());
+            let batch_actions: Vec<SuggestedAction> = selected.iter().map(|&i| actions[i].clone()).collect();
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .mt(px(2.))
+                    .child(mini("batch-all", "All".into(), all_on).on_click(cx.listener(move |this, _, _, cx| {
+                        this.deselected.remove(&id_all);
+                        cx.notify();
+                    })))
+                    .child({
+                        let all: HashSet<usize> = batchable.iter().copied().collect();
+                        mini("batch-none", "None".into(), selected.is_empty()).on_click(cx.listener(move |this, _, _, cx| {
+                            this.deselected.insert(id_none.clone(), all.clone());
+                            cx.notify();
+                        }))
+                    })
+                    .child(
+                        sans(12.)
+                            .id(("batch-run", mi))
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(4.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .bg(with_alpha(t::accent(), if selected.is_empty() || streaming { 0x10 } else { 0x26 }))
+                            .border_1()
+                            .border_color(with_alpha(t::accent(), 0x66))
+                            .text_color(t::accent())
+                            .when(!selected.is_empty() && !streaming, |d| d.cursor_pointer().hover(|s| s.bg(with_alpha(t::accent(), 0x38))))
+                            .child(format!("Run selected ({})", selected.len()))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                if !batch_actions.is_empty() && !streaming {
+                                    cx.emit(ChatPaneEvent::RunBatch(batch_actions.clone()));
+                                }
+                            })),
+                    ),
+            );
+        }
+        list.into_any_element()
+    }
+
+    /// One action button, styled like Electron's SuggestedActionList: per-kind
+    /// icon, label, trailing arrow, red when destructive.
     fn action_button(&self, mi: usize, ai: usize, a: &SuggestedAction, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
         let destructive = a.destructive();
         let color = if destructive { t::bad() } else { t::accent() };
+        let (bg, bg_hover, border) = if destructive { (0x26, 0x38, 0x66) } else { (0x26, 0x38, 0x66) };
         let action = a.clone();
-        div()
+        sans(12.)
+            .id(("action", mi * 100 + ai))
             .flex()
-            .child(
-                sans(12.)
-                    .id(("action", mi * 100 + ai))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(10.))
-                    .h(px(28.))
-                    .rounded(px(6.))
-                    .bg(with_alpha(color, 0x1f))
-                    .border_1()
-                    .border_color(with_alpha(color, 0x4d))
-                    .text_color(color)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(!streaming, |d| d.cursor_pointer().hover(move |s| s.bg(with_alpha(color, 0x33))))
-                    .when(streaming, |d| d.opacity(0.5))
-                    .child(icon(if destructive { "trash-2" } else { "play" }, 13., color))
-                    .child(a.label.clone())
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        if !streaming {
-                            cx.emit(ChatPaneEvent::RunAction(action.clone()));
-                        }
-                    })),
-            )
+            .items_center()
+            .gap(px(6.))
+            .px(px(10.))
+            .py(px(7.))
+            .rounded(px(4.))
+            .bg(with_alpha(color, bg))
+            .border_1()
+            .border_color(with_alpha(color, border))
+            .text_color(color)
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(!streaming, |d| d.cursor_pointer().hover(move |s| s.bg(with_alpha(color, bg_hover))))
+            .when(streaming, |d| d.opacity(0.5))
+            .child(icon(action_icon(&a.kind), 11., color))
+            .child(div().flex_1().child(a.label.clone()))
+            .child(div().opacity(0.6).child(icon("arrow-right", 9., color)))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                if !streaming {
+                    cx.emit(ChatPaneEvent::RunAction(action.clone()));
+                }
+            }))
             .into_any_element()
     }
 
@@ -994,6 +1143,53 @@ impl ChatPane {
         card.into_any_element()
     }
 
+    /// The working indicator for the whole in-flight turn (`ThinkingPane`):
+    /// rotating verb, elapsed seconds, and the live reasoning once it arrives.
+    fn render_thinking_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ms = self.started.map_or(0, |s| s.elapsed().as_millis());
+        let verb = THINKING_VERBS[(ms / 2500) as usize % THINKING_VERBS.len()];
+        let has = !self.live_thinking.trim().is_empty();
+        let open = self.thinking_open && has;
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px(px(16.))
+            .py(px(8.))
+            .border_t_1()
+            .border_color(t::border())
+            .bg(t::white_a(0x06))
+            .child(
+                sans(12.)
+                    .id("thinking-pane")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(t::fg3())
+                    .when(has, |d| d.cursor_pointer())
+                    .child(icon("sparkles", 14., t::accent()))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(verb))
+                    .child(format!("{}s", (ms as f64 / 1000.).round() as u64))
+                    .child("· esc to interrupt")
+                    .when(has, |d| d.child(div().flex_1()).child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3())))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.thinking_open = !this.thinking_open;
+                        cx.notify();
+                    })),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .id("thinking-body")
+                        .mt(px(8.))
+                        .max_h(px(90.))
+                        .overflow_y_scroll()
+                        .child(sans(12.).italic().text_color(t::fg3()).line_height(px(17.)).child(self.live_thinking.clone())),
+                )
+            })
+            .into_any_element()
+    }
+
     fn render_trigger(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().flex().flex_col().mx(px(14.)).p(px(4.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border_strong());
         let row = |i: usize, sel: bool| {
@@ -1086,7 +1282,10 @@ impl ChatPane {
     }
 
     fn render_composer(&self, running: bool, cx: &mut Context<Self>) -> AnyElement {
-        let model_label = self.model.as_ref().and_then(|m| MODELS.iter().find(|(id, _)| id == m)).map_or("Default model", |(_, l)| *l);
+        let model_label = match &self.model {
+            Some(m) => MODELS.iter().find(|(id, _)| id == m).map_or(m.as_str(), |(_, l)| *l),
+            None => "Default model",
+        };
         let effort_label = self.effort.clone().map_or("Default effort".to_string(), |e| format!("Effort: {e}"));
         let send = if running {
             icon_button("chat-stop", "square-dashed", 26., t::fg()).bg(t::white_a(0x17)).on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
@@ -1127,6 +1326,30 @@ impl ChatPane {
                     ),
             )
             .into_any_element()
+    }
+}
+
+/// Per-kind icon (actionIcons.ts), mapped onto the bundled Lucide set.
+fn action_icon(kind: &str) -> &'static str {
+    match kind {
+        "restart" => "rotate-cw",
+        "scale" => "arrow-right-left",
+        "rollback" => "refresh-cw",
+        "setEnv" => "sliders-horizontal",
+        "setImage" => "box",
+        "setResources" => "gauge",
+        "pause" | "suspendCronJob" => "clock",
+        "resume" | "resumeCronJob" => "play",
+        "deletePod" | "deleteWorkload" | "deleteNamespace" | "deleteResource" | "purge" => "trash-2",
+        "cordon" => "lock",
+        "uncordon" => "lock-open",
+        "drain" => "boxes",
+        "triggerCronJob" => "activity",
+        "createNamespace" => "file-plus",
+        "linkCatalogApp" | "unlinkCatalogApp" => "git-branch",
+        "command" | "sshCommand" => "terminal",
+        "applyManifest" => "package",
+        _ => "settings",
     }
 }
 

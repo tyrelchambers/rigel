@@ -1,30 +1,85 @@
-//! The assistant's system prompt. `assets/prompts/system.txt` is generated from
-//! `apps/server/src/systemPrompt.ts` (with no context, fan-out or SSH hosts),
-//! so both apps teach the model the same action/question/alert contract:
+//! The assistant's system prompt, `systemPrompt(context, readContexts, sshHosts)`
+//! from `apps/server/src/systemPrompt.ts`. `assets/prompts/system.txt` is that
+//! prompt generated with no context, fan-out or SSH hosts, so both apps teach
+//! the model the same action/question/alert contract; the context line and the
+//! fan-out and SSH paragraphs are filled in here, verbatim:
 //!
 //!   bun -e 'import {systemPrompt} from "./apps/server/src/systemPrompt.ts";
 //!           await Bun.write("apps/gpui/assets/prompts/system.txt", systemPrompt(null, [], []))'
+//!
+//! `assets/prompts/fixtures/` holds the TypeScript output for a few argument
+//! combinations, up to the constant part that starts at "INVESTIGATE BEFORE
+//! ANSWERING"; the tests assert byte equality against them.
 
 const BASE: &str = include_str!("../../assets/prompts/system.txt");
 const NO_CONTEXT: &str = "No specific kubectl context is selected — use the user's current-context.";
 
-pub fn system_prompt(context: Option<&str>) -> String {
-    match context {
-        None => BASE.to_string(),
-        Some(ctx) => BASE.replacen(
-            NO_CONTEXT,
-            &format!("Active kubectl context: `{ctx}`. Always pass `--context {ctx}` to kubectl so commands hit the right cluster."),
-            1,
-        ),
-    }
+pub fn system_prompt(context: Option<&str>, read_contexts: &[String], ssh_hosts: &[String]) -> String {
+    let ctx_line = match context {
+        Some(ctx) => format!("Active kubectl context: `{ctx}`. Always pass `--context {ctx}` to kubectl so commands hit the right cluster."),
+        None => NO_CONTEXT.to_string(),
+    };
+
+    let others: Vec<&String> = read_contexts.iter().filter(|c| Some(c.as_str()) != context).collect();
+    let fanout_line = if others.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nREAD-ONLY FAN-OUT: the user scoped this turn across multiple clusters. Besides the active context, you MAY run READ-ONLY kubectl against these other clusters by passing their `--context`: {}. Run the same read against each relevant cluster and compare in your answer. You can only CHANGE the active cluster `{}` — action buttons ALWAYS run against the active cluster, so NEVER raise an action block intending to modify another cluster (it would hit the wrong one). To modify a different cluster, tell the user to switch to it first.",
+            others.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", "),
+            // The template interpolates a null context as "null".
+            context.unwrap_or("null"),
+        )
+    };
+
+    let ssh_line = if ssh_hosts.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nSSH HOSTS: the user enabled these hosts from their ~/.ssh/config: {}. {}",
+            ssh_hosts.iter().map(|h| format!("`{h}`")).collect::<Vec<_>>().join(", "),
+            SSH_TEXT
+        )
+    };
+
+    BASE.replacen(NO_CONTEXT, &format!("{ctx_line}{fanout_line}{ssh_line}"), 1)
 }
+
+const SSH_TEXT: &str = r#"Investigate them with read-only commands, run directly as `ssh <alias> '<command>'` (journalctl, systemctl status, df, free, docker ps/logs, crictl, kubectl get, cat/tail of logs). Reads run automatically; to filter output, pipe ssh into local tools rather than running awk/sed remotely. Anything that CHANGES a host (restarts, edits, installs, deletes) is DENIED via Bash: emit a ```action block {"kind":"sshCommand","label":"<short label>","host":"<alias>","command":"<exact remote command>"} instead, with "destructive":true only when it removes data. When the command needs root, set "sudo":true and write the command without the sudo prefix (e.g. "command":"apt-get upgrade -y","sudo":true); the user types their sudo password in the confirm dialog, so never ask for, guess or include a password. LONG OR NETWORK-DISRUPTING CHANGES (package upgrades, anything that may restart networking, tailscale or sshd): run them as a detached systemd unit AND follow its journal in the same command, so the user watches the output live and the job keeps running on the host even if the connection drops partway. Use this shape with "sudo":true, putting the work where `<work>` is (no double quotes inside it): `U=rigel-job-$(date +%s); S=$(date '+%Y-%m-%d %H:%M:%S'); systemd-run --unit="$U" --collect --no-block --service-type=oneshot sh -c "<work>; echo exit status \$?" || exit 1; journalctl -f -o cat --since "$S" -u "$U" & J=$!; sleep 2; while systemctl show -p ActiveState --value "$U" | grep -qxE 'active|activating|deactivating'; do sleep 3; done; sleep 2; kill $J`. Never use systemd-run without --no-block for this: it blocks silently until the job ends. If the stream ends with a lost connection, the job is still running; check it later with a read (`journalctl -u <unit>`, `systemctl status <unit>`). No interactive sessions, no -t, no scp/sftp/rsync, and ssh must be the first word of its command (no sh -c or xargs wrappers)."#;
 
 #[cfg(test)]
 mod tests {
+    use super::system_prompt;
+
+    fn v(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Byte equality with `systemPrompt(...)` output generated by bun.
     #[test]
-    fn context_line_is_swapped_in() {
-        assert!(super::BASE.contains(super::NO_CONTEXT));
-        let p = super::system_prompt(Some("prod"));
-        assert!(p.contains("Active kubectl context: `prod`") && !p.contains(super::NO_CONTEXT));
+    fn matches_typescript_fixtures() {
+        let tail = &super::BASE[super::BASE.find("\n\nINVESTIGATE BEFORE ANSWERING").unwrap()..];
+        assert_eq!(system_prompt(None, &[], &[]), super::BASE);
+        let cases: [(&str, Option<&str>, Vec<String>, Vec<String>); 4] = [
+            ("ctx", Some("prod"), v(&["prod"]), v(&[])),
+            ("fanout", Some("dev"), v(&["dev", "prod", "stage"]), v(&[])),
+            ("ssh", Some("ctx"), v(&["ctx"]), v(&["web-1", "nas"])),
+            ("fanout-ssh-null", None, v(&["a", "b"]), v(&["box"])),
+        ];
+        for (name, ctx, reads, hosts) in cases {
+            let path = format!("{}/assets/prompts/fixtures/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+            let want = std::fs::read_to_string(&path).unwrap() + tail;
+            assert!(system_prompt(ctx, &reads, &hosts) == want, "{name} differs from {path}");
+        }
+    }
+
+    #[test]
+    fn sections() {
+        let p = system_prompt(Some("dev"), &v(&["dev", "prod", "stage"]), &[]);
+        assert!(p.contains("READ-ONLY FAN-OUT") && p.contains("`prod`") && p.contains("`stage`") && !p.contains("`dev`, `prod`"));
+        assert!(!system_prompt(Some("dev"), &v(&["dev"]), &[]).contains("READ-ONLY FAN-OUT"));
+        let p = system_prompt(Some("ctx"), &v(&["ctx"]), &v(&["web-1", "nas"]));
+        assert!(p.contains("SSH HOSTS") && p.contains("`web-1`, `nas`") && p.contains("--no-block"));
+        assert!(!system_prompt(Some("ctx"), &v(&["ctx"]), &[]).contains("SSH HOSTS"));
     }
 }
