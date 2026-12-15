@@ -63,6 +63,7 @@ pub struct Forwards {
     pub list: Vec<Forward>,
     next: u64,
     tx: UnboundedSender<Msg>,
+    _quit: gpui::Subscription,
 }
 
 impl Forwards {
@@ -84,7 +85,14 @@ impl Forwards {
             }
         })
         .detach();
-        Forwards { list: Vec::new(), next: 1, tx }
+        // Quit doesn't drop entities, so stop the children explicitly.
+        let quit = cx.on_app_quit(|this: &mut Forwards, _| {
+            for f in this.list.drain(..) {
+                kill(&f.child);
+            }
+            async {}
+        });
+        Forwards { list: Vec::new(), next: 1, tx, _quit: quit }
     }
 
     pub fn find(&self, ns: &str, kind: &str, name: &str, remote: u16) -> Option<&Forward> {
