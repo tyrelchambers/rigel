@@ -60,6 +60,12 @@ pub struct Action {
     pub manifest: Option<String>,
     pub source: Option<String>,
     pub file_path: Option<String>,
+    /// proposeRepoFix: PR title and body, and the new file (from the paired block).
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub content: Option<String>,
+    /// proposeRepoFix: a typed manifest edit instead of a whole file.
+    pub edit: Option<Value>,
     pub image_pull_secrets: Option<Vec<String>>,
     pub env_refs: Option<Vec<EnvRef>>,
     pub annotations: Option<BTreeMap<String, Option<String>>>,
@@ -152,6 +158,15 @@ pub fn extract_blocks(markdown: &str) -> Vec<Action> {
             let Some(nl) = t.find('\n') else { continue };
             let Some(end) = t[nl + 1..].find("\n```") else { continue };
             a.manifest = Some(t[nl + 1..nl + 1 + end].to_string());
+        } else if a.kind == "proposeRepoFix" {
+            // Any language: the new file comes in the very next fence.
+            let t = rest.trim_start();
+            if !t.starts_with("```") {
+                continue;
+            }
+            let Some(nl) = t.find('\n') else { continue };
+            let Some(end) = t[nl + 1..].find("\n```") else { continue };
+            a.content = Some(t[nl + 1..nl + 1 + end].to_string());
         }
         out.push(a);
     }
@@ -360,7 +375,8 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
             return Ok(ssh::argv(&host, &command, sudo));
         }
         "purge" => return Err("purge opens its own sheet".into()),
-        "proposeRepoFix" | "mergePullRequest" | "adoptWorkload" => return Err(format!("{} isn't in the GPUI build yet", a.kind)),
+        "proposeRepoFix" => return Err("a repo fix opens its own sheet".into()),
+        "mergePullRequest" | "adoptWorkload" => return Err(format!("{} isn't in the GPUI build yet", a.kind)),
         k => return Err(format!("unsupported action kind: {k}")),
     };
     v.extend(ns);
@@ -719,6 +735,11 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
     // Purge has its own typed-name sheet (PurgeSheet.tsx).
     if action.kind == "purge" {
         crate::purge::open(app, &action, window, cx);
+        return;
+    }
+    // A repo fix shows a git diff, then opens a PR (ConfirmSheet's fix flow).
+    if action.kind == "proposeRepoFix" {
+        crate::repo_fix::open(app, action, window, cx);
         return;
     }
     let mut subs = Vec::new();
