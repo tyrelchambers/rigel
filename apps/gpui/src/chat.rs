@@ -12,10 +12,10 @@ use std::time::Instant;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, EventEmitter, FontStyle, FontWeight, Hsla, Rgba, ScrollHandle, SharedString,
+    AnyElement, ClipboardItem, Context, Entity, EventEmitter, Focusable, FontStyle, FontWeight, Hsla, Rgba, ScrollHandle, SharedString,
     StyledText, TextRun, Window, div, prelude::*, px,
 };
-use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event as Md, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{BlockQuoteKind, Event as Md, Options, Parser, Tag, TagEnd};
 
 use crate::assistant::blocks::{self, SuggestedAction, SuggestedQuestion};
 use crate::assistant::bridge::{self, AgentEvent, MODELS, Turn, TurnOpts};
@@ -159,6 +159,20 @@ impl ChatPane {
         self.messages.push(Msg::Assistant(Vec::new()));
         self.scroll.scroll_to_bottom();
         let generation = self.generation;
+        // Tick the "Working… Ns" line once a second while the turn runs.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let running = this.update(cx, |pane, cx| {
+                    cx.notify();
+                    pane.turn.is_some() && pane.generation == generation
+                });
+                if !matches!(running, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             while let Some(first) = rx.next().await {
                 let mut batch = vec![first];
@@ -666,7 +680,8 @@ fn tool_card(
 ) -> AnyElement {
     let (status, color) = match result {
         None => ("running", t::accent()),
-        Some((true, _)) => ("denied", t::bad()),
+        Some((true, out)) if out.starts_with("Denied") || out.contains("denied:") || out.contains("can't run unattended") => ("denied", t::bad()),
+        Some((true, _)) => ("failed", t::warn()),
         Some((false, _)) => ("done", t::ok()),
     };
     let title = description.map(String::from).or_else(|| command.map(String::from)).unwrap_or_else(|| name.to_string());

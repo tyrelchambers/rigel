@@ -9,6 +9,7 @@ mod actions;
 mod app;
 mod assets;
 mod assistant;
+mod chat;
 mod kinds;
 mod input;
 mod model;

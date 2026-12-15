@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::actions::{self, Action};
+use crate::chat::{ChatPane, ChatPaneEvent};
 use crate::input::{InputEvent, TextInput};
 use crate::model::{Key, age, split_image};
 use crate::panels::{self, Cell, Filter, Panel, RowId, RowView, js};
@@ -63,6 +64,9 @@ pub struct RigelApp {
     launcher_open: bool,
     palette: Option<Palette>,
     chat_open: bool,
+    chat: Entity<ChatPane>,
+    /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
+    pub(crate) chat_action: Option<String>,
     pub(crate) confirm: Option<actions::Confirm>,
 
     query: String,
@@ -191,6 +195,21 @@ impl RigelApp {
                 cx.notify();
             }),
         ];
+        let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
+        cx.subscribe_in(&chat, window, |this, _chat, ev: &ChatPaneEvent, window, cx| {
+            match ev {
+                ChatPaneEvent::Close => this.chat_open = false,
+                ChatPaneEvent::RunAction(a) => match serde_json::from_value::<Action>(a.raw.clone()) {
+                    Ok(action) => {
+                        this.chat_action = Some(a.label.clone());
+                        actions::open_confirm(this, action, window, cx);
+                    }
+                    Err(e) => this.chat.update(cx, |c, cx| c.report_action_result(&a.label, &a.raw.to_string(), 1, "", &format!("Rigel couldn't read this action: {e}"), cx)),
+                },
+            }
+            cx.notify();
+        })
+        .detach();
         let mut app = RigelApp {
             store: Store::default(),
             source,
@@ -205,6 +224,8 @@ impl RigelApp {
             palette: None,
             confirm: None,
             chat_open: true,
+            chat,
+            chat_action: None,
             query: String::new(),
             search_active: false,
             search_input,
@@ -923,97 +944,23 @@ impl RigelApp {
             .into_any_element()
     }
 
-    fn render_chat(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_chat(&self, _cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
-            .flex_col()
             .flex_none()
             .w(px(CHAT_W))
-            .bg(t::elevated())
             .border_l_1()
             .border_color(t::border_strong())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(42.))
-                    .px(px(14.))
-                    .child(icon("sparkles", 16., t::accent()))
-                    .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
-                    .child(div().flex_1())
-                    .child(icon_button("c1", "copy", 22., t::fg2()))
-                    .child(icon_button("c2", "square-pen", 22., t::accent()))
-                    .child(icon_button("c3", "history", 22., t::fg2()))
-                    .child(
-                        icon_button("c4", "x", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
-                            this.chat_open = false;
-                            cx.notify();
-                        })),
-                    ),
-            )
-            .child(
-                div().px(px(14.)).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .p(px(14.))
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_color(t::border_strong())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(icon("sparkles", 15., t::accent()))
-                                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Chat isn't in the GPUI prototype")),
-                        )
-                        .child(
-                            sans(12.)
-                                .text_color(t::fg2())
-                                .line_height(px(18.))
-                                .child("This build is a read-only look at the native renderer. The assistant, terminal and every action that changes the cluster stay in the Electron app for now."),
-                        ),
-                ),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .px(px(14.))
-                    .pb(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(
-                        div().flex().child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .px(px(8.))
-                                .h(px(24.))
-                                .rounded(px(4.))
-                                .bg(rgba_a(t::accent(), 0x1f))
-                                .border_1()
-                                .border_color(rgba_a(t::accent(), 0x4d))
-                                .child(icon("sparkles", 12., t::accent()))
-                                .child(sans(12.).text_color(t::accent()).child("Investigate cluster")),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .h(px(112.))
-                            .p(px(10.))
-                            .rounded(px(10.))
-                            .bg(t::sunken())
-                            .border_1()
-                            .border_color(t::border())
-                            .child(sans(12.).text_color(t::fg3()).child("Chat runs in the Electron app")),
-                    ),
-            )
+            .child(self.chat.clone())
             .into_any_element()
+    }
+
+    /// An action run from the confirm sheet finished; if the chat proposed it, tell the chat.
+    pub(crate) fn action_finished(&mut self, command: &str, ok: bool, output: &str, cx: &mut Context<Self>) {
+        if let Some(label) = self.chat_action.take() {
+            let (stdout, stderr) = if ok { (output, "") } else { ("", output) };
+            self.chat.update(cx, |c, cx| c.report_action_result(&label, command, if ok { 0 } else { 1 }, stdout, stderr, cx));
+        }
     }
 
     fn render_launcher(&self, cx: &mut Context<Self>) -> AnyElement {
