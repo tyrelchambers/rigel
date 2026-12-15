@@ -1,0 +1,58 @@
+//! Rigel on GPUI: a prototype of Rigel's main screens as a native app.
+//!
+//!   cargo run --release                 # your current kubectl context
+//!   cargo run --release -- --context X  # a specific context
+//!   cargo run --release -- --demo       # a fake 5,000-pod cluster with constant churn
+//!   cargo run --release -- --demo --pods 20000
+
+mod app;
+mod model;
+mod source;
+mod store;
+mod theme;
+
+use gpui::{
+    App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px,
+    size,
+};
+
+actions!(rigel, [Quit]);
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let args: Vec<String> = std::env::args().collect();
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let source = source::Source {
+        demo: args.iter().any(|a| a == "--demo"),
+        demo_pods: flag("--pods").and_then(|n| n.parse().ok()).unwrap_or(5000),
+        context: flag("--context"),
+    };
+
+    gpui_platform::application().run(move |cx: &mut App| {
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("ctrl-q", Quit, None),
+        ]);
+        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Rigel (GPUI prototype)".into()),
+                    ..Default::default()
+                }),
+                focus: true,
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| app::RigelApp::new(source, window, cx)),
+        )
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}

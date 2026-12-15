@@ -1,0 +1,32 @@
+[package]
+name = "rigel-gpui"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Prototype: Rigel's main screens rendered natively with GPUI (Zed's UI framework)"
+
+[[bin]]
+name = "rigel-gpui"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "=0.3.0"
+# x11 is only used on Linux (and is how the prototype is screenshotted in CI-like
+# sandboxes); it's a no-op on macOS, which uses Metal.
+gpui_platform = { version = "=0.3.0", features = ["x11"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+futures = "0.3"
+rand = "0.9"
+env_logger = "0.11"
+log = "0.4"
+
+[profile.dev]
+# GPUI is painfully slow unoptimised; keep our crate debuggable but optimise deps.
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

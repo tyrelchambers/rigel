@@ -1,0 +1,395 @@
+//! Typed views of the Kubernetes objects the prototype renders, parsed from the
+//! same `kubectl get -o json` output the Electron app's server consumes.
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+
+pub type Key = (String, String); // (namespace, name); namespace is "" for cluster-scoped
+
+fn s(v: &Value, path: &[&str]) -> String {
+    let mut cur = v;
+    for p in path {
+        cur = &cur[*p];
+    }
+    cur.as_str().unwrap_or_default().to_string()
+}
+
+fn i(v: &Value, path: &[&str]) -> i64 {
+    let mut cur = v;
+    for p in path {
+        cur = &cur[*p];
+    }
+    cur.as_i64().unwrap_or(0)
+}
+
+fn ts(v: &Value, path: &[&str]) -> Option<DateTime<Utc>> {
+    let raw = s(v, path);
+    DateTime::parse_from_rfc3339(&raw)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
+}
+
+pub fn key_of(v: &Value) -> Key {
+    (
+        s(v, &["metadata", "namespace"]),
+        s(v, &["metadata", "name"]),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PodState {
+    Running,
+    Pending,
+    Succeeded,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct Container {
+    pub name: String,
+    pub image: String,
+    pub ready: bool,
+    pub restarts: i64,
+    /// "running", or the waiting/terminated reason (CrashLoopBackOff, OOMKilled…)
+    pub state: String,
+    pub last_exit: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pod {
+    pub namespace: String,
+    pub name: String,
+    pub node: String,
+    pub phase: PodState,
+    /// Human status: Running, CrashLoopBackOff, ImagePullBackOff, Completed…
+    pub status: String,
+    pub ready: (usize, usize),
+    pub restarts: i64,
+    pub created: Option<DateTime<Utc>>,
+    pub owner: String,
+    pub ip: String,
+    pub containers: Vec<Container>,
+    /// Last ~32 CPU samples in millicores (from `kubectl top` or the demo).
+    pub cpu: Vec<f32>,
+    pub mem_mi: f32,
+}
+
+impl Pod {
+    pub fn from_json(v: &Value) -> Self {
+        let phase = match s(v, &["status", "phase"]).as_str() {
+            "Running" => PodState::Running,
+            "Succeeded" => PodState::Succeeded,
+            "Failed" => PodState::Failed,
+            _ => PodState::Pending,
+        };
+        let images: Vec<(String, String)> = v["spec"]["containers"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|c| (s(c, &["name"]), s(c, &["image"])))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let statuses = v["status"]["containerStatuses"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut containers = Vec::new();
+        for (name, image) in &images {
+            let st = statuses.iter().find(|c| c["name"].as_str() == Some(name));
+            let (ready, restarts, state, last_exit) = match st {
+                Some(c) => {
+                    let state = if c["state"]["running"].is_object() {
+                        "running".to_string()
+                    } else if let Some(r) = c["state"]["waiting"]["reason"].as_str() {
+                        r.to_string()
+                    } else if let Some(r) = c["state"]["terminated"]["reason"].as_str() {
+                        r.to_string()
+                    } else {
+                        "waiting".to_string()
+                    };
+                    let last = c["lastState"]["terminated"]["reason"]
+                        .as_str()
+                        .map(str::to_string);
+                    (
+                        c["ready"].as_bool().unwrap_or(false),
+                        i(c, &["restartCount"]),
+                        state,
+                        last,
+                    )
+                }
+                None => (false, 0, "waiting".to_string(), None),
+            };
+            containers.push(Container {
+                name: name.clone(),
+                image: image.clone(),
+                ready,
+                restarts,
+                state,
+                last_exit,
+            });
+        }
+        let ready = (
+            containers.iter().filter(|c| c.ready).count(),
+            containers.len(),
+        );
+        let restarts = containers.iter().map(|c| c.restarts).sum();
+        let bad = containers
+            .iter()
+            .find(|c| c.state != "running" && c.state != "waiting" && c.state != "Completed");
+        let status = if s(v, &["metadata", "deletionTimestamp"]) != "" {
+            "Terminating".to_string()
+        } else if let Some(c) = bad {
+            c.state.clone()
+        } else {
+            match phase {
+                PodState::Succeeded => "Completed".into(),
+                _ => s(v, &["status", "phase"]),
+            }
+        };
+        let owner = v["metadata"]["ownerReferences"][0]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        Pod {
+            namespace: s(v, &["metadata", "namespace"]),
+            name: s(v, &["metadata", "name"]),
+            node: s(v, &["spec", "nodeName"]),
+            phase,
+            status,
+            ready,
+            restarts,
+            created: ts(v, &["metadata", "creationTimestamp"]),
+            owner,
+            ip: s(v, &["status", "podIP"]),
+            containers,
+            cpu: Vec::new(),
+            mem_mi: 0.0,
+        }
+    }
+
+    pub fn is_broken(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "CrashLoopBackOff"
+                | "ImagePullBackOff"
+                | "ErrImagePull"
+                | "CreateContainerConfigError"
+                | "OOMKilled"
+                | "Error"
+                | "Failed"
+                | "InvalidImageName"
+        ) || self.phase == PodState::Failed
+    }
+
+    /// Best-effort deployment name: ReplicaSet owners are `<deploy>-<hash>`.
+    pub fn deployment_name(&self) -> Option<&str> {
+        self.owner.rsplit_once('-').map(|(d, _)| d)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
+pub enum Health {
+    Attention,
+    Rolling,
+    Held,
+    Healthy,
+}
+
+impl Health {
+    pub const ALL: [Health; 4] = [
+        Health::Attention,
+        Health::Rolling,
+        Health::Held,
+        Health::Healthy,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Health::Attention => "Needs attention",
+            Health::Rolling => "Rolling out",
+            Health::Held => "Paused or scaled to 0",
+            Health::Healthy => "Healthy",
+        }
+    }
+    pub fn chip(self) -> &'static str {
+        match self {
+            Health::Held => "Paused or at 0",
+            h => h.label(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Deployment {
+    pub namespace: String,
+    pub name: String,
+    pub desired: i64,
+    pub ready: i64,
+    pub updated: i64,
+
+    pub paused: bool,
+    pub images: Vec<String>,
+    pub created: Option<DateTime<Utc>>,
+    pub generation: i64,
+    pub observed_generation: i64,
+    pub progress_failed: Option<String>,
+    pub selector: String,
+}
+
+impl Deployment {
+    pub fn from_json(v: &Value) -> Self {
+        let conds = v["status"]["conditions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let progress_failed = conds.iter().find_map(|c| {
+            (c["type"] == "Progressing" && c["status"] == "False").then(|| {
+                c["message"]
+                    .as_str()
+                    .unwrap_or("Progress deadline exceeded")
+                    .to_string()
+            })
+        });
+        let selector = v["spec"]["selector"]["matchLabels"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or_default()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default();
+        Deployment {
+            namespace: s(v, &["metadata", "namespace"]),
+            name: s(v, &["metadata", "name"]),
+            desired: v["spec"]["replicas"].as_i64().unwrap_or(1),
+            ready: i(v, &["status", "readyReplicas"]),
+            updated: i(v, &["status", "updatedReplicas"]),
+
+            paused: v["spec"]["paused"].as_bool().unwrap_or(false),
+            images: v["spec"]["template"]["spec"]["containers"]
+                .as_array()
+                .map(|a| a.iter().map(|c| s(c, &["image"])).collect())
+                .unwrap_or_default(),
+            created: ts(v, &["metadata", "creationTimestamp"]),
+            generation: i(v, &["metadata", "generation"]),
+            observed_generation: i(v, &["status", "observedGeneration"]),
+            progress_failed,
+            selector,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub name: String,
+    pub ready: bool,
+    pub roles: Vec<String>,
+    pub version: String,
+    pub cpu: String,
+    pub memory: String,
+    pub ip: String,
+
+    pub created: Option<DateTime<Utc>>,
+    pub pressure: Vec<String>,
+    pub unschedulable: bool,
+}
+
+impl Node {
+    pub fn from_json(v: &Value) -> Self {
+        let conds = v["status"]["conditions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let ready = conds
+            .iter()
+            .any(|c| c["type"] == "Ready" && c["status"] == "True");
+        let pressure = conds
+            .iter()
+            .filter(|c| c["type"] != "Ready" && c["status"] == "True")
+            .map(|c| c["type"].as_str().unwrap_or_default().to_string())
+            .collect();
+        let roles = v["metadata"]["labels"]
+            .as_object()
+            .map(|m| {
+                m.keys()
+                    .filter_map(|k| {
+                        k.strip_prefix("node-role.kubernetes.io/")
+                            .map(str::to_string)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let ip = v["status"]["addresses"]
+            .as_array()
+            .and_then(|a| a.iter().find(|x| x["type"] == "InternalIP"))
+            .map(|x| s(x, &["address"]))
+            .unwrap_or_default();
+        Node {
+            name: s(v, &["metadata", "name"]),
+            ready,
+            roles,
+            version: s(v, &["status", "nodeInfo", "kubeletVersion"]),
+            cpu: s(v, &["status", "allocatable", "cpu"]),
+            memory: s(v, &["status", "allocatable", "memory"]),
+            ip,
+
+            created: ts(v, &["metadata", "creationTimestamp"]),
+            pressure,
+            unschedulable: v["spec"]["unschedulable"].as_bool().unwrap_or(false),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Event {
+    pub namespace: String,
+    pub name: String,
+    pub warning: bool,
+    pub reason: String,
+    pub message: String,
+    pub object: String,
+    pub count: i64,
+    pub last: Option<DateTime<Utc>>,
+}
+
+impl Event {
+    pub fn from_json(v: &Value) -> Self {
+        let last = ts(v, &["lastTimestamp"])
+            .or_else(|| ts(v, &["eventTime"]))
+            .or_else(|| ts(v, &["metadata", "creationTimestamp"]));
+        Event {
+            namespace: s(v, &["metadata", "namespace"]),
+            name: s(v, &["metadata", "name"]),
+            warning: v["type"] == "Warning",
+            reason: s(v, &["reason"]),
+            message: s(v, &["message"]).trim().to_string(),
+            object: format!(
+                "{}/{}",
+                s(v, &["involvedObject", "kind"]).to_lowercase(),
+                s(v, &["involvedObject", "name"])
+            ),
+            count: v["count"].as_i64().unwrap_or(1),
+            last,
+        }
+    }
+}
+
+pub fn age(t: Option<DateTime<Utc>>) -> String {
+    let Some(t) = t else { return "—".into() };
+    let secs = (Utc::now() - t).num_seconds().max(0);
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m", secs / 60),
+        3600..86400 => format!("{}h", secs / 3600),
+        _ => format!("{}d", secs / 86400),
+    }
+}
+
+/// Split `registry/repo:tag` into (`registry/repo`, `tag`).
+pub fn split_image(image: &str) -> (&str, &str) {
+    match image.rsplit_once(':') {
+        Some((repo, tag)) if !tag.contains('/') => (repo, tag),
+        _ => (image, "latest"),
+    }
+}
