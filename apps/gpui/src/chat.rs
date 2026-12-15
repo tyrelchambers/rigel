@@ -256,6 +256,7 @@ pub struct ChatPane {
     turn: Option<Turn>,
     started: Option<Instant>,
     live_thinking: String,
+    thinking_open: bool,
     context: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -295,8 +296,13 @@ impl ChatPane {
                     cx.notify();
                 }
                 InputEvent::Cancel => {
-                    this.trigger = None;
-                    cx.notify();
+                    // Esc closes the typeahead, else interrupts a running turn.
+                    if this.trigger.is_some() {
+                        this.trigger = None;
+                        cx.notify();
+                    } else if this.turn.is_some() {
+                        this.stop(cx);
+                    }
                 }
                 _ => {}
             }
@@ -311,6 +317,7 @@ impl ChatPane {
             turn: None,
             started: None,
             live_thinking: String::new(),
+            thinking_open: false,
             context,
             model: None,
             effort: None,
@@ -698,18 +705,6 @@ impl Render for ChatPane {
                     },
                 });
             }
-            if running {
-                let started = self.started.map_or(0, |s| s.elapsed().as_millis());
-                let verb = THINKING_VERBS[(started / 2500) as usize % THINKING_VERBS.len()];
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(icon("sparkles", 13., t::accent()))
-                        .child(sans(12.).text_color(t::fg3()).child(format!("{verb}… {}s", (started as f64 / 1000.).round() as u64))),
-                );
-            }
         }
 
         div()
@@ -719,6 +714,7 @@ impl Render for ChatPane {
             .bg(t::elevated())
             .child(self.render_header(cx))
             .child(body)
+            .when(running, |d| d.child(self.render_thinking_pane(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
             .child(self.render_composer(running, cx))
@@ -992,6 +988,53 @@ impl ChatPane {
             );
         }
         card.into_any_element()
+    }
+
+    /// The working indicator for the whole in-flight turn (`ThinkingPane`):
+    /// rotating verb, elapsed seconds, and the live reasoning once it arrives.
+    fn render_thinking_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ms = self.started.map_or(0, |s| s.elapsed().as_millis());
+        let verb = THINKING_VERBS[(ms / 2500) as usize % THINKING_VERBS.len()];
+        let has = !self.live_thinking.trim().is_empty();
+        let open = self.thinking_open && has;
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px(px(16.))
+            .py(px(8.))
+            .border_t_1()
+            .border_color(t::border())
+            .bg(t::white_a(0x06))
+            .child(
+                sans(12.)
+                    .id("thinking-pane")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(t::fg3())
+                    .when(has, |d| d.cursor_pointer())
+                    .child(icon("sparkles", 14., t::accent()))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(verb))
+                    .child(format!("{}s", (ms as f64 / 1000.).round() as u64))
+                    .child("· esc to interrupt")
+                    .when(has, |d| d.child(div().flex_1()).child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3())))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.thinking_open = !this.thinking_open;
+                        cx.notify();
+                    })),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .id("thinking-body")
+                        .mt(px(8.))
+                        .max_h(px(90.))
+                        .overflow_y_scroll()
+                        .child(sans(12.).italic().text_color(t::fg3()).line_height(px(17.)).child(self.live_thinking.clone())),
+                )
+            })
+            .into_any_element()
     }
 
     fn render_trigger(&self, cx: &mut Context<Self>) -> AnyElement {
