@@ -272,6 +272,40 @@ impl RigelApp {
         }
     }
 
+    /// Close a page's drawers, menus and dialogs once it's no longer shown.
+    /// A running install or sync keeps its dialog (escape leaves those open).
+    pub(super) fn close_page_panels(&mut self, left: Panel, cx: &mut Context<Self>) {
+        let p = &self.pages;
+        for _ in 0..4 {
+            let open = match left {
+                Panel::RightSizing => p.rightsizing.read(cx).has_overlay() || p.rightsizing.read(cx).selected.is_some(),
+                Panel::GitOps => p.gitops.read(cx).has_overlay() || p.gitops.read(cx).selected.is_some(),
+                Panel::Access => p.rbac.read(cx).has_overlay(),
+                Panel::Accounts => p.accounts.read(cx).has_overlay(),
+                Panel::Apps => p.catalog.read(cx).detail.is_some(),
+                Panel::Plugins => p.plugins.read(cx).has_overlay(),
+                Panel::Overview => p.overview.read(cx).has_overlay(),
+                _ => false,
+            };
+            if !open {
+                return;
+            }
+            match left {
+                Panel::RightSizing => p.rightsizing.update(cx, |r, cx| r.escape(cx)),
+                Panel::GitOps => p.gitops.update(cx, |g, cx| g.escape(cx)),
+                Panel::Access => p.rbac.update(cx, |r, cx| r.escape(cx)),
+                Panel::Accounts => p.accounts.update(cx, |a, cx| a.escape(cx)),
+                Panel::Apps => p.catalog.update(cx, |c, cx| {
+                    c.detail = None;
+                    cx.notify();
+                }),
+                Panel::Plugins => p.plugins.update(cx, |p, cx| p.escape(cx)),
+                Panel::Overview => p.overview.update(cx, |o, cx| o.escape(cx)),
+                _ => {}
+            }
+        }
+    }
+
     /// A key while a page's overlay (or the YAML sheet) is up. True when
     /// the page took it; the app's own handling stops there. Order matters:
     /// the first overlay that's up wins.

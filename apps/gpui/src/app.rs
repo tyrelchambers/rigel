@@ -101,6 +101,8 @@ pub struct RigelApp {
     chat_w: f32,
     /// Window width at the last render, for layouts that depend on room left.
     viewport_w: f32,
+    /// The page just left, whose drawers and menus close on the next frame.
+    left_page: Option<Panel>,
     chat_resizing: bool,
     chat: Entity<ChatPane>,
     /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
@@ -342,6 +344,7 @@ impl RigelApp {
             chat_open: !ui.chat_hidden,
             chat_w: load_chat_width(),
             viewport_w: 0.,
+            left_page: None,
             chat_resizing: false,
             chat,
             chat_action: None,
@@ -526,9 +529,11 @@ impl RigelApp {
     }
 
     fn go(&mut self, p: Panel) {
-        // A page with its own drawer (or none) must not show a list row's drawer.
-        if !p.is_list() {
+        // Leaving a page closes its panels (Electron unmounts the page). Links
+        // that open a row on the new page select it after navigating.
+        if p != self.panel {
             self.select(None);
+            self.left_page = Some(self.panel);
         }
         self.panel = p;
         self.tab = None;
@@ -806,6 +811,9 @@ impl Focusable for RigelApp {
 impl Render for RigelApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport_w = f32::from(window.viewport_size().width);
+        if let Some(left) = self.left_page.take().filter(|l| *l != self.panel) {
+            self.close_page_panels(left, cx);
+        }
         self.search_active = self.search_input.focus_handle(cx).is_focused(window);
         let (placeholder, text_empty) = {
             let i = self.search_input.read(cx);
