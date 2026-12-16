@@ -5490,6 +5490,7 @@ dependencies = [
  "flate2",
  "futures",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gpui_platform",
  "k8s-openapi",

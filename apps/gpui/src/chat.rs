@@ -22,9 +22,9 @@ use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, EventEmitter, Focusable, FontStyle, FontWeight, Hsla, Rgba, ScrollHandle, SharedString,
-    StyledText, TextRun, Window, div, prelude::*, px,
+    TextRun, Window, div, prelude::*, px,
 };
-use pulldown_cmark::{BlockQuoteKind, Event as Md, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event as Md, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
 use crate::assistant::blocks::{self, SuggestedAction, SuggestedQuestion};
@@ -32,6 +32,7 @@ use crate::assistant::bridge::{self, AgentEvent, MODELS, Turn, TurnOpts};
 use crate::assistant::suggestions::{self, Kind as ChipKind, SuggestedPrompt};
 use crate::assistant::agents;
 use crate::input::{InputEvent, TextInput};
+use crate::rich_text::RichText;
 use crate::theme::{self as t, MONO, SANS};
 use crate::ui::{icon, icon_button, mono, sans};
 
@@ -42,6 +43,9 @@ pub enum ChatPaneEvent {
     RunBatch(Vec<SuggestedAction>),
     /// The composer opened an @-mention picker: send `set_mentions` the live resources.
     WantMentions,
+    /// "Open Settings" (empty state, `false`) or the header gear (`true`:
+    /// straight to the AI agents tab, like /settings?tab=agents).
+    OpenSettings(bool),
     Close,
 }
 
@@ -305,6 +309,18 @@ pub struct ChatPane {
     trigger_sel: usize,
     /// Bumped by New chat / Stop so a dropped turn's late events are ignored.
     generation: u64,
+    /// The pane's own focus, so Cmd-C reaches it after a click in the transcript.
+    focus: gpui::FocusHandle,
+    /// SuggestedQuestionList state per (message, question): answered blocks
+    /// lock, the option whose form is open, and each option's field inputs.
+    q_locked: HashSet<(String, usize)>,
+    q_open: HashMap<(String, usize), usize>,
+    q_inputs: HashMap<(String, usize, usize), Vec<Entity<TextInput>>>,
+    /// Git sources (repo badges for proposeRepoFix) and live PR states by URL.
+    git_sources: Vec<crate::gitops::GitSource>,
+    pr_status: HashMap<String, Option<(u64, &'static str)>>,
+    /// Chat history's "Search title or messages…" filter.
+    history_query: Entity<TextInput>,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
@@ -392,6 +408,17 @@ impl ChatPane {
             trigger: None,
             trigger_sel: 0,
             generation: 0,
+            focus: cx.focus_handle(),
+            q_locked: HashSet::new(),
+            q_open: HashMap::new(),
+            q_inputs: HashMap::new(),
+            git_sources: Vec::new(),
+            pr_status: HashMap::new(),
+            history_query: {
+                let q = cx.new(|cx| TextInput::new("Search title or messages…", cx));
+                cx.subscribe(&q, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+                q
+            },
         };
         // A relaunch restores the most recent conversation, like a refresh in Electron.
         if let Some(e) = load_sessions().into_iter().next() {
@@ -408,11 +435,13 @@ impl ChatPane {
                         let agent = user.agents().active_agent_id;
                         let models = agents::agent_models(&agent);
                         let list: Vec<_> = agents::list_agents().iter().map(|d| (d.id, d.label, agents::agent_connection(d.id, &user))).collect();
-                        (suggestions::fetch(ctx.as_deref()), agent, (models, list))
+                        let sources = crate::gitops::parse_sources(&crate::repo_fix::load_sources(ctx.as_deref().unwrap_or("")));
+                        (suggestions::fetch(ctx.as_deref()), agent, (models, list, sources))
                     })
                     .await;
-                let (models, list) = models;
+                let (models, list, sources) = models;
                 if this.update(cx, |p, cx| {
+                    p.git_sources = sources;
                     p.suggestions = chips;
                     p.active_agent = agent;
                     p.agent_models = models.models;
@@ -518,7 +547,7 @@ impl ChatPane {
     /// Send what the user typed (`handleSend`), handling /clear and /help locally.
     fn handle_send(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_string();
-        if text.is_empty() || self.turn.is_some() {
+        if text.is_empty() || self.turn.is_some() || self.not_configured() {
             return;
         }
         self.input.update(cx, |i, cx| i.set_text("", cx));
@@ -806,6 +835,89 @@ impl ChatPane {
         .detach();
     }
 
+    /// `notConfigured`: the active agent isn't connected (or not known yet).
+    fn not_configured(&self) -> bool {
+        !self.agent_list.iter().any(|(id, _, c)| *id == self.active_agent && *c == agents::Connection::Connected)
+    }
+
+    /// Before a frame: field inputs for open question forms, and a PR status
+    /// fetch for each pull-request URL not seen yet (`usePrStatus`).
+    fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut wanted: Vec<(String, usize, usize, Vec<blocks::QuestionField>)> = Vec::new();
+        let mut urls: Vec<String> = Vec::new();
+        for m in &self.messages {
+            if let Some(u) = pr_url_from_text(&m.text) {
+                urls.push(u);
+            }
+            if m.role != "assistant" {
+                continue;
+            }
+            for (qi, q) in blocks::parse(&m.text).questions.iter().enumerate() {
+                let lone = q.options.len() == 1 && !q.options[0].fields.is_empty();
+                for (oi, o) in q.options.iter().enumerate() {
+                    let open = lone || self.q_open.get(&(m.id.clone(), qi)) == Some(&oi);
+                    if open && !o.fields.is_empty() && !self.q_inputs.contains_key(&(m.id.clone(), qi, oi)) {
+                        wanted.push((m.id.clone(), qi, oi, o.fields.clone()));
+                    }
+                }
+            }
+        }
+        for (mid, qi, oi, fields) in wanted {
+            let inputs: Vec<Entity<TextInput>> = fields
+                .iter()
+                .map(|f| {
+                    let input = cx.new(|cx| TextInput::new(f.placeholder.clone().unwrap_or_default(), cx));
+                    let key = (mid.clone(), qi, oi);
+                    cx.subscribe_in(&input, window, move |this, _, ev: &InputEvent, _, cx| match ev {
+                        InputEvent::Submit => this.submit_question(&key, cx),
+                        _ => cx.notify(),
+                    })
+                    .detach();
+                    input
+                })
+                .collect();
+            self.q_inputs.insert((mid, qi, oi), inputs);
+        }
+        let context = self.context.clone().unwrap_or_default();
+        for url in urls {
+            if self.pr_status.contains_key(&url) {
+                continue;
+            }
+            self.pr_status.insert(url.clone(), None);
+            let ctx = context.clone();
+            cx.spawn(async move |this, cx| {
+                let u = url.clone();
+                let st = cx.background_spawn(async move { crate::repo_fix::pr_status(&ctx, &u) }).await;
+                let _ = this.update(cx, |p, cx| {
+                    p.pr_status.insert(url, st);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// `QuestionForm` submit: every required field filled, then the answer is
+    /// sent and the block locks.
+    fn submit_question(&mut self, key: &(String, usize, usize), cx: &mut Context<Self>) {
+        let (mid, qi, oi) = key;
+        if self.turn.is_some() || self.q_locked.contains(&(mid.clone(), *qi)) {
+            return;
+        }
+        let Some(m) = self.messages.iter().find(|m| &m.id == mid) else { return };
+        let Some(q) = blocks::parse(&m.text).questions.into_iter().nth(*qi) else { return };
+        let Some(option) = q.options.get(*oi).cloned() else { return };
+        let values: Vec<(String, String)> = match self.q_inputs.get(key) {
+            Some(inputs) => option.fields.iter().zip(inputs).map(|(f, i)| (f.name.clone(), i.read(cx).text().to_string())).collect(),
+            None => Vec::new(),
+        };
+        if !form_complete(&option.fields, &values) {
+            return;
+        }
+        self.q_locked.insert((mid.clone(), *qi));
+        self.submit(blocks::question_answer(&q.question, &option, &values), None, false, false, cx);
+    }
+
     fn set_scope(&mut self, scope: ScopeSelection, cx: &mut Context<Self>) {
         self.scope = scope;
         save_json("gpui-chat-scope.json", &self.scope);
@@ -951,36 +1063,98 @@ fn save_json<T: Serialize>(name: &str, v: &T) {
 // ── rendering ──────────────────────────────────────────────────────────────
 
 impl Render for ChatPane {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare(window, cx);
+        ORDER.with(|o| o.set(0));
         let running = self.turn.is_some();
-        let mut body = div().id("chat-scroll").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.scroll).px(px(14.)).py(px(12.)).gap(px(12.));
+        let not_configured = self.not_configured();
+        let mut body = div().id("chat-scroll").flex().flex_col().size_full().overflow_y_scroll().track_scroll(&self.scroll).px(px(14.)).py(px(12.)).gap(px(12.));
         if let Some(list) = &self.history {
             body = body.child(self.render_history(list, cx));
         } else {
+            if not_configured && self.messages.is_empty() {
+                body = body.child(empty_state(cx));
+            }
             let last_assistant = self.messages.iter().rposition(|m| m.role == "assistant");
             for (mi, m) in self.messages.iter().enumerate() {
-                body = body.child(match m.role.as_str() {
-                    "user" => user_bubble(&m.text),
-                    "assistant" => self.render_assistant(mi, m, running && Some(mi) == last_assistant, cx),
+                let parsed = (m.role == "assistant").then(|| blocks::parse(&m.text));
+                let msg = match m.role.as_str() {
+                    "user" => user_bubble(&m.id, &m.text),
+                    "assistant" => self.render_assistant(mi, m, parsed.as_ref().unwrap(), running && Some(mi) == last_assistant, cx),
                     _ => match &m.tool {
                         Some(tool) => self.tool_card(tool, cx),
-                        None => system_line(&m.text),
+                        None => system_line(&m.id, &m.text),
                     },
-                });
+                };
+                let actions = parsed.as_ref().map(|p| p.actions.as_slice()).unwrap_or(&[]);
+                let badges = collect_repo_badges(actions, &m.text, &self.git_sources);
+                body = body.child(if badges.is_empty() { msg } else { div().flex().flex_col().gap(px(4.)).child(msg).child(self.badge_row(mi, &badges)).into_any_element() });
             }
         }
+        // MessageScroller.Button: "Jump to newest" once scrolled up from the end.
+        let (offset, max) = (self.scroll.offset().y, self.scroll.max_offset().y);
+        let scrolled_up = self.history.is_none() && max > px(0.) && -offset < max - px(24.);
+        let transcript = div()
+            .relative()
+            .flex_1()
+            .min_h(px(0.))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
+                // A click in the transcript (to select text) gives Cmd-C a path here.
+                if !this.focus.contains_focused(window, cx) {
+                    window.focus(&this.focus, cx);
+                }
+            }))
+            .child(body)
+            .when(scrolled_up, |d| {
+                d.child(
+                    div().absolute().bottom(px(12.)).left_0().right_0().flex().justify_center().child(
+                        div()
+                            .id("chat-jump")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(28.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(t::border_strong())
+                            .bg(t::elevated())
+                            .shadow_md()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui::rgb(0x232428)))
+                            .child(icon("arrow-down", 16., t::fg()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.scroll.scroll_to_bottom();
+                                cx.notify();
+                            })),
+                    ),
+                )
+            });
 
         div()
+            .id("chat-pane")
+            .track_focus(&self.focus)
             .flex()
             .flex_col()
             .size_full()
             .bg(t::elevated())
+            // Cmd-C copies the transcript selection before the composer sees it.
+            .capture_key_down(|e, window, cx| {
+                let k = &e.keystroke;
+                if k.key == "c" && (k.modifiers.platform || k.modifiers.control) && !k.modifiers.shift && !k.modifiers.alt {
+                    let text = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
+                    if !text.is_empty() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        cx.stop_propagation();
+                    }
+                }
+            })
+            .child(gpui_base::TextSelectionLayer)
             .child(self.render_header(cx))
-            .child(body)
+            .child(transcript)
             .when(running, |d| d.child(self.render_thinking_pane(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
-            .child(self.render_composer(running, cx))
+            .child(self.render_composer(running, not_configured, cx))
     }
 }
 
@@ -1004,20 +1178,57 @@ impl ChatPane {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.transcript()));
             })))
             .child(icon_button("chat-new", "square-pen", 22., t::accent()).on_click(cx.listener(|this, _, _, cx| this.reset_conversation(cx))))
-            .child(icon_button("chat-history", "history", 22., if self.history.is_some() { t::accent() } else { t::fg2() }).on_click(cx.listener(|this, _, _, cx| {
+            .child(icon_button("chat-history", "history", 22., if self.history.is_some() { t::accent() } else { t::fg2() }).on_click(cx.listener(|this, _, window, cx| {
                 this.history = if this.history.is_some() { None } else { Some(load_sessions()) };
+                if this.history.is_some() {
+                    this.history_query.update(cx, |i, cx| i.set_text("", cx));
+                    let f = this.history_query.focus_handle(cx);
+                    window.focus(&f, cx);
+                }
                 cx.notify();
             })))
+            .child(icon_button("chat-settings", "settings", 22., t::fg2()).on_click(cx.listener(|_, _, _, cx| cx.emit(ChatPaneEvent::OpenSettings(true)))))
             .child(icon_button("chat-close", "x", 22., t::fg2()).on_click(cx.listener(|_, _, _, cx| cx.emit(ChatPaneEvent::Close))))
             .into_any_element()
     }
 
     fn render_history(&self, list: &[ChatHistoryEntry], cx: &mut Context<Self>) -> AnyElement {
-        let mut col = div().flex().flex_col().gap(px(4.)).child(sans(10.).font_weight(FontWeight::BOLD).text_color(t::fg3()).pb(px(4.)).child("CHAT HISTORY"));
-        if list.is_empty() {
-            col = col.child(sans(12.).text_color(t::fg3()).child("No saved conversations yet."));
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(sans(10.).font_weight(FontWeight::BOLD).text_color(t::fg3()).pb(px(4.)).child(format!("CHAT HISTORY · {}", list.len())))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .mb(px(4.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .bg(t::sunken())
+                    .border_1()
+                    .border_color(t::border())
+                    .child(icon("search", 13., t::fg3()))
+                    .child(div().flex_1().font_family(MONO).text_size(px(12.)).child(self.history_query.clone())),
+            );
+        // ChatHistorySheet's filter: the title or any message contains the query.
+        let q = self.history_query.read(cx).text().trim().to_lowercase();
+        let shown: Vec<(usize, &ChatHistoryEntry)> = list.iter().enumerate().filter(|(_, e)| q.is_empty() || e.title.to_lowercase().contains(&q) || e.messages.iter().any(|m| m.text.to_lowercase().contains(&q))).collect();
+        if shown.is_empty() {
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .py(px(24.))
+                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(if list.is_empty() { "No saved chats yet" } else { "No matches" }))
+                    .child(sans(12.).text_color(t::fg3()).child(if list.is_empty() { "Conversations are saved once you send a message." } else { "Try a different search." })),
+            );
         }
-        for (i, e) in list.iter().enumerate() {
+        for (i, e) in shown {
             let entry = e.clone();
             let id = e.id.clone();
             let current = e.id == self.conversation_id;
@@ -1064,7 +1275,7 @@ impl ChatPane {
         col.into_any_element()
     }
 
-    fn render_assistant(&self, mi: usize, m: &ChatMessage, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_assistant(&self, mi: usize, m: &ChatMessage, parsed: &blocks::Parsed, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
         let mut col = div().flex().flex_col().gap(px(8.)).min_w(px(0.));
         if let (Some(thinking), Some(secs)) = (&m.thinking, m.thinking_seconds) {
             let open = self.open_thinking.contains(&m.id);
@@ -1094,15 +1305,18 @@ impl ChatPane {
                     .when(open, |d| d.child(sans(12.).text_color(t::fg3()).line_height(px(18.)).pl(px(18.)).child(thinking.clone()))),
             );
         }
-        let parsed = blocks::parse(&m.text);
         if !parsed.display.is_empty() {
-            col = col.child(markdown(&parsed.display));
+            col = col.child(markdown(&m.id, &parsed.display));
         }
         if !parsed.actions.is_empty() {
             col = col.child(self.action_list(mi, &m.id, &parsed.actions, streaming, cx));
         }
-        for (qi, q) in parsed.questions.iter().enumerate() {
-            col = col.child(self.question_card(mi, qi, q, streaming, cx));
+        if !parsed.questions.is_empty() {
+            let mut qs = div().flex().flex_col().gap(px(12.)).mt(px(4.));
+            for (qi, q) in parsed.questions.iter().enumerate() {
+                qs = qs.child(self.question_card(&m.id, mi, qi, q, streaming, cx));
+            }
+            col = col.child(qs);
         }
         if !parsed.alerts.is_empty() {
             col = col.child(self.alert_list(&m.id, &parsed.alerts, cx));
@@ -1294,54 +1508,130 @@ impl ChatPane {
             .into_any_element()
     }
 
-    fn question_card(&self, mi: usize, qi: usize, q: &SuggestedQuestion, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
-        let mut opts = div().flex().flex_wrap().gap(px(6.));
+    /// `SuggestedQuestionList`: (a) a fieldless option sends at once, (b) an
+    /// option with fields in a 2+ option block opens an inline form (one at a
+    /// time), (c) a lone option with fields is an always-open form. Required
+    /// fields gate the ↵ button; an answered block locks.
+    fn question_card(&self, msg_id: &str, mi: usize, qi: usize, q: &SuggestedQuestion, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+        let locked = self.q_locked.contains(&(msg_id.to_string(), qi)) || streaming;
+        let lone = q.options.len() == 1 && !q.options[0].fields.is_empty();
+        let open = self.q_open.get(&(msg_id.to_string(), qi)).copied();
+        let mut col = div().flex().flex_col().gap(px(6.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(q.question.clone()));
         for (oi, o) in q.options.iter().enumerate() {
-            let question = q.question.clone();
-            let option = o.clone();
-            opts = opts.child(
-                sans(12.)
-                    .id(("opt", mi * 10_000 + qi * 100 + oi))
-                    .px(px(10.))
-                    .h(px(28.))
+            let id = mi * 10_000 + qi * 100 + oi;
+            let has_fields = !o.fields.is_empty();
+            if lone {
+                col = col.child(question_row(("q-lone", id), "pencil", 1., &o.label, true)).child(self.question_form(msg_id, qi, oi, o, locked, cx));
+                continue;
+            }
+            let row = question_row(("q-opt", id), "circle", if has_fields && open != Some(oi) { 0.35 } else { 1. }, &o.label, locked);
+            let (mid, question, option) = (msg_id.to_string(), q.question.clone(), o.clone());
+            col = col.child(row.on_click(cx.listener(move |this, _, _, cx| {
+                if this.turn.is_some() || this.q_locked.contains(&(mid.clone(), qi)) {
+                    return;
+                }
+                if option.fields.is_empty() {
+                    // An answer to the model's own question stays in the same session.
+                    this.q_locked.insert((mid.clone(), qi));
+                    this.submit(blocks::question_answer(&question, &option, &[]), None, false, false, cx);
+                } else {
+                    this.q_open.insert((mid.clone(), qi), oi);
+                    cx.notify();
+                }
+            })));
+            if has_fields && open == Some(oi) {
+                col = col.child(self.question_form(msg_id, qi, oi, o, locked, cx));
+            }
+        }
+        col.into_any_element()
+    }
+
+    /// `QuestionForm`: labelled inputs (required ones starred) and a ↵ submit.
+    fn question_form(&self, msg_id: &str, qi: usize, oi: usize, o: &blocks::QuestionOption, locked: bool, cx: &mut Context<Self>) -> AnyElement {
+        let key = (msg_id.to_string(), qi, oi);
+        let inputs = self.q_inputs.get(&key);
+        let values: Vec<(String, String)> = o.fields.iter().zip(inputs.into_iter().flatten()).map(|(f, i)| (f.name.clone(), i.read(cx).text().to_string())).collect();
+        let can_submit = !locked && inputs.is_some() && form_complete(&o.fields, &values);
+        let mut form = div().flex().flex_col().gap(px(6.)).ml(px(16.)).mt(px(2.));
+        for (fi, f) in o.fields.iter().enumerate() {
+            let mut field = div().flex().flex_col().gap(px(2.)).child(
+                sans(11.)
                     .flex()
-                    .items_center()
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(t::border_strong())
-                    .bg(t::white_a(0x0d))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .when(!streaming, |d| d.cursor_pointer().hover(|s| s.bg(t::white_a(0x17))))
-                    .child(o.label.clone())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.turn.is_some() {
-                            return;
+                    .text_color(t::accent())
+                    .child(f.label.clone().unwrap_or_else(|| f.name.clone()))
+                    .when(f.required, |d| d.child(div().opacity(0.6).child(" *"))),
+            );
+            if let Some(input) = inputs.and_then(|v| v.get(fi)) {
+                field = field.child(
+                    div()
+                        .px(px(8.))
+                        .py(px(5.))
+                        .rounded(px(4.))
+                        .bg(t::accent_dim())
+                        .border_1()
+                        .border_color(gpui::rgba(0x38bdf866))
+                        .text_size(px(12.))
+                        .text_color(t::fg())
+                        .when(locked, |d| d.opacity(0.6))
+                        .child(input.clone()),
+                );
+            }
+            form = form.child(field);
+        }
+        let k = key.clone();
+        form.child(
+            div()
+                .id(SharedString::from(format!("q-submit-{msg_id}-{qi}-{oi}")))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(4.))
+                .bg(t::accent_dim())
+                .border_1()
+                .border_color(gpui::rgba(0x38bdf866))
+                .opacity(if can_submit { 1. } else { 0.4 })
+                .when(can_submit, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0x38bdf838))))
+                .child(icon("corner-down-left", 11., t::accent()))
+                .on_click(cx.listener(move |this, _, _, cx| this.submit_question(&k, cx))),
+        )
+        .child(div().flex_1())
+        .into_any_element()
+    }
+
+    /// RepoBadge / ChatPrBadge: the GitHub mark per repo the message touches,
+    /// tinted by the PR's state and opening it when it has a URL.
+    fn badge_row(&self, mi: usize, badges: &[(String, Option<String>)]) -> AnyElement {
+        let mut row = div().flex().flex_wrap().gap(px(4.));
+        for (bi, (slug, href)) in badges.iter().enumerate() {
+            let status = href.as_ref().and_then(|h| self.pr_status.get(h).copied().flatten());
+            let (color, hover) = match status.map(|s| s.1) {
+                Some("open") => (gpui::rgb(0xf59e0b), gpui::rgb(0xf59e0b)),
+                Some("merged") => (gpui::rgb(0xa855f7), gpui::rgb(0xa855f7)),
+                _ => (t::fg3(), t::fg()),
+            };
+            let label = [Some(slug.clone()), status.map(|s| format!("#{}", s.0)), status.map(|s| format!("· {}", s.1))].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let href = href.clone();
+            row = row.child(
+                div()
+                    .id(("repo-badge", mi * 100 + bi))
+                    .flex_none()
+                    .rounded(px(4.))
+                    .text_color(color)
+                    .hover(move |s| s.text_color(hover))
+                    .when(href.is_some(), |d| d.cursor_pointer())
+                    .child(gpui::svg().path(SharedString::new_static(crate::assets::icon_path("brand-github"))).size(px(16.)).text_color(color))
+                    .tooltip(move |_, cx| cx.new(|_| Tip(label.clone().into())).into())
+                    .on_click(move |_, _, cx| {
+                        if let Some(h) = &href {
+                            cx.open_url(h);
                         }
-                        if option.fields.is_empty() {
-                            // An answer to the model's own question stays in the same session.
-                            this.submit(blocks::question_answer(&question, &option, &[]), None, false, false, cx);
-                        } else {
-                            // Options with free-text fields: prefill the answer and let the user finish it.
-                            let names: Vec<String> = option.fields.iter().map(|f| format!("{}: ", f.name)).collect();
-                            let text = format!("{} — {}", option.value.clone().unwrap_or_else(|| option.label.clone()), names.join(", "));
-                            this.input.update(cx, |i, cx| i.set_text(text, cx));
-                            let f = this.input.focus_handle(cx);
-                            window.focus(&f, cx);
-                        }
-                    })),
+                    }),
             );
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(10.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(t::border_strong())
-            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(q.question.clone()))
-            .child(opts)
-            .into_any_element()
+        row.into_any_element()
     }
 
     fn tool_card(&self, tool: &ToolActivity, cx: &mut Context<Self>) -> AnyElement {
@@ -1545,9 +1835,9 @@ impl ChatPane {
     /// PaneComposer: a wrapping text area, then the control row (model pill,
     /// scope pill when there are several clusters, commands pill, send/stop),
     /// with the model and scope menus opening upward.
-    fn render_composer(&self, running: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_composer(&self, running: bool, not_configured: bool, cx: &mut Context<Self>) -> AnyElement {
         let config = self.model_config();
-        let can_send = !self.input.read(cx).text().trim().is_empty();
+        let can_send = !self.input.read(cx).text().trim().is_empty() && !not_configured;
         let pill = |id: &'static str| {
             sans(10.)
                 .id(id)
@@ -1644,7 +1934,12 @@ impl ChatPane {
                     .border_1()
                     .border_color(t::border_strong())
                     .overflow_hidden()
-                    .child(div().px(px(10.)).pt(px(10.)).font_family(MONO).text_size(px(12.)).line_height(px(20.)).text_color(t::fg()).child(self.input.clone()))
+                    .child(if not_configured {
+                        // A disabled textarea: three lines, the unconfigured placeholder, 60% opacity.
+                        div().id("chat-locked").px(px(10.)).pt(px(10.)).h(px(70.)).opacity(0.6).cursor(gpui::CursorStyle::OperationNotAllowed).font_family(MONO).text_size(px(12.)).line_height(px(20.)).text_color(t::fg3()).child("Connect an agent in Settings to chat").into_any_element()
+                    } else {
+                        div().px(px(10.)).pt(px(10.)).font_family(MONO).text_size(px(12.)).line_height(px(20.)).text_color(t::fg()).child(self.input.clone()).into_any_element()
+                    })
                     .child(row),
             );
         if self.model_open {
@@ -1858,12 +2153,12 @@ fn with_alpha(c: Rgba, a: u8) -> Rgba {
     Rgba { a: a as f32 / 255., ..c }
 }
 
-fn user_bubble(s: &str) -> AnyElement {
+fn user_bubble(id: &str, s: &str) -> AnyElement {
     div()
         .flex()
         .justify_end()
         .child(
-            sans(13.)
+            div()
                 .max_w(px(300.))
                 .px(px(12.))
                 .py(px(8.))
@@ -1871,26 +2166,130 @@ fn user_bubble(s: &str) -> AnyElement {
                 .bg(t::white_a(0x0f))
                 .border_1()
                 .border_color(t::border())
+                .text_size(px(13.))
                 .line_height(px(19.))
-                .child(s.to_string()),
+                .child(plain(SharedString::from(format!("{id}-u")), s, SANS, t::fg())),
         )
         .into_any_element()
 }
 
 /// System messages: a muted, pre-wrapped box (Electron's system bubble).
 /// /help output is markdown, so it renders as markdown.
-fn system_line(text: &str) -> AnyElement {
+fn system_line(id: &str, text: &str) -> AnyElement {
     if text.is_empty() {
         return div().into_any_element();
     }
     let body = if text.starts_with("Available commands:") {
-        markdown(text)
+        markdown(id, text)
     } else {
-        sans(11.5).text_color(t::fg2()).line_height(px(16.)).child(text.to_string()).into_any_element()
+        div().text_size(px(11.5)).line_height(px(16.)).child(plain(SharedString::from(format!("{id}-s")), text, SANS, t::fg2())).into_any_element()
     };
     div().w_full().min_w(px(0.)).px(px(10.)).py(px(6.)).rounded(px(6.)).border_1().border_color(t::border()).bg(t::white_a(0x06)).child(body).into_any_element()
 }
 
+/// `ChatPaneEmptyState`: shown while no agent is connected and the chat is empty.
+fn empty_state(cx: &mut Context<ChatPane>) -> AnyElement {
+    div()
+        .my(px(8.))
+        .p(px(14.))
+        .rounded(px(10.))
+        .bg(t::elevated())
+        .border_1()
+        .border_color(t::border_strong())
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(icon("sparkles", 15., t::accent()))
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child("The Rigel assistant isn't set up yet")),
+        )
+        .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("Chat needs an AI agent. Open Settings, then Agents, to connect one."))
+        .child(
+            div().flex().child(
+                sans(12.)
+                    .id("chat-open-settings")
+                    .mt(px(2.))
+                    .px(px(12.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .bg(t::accent())
+                    .text_color(t::inverse())
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .child("Open Settings")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatPaneEvent::OpenSettings(false)))),
+            ),
+        )
+        .into_any_element()
+}
+
+/// One SuggestedQuestionList row: accent text on the dim accent fill, a
+/// leading glyph, full width.
+fn question_row(id: (&'static str, usize), glyph: &'static str, glyph_opacity: f32, label: &str, disabled: bool) -> gpui::Stateful<gpui::Div> {
+    sans(12.)
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .w_full()
+        .px(px(10.))
+        .py(px(7.))
+        .rounded(px(4.))
+        .bg(t::accent_dim())
+        .border_1()
+        .border_color(gpui::rgba(0x38bdf866))
+        .text_color(t::accent())
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0x38bdf838))))
+        .when(disabled && glyph == "circle", |d| d.opacity(0.5))
+        .child(div().flex_none().opacity(glyph_opacity).child(icon(glyph, 10., t::accent())))
+        .child(div().flex_1().child(label.to_string()))
+}
+
+/// Every required field has a non-blank value.
+fn form_complete(fields: &[blocks::QuestionField], values: &[(String, String)]) -> bool {
+    fields.iter().all(|f| !f.required || values.iter().any(|(n, v)| *n == f.name && !v.trim().is_empty()))
+}
+
+/// The first GitHub pull-request URL in free text (`prUrlFromText`).
+fn pr_url_from_text(text: &str) -> Option<String> {
+    let re = regex::Regex::new(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+").ok()?;
+    re.find(text).map(|m| m.as_str().to_string())
+}
+
+/// `collectRepoBadges`: a badge per proposeRepoFix source's repo (unlinked),
+/// then one for a PR URL in the text (linked), deduped by `owner/repo`.
+fn collect_repo_badges(actions: &[SuggestedAction], text: &str, sources: &[crate::gitops::GitSource]) -> Vec<(String, Option<String>)> {
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    let mut add = |slug: Option<String>, href: Option<String>| {
+        if let Some(slug) = slug {
+            if !out.iter().any(|(s, _)| *s == slug) {
+                out.push((slug, href));
+            }
+        }
+    };
+    for a in actions.iter().filter(|a| a.kind == "proposeRepoFix") {
+        let slug = a.raw["source"].as_str().and_then(|src| crate::gitops::find_by_deployment(sources, src)).and_then(|(repo, _)| crate::repo_fix::parse_repo_slug(&repo.repo_url)).map(|(o, r)| format!("{o}/{r}"));
+        add(slug, None);
+    }
+    if let Some(url) = pr_url_from_text(text) {
+        add(crate::repo_fix::pr_parts(&url).map(|(o, r, _)| format!("{o}/{r}")), Some(url));
+    }
+    out
+}
+
+/// A one-line tooltip.
+struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        sans(11.).px(px(8.)).py(px(4.)).rounded(px(6.)).bg(gpui::rgb(0x18181b)).border_1().border_color(t::white_a(0x14)).text_color(t::fg()).child(self.0.clone())
+    }
+}
 
 // ── markdown ───────────────────────────────────────────────────────────────
 
@@ -1900,14 +2299,16 @@ struct Span {
     bold: bool,
     italic: bool,
     code: bool,
-    link: bool,
+    /// The link target, when this span is inside `[text](url)`.
+    url: Option<String>,
 }
 
 enum Block {
     Para(Vec<Span>),
     Heading(Vec<Span>),
     Item { depth: usize, marker: String, spans: Vec<Span> },
-    Code(String),
+    /// A fenced block and its language (`codeLang`: "text" when none).
+    Code { lang: String, code: String },
     Quote { kind: Option<BlockQuoteKind>, spans: Vec<Span> },
     Table(Vec<Vec<Vec<Span>>>),
     Rule,
@@ -1916,11 +2317,12 @@ enum Block {
 fn parse_markdown(md: &str) -> Vec<Block> {
     let mut out = Vec::new();
     let mut spans: Vec<Span> = Vec::new();
-    let (mut bold, mut italic, mut link) = (0, 0, 0);
+    let (mut bold, mut italic) = (0, 0);
+    let mut links: Vec<String> = Vec::new();
     let mut lists: Vec<Option<u64>> = Vec::new();
     let mut item_marker: Option<String> = None;
     let mut quote: Vec<Option<BlockQuoteKind>> = Vec::new();
-    let mut code: Option<String> = None;
+    let mut code: Option<(String, String)> = None;
     let mut table: Option<Vec<Vec<Vec<Span>>>> = None;
     let mut heading = false;
 
@@ -1949,7 +2351,14 @@ fn parse_markdown(md: &str) -> Vec<Block> {
                     flush(&mut spans, &mut out, &lists, &mut item_marker, &quote, heading);
                     quote.push(kind);
                 }
-                Tag::CodeBlock(_) => code = Some(String::new()),
+                Tag::CodeBlock(kind) => {
+                    // `language-([\w-]+)` on the fence's info string, else "text".
+                    let lang = match kind {
+                        CodeBlockKind::Fenced(info) => info.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).next().unwrap_or("").to_string(),
+                        CodeBlockKind::Indented => String::new(),
+                    };
+                    code = Some((if lang.is_empty() { "text".into() } else { lang }, String::new()));
+                }
                 Tag::List(start) => {
                     flush(&mut spans, &mut out, &lists, &mut item_marker, &quote, heading);
                     lists.push(start);
@@ -1973,7 +2382,7 @@ fn parse_markdown(md: &str) -> Vec<Block> {
                 Tag::TableCell => spans.clear(),
                 Tag::Strong => bold += 1,
                 Tag::Emphasis => italic += 1,
-                Tag::Link { .. } => link += 1,
+                Tag::Link { dest_url, .. } => links.push(dest_url.into_string()),
                 _ => {}
             },
             Md::End(tag) => match tag {
@@ -1987,8 +2396,8 @@ fn parse_markdown(md: &str) -> Vec<Block> {
                     quote.pop();
                 }
                 TagEnd::CodeBlock => {
-                    if let Some(c) = code.take() {
-                        out.push(Block::Code(c.trim_end_matches('\n').to_string()));
+                    if let Some((lang, c)) = code.take() {
+                        out.push(Block::Code { lang, code: c.trim_end_matches('\n').to_string() });
                     }
                 }
                 TagEnd::Item => flush(&mut spans, &mut out, &lists, &mut item_marker, &quote, heading),
@@ -2007,14 +2416,16 @@ fn parse_markdown(md: &str) -> Vec<Block> {
                 }
                 TagEnd::Strong => bold -= 1,
                 TagEnd::Emphasis => italic -= 1,
-                TagEnd::Link => link -= 1,
+                TagEnd::Link => {
+                    links.pop();
+                }
                 _ => {}
             },
             Md::Text(s) => match &mut code {
-                Some(c) => c.push_str(&s),
-                None => spans.push(Span { text: s.into_string(), bold: bold > 0, italic: italic > 0, code: false, link: link > 0 }),
+                Some((_, c)) => c.push_str(&s),
+                None => spans.push(Span { text: s.into_string(), bold: bold > 0, italic: italic > 0, code: false, url: links.last().cloned() }),
             },
-            Md::Code(s) => spans.push(Span { text: s.into_string(), code: true, bold: bold > 0, ..Default::default() }),
+            Md::Code(s) => spans.push(Span { text: s.into_string(), code: true, bold: bold > 0, url: links.last().cloned(), ..Default::default() }),
             Md::SoftBreak => spans.push(Span { text: " ".into(), ..Default::default() }),
             Md::HardBreak => spans.push(Span { text: "\n".into(), ..Default::default() }),
             Md::Html(s) | Md::InlineHtml(s) => spans.push(Span { text: s.into_string(), ..Default::default() }),
@@ -2026,57 +2437,134 @@ fn parse_markdown(md: &str) -> Vec<Block> {
     out
 }
 
-fn styled(spans: &[Span], size: f32, base: Rgba, weight: FontWeight) -> AnyElement {
+/// Selectable text for one block; links open in the browser.
+fn styled(id: SharedString, spans: &[Span], size: f32, base: Rgba, weight: FontWeight) -> AnyElement {
     let mut text = String::new();
     let mut runs = Vec::new();
+    let mut links = Vec::new();
     for s in spans {
         if s.text.is_empty() {
             continue;
         }
         let mut font = gpui::font(if s.code { MONO } else { SANS });
-        font.weight = if s.bold { FontWeight::BOLD } else { weight };
+        font.weight = if s.bold { FontWeight::SEMIBOLD } else { weight };
         if s.italic {
             font.style = FontStyle::Italic;
         }
-        let color: Hsla = if s.code || s.link { t::accent().into() } else { base.into() };
+        let color: Hsla = if s.code || s.url.is_some() { t::accent().into() } else { base.into() };
         runs.push(TextRun {
             len: s.text.len(),
             font,
             color,
-            background_color: s.code.then(|| t::white_a(0x12).into()),
-            underline: None,
+            background_color: s.code.then(|| t::border().into()),
+            underline: s.url.as_ref().map(|_| gpui::UnderlineStyle { thickness: px(1.), color: Some(t::accent().into()), wavy: false }),
             strikethrough: None,
         });
+        if let Some(u) = &s.url {
+            links.push((text.len()..text.len() + s.text.len(), u.clone()));
+        }
         text.push_str(&s.text);
     }
     div()
         .min_w(px(0.))
         .text_size(px(size))
-        .line_height(px((size * 1.5).round()))
-        .child(StyledText::new(SharedString::from(text)).with_runs(runs))
+        .line_height(px((size * 1.55).round()))
+        .child(RichText::new(id, text, runs).links(links).order(next_order()))
         .into_any_element()
 }
 
-pub(crate) fn markdown(md: &str) -> AnyElement {
+/// Plain selectable text in one font (user bubbles, system lines, code bodies).
+fn plain(id: SharedString, text: &str, font: &'static str, color: Rgba) -> RichText {
+    let run = TextRun { len: text.len(), font: gpui::font(font), color: color.into(), background_color: None, underline: None, strikethrough: None };
+    RichText::new(id, text.to_string(), vec![run]).order(next_order())
+}
+
+thread_local! {
+    /// Reading order of the selectable runs built this frame (reset per chat
+    /// render), so a drag across messages copies them top to bottom.
+    static ORDER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The code block whose Copy button was just pressed, and when.
+    static CODE_COPIED: std::cell::RefCell<Option<(SharedString, Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn next_order() -> u64 {
+    ORDER.with(|o| {
+        o.set(o.get() + 1);
+        o.get()
+    })
+}
+
+/// `CodeBlock`: a framed block with a language header and a Copy button that
+/// reads "Copied" for 1.5s.
+fn code_block(id: SharedString, lang: &str, code: &str) -> AnyElement {
+    let copied = CODE_COPIED.with(|c| c.borrow().as_ref().is_some_and(|(k, at)| *k == id && at.elapsed().as_millis() < 1500));
+    let text = code.to_string();
+    let key = id.clone();
+    let color = if copied { t::ok() } else { t::fg2() };
+    div()
+        .flex()
+        .flex_col()
+        .my(px(2.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(t::border())
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(12.))
+                .py(px(4.))
+                .bg(t::elevated())
+                .border_b_1()
+                .border_color(t::border())
+                .child(mono(10.).text_color(t::fg3()).child(lang.to_uppercase()))
+                .child(
+                    sans(11.)
+                        .id(SharedString::from(format!("{id}-copy")))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .cursor_pointer()
+                        .text_color(color)
+                        .when(!copied, |d| d.hover(|s| s.text_color(t::fg())))
+                        .child(icon(if copied { "check" } else { "copy" }, 12., color))
+                        .child(if copied { "Copied" } else { "Copy" })
+                        .on_click(move |_, window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            CODE_COPIED.with(|c| *c.borrow_mut() = Some((key.clone(), Instant::now())));
+                            window.refresh();
+                            window
+                                .spawn(cx, async move |cx| {
+                                    cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                                    let _ = cx.update(|window, _| window.refresh());
+                                })
+                                .detach();
+                        }),
+                ),
+        )
+        .child(div().px(px(12.)).py(px(10.)).bg(t::sunken()).text_size(px(12.)).line_height(px(18.)).child(plain(SharedString::from(format!("{id}-code")), code, MONO, t::fg())))
+        .into_any_element()
+}
+
+/// Assistant markdown. `id` must be unique among the markdown on screen: it
+/// keys each block's selection state.
+pub(crate) fn markdown(id: &str, md: &str) -> AnyElement {
     let mut col = div().flex().flex_col().gap(px(8.)).min_w(px(0.));
-    for b in parse_markdown(md) {
+    for (bi, b) in parse_markdown(md).into_iter().enumerate() {
+        let bid = |n: usize| SharedString::from(format!("{id}-md{bi}-{n}"));
         col = col.child(match b {
-            Block::Para(s) => styled(&s, 13., t::fg(), FontWeight::NORMAL),
-            Block::Heading(s) => styled(&s, 14., t::fg(), FontWeight::BOLD),
+            Block::Para(s) => styled(bid(0), &s, 13., t::fg(), FontWeight::NORMAL),
+            Block::Heading(s) => styled(bid(0), &s, 14., t::fg(), FontWeight::BOLD),
             Block::Item { depth, marker, spans } => div()
                 .flex()
                 .gap(px(6.))
                 .pl(px(depth as f32 * 14.))
                 .child(sans(13.).flex_none().min_w(px(12.)).text_color(t::fg3()).line_height(px(20.)).child(marker))
-                .child(div().flex_1().min_w(px(0.)).child(styled(&spans, 13., t::fg(), FontWeight::NORMAL)))
+                .child(div().flex_1().min_w(px(0.)).child(styled(bid(0), &spans, 13., t::fg(), FontWeight::NORMAL)))
                 .into_any_element(),
-            Block::Code(c) => {
-                let mut lines = div().flex().flex_col().p(px(10.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
-                for l in c.lines() {
-                    lines = lines.child(mono(11.5).text_color(t::fg2()).line_height(px(17.)).child(if l.is_empty() { " ".to_string() } else { l.to_string() }));
-                }
-                lines.into_any_element()
-            }
+            Block::Code { lang, code } => code_block(bid(0), &lang, &code),
             Block::Quote { kind, spans } => {
                 let (label, ic, color) = match kind {
                     Some(BlockQuoteKind::Tip) => (Some("Tip"), "circle-check", t::ok()),
@@ -2099,15 +2587,17 @@ pub(crate) fn markdown(md: &str) -> AnyElement {
                     .children(label.map(|l| {
                         div().flex().items_center().gap(px(6.)).child(icon(ic, 12., color)).child(sans(10.).font_weight(FontWeight::BOLD).text_color(color).child(l.to_uppercase()))
                     }))
-                    .child(styled(&spans, 12.5, if label.is_some() { t::fg() } else { t::fg2() }, FontWeight::NORMAL))
+                    .child(styled(bid(0), &spans, 12.5, if label.is_some() { t::fg() } else { t::fg2() }, FontWeight::NORMAL))
                     .into_any_element()
             }
             Block::Table(rows) => {
                 let mut grid = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border()).overflow_hidden();
+                let mut n = 0;
                 for (ri, row) in rows.iter().enumerate() {
                     let mut r = div().flex().when(ri > 0, |d| d.border_t_1().border_color(t::border())).when(ri == 0, |d| d.bg(t::white_a(0x08)));
                     for cell in row {
-                        r = r.child(div().flex_1().min_w(px(0.)).px(px(8.)).py(px(5.)).child(styled(cell, 12., t::fg(), if ri == 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })));
+                        n += 1;
+                        r = r.child(div().flex_1().min_w(px(0.)).px(px(8.)).py(px(5.)).child(styled(bid(n), cell, 12., t::fg(), if ri == 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })));
                     }
                     grid = grid.child(r);
                 }
@@ -2164,7 +2654,7 @@ mod tests {
                 Block::Para(_) => "p",
                 Block::Heading(_) => "h",
                 Block::Item { .. } => "li",
-                Block::Code(_) => "code",
+                Block::Code { .. } => "code",
                 Block::Quote { .. } => "quote",
                 Block::Table(_) => "table",
                 Block::Rule => "hr",
@@ -2174,5 +2664,38 @@ mod tests {
         assert!(matches!(&b[3], Block::Item { marker, .. } if marker == "1."));
         assert!(matches!(&b[5], Block::Quote { kind: Some(BlockQuoteKind::Warning), .. }));
         assert!(matches!(&b[7], Block::Table(rows) if rows.len() == 2 && rows[1].len() == 2));
+    }
+
+    #[test]
+    fn code_langs_and_links() {
+        let b = parse_markdown("```yaml\nkind: Pod\n```\n\n```\nplain\n```\n\nSee [the docs](https://example.com/x) now.\n");
+        assert!(matches!(&b[0], Block::Code { lang, code } if lang == "yaml" && code == "kind: Pod"));
+        assert!(matches!(&b[1], Block::Code { lang, .. } if lang == "text"));
+        let Block::Para(spans) = &b[2] else { panic!("para") };
+        let link: Vec<&Span> = spans.iter().filter(|s| s.url.is_some()).collect();
+        assert_eq!(link.len(), 1);
+        assert_eq!((link[0].text.as_str(), link[0].url.as_deref()), ("the docs", Some("https://example.com/x")));
+    }
+
+    #[test]
+    fn question_forms_gate_on_required_fields() {
+        let f = |name: &str, required: bool| blocks::QuestionField { name: name.into(), label: None, placeholder: None, required };
+        let fields = vec![f("host", true), f("note", false)];
+        let v = |pairs: &[(&str, &str)]| pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert!(!form_complete(&fields, &v(&[("host", "  "), ("note", "x")])));
+        assert!(form_complete(&fields, &v(&[("host", "db-1"), ("note", "")])));
+    }
+
+    #[test]
+    fn repo_badges_follow_sources_and_pr_urls() {
+        let sources = crate::gitops::parse_sources(r#"[{"name":"repo","repoURL":"https://github.com/acme/app","deployments":[{"name":"api","path":"k8s"}]}]"#);
+        let fix = SuggestedAction { label: "Fix".into(), kind: "proposeRepoFix".into(), raw: serde_json::json!({"kind":"proposeRepoFix","source":"api"}) };
+        let text = "Opened https://github.com/acme/app/pull/12 and https://github.com/other/lib/pull/3";
+        // Deduped by slug: the PR URL's repo is already badged by the fix.
+        assert_eq!(collect_repo_badges(std::slice::from_ref(&fix), text, &sources), vec![("acme/app".to_string(), None)]);
+        assert_eq!(collect_repo_badges(&[], "see https://github.com/other/lib/pull/3.", &sources), vec![("other/lib".to_string(), Some("https://github.com/other/lib/pull/3".to_string()))]);
+        assert!(collect_repo_badges(&[], "no links", &sources).is_empty());
+        assert_eq!(crate::repo_fix::pr_parts("https://github.com/o/r/pull/42"), Some(("o".into(), "r".into(), 42)));
+        assert_eq!(crate::repo_fix::pr_state(&serde_json::json!({"state":"closed","merged_at":"2026-01-01"})), "merged");
     }
 }
