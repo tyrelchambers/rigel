@@ -83,7 +83,7 @@ pub struct Action {
     pub manifest_preview: Option<String>,
 }
 
-const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall"];
+const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall", "ui:deleteManifest"];
 
 impl Action {
     pub fn new(kind: &str) -> Self {
@@ -379,6 +379,11 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
         "applyManifest" => {
             need(a.manifest.as_deref(), "manifest")?;
             vec![s("apply"), s("-f"), s("-")]
+        }
+        // Page-only (Right-sizing's Remove dialog): delete what a manifest declares.
+        "ui:deleteManifest" => {
+            need(a.manifest.as_deref(), "manifest")?;
+            vec![s("delete"), s("-f"), s("-"), s("--ignore-not-found")]
         }
         "sshCommand" => {
             let host = need(a.host.as_deref().map(str::trim), "host")?;
@@ -844,7 +849,7 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     let Ok(argv) = full_argv(&a, &c.context) else { return };
     let argv_shown = argv.clone();
     c.state = RunState::Running;
-    let stdin = if a.kind == "applyManifest" { a.manifest.clone() } else { None };
+    let stdin = if matches!(a.kind.as_str(), "applyManifest" | "ui:deleteManifest") { a.manifest.clone() } else { None };
     let password = c.password.as_ref().map(|p| p.read(cx).text().to_string());
     if let Some(p) = &c.password {
         p.update(cx, |i, cx| i.set_text("", cx));
@@ -1080,7 +1085,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         }
     });
 
-    if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| c.action.kind == "applyManifest") {
+    if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| matches!(c.action.kind.as_str(), "applyManifest" | "ui:deleteManifest")) {
         body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
             div()
                 .id("confirm-manifest")
@@ -1478,6 +1483,7 @@ mod tests {
             (json!({"kind":"deleteResource","name":"x","namespace":"web","resourceKind":"clusterrole"}), "delete clusterrole x"),
             (json!({"kind":"label","name":"api","namespace":"web","labels":{"b":null,"a":"1"}}), "label deployment/api -n web --overwrite a=1 b-"),
             (json!({"kind":"command","args":["get","pods","","-A"]}), "get pods -A"),
+            (json!({"kind":"ui:deleteManifest","manifest":"kind: Namespace"}), "delete -f - --ignore-not-found"),
         ];
         for (v, want) in cases {
             assert_eq!(build_args(&a(v.clone())).unwrap().join(" "), want, "{v}");

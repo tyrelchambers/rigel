@@ -50,6 +50,14 @@ struct MarginsDialog {
     error: Option<String>,
 }
 
+/// MetricsRemoveDialog: which resources of our own install to delete.
+struct RemoveDialog {
+    backend: Backend,
+    docs: Vec<mi::Doc>,
+    /// Keys of resources switched OFF (kept). Empty = delete everything.
+    kept: HashSet<String>,
+}
+
 struct InstallDialog {
     flavor: Flavor,
     namespace: Entity<TextInput>,
@@ -68,6 +76,7 @@ pub struct RightSizing {
     menu_open: bool,
     margins: Option<MarginsDialog>,
     install: Option<InstallDialog>,
+    remove: Option<RemoveDialog>,
     copied: Option<String>,
     /// The drawer's Raw spec section is expanded.
     raw_open: bool,
@@ -134,6 +143,7 @@ impl RightSizing {
             menu_open: false,
             margins: None,
             install: None,
+            remove: None,
             copied: None,
             raw_open: false,
             drawer_opened: false,
@@ -153,11 +163,11 @@ impl RightSizing {
     }
 
     pub fn has_overlay(&self) -> bool {
-        self.margins.is_some() || self.install.is_some() || self.menu_open
+        self.margins.is_some() || self.install.is_some() || self.remove.is_some() || self.menu_open
     }
 
     pub fn escape(&mut self, cx: &mut Context<Self>) {
-        if self.margins.take().is_none() && self.install.take().is_none() && !std::mem::take(&mut self.menu_open) {
+        if self.margins.take().is_none() && self.install.take().is_none() && self.remove.take().is_none() && !std::mem::take(&mut self.menu_open) {
             self.selected = None;
         }
         cx.notify();
@@ -1052,6 +1062,9 @@ impl RightSizing {
                 );
             return Some(backdrop(card, cx));
         }
+        if let Some(d) = self.remove.as_ref() {
+            return Some(self.render_remove(d, context, cx));
+        }
         if let Some(d) = self.install.as_ref() {
             let flavor = d.flavor;
             let persistent = d.persistent;
@@ -1180,6 +1193,134 @@ impl RightSizing {
         None
     }
 
+    fn render_remove(&self, d: &RemoveDialog, context: &str, cx: &mut Context<Self>) -> AnyElement {
+        let is_on = |r: &mi::Doc| !d.kept.contains(&r.key());
+        let selected: Vec<&mi::Doc> = d.docs.iter().filter(|r| is_on(r)).collect();
+        let n = selected.len();
+        // Deleting the Namespace cascades to everything in it, kept or not.
+        let ns_doc = d.docs.iter().find(|r| r.kind == "Namespace");
+        let cascade = ns_doc.is_some_and(|nd| is_on(nd) && d.docs.iter().any(|r| r.namespace == nd.name && !is_on(r)));
+        let mut list = div().id("rs-rm-list").flex().flex_col().gap(px(2.)).max_h(px(256.)).overflow_y_scroll().p(px(6.)).rounded(px(8.)).bg(gpui::rgb(0x08080a)).border_1().border_color(t::border());
+        for (i, r) in d.docs.iter().enumerate() {
+            let on = is_on(r);
+            let key = r.key();
+            list = list.child(
+                div()
+                    .id(("rs-rm", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .when(!on, |d| d.opacity(0.45))
+                    .child(toggle(on))
+                    .child(mono(12.).flex_none().font_weight(FontWeight::SEMIBOLD).text_color(if on { t::bad() } else { t::fg3() }).child(r.kind.clone()))
+                    .child(mono(12.).min_w(px(0.)).truncate().text_color(t::fg().alpha(0.9)).child(if r.name.is_empty() { "—".to_string() } else { r.name.clone() }))
+                    .child(div().flex_1())
+                    .when(!r.namespace.is_empty(), |d| d.child(mono(10.).flex_none().text_color(t::fg2()).child(r.namespace.clone())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(d) = this.remove.as_mut()
+                            && !d.kept.remove(&key)
+                        {
+                            d.kept.insert(key.clone());
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        // Word by word so the emphasised runs wrap with the sentence.
+        let mut intro = div().flex().flex_wrap().text_size(px(13.)).line_height(px(21.)).text_color(t::fg2());
+        let runs: [(&str, u8); 5] = [
+            ("Choose what to delete from the", 0),
+            (d.backend.flavor, 1),
+            ("backend in", 0),
+            (d.backend.namespace.as_str(), 2),
+            ("Everything is selected by default, turn off the namespace to keep it, or the volume to keep the collected history.", 0),
+        ];
+        for (i, (text, style)) in runs.iter().enumerate() {
+            let words: Vec<&str> = text.split(' ').collect();
+            for (j, w) in words.iter().enumerate() {
+                let last_of_run = j + 1 == words.len();
+                // "fixture." keeps its full stop on the namespace run.
+                let suffix = if i == 3 && last_of_run { "." } else { "" };
+                let word = format!("{w}{suffix}\u{a0}");
+                intro = intro.child(match style {
+                    1 => div().font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(word),
+                    2 => mono(13.).text_color(t::fg()).child(word),
+                    _ => div().child(word),
+                });
+            }
+        }
+        let label = format!("Remove {n} resource{}…", if n == 1 { "" } else { "s" });
+        let ctx = context.to_string();
+        let card = modal_card("Remove metrics backend")
+            .w(px(576.))
+            .child(intro)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(format!("DELETE {n} OF {} RESOURCES", d.docs.len())))
+                    .child(list),
+            )
+            .when(cascade, |c| {
+                c.child(div().px(px(12.)).py(px(8.)).rounded(px(8.)).bg(t::warn().alpha(0.1)).child(sans(12.).text_color(t::warn()).child("Deleting the namespace also removes everything inside it, including the resources you turned off.")))
+            })
+            .child(
+                modal_footer()
+                    .child(ui::button("rs-rm-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        this.remove = None;
+                        cx.notify();
+                    })))
+                    .child(
+                        ui::button("rs-rm-go", None, gpui::SharedString::from(label))
+                            .bg(t::bad())
+                            .border_color(t::bad())
+                            .hover(|s| s.bg(t::bad()).opacity(0.9))
+                            .child(icon("trash-2", 13., t::fg()))
+                            .flex_row_reverse()
+                            .when(n == 0, |b| b.opacity(0.5))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let Some(d) = this.remove.as_ref() else { return };
+                                let chosen: Vec<&mi::Doc> = d.docs.iter().filter(|r| !d.kept.contains(&r.key())).collect();
+                                if chosen.is_empty() {
+                                    return;
+                                }
+                                let backend = d.backend.clone();
+                                let action = Action {
+                                    kind: "ui:deleteManifest".into(),
+                                    manifest: Some(mi::join_docs(chosen.iter().copied())),
+                                    label: Some(format!("Remove {} metrics backend", backend.flavor)),
+                                    // No -n: each document carries its own namespace.
+                                    ..Default::default()
+                                };
+                                this.remove = None;
+                                cx.emit(RightSizingEvent::Confirm(action));
+                                // Once it's gone: drop a pinned choice of it and re-detect.
+                                let ctx = ctx.clone();
+                                cx.spawn(async move |this, cx| {
+                                    for _ in 0..3 {
+                                        cx.background_executor().timer(Duration::from_secs(15)).await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            if this.choice.as_ref() == Some(&backend) && !this.backends.contains(&backend) {
+                                                this.pick(&ctx, None, cx);
+                                            }
+                                            this.reload += 1;
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                                .detach();
+                                cx.notify();
+                            })),
+                    ),
+            );
+        backdrop(card, cx)
+    }
+
     fn render_menu(&self, context: &str, cx: &mut Context<Self>) -> AnyElement {
         let auto = self.usage.as_ref().and_then(|u| u.backend.clone());
         let mut menu = div()
@@ -1234,6 +1375,30 @@ impl RightSizing {
         menu = menu
             .child(div().h(px(1.)).my(px(4.)).bg(t::border()))
             .child(item("rs-src-setup".into(), "plus", "Set up a data source…".into(), None, false).on_click(cx.listener(|this, _, _, cx| this.open_install(cx))));
+        // Only our own install (Service rigel-metrics) is removable: never a
+        // Prometheus/VictoriaMetrics the user already had.
+        if let Some(b) = self.choice.clone().or(auto).filter(|b| b.service == rs::INSTALL_SERVICE) {
+            let label = format!("Remove {}…", b.flavor);
+            menu = menu.child(div().h(px(1.)).my(px(4.)).bg(t::border())).child(
+                div()
+                    .id("rs-src-remove")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t::bad().alpha(0.1)))
+                    .child(icon("trash-2", 13., t::bad()))
+                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::bad()).child(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.menu_open = false;
+                        this.remove = Some(RemoveDialog { docs: mi::remove_docs(mi::flavor_of(&b), &b.namespace), backend: b.clone(), kept: HashSet::new() });
+                        cx.notify();
+                    })),
+            );
+        }
         div()
             .id("rs-menu-scrim")
             .absolute()
