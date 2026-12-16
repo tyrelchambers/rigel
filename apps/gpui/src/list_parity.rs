@@ -309,7 +309,7 @@ fn restart_count(p: &Value) -> i64 {
     arr(&p["status"]["containerStatuses"]).iter().map(|c| c["restartCount"].as_i64().unwrap_or(0)).sum()
 }
 
-fn problem_detail(problem: &PodProblem, pods: &[&Value]) -> String {
+pub(crate) fn problem_detail(problem: &PodProblem, pods: &[&Value]) -> String {
     let exit = last_exit(pods);
     let restarts: i64 = pods.iter().map(|p| restart_count(p)).sum();
     let mut parts: Vec<String> = Vec::new();
@@ -326,7 +326,7 @@ fn problem_detail(problem: &PodProblem, pods: &[&Value]) -> String {
     parts.iter().map(|s| sentence(s)).collect::<Vec<_>>().join(" ")
 }
 
-fn problem_reason(headline: &str, pods: &[&Value]) -> String {
+pub(crate) fn problem_reason(headline: &str, pods: &[&Value]) -> String {
     match last_exit(pods) {
         Some((r, _)) => format!("{headline}, last exit {r}"),
         None => headline.to_string(),

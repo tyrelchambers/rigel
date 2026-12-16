@@ -68,6 +68,8 @@ pub(crate) struct Pages {
     pub(crate) apply: Entity<ApplyYaml>,
     pub(crate) compose: Entity<ComposeMigrate>,
     pub(crate) accounts: Entity<Accounts>,
+    /// The Deployments page's Scale, Edit config and Move to namespace dialogs.
+    pub(crate) deployments: Entity<crate::deployment_dialogs::DeploymentDialogs>,
 }
 
 impl Pages {
@@ -77,7 +79,10 @@ impl Pages {
         // Settings → Channels asks for the bridge-deploy confirm sheet.
         let channels = settings.read(cx).channels.clone();
         subs.push(cx.subscribe_in(&channels, window, |this, _, ev: &PageEvent, window, cx| this.on_page_event(ev, window, cx)));
+        let deployments = cx.new(crate::deployment_dialogs::DeploymentDialogs::new);
+        subs.push(cx.subscribe_in(&deployments, window, |this, _, ev, window, cx| this.on_deployment_event(ev, window, cx)));
         Pages {
+            deployments: observe(deployments, subs, cx),
             logs_page,
             helm_tools: page(cx.new(|cx| HelmTools::new(window, cx)), subs, window, cx),
             catalog: page(cx.new(Catalog::new), subs, window, cx),
@@ -265,6 +270,8 @@ impl RigelApp {
             Some(esc.then(|| p.catalog.update(cx, |c, cx| c.escape(cx))))
         } else if !purge && !confirm && p.config_editors.read(cx).has_overlay() {
             Some(esc.then(|| p.config_editors.update(cx, |e, cx| e.escape(cx))))
+        } else if !purge && !confirm && !batch && p.deployments.read(cx).has_overlay() {
+            Some(esc.then(|| p.deployments.update(cx, |d, cx| d.escape(cx))))
         } else if !purge && !confirm && !batch && p.plugins.read(cx).has_overlay() {
             Some(esc.then(|| p.plugins.update(cx, |p, cx| p.escape(cx))))
         } else if !purge && !confirm && !batch && self.recent.read(cx).has_overlay() {
@@ -308,6 +315,7 @@ impl RigelApp {
             let store = &self.store;
             out.extend(p.catalog.update(cx, |c, cx| c.render_overlay(store, ctx, demo, cx)));
             if self.batch.is_none() {
+                out.extend(p.deployments.update(cx, |d, cx| d.render_overlay(store, cx)));
                 out.extend(self.recent.update(cx, |r, cx| r.render_overlay(cx)));
                 out.extend(p.plugins.update(cx, |p, cx| p.render_overlay(cx)));
             }

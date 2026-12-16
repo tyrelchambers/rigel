@@ -12,6 +12,7 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+mod deployment_drawer;
 mod drawers;
 mod forward_dialog;
 mod list_controls;
@@ -386,7 +387,7 @@ impl RigelApp {
     // ── derived list ───────────────────────────────────────────────────────
 
     fn sort_of(&self) -> (usize, bool) {
-        self.sort.get(&self.panel).copied().unwrap_or((0, false))
+        self.sort.get(&self.panel).copied().unwrap_or((self.panel.default_sort(), false))
     }
 
     fn collapsed_set(&mut self) -> &mut HashSet<usize> {
@@ -1514,7 +1515,8 @@ impl RigelApp {
                 ui::select("sort", format!("Sort: {}", sorts[sort.min(sorts.len() - 1)]), 142., 36.).on_click(cx.listener(
                     move |this, _, _, cx| {
                         let n = this.panel.sorts().len();
-                        let e = this.sort.entry(this.panel).or_insert((0, false));
+                        let d = this.panel.default_sort();
+                        let e = this.sort.entry(this.panel).or_insert((d, false));
                         e.0 = (e.0 + 1) % n;
                         cx.notify();
                     },
@@ -1534,7 +1536,8 @@ impl RigelApp {
                     .cursor_pointer()
                     .child(icon(if desc { "arrow-down" } else { "arrow-up" }, 16., t::fg()))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let e = this.sort.entry(this.panel).or_insert((0, false));
+                        let d = this.panel.default_sort();
+                        let e = this.sort.entry(this.panel).or_insert((d, false));
                         e.1 = !e.1;
                         cx.notify();
                     })),
@@ -1742,7 +1745,8 @@ impl RigelApp {
                 let cursor = self.cursor == Some(ix);
                 let group = SharedString::from(format!("list-row-{ix}"));
                 let quick = self.row_quick_actions(ix, &id, group.clone(), cx);
-                let badge = (id.0 == "services" && self.forwards.read(cx).forwarding(&id.1.0, &id.1.1)).then(|| crate::forwards::badge().into_any_element());
+                let badge = (id.0 == "services" && self.forwards.read(cx).forwarding(&id.1.0, &id.1.1)).then(|| crate::forwards::badge().into_any_element())
+                    .or_else(|| crate::deployment_dialogs::row_badge(&self.store, &id));
                 let menu_id = id.clone();
                 let inner = div()
                     .id(("r", ix))
@@ -2136,6 +2140,7 @@ fn render_cell(cell: Cell) -> AnyElement {
             .child(div().flex_none().child(tag))
             .into_any_element(),
         Cell::Ns(ns) => div().w(px(110.)).flex_none().flex().child(ns_pill(ns)).into_any_element(),
+        Cell::Replicas { ready, failing, starting, desired } => crate::deployment_dialogs::replica_bar(ready, failing, starting, desired, 48., 6.).into_any_element(),
         Cell::Bar { ready, desired, color } => div().w(px(48.)).flex_none().child(ui::replica_bar(ready, desired, color)).into_any_element(),
         Cell::Ready(text) => mono(11.)
             .w(px(56.))

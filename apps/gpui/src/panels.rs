@@ -163,6 +163,7 @@ impl Panel {
                 "orders",
                 "challenges",
             ],
+            Panel::Deployments => &["replicasets", "services", "ingresses"],
             Panel::Workloads => &["statefulsets", "daemonsets", "jobs", "cronjobs"],
             Panel::Services => &["services", "endpoints", "statefulsets", "daemonsets", "ingresses"],
             Panel::Ingresses => &["ingresses", "secrets", "services", "certificates"],
@@ -190,6 +191,7 @@ impl Panel {
 
     pub fn sorts(self) -> &'static [&'static str] {
         match self {
+            Panel::Deployments => &crate::deployments::SORTS,
             Panel::Pods => &["Name", "Age", "Restarts", "CPU"],
             Panel::Nodes => &["Name", "Age", "CPU"],
             Panel::Events => &["Newest", "Count"],
@@ -209,7 +211,7 @@ impl Panel {
 
     pub fn groups(self) -> &'static [&'static str] {
         match self {
-            Panel::Deployments => &["Needs attention", "Rolling out", "Paused or scaled to 0", "Healthy"],
+            Panel::Deployments => &crate::deployments::GROUPS,
             Panel::Pods => &["Needs attention", "Starting or stopping", "Running", "Finished"],
             Panel::Workloads => &["Needs attention", "In progress", "Healthy", "Finished", "Paused or scaled to 0"],
             Panel::Services => &["Needs attention", "Starting up", "Nothing running", "Working"],
@@ -236,6 +238,7 @@ impl Panel {
     /// page keeps the Health/None toggle.
     pub fn group_bys(self) -> &'static [&'static str] {
         match self {
+            Panel::Deployments => &["Health", "Namespace"],
             Panel::Workloads => &["Health", "Namespace", "Kind"],
             Panel::Services => &["Health", "Namespace", "Type"],
             Panel::Ingresses => &["Health", "Namespace", "Class"],
@@ -256,6 +259,14 @@ impl Panel {
                 Some(("All types", types))
             }
             _ => None,
+        }
+    }
+
+    /// The sort a page opens with (an index into `sorts`).
+    pub fn default_sort(self) -> usize {
+        match self {
+            Panel::Deployments => crate::deployments::DEFAULT_SORT,
+            _ => 0,
         }
     }
 
@@ -281,6 +292,8 @@ pub enum Cell {
     Image { repo: SharedString, tag: SharedString, w: f32 },
     Ns(SharedString),
     Bar { ready: i64, desired: i64, color: Rgba },
+    /// Deployment replicas: ready, failing and starting segments (ReplicaBar).
+    Replicas { ready: i64, failing: i64, starting: i64, desired: i64 },
     /// right-aligned "3 / 3"
     Ready(SharedString),
     Spark(Vec<f32>),
@@ -301,7 +314,7 @@ impl Cell {
     }
     /// Cells kept when the drawer squeezes the list.
     pub fn keep_narrow(&self) -> bool {
-        matches!(self, Cell::Ns(_) | Cell::Ready(_))
+        matches!(self, Cell::Ns(_) | Cell::Ready(_) | Cell::Replicas { .. })
     }
 }
 
@@ -492,10 +505,11 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
     };
     match panel {
         Panel::Deployments => {
+            let now = Utc::now();
             for (k, d) in &store.deployments {
-                if f.ns_ok(&d.namespace) && f.text_ok(&[&d.name, &d.namespace, d.images.first().map_or("", |s| s)]) {
-                    let (h, _) = store.health(d);
-                    push(h as usize, ("deployments", k.clone()), d.created, 0.0);
+                if f.ns_ok(&d.namespace) && crate::deployments::matches_search(d, f.query) {
+                    let group = crate::deployments::summarize(store, d, now).group();
+                    push(group, ("deployments", k.clone()), d.created, crate::deployments::sort_metric(store, d, f.sort));
                 }
             }
         }
@@ -733,6 +747,10 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
     let by_name = |a: &Entry, b: &Entry| a.id.1.1.cmp(&b.id.1.1).then(a.id.1.0.cmp(&b.id.1.0));
     let by_ns = |a: &Entry, b: &Entry| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1));
     match (panel, f.sort) {
+        // deploymentSortOptions: Namespace, Name, then ascending metrics.
+        (Panel::Deployments, 0) => rows.sort_by(by_ns),
+        (Panel::Deployments, 1) => rows.sort_by(by_name),
+        (Panel::Deployments, _) => rows.sort_by(|a, b| a.metric.total_cmp(&b.metric).then(by_name(a, b))),
         (Panel::Events, 0) => rows.sort_by(by_time),
         (Panel::Workloads | Panel::Services, 1) | (Panel::Certificates, 2) => rows.sort_by(by_ns),
         (Panel::Workloads | Panel::Services, 2) => rows.sort_by(|a, b| a.metric.total_cmp(&b.metric).then(by_name(a, b))),
@@ -813,26 +831,25 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
             )
         }
         "deployments" => {
+            use crate::deployments as dp;
             let d = store.deployments.get(key)?;
-            let (h, why) = store.health(d);
-            let c = health_color(h);
-            let mut r = rv(
-                c,
+            let sm = dp::summarize(store, d, Utc::now());
+            let image = dp::first_image(d);
+            let image_cell = match image.filter(|i| !i.is_empty()) {
+                Some(_) => Cell::Image { repo: dp::image_repo(image).into(), tag: format!(":{}", dp::image_tag(image)).into(), w: 288. },
+                None => Cell::text("", 288.),
+            };
+            summary_row(
                 &d.name,
-                Some((if d.desired == 0 { "Scaled to 0".into() } else { why }, c)),
+                &sm.summary,
                 vec![
-                    image_cell(d.images.first().map_or("", |s| s), 300.),
-                    Cell::text(ago(d.created), 76.),
+                    image_cell,
+                    Cell::text(ago(sm.deployed_at), 64.),
                     Cell::Ns(d.namespace.clone().into()),
-                    Cell::Bar { ready: d.ready, desired: d.desired, color: c },
-                    Cell::Ready(format!("{} / {}", d.ready, d.desired).into()),
+                    Cell::Replicas { ready: sm.ready, failing: sm.failing, starting: sm.starting(), desired: sm.desired },
+                    Cell::Ready(format!("{}/{}", sm.ready, sm.desired).into()),
                 ],
-            );
-            r.hollow = d.desired == 0;
-            if d.desired == 0 {
-                r.sub = Some(("Scaled to 0".into(), t::fg2()));
-            }
-            r
+            )
         }
         "pods" => {
             let p = store.pods.get(key)?;
