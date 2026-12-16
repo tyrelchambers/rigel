@@ -217,6 +217,9 @@ impl RigelApp {
         let logs_page = cx.new(|cx| LogsPage::new(source.clone(), window, cx));
         let mut subs = subs;
         subs.push(cx.observe(&logs_page, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe(&logs_page, |this, _, ev: &crate::logs_page::LogsEvent, cx| match ev {
+            crate::logs_page::LogsEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+        }));
         let helm_tools = cx.new(crate::helm_page::HelmTools::new);
         subs.push(cx.observe(&helm_tools, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe(&helm_tools, |this, _, ev: &crate::helm_page::HelmEvent, cx| {
@@ -715,6 +718,7 @@ impl RigelApp {
                         self.open_palette(window, cx);
                     }
                 }
+                "w" if m.alt && self.panel == Panel::Logs => self.logs_page.update(cx, |p, cx| p.toggle_wrap(cx)),
                 "j" => self.chat_open = !self.chat_open,
                 "`" if m.control => self.toggle_terminal(window, cx),
                 "f" => self.focus_search(window, cx),

@@ -129,6 +129,12 @@ fn icon(name: &str) -> Option<&'static [u8]> {
         "flask-conical" => include_bytes!("../assets/icons/flask-conical.svg"),
         "share-2" => include_bytes!("../assets/icons/share-2.svg"),
         "upload" => include_bytes!("../assets/icons/upload.svg"),
+        "asterisk" => include_bytes!("../assets/icons/asterisk.svg"),
+        "heart-crack" => include_bytes!("../assets/icons/heart-crack.svg"),
+        "pause" => include_bytes!("../assets/icons/pause.svg"),
+        "scroll" => include_bytes!("../assets/icons/scroll.svg"),
+        "text-align-start" => include_bytes!("../assets/icons/text-align-start.svg"),
+        "loader-circle" => include_bytes!("../assets/icons/loader-circle.svg"),
         _ => return None,
     })
 }
