@@ -600,6 +600,10 @@ impl RigelApp {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let before = self.panel;
+        // Esc closes the chat's `/` or `@` menu even when focus has left the composer.
+        if key == "escape" && !m.modified() && self.chat.update(cx, |c, cx| c.close_trigger(cx)) {
+            return;
+        }
         if key == "escape" && self.list_menu.is_some() {
             self.list_menu = None;
             cx.notify();

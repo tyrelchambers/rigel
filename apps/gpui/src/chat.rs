@@ -358,10 +358,7 @@ impl ChatPane {
                 }
                 InputEvent::Cancel => {
                     // Esc closes the typeahead, else interrupts a running turn.
-                    if this.trigger.is_some() {
-                        this.trigger = None;
-                        cx.notify();
-                    } else if this.turn.is_some() {
+                    if !this.close_trigger(cx) && this.turn.is_some() {
                         this.stop(cx);
                     }
                 }
@@ -470,6 +467,16 @@ impl ChatPane {
     pub fn set_mentions(&mut self, mentions: Vec<MentionCandidate>, cx: &mut Context<Self>) {
         self.mentions = mentions;
         self.update_trigger(cx);
+    }
+
+    /// Closes the open `/` or `@` menu, keeping the typed text. False when none was open.
+    pub fn close_trigger(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.trigger.take().is_none() {
+            return false;
+        }
+        self.trigger_sel = 0;
+        cx.notify();
+        true
     }
 
     fn trigger_len(&self) -> usize {
