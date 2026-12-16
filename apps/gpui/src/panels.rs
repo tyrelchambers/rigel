@@ -109,7 +109,7 @@ impl Panel {
             Panel::Storage => i("Storage", "hard-drive", "Storage", "Search name, class, app"),
             Panel::Namespaces => i("Namespaces", "folder-tree", "Cluster", "Search namespaces"),
             Panel::Access => i("Access", "user-lock", "Cluster", "Search user, group, service account"),
-            Panel::Nodes => i("Nodes", "server", "Cluster", "Search name, role, version"),
+            Panel::Nodes => i("Nodes", "server", "Cluster", "Search name, label, IP"),
             Panel::Events => i("Events", "activity", "Cluster", "Search reason, object, message"),
             Panel::Certificates => i("Certificates", "shield-check", "Network", "Search name or domain"),
             Panel::Connectivity => i("Connectivity", "workflow", "Network", "Search host, service, pod"),
@@ -191,7 +191,7 @@ impl Panel {
     pub fn sorts(self) -> &'static [&'static str] {
         match self {
             Panel::Pods => &["Name", "Age", "Restarts", "CPU"],
-            Panel::Nodes => &["Name", "Age", "CPU"],
+            Panel::Nodes => &crate::nodes::SORTS,
             Panel::Events => &["Newest", "Count"],
             Panel::Helm => &["Name", "Recently changed", "Namespace"],
             Panel::Databases => crate::databases::SORTS,
@@ -218,7 +218,7 @@ impl Panel {
             Panel::Secrets => &["Needs attention", "In use", "Not used by anything", "System"],
             Panel::Storage => &["Needs attention", "In use", "Not attached", "Volumes", "Storage classes"],
             Panel::Namespaces => &["Needs attention", "Deleting", "Healthy", "System"],
-            Panel::Nodes => &["Needs attention", "Cordoned", "Healthy"],
+            Panel::Nodes => &crate::nodes::GROUPS,
             Panel::Events => &["Warnings", "Normal"],
             Panel::Certificates => &["Needs attention", "Renewing", "Valid"],
             Panel::Orders | Panel::Challenges => &["Failed", "In progress", "Valid"],
@@ -240,6 +240,7 @@ impl Panel {
             Panel::Services => &["Health", "Namespace", "Type"],
             Panel::Ingresses => &["Health", "Namespace", "Class"],
             Panel::ConfigMaps | Panel::Secrets => &["Health"],
+            Panel::Nodes => &crate::nodes::GROUP_BYS,
             _ => &[],
         }
     }
@@ -285,6 +286,11 @@ pub enum Cell {
     Ready(SharedString),
     Spark(Vec<f32>),
     Restarts(i64),
+    /// A labelled usage meter (NodeRow's Meter): "MEM", a bar and its percent,
+    /// or "No data"; hovering says what's used out of what's there.
+    Usage { label: &'static str, fraction: Option<f64>, detail: SharedString, missing: &'static str },
+    /// Right-aligned mono text that stays when the drawer narrows the list.
+    Right(SharedString, f32),
     /// A fill meter and its caption ("4.2 of 20 GiB"); no meter when `fraction` is None.
     Meter { fraction: Option<f32>, text: SharedString, w: f32 },
 }
@@ -301,7 +307,7 @@ impl Cell {
     }
     /// Cells kept when the drawer squeezes the list.
     pub fn keep_narrow(&self) -> bool {
-        matches!(self, Cell::Ns(_) | Cell::Ready(_))
+        matches!(self, Cell::Ns(_) | Cell::Ready(_) | Cell::Right(..))
     }
 }
 
@@ -395,13 +401,7 @@ fn first_image(v: &Value, template: bool) -> String {
 
 /// Needs attention (0), cordoned (1) or healthy (2).
 pub fn node_group(n: &crate::model::Node) -> usize {
-    if !n.ready || !n.pressure.is_empty() {
-        0
-    } else if n.unschedulable {
-        1
-    } else {
-        2
-    }
+    crate::nodes::summarize(&n.raw, Utc::now()).group
 }
 
 pub fn pod_group(p: &Pod) -> usize {
@@ -511,11 +511,11 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Nodes => {
+            let (now, pods, disk) = (Utc::now(), crate::nodes::pods_per_node(store), crate::nodes::disk(&store.context));
             for (k, n) in &store.nodes {
-                if f.text_ok(&[&n.name, &n.version, &n.roles.join(",")]) {
-                    let g = node_group(n);
-                    let cpu = store.node_usage.get(&n.name).map_or(0.0, |u| u.0 as f64);
-                    push(g, ("nodes", k.clone()), n.created, cpu);
+                if crate::nodes::matches(&n.raw, &n.name, f.query) {
+                    let u = crate::nodes::usage(store, n, disk.get(&n.name).copied(), pods.get(n.name.as_str()).copied().unwrap_or(0));
+                    push(crate::nodes::summarize(&n.raw, now).group, ("nodes", k.clone()), n.created, crate::nodes::metric(&u, f.sort));
                 }
             }
         }
@@ -751,6 +751,7 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             (host, e.id.1.1.clone())
         }),
         (Panel::Ingresses, 3) => rows.sort_by(|a, b| a.created.cmp(&b.created).then(a.id.1.1.cmp(&b.id.1.1))),
+        (Panel::Nodes, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric).then(by_name(a, b))),
         (_, 1) => rows.sort_by(by_time),
         (Panel::Helm, _) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
         _ => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric)),
@@ -858,32 +859,19 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
         }
         "nodes" => {
             let n = store.nodes.get(key)?;
-            let (c, sub) = if !n.ready {
-                (t::bad(), "Not ready".to_string())
-            } else if let Some(p) = n.pressure.first() {
-                (t::warn(), p.clone())
-            } else if n.unschedulable {
-                (t::warn(), "Cordoned, no new pods".to_string())
-            } else {
-                (t::ok(), String::new())
-            };
+            let sm = crate::nodes::summarize(&n.raw, Utc::now());
             let pods = store.pods.values().filter(|p| p.node == n.name).count();
-            let cpu_alloc = crate::source::cpu_milli(&n.cpu);
-            let mut cells = vec![
-                Cell::text(if n.roles.is_empty() { "worker".into() } else { n.roles.join(", ") }, 120.),
-                Cell::mono(n.version.clone(), 80.),
-                Cell::mono(n.ip.clone(), 100.),
-            ];
-            if let Some((cpu, mem)) = store.node_usage.get(&n.name) {
-                let pct = if cpu_alloc > 0. { cpu / cpu_alloc * 100. } else { 0. };
-                cells.push(Cell::Bar { ready: pct as i64, desired: 100, color: if pct > 85. { t::bad() } else { t::accent() } });
-                cells.push(Cell::mono(format!("{pct:.0}% · {:.1} GiB", mem / 1024.), 110.));
-            } else {
-                cells.push(Cell::mono(format!("{} CPU · {}", n.cpu, n.memory), 150.));
-            }
-            cells.push(Cell::text(plural(pods, "pod"), 64.));
-            cells.push(Cell::text(ago(n.created), 76.));
-            rv(c, &n.name, Some((sub, c)), cells)
+            let disk = crate::nodes::disk(&store.context).get(&n.name).copied();
+            let u = crate::nodes::usage(store, n, disk, pods);
+            const NO_METRICS: &str = "no usage data from metrics-server";
+            summary_row(&n.name, &sm, vec![
+                Cell::text(crate::nodes::role_label(&n.raw), 96.),
+                Cell::Usage { label: "Memory", fraction: u.memory(), detail: u.memory_text().into(), missing: NO_METRICS },
+                Cell::Usage { label: "CPU", fraction: u.cpu(), detail: u.cpu_text().into(), missing: NO_METRICS },
+                Cell::Usage { label: "Disk", fraction: u.disk(), detail: u.disk_text().into(), missing: "the kubelet isn't reporting disk use" },
+                Cell::text(u.pods_text(), 112.),
+                Cell::Right(if n.version.is_empty() { "—".into() } else { n.version.clone().into() }, 64.),
+            ])
         }
         "events" => {
             let e = store.events.get(key)?;
@@ -1158,6 +1146,9 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
 /// choice `by` (1 = namespace, 2 = kind, type or class).
 pub fn section_of(store: &Store, by: usize, id: &RowId) -> String {
     let (kind, key) = id;
+    if *kind == "nodes" {
+        return store.nodes.get(key).map_or("Worker", |n| crate::nodes::role_label(&n.raw)).to_string();
+    }
     if by == 1 {
         return if key.0.is_empty() { "default".into() } else { key.0.clone() };
     }

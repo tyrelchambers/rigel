@@ -36,6 +36,7 @@ mod issues;
 mod issues_page;
 mod list_parity;
 mod model;
+mod nodes;
 mod panels;
 mod plugins;
 mod plugins_page;

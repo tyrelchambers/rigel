@@ -253,12 +253,10 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             };
             m.quick.push(toggle_entry(false));
             m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("node", name, None, crate::panels::node_group(n) == 0)))]);
-            let mut group = Vec::new();
+            // nodeMenu: the drawer's toolbar has Cordon and View YAML, so its "…" leaves them out.
             if !drawer {
-                group.push(toggle_entry(true));
+                m.menu.push(vec![toggle_entry(true), view_yaml()]);
             }
-            group.extend([view_yaml(), edit_yaml()]);
-            m.menu.push(group);
             m.menu.push(vec![Entry { icon: "log-out", label: "Drain…".into(), act: Act::Confirm(drain), destructive: true }]);
         }
         "namespaces" => {
@@ -437,6 +435,19 @@ mod tests {
         let pod = json!({"spec": {"containers": [{"ports": [{"containerPort": 53, "protocol": "UDP"}]}, {"ports": [{"containerPort": 8080}]}]}});
         assert_eq!(pod_forward_port(&pod), Some(8080));
         assert_eq!(pod_forward_port(&json!({"spec": {"containers": [{}]}})), None);
+    }
+
+    #[test]
+    fn node_menu_matches_electron() {
+        let mut store = Store::default();
+        let v = json!({"metadata": {"name": "n1"}, "spec": {"unschedulable": true}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}});
+        store.nodes.insert((String::new(), "n1".into()), crate::model::Node::from_json(&v));
+        let id: RowId = ("nodes", (String::new(), "n1".into()));
+        let m = for_row(&store, &id, Utc::now(), false).unwrap();
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Uncordon…", "View YAML…"], vec!["Drain…"]]);
+        assert_eq!(m.quick.iter().map(|e| (e.icon, e.label.to_string())).collect::<Vec<_>>(), [("play", "Uncordon".to_string())]);
+        let m = for_row(&store, &id, Utc::now(), true).unwrap();
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Drain…"]]);
     }
 
     #[test]

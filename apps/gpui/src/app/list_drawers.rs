@@ -414,7 +414,7 @@ impl RigelApp {
 
     /// DetailDrawer: header with status chip, toolbar, problem card, then the body.
     #[allow(clippy::too_many_arguments)]
-    fn list_frame(
+    pub(super) fn list_frame(
         &self,
         name: &str,
         ns_label: &str,

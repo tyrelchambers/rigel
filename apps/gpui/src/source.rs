@@ -536,11 +536,17 @@ mod demo {
                     if i < 3 { "node-role.kubernetes.io/control-plane" } else { "node-role.kubernetes.io/worker" }.into(),
                     json!(""),
                 );
+                labels.insert("topology.kubernetes.io/zone".into(), json!(["zone-a", "zone-b", "zone-c"][i % 3]));
+                let (cpu, mem) = if i < 3 { ("4", "16Gi") } else { ("16", "64Gi") };
+                let taints = if i == 17 { json!([{"key": "node.kubernetes.io/unschedulable", "effect": "NoSchedule", "timeAdded": ts(3 * 86400)}]) }
+                    else if i < 3 { json!([{"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}]) } else { json!([]) };
                 Obj::Node(Node::from_json(&json!({
                     "metadata": {"name": n, "creationTimestamp": ts(86400 * (40 - i as i64 % 30)), "labels": labels},
-                    "spec": {"unschedulable": i == 17},
-                    "status": {"allocatable": {"cpu": if i < 3 {"4"} else {"16"}, "memory": if i < 3 {"16Gi"} else {"64Gi"}},
-                               "nodeInfo": {"kubeletVersion": "v1.34.2", "osImage": "Talos (v1.11.0)"},
+                    "spec": {"unschedulable": i == 17, "podCIDR": format!("10.244.{i}.0/24"), "taints": taints},
+                    "status": {"allocatable": {"cpu": cpu, "memory": mem},
+                               "capacity": {"cpu": cpu, "memory": mem, "pods": if i < 3 { "110" } else { "250" }, "ephemeral-storage": "100Gi"},
+                               "nodeInfo": {"kubeletVersion": "v1.34.2", "osImage": "Talos (v1.11.0)", "kernelVersion": "6.12.45-talos",
+                                            "containerRuntimeVersion": "containerd://2.1.4", "architecture": "amd64"},
                                "addresses": [{"type": "InternalIP", "address": format!("10.0.0.{}", 10 + i)}],
                                "conditions": [{"type": "Ready", "status": if i == 21 {"False"} else {"True"}},
                                               {"type": "MemoryPressure", "status": if i == 9 {"True"} else {"False"}}]}
@@ -728,6 +734,19 @@ mod demo {
                 .collect();
             if tx.unbounded_send(Update::Metrics(metrics)).is_err() {
                 return;
+            }
+            if tick % 4 == 1 {
+                let rows = nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        let (cores, mem_gi) = if i < 3 { (4.0, 16.0) } else { (16.0, 64.0) };
+                        let cpu = 0.15 + (i * 37 % 60) as f32 / 100. + (t * 0.3 + i as f32).sin() * 0.03;
+                        let mem = if i == 9 { 0.96 } else { 0.25 + (i * 53 % 55) as f32 / 100. };
+                        (n.clone(), cores * 1000. * cpu, mem_gi * 1024. * mem)
+                    })
+                    .collect();
+                let _ = tx.unbounded_send(Update::NodeMetrics(rows));
             }
             if tick % 3 == 0 {
                 ev_id += 1;
