@@ -96,10 +96,17 @@ impl ChatPane {
             self.watches.extend(new);
             self.save_watches();
         }
+        let retried = self.watch_nudge == 2;
+        self.watch_nudge = 0;
         if claims && !blocks_seen {
-            let mut m = make_message("system", "Rigel said it would keep watching, but no watch is running. Its reply has ended, so nothing is checking and it won't report back on its own.");
-            m.notice = Some("noWatch".into());
-            self.messages.push(m);
+            if retried {
+                let mut m = make_message("system", "The assistant said it would keep watching but still didn't start a watch, so nothing is checking and it won't report back on its own.");
+                m.notice = Some("noWatch".into());
+                self.messages.push(m);
+            } else {
+                // Ask it once, right away, to start the watch it promised.
+                self.watch_nudge = 1;
+            }
         }
     }
 
@@ -140,6 +147,12 @@ impl ChatPane {
                 });
             })
             .detach();
+        }
+        if self.watch_nudge == 1 && self.turn.is_none() && !self.not_configured() {
+            self.watch_nudge = 2;
+            self.messages.push(make_message("system", "No watch was started yet, so Rigel asked the assistant to start the one it promised."));
+            let session = self.session_by_agent.get(&self.active_agent).cloned();
+            self.run(watch::NUDGE_PROMPT.into(), session, cx);
         }
         // An ended watch goes back to the assistant once its conversation is
         // open and idle, so it can report in its own words.
@@ -393,55 +406,22 @@ impl ChatPane {
         card.into_any_element()
     }
 
-    /// The warning after a reply that promised to watch but started nothing.
-    pub(super) fn no_watch_notice(&self, m: &ChatMessage, cx: &mut Context<Self>) -> AnyElement {
-        let running = self.turn.is_some();
+    /// The warning when a reply promised to watch, was asked to start the
+    /// watch, and still didn't.
+    pub(super) fn no_watch_notice(&self, m: &ChatMessage) -> AnyElement {
         div()
             .flex()
-            .flex_col()
-            .gap(px(8.))
             .w_full()
             .min_w(px(0.))
+            .gap(px(7.))
             .px(px(10.))
             .py(px(8.))
             .rounded(px(6.))
             .border_1()
             .border_color(with_alpha(t::warn(), 0x66))
             .bg(with_alpha(t::warn(), 0x14))
-            .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .gap(px(7.))
-                    .child(icon("triangle-alert", 13., t::warn()).mt(px(1.)))
-                    .child(sans(11.5).flex_1().min_w(px(0.)).line_height(px(16.)).text_color(t::fg()).child(m.text.clone())),
-            )
-            .child(
-                div().flex().pl(px(20.)).child(
-                    sans(11.5)
-                        .id(SharedString::from(format!("nowatch-{}", m.id)))
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .px(px(9.))
-                        .py(px(4.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(with_alpha(t::warn(), 0x66))
-                        .text_color(t::warn())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .when(running, |d| d.opacity(0.5))
-                        .when(!running, |d| {
-                            d.cursor_pointer().hover(|s| s.bg(with_alpha(t::warn(), 0x26))).on_click(cx.listener(|this, _, _, cx| {
-                                if this.turn.is_none() {
-                                    this.submit(watch::START_WATCH_PROMPT.into(), Some("Start a real watch".into()), false, false, cx);
-                                }
-                            }))
-                        })
-                        .child(icon("radar", 11., t::warn()))
-                        .child("Start a real watch"),
-                ),
-            )
+            .child(icon("triangle-alert", 13., t::warn()).mt(px(1.)))
+            .child(sans(11.5).flex_1().min_w(px(0.)).line_height(px(16.)).text_color(t::fg()).child(m.text.clone()))
             .into_any_element()
     }
 }

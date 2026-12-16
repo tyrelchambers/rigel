@@ -336,6 +336,9 @@ pub struct ChatPane {
     open_watch_checks: HashSet<String>,
     /// Where the running turn's messages start, to find its watch blocks.
     turn_start: usize,
+    /// The automatic retry after a reply promised to watch but started no
+    /// watch: 0 none, 1 queued, 2 running.
+    watch_nudge: u8,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
@@ -435,6 +438,7 @@ impl ChatPane {
             watch_inflight: HashSet::new(),
             open_watch_checks: HashSet::new(),
             turn_start: 0,
+            watch_nudge: 0,
         };
         pane.save_watches();
         // The watch clock: runs due checks, hands ended watches back to the
@@ -578,6 +582,7 @@ impl ChatPane {
         if new_thread {
             self.reset_conversation(cx);
         }
+        self.watch_nudge = 0;
         self.messages.push(make_message("user", display.unwrap_or_else(|| prompt.clone())));
         let session = if new_thread || fresh_session { None } else { self.session_by_agent.get(&self.active_agent).cloned() };
         self.run(prompt, session, cx);
@@ -1108,7 +1113,7 @@ impl Render for ChatPane {
                     "assistant" => self.render_assistant(mi, m, parsed.as_ref().unwrap(), running && Some(mi) == last_assistant, cx),
                     _ => match &m.tool {
                         Some(tool) => self.tool_card(tool, cx),
-                        None if m.notice.as_deref() == Some("noWatch") => self.no_watch_notice(m, cx),
+                        None if m.notice.as_deref() == Some("noWatch") => self.no_watch_notice(m),
                         None => system_line(&m.id, &m.text),
                     },
                 };

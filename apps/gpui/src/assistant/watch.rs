@@ -405,8 +405,9 @@ pub fn report_prompt(w: &Watch, local_time: &dyn Fn(u64) -> String) -> String {
     )
 }
 
-/// The turn sent from the "Start a real watch" button.
-pub const START_WATCH_PROMPT: &str = "You said you'd keep watching, but no watch is running: your turn ended, so nothing is checking. Start one now with a ```watch block, or tell me plainly that it can't be watched.";
+/// Sent once, automatically, after a reply that promised to watch but wrote
+/// no ```watch block.
+pub const NUDGE_PROMPT: &str = "[Rigel] Your last reply says you're watching or will report back, but it has no ```watch block, so nothing is watching: your turn has ended. Add the watch block now (a status check, or a reminder with a note to yourself) without repeating the rest of your answer, or say plainly that you won't be watching.";
 
 /// Best-effort desktop notification.
 pub fn os_notify(title: &str, body: &str) {
