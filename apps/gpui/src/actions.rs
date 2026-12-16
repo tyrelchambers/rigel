@@ -746,6 +746,23 @@ pub mod ssh {
     }
 }
 
+/// A JSON Secret manifest with its values masked, for display only: the
+/// sheet shows what will be applied without putting a token on screen.
+pub fn shown_manifest(m: &str) -> String {
+    let Ok(mut v) = serde_json::from_str::<Value>(m) else { return m.to_string() };
+    if v["kind"] != "Secret" {
+        return m.to_string();
+    }
+    for field in ["data", "stringData"] {
+        if let Some(map) = v[field].as_object_mut() {
+            for val in map.values_mut() {
+                *val = Value::String("••••••••".into());
+            }
+        }
+    }
+    serde_json::to_string_pretty(&v).unwrap_or_else(|_| m.to_string())
+}
+
 /// Kinds that can't run in a batch: they have their own flows. Same set as
 /// isBatchable in apps/web/src/panels/chat/chatLogic.ts.
 pub fn is_batchable(a: &Action) -> bool {
@@ -1118,7 +1135,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .border_color(t::border())
                 .max_h(px(220.))
                 .overflow_y_scroll()
-                .child(mono(11.).text_color(t::fg2()).child(m.clone())),
+                .child(mono(11.).text_color(t::fg2()).child(shown_manifest(m))),
         );
     }
 
@@ -1481,6 +1498,14 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masks_secret_values_on_screen() {
+        let m = r#"{"kind":"Secret","stringData":{"token":"ghp_x","login":"me"}}"#;
+        let shown = shown_manifest(m);
+        assert!(!shown.contains("ghp_x") && shown.contains("token"));
+        assert_eq!(shown_manifest("kind: ConfigMap"), "kind: ConfigMap");
+    }
 
     fn a(v: Value) -> Action {
         serde_json::from_value(v).unwrap()

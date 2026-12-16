@@ -83,6 +83,7 @@ pub struct RigelApp {
     apply: Entity<crate::apply_page::ApplyYaml>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
     databases: crate::databases::State,
+    gitops: Entity<crate::gitops_page::GitOps>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -244,6 +245,17 @@ impl RigelApp {
                 cx.notify();
             }
         }));
+        let gitops = cx.new(crate::gitops_page::GitOps::new);
+        subs.push(cx.observe(&gitops, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&gitops, window, |this, _, ev: &crate::gitops_page::GitOpsEvent, window, cx| match ev {
+            crate::gitops_page::GitOpsEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
+            crate::gitops_page::GitOpsEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::gitops_page::GitOpsEvent::Open(p, id) => {
+                this.navigate(*p);
+                this.select(Some(id.clone()));
+                cx.notify();
+            }
+        }));
         let apply = cx.new(crate::apply_page::ApplyYaml::new);
         subs.push(cx.observe(&apply, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&apply, window, |this, _, ev: &crate::apply_page::ApplyEvent, window, cx| {
@@ -312,6 +324,7 @@ impl RigelApp {
             apply,
             rightsizing,
             databases: Default::default(),
+            gitops,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -633,6 +646,13 @@ impl RigelApp {
                 return;
             }
         }
+        if self.purge.is_none() && self.confirm.is_none() && self.fix.is_none() && self.panel == Panel::GitOps && key == "escape" {
+            let g = self.gitops.read(cx);
+            if g.has_overlay() || g.selected.is_some() {
+                self.gitops.update(cx, |g, cx| g.escape(cx));
+                return;
+            }
+        }
         if self.helm_tools.read(cx).sheet.is_some() {
             if key == "escape" {
                 self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
@@ -820,6 +840,12 @@ impl Render for RigelApp {
                 let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
                 let store = &self.store;
                 self.rightsizing.update(cx, |r, cx| r.render_page(store, ns, ctx, demo, header, cx))
+            }
+            Panel::GitOps => {
+                let header = self.page_title("GitOps", None);
+                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
+                let store = &self.store;
+                self.gitops.update(cx, |g, cx| g.render_page(store, ns, ctx, demo, header, cx))
             }
             Panel::Apply => {
                 let header = self.page_header("Apply YAML", None);
