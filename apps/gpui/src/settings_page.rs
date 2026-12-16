@@ -42,7 +42,7 @@ pub struct SelfHostDefaults {
     pub edge_ip: String,
 }
 
-fn rigel_dir() -> PathBuf {
+pub fn rigel_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("RIGEL_USER_DATA_DIR") {
         return PathBuf::from(d);
     }

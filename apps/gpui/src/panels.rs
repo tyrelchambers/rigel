@@ -34,6 +34,7 @@ pub enum Panel {
     Orders,
     Challenges,
     Databases,
+    RightSizing,
     /// Pages that need mutations, an agent or a server: not in this prototype.
     Apps,
     Helm,
@@ -50,7 +51,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 23] = [
+    pub const ALL: [Panel; 24] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -69,6 +70,7 @@ impl Panel {
         Panel::Orders,
         Panel::Challenges,
         Panel::Databases,
+        Panel::RightSizing,
         Panel::Apps,
         Panel::Helm,
         Panel::Apply,
@@ -97,6 +99,7 @@ impl Panel {
             Panel::Orders => i("Orders", "receipt", "Network", "Search name, certificate, state"),
             Panel::Challenges => i("Challenges", "flag", "Network", "Search name, domain, type, state"),
             Panel::Databases => i("Databases", "database", "Workloads", "Search name or engine"),
+            Panel::RightSizing => i("Right-sizing", "gauge", "Workloads", ""),
             Panel::Apps => i("Apps", "package", "Tools", ""),
             Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
             Panel::Apply => i("Apply YAML", "file-plus", "Tools", ""),
@@ -110,7 +113,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::Logs | Panel::Settings)
+        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::RightSizing | Panel::Logs | Panel::Settings)
     }
 
     /// Kinds this page needs watched.
@@ -132,6 +135,7 @@ impl Panel {
             Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
             Panel::Helm => &["secrets"],
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
+            Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
             _ => &[],
         }
     }

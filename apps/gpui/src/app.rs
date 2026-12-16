@@ -78,6 +78,7 @@ pub struct RigelApp {
     catalog: Entity<crate::catalog_page::Catalog>,
     settings: Entity<crate::settings_page::Settings>,
     apply: Entity<crate::apply_page::ApplyYaml>,
+    rightsizing: Entity<crate::rightsizing_page::RightSizing>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -228,6 +229,12 @@ impl RigelApp {
         }));
         let settings = cx.new(crate::settings_page::Settings::new);
         subs.push(cx.observe(&settings, |_, _, cx| cx.notify()));
+        let rightsizing = cx.new(crate::rightsizing_page::RightSizing::new);
+        subs.push(cx.observe(&rightsizing, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&rightsizing, window, |this, _, ev: &crate::rightsizing_page::RightSizingEvent, window, cx| match ev {
+            crate::rightsizing_page::RightSizingEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
+            crate::rightsizing_page::RightSizingEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+        }));
         let apply = cx.new(crate::apply_page::ApplyYaml::new);
         subs.push(cx.observe(&apply, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&apply, window, |this, _, ev: &crate::apply_page::ApplyEvent, window, cx| {
@@ -294,6 +301,7 @@ impl RigelApp {
             catalog,
             settings,
             apply,
+            rightsizing,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -604,6 +612,13 @@ impl RigelApp {
             }
             return;
         }
+        if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::RightSizing && key == "escape" {
+            let r = self.rightsizing.read(cx);
+            if r.has_overlay() || r.selected.is_some() {
+                self.rightsizing.update(cx, |r, cx| r.escape(cx));
+                return;
+            }
+        }
         if self.helm_tools.read(cx).sheet.is_some() {
             if key == "escape" {
                 self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
@@ -782,6 +797,12 @@ impl Render for RigelApp {
                 let header = self.page_header("Apps", None);
                 let store = &self.store;
                 self.catalog.update(cx, |c, cx| c.render_page(store, header, cx))
+            }
+            Panel::RightSizing => {
+                let header = self.page_header("Right-sizing", None);
+                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
+                let store = &self.store;
+                self.rightsizing.update(cx, |r, cx| r.render_page(store, ns, ctx, demo, header, cx))
             }
             Panel::Apply => {
                 let header = self.page_header("Apply YAML", None);

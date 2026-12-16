@@ -73,6 +73,10 @@ pub struct Action {
     pub env_refs: Option<Vec<EnvRef>>,
     pub annotations: Option<BTreeMap<String, Option<String>>>,
     pub labels: Option<BTreeMap<String, Option<String>>>,
+    /// What to know before confirming (ConfirmSheet's `notice`): set by pages,
+    /// never by chat blocks.
+    #[serde(skip)]
+    pub notice: Option<String>,
 }
 
 const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall"];
@@ -961,6 +965,21 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
             .child(mono(12.).text_color(if argv.is_ok() { t::fg() } else { t::bad() }).child(cmd_text)),
     );
 
+    if let Some(n) = c.action.notice.as_ref() {
+        body = body.child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .p(px(10.))
+                .rounded(px(6.))
+                .bg(t::warn().alpha(0.08))
+                .border_1()
+                .border_color(t::warn().alpha(0.3))
+                .child(icon("info", 13., t::warn()))
+                .child(sans(12.).flex_1().text_color(t::fg2()).child(n.clone())),
+        );
+    }
     if let Some(m) = c.action.manifest.as_ref().filter(|_| c.action.kind == "applyManifest") {
         body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
             div()

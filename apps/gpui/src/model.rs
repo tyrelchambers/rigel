@@ -296,6 +296,9 @@ pub struct Deployment {
     pub selector: String,
     /// The `rigel.dev/catalog-app` binding annotation, if any.
     pub catalog_app: String,
+    /// Pod template containers as JSON (right-sizing reads their resources).
+    pub containers: Value,
+    pub annotations: Value,
 }
 
 impl Deployment {
@@ -339,6 +342,8 @@ impl Deployment {
             progress_failed,
             selector,
             catalog_app: s(v, &["metadata", "annotations", "rigel.dev/catalog-app"]),
+            containers: v["spec"]["template"]["spec"]["containers"].clone(),
+            annotations: v["metadata"]["annotations"].clone(),
         }
     }
 }
