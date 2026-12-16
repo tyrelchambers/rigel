@@ -436,6 +436,7 @@ impl RigelApp {
             .id("palette-backdrop")
             .absolute()
             .inset_0()
+            .occlude()
             .bg(gpui::rgba(0x0000008c))
             .flex()
             .justify_center()

@@ -639,6 +639,7 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         .id("fix-backdrop")
         .absolute()
         .inset_0()
+        .occlude()
         .bg(gpui::rgba(0x00000099))
         .flex()
         .justify_center()

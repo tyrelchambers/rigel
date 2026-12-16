@@ -481,6 +481,7 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         .id("purge-backdrop")
         .absolute()
         .inset_0()
+        .occlude()
         .bg(gpui::rgba(0x00000099))
         .flex()
         .justify_center()

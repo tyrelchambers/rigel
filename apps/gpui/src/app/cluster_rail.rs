@@ -189,6 +189,7 @@ fn dialog_frame(
         .id(id)
         .absolute()
         .inset_0()
+        .occlude()
         .bg(gpui::rgba(0x0000001a))
         .flex()
         .justify_center()

@@ -2457,6 +2457,7 @@ pub(crate) fn modal<V: 'static>(id: &'static str, width: f32, cx: &mut Context<V
         .id(gpui::ElementId::Name(format!("{id}-backdrop").into()))
         .absolute()
         .inset_0()
+        .occlude()
         .bg(gpui::rgba(0x00000099))
         .flex()
         .justify_center()

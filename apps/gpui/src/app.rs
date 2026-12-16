@@ -92,6 +92,8 @@ pub struct RigelApp {
     crash: Option<String>,
     chat_open: bool,
     chat_w: f32,
+    /// Window width at the last render, for layouts that depend on room left.
+    viewport_w: f32,
     chat_resizing: bool,
     chat: Entity<ChatPane>,
     /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
@@ -322,6 +324,7 @@ impl RigelApp {
             terminal_open: false,
             chat_open: !ui.chat_hidden,
             chat_w: load_chat_width(),
+            viewport_w: 0.,
             chat_resizing: false,
             chat,
             chat_action: None,
@@ -785,6 +788,7 @@ impl Focusable for RigelApp {
 
 impl Render for RigelApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.viewport_w = f32::from(window.viewport_size().width);
         self.search_active = self.search_input.focus_handle(cx).is_focused(window);
         let (placeholder, text_empty) = {
             let i = self.search_input.read(cx);
@@ -1690,11 +1694,15 @@ impl RigelApp {
         for p in &pods {
             by_group[panels::pod_group(p)] += 1;
         }
+        // Room for the stat bar on one row; it wraps (StatBar's flex-wrap) below that.
+        let room = self.viewport_w - if self.chat_open { self.chat_w } else { 0. } - 120.;
+        let narrow = self.viewport_w > 0. && room < 860.;
         let stat = |id: &'static str, ic: &'static str, value: String, label: &'static str, extra: Option<AnyElement>, to: Panel| {
             div()
                 .id(id)
                 .flex()
-                .flex_none()
+                .when(!narrow, |d| d.flex_1().justify_center())
+                .when(narrow, |d| d.flex_none())
                 .items_center()
                 .gap(px(10.))
                 .h(px(36.))
@@ -1719,11 +1727,9 @@ impl RigelApp {
         // StatBar: wraps rather than overflowing when the pane is narrow.
         let strip = div()
             .flex()
-            .flex_wrap()
+            .when(narrow, |d| d.flex_wrap().justify_between().gap(px(8.)).px(px(16.)))
+            .when(!narrow, |d| d.px(px(12.)))
             .items_center()
-            .justify_between()
-            .gap(px(12.))
-            .px(px(28.))
             .py(px(10.))
             .rounded(px(10.))
             .bg(t::elevated())

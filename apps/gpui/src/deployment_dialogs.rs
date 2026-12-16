@@ -692,6 +692,7 @@ fn frame(id: &'static str, width: f32, title: String, body: AnyElement, footer: 
         .id(SharedString::from(format!("{id}-backdrop")))
         .absolute()
         .inset_0()
+        .occlude()
         .bg(gpui::rgba(0x00000066))
         .flex()
         .justify_center()

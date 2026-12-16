@@ -261,6 +261,7 @@ impl RigelApp {
             .id("onboarding")
             .absolute()
             .inset_0()
+            .occlude()
             .bg(gpui::rgba(0x00000099))
             .flex()
             .items_center()

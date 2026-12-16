@@ -954,6 +954,7 @@ fn modal(id: &'static str, title: &str, body: gpui::Div, footer: Option<gpui::Di
         .id(id)
         .absolute()
         .inset_0()
+        .occlude()
         .bg(gpui::rgba(0x00000099))
         .flex()
         .justify_center()
