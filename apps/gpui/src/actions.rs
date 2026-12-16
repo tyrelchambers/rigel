@@ -84,9 +84,14 @@ pub struct Action {
     /// ui:helmUpgrade only (Apps page [Update]): (repo URL, chart, version).
     #[serde(skip)]
     pub helm_chart: Option<(String, String, String)>,
+    /// applyManifest only: the Rigel surface that applied it (apply-yaml,
+    /// compose-migration, catalog-install), so what it creates is recorded in
+    /// the apply ledger for Overview's Undo. Set by pages, never by chat blocks.
+    #[serde(skip)]
+    pub apply_source: Option<String>,
 }
 
-const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall", "ui:deleteManifest"];
+const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall", "ui:deleteManifest", "ui:deleteIfPresent"];
 
 impl Action {
     pub fn new(kind: &str) -> Self {
@@ -387,6 +392,18 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
         "ui:deleteManifest" => {
             need(a.manifest.as_deref(), "manifest")?;
             vec![s("delete"), s("-f"), s("-"), s("--ignore-not-found")]
+        }
+        // Page-only (Overview's Undo): delete one recorded resource, if it's still there.
+        "ui:deleteIfPresent" => {
+            let kind = need(a.resource_kind.as_deref(), "resourceKind")?;
+            let name = tgt()?;
+            if kind.starts_with('-') || name.starts_with('-') {
+                return Err("invalid resource".into());
+            }
+            let mut v = vec![s("delete"), kind, name];
+            v.extend(ns);
+            v.push(s("--ignore-not-found"));
+            return Ok(v);
         }
         "sshCommand" => {
             let host = need(a.host.as_deref().map(str::trim), "host")?;
@@ -857,6 +874,7 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     let argv_shown = argv.clone();
     c.state = RunState::Running;
     let stdin = if matches!(a.kind.as_str(), "applyManifest" | "ui:deleteManifest") { a.manifest.clone() } else { None };
+    let ledger = a.apply_source.clone().filter(|_| a.kind == "applyManifest").map(|src| (c.context.clone(), src));
     let password = c.password.as_ref().map(|p| p.read(cx).text().to_string());
     if let Some(p) = &c.password {
         p.update(cx, |i, cx| i.set_text("", cx));
@@ -864,13 +882,20 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     let task = cx.background_spawn(async move {
         match password {
             Some(pw) => execute_sudo(&argv, &pw),
-            None => execute(&argv, stdin.as_deref()),
+            None => {
+                let r = execute(&argv, stdin.as_deref());
+                if let (true, Some((ctx, src)), Some(m)) = (r.ok, &ledger, &stdin) {
+                    crate::ledger::record(ctx, src, m, &r.output);
+                }
+                r
+            }
         }
     });
     cx.spawn(async move |this, cx| {
         let res = task.await;
         let _ = this.update(cx, |app, cx| {
             app.action_finished(&shell_quote(&argv_shown), res.ok, &res.output, cx);
+            app.recent.update(cx, |r, cx| r.mark_stale(cx));
             if let Some(c) = app.confirm.as_mut() {
                 c.state = RunState::Done(res);
             }
@@ -940,6 +965,13 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     };
 
     let mut body = div().flex().flex_col().gap(px(14.)).px(px(20.)).pt(px(16.)).pb(px(18.)).child(sans(12.).text_color(t::fg2()).child(description));
+    if c.action.apply_source.is_some() && is_apply {
+        body = body.child(sans(11.5).line_height(px(17.)).text_color(t::fg3()).child(format!(
+            "Rigel also records what this creates in a ConfigMap labelled {}={} (kubectl apply -f -), so Overview can undo it for 14 days.",
+            crate::ledger::LABEL_KEY,
+            crate::ledger::LABEL_VALUE
+        )));
+    }
     if let Some(n) = c.action.notice.as_ref() {
         body = body.child(
             div()

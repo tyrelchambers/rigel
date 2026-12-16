@@ -1003,6 +1003,7 @@ impl Catalog {
         let cmds = w.commands(cx);
         let helm = w.app.is_helm();
         let (artifact, file) = (w.artifact.clone(), w.values_file.clone());
+        let ctx = w.context.clone();
         let summary = if helm { format!("helm upgrade --install {} ({})", w.instance(cx), w.app.name) } else { format!("kubectl apply ({} catalog install)", w.app.name) };
         w.log.clear();
         self.set_step(Step::Applying, cx);
@@ -1012,6 +1013,9 @@ impl Catalog {
                     if !helm {
                         let argv = &cmds[0];
                         let r = actions::execute(argv, Some(&artifact));
+                        if r.ok {
+                            crate::ledger::record(&ctx, "catalog-install", &artifact, &r.output);
+                        }
                         return RunResult { ok: r.ok, output: format!("$ {}\n{}", shell_quote(argv), r.output) };
                     }
                     if let Err(e) = std::fs::write(&file, &artifact) {

@@ -80,6 +80,7 @@ pub struct RigelApp {
     settings: Entity<crate::settings_page::Settings>,
     apply: Entity<crate::apply_page::ApplyYaml>,
     compose: Entity<crate::compose_page::ComposeMigrate>,
+    pub(crate) recent: Entity<crate::ledger::RecentDeploys>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
     accounts: Entity<crate::accounts_page::Accounts>,
     forwards: Entity<Forwards>,
@@ -226,7 +227,10 @@ impl RigelApp {
         let catalog = cx.new(crate::catalog_page::Catalog::new);
         subs.push(cx.observe(&catalog, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&catalog, window, |this, _, ev: &crate::catalog_page::CatalogEvent, window, cx| match ev {
-            crate::catalog_page::CatalogEvent::Finished(cmd, ok, out) => this.action_finished(cmd, *ok, out, cx),
+            crate::catalog_page::CatalogEvent::Finished(cmd, ok, out) => {
+                this.action_finished(cmd, *ok, out, cx);
+                this.recent.update(cx, |r, cx| r.mark_stale(cx));
+            }
             crate::catalog_page::CatalogEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
             crate::catalog_page::CatalogEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
             crate::catalog_page::CatalogEvent::Purge(ns, name) => {
@@ -266,6 +270,12 @@ impl RigelApp {
         subs.push(cx.subscribe_in(&compose, window, |this, _, ev: &crate::compose_page::ComposeEvent, window, cx| {
             let crate::compose_page::ComposeEvent::Confirm(action) = ev;
             actions::open_confirm(this, action.clone(), window, cx);
+        }));
+        let recent = cx.new(crate::ledger::RecentDeploys::new);
+        subs.push(cx.observe(&recent, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&recent, window, |this, _, ev: &crate::ledger::RecentEvent, window, cx| {
+            let crate::ledger::RecentEvent::Undo(undo) = ev;
+            actions::open_batch_confirm(this, undo.clone(), window, cx, |app, _, _, cx| app.recent.update(cx, |r, cx| r.mark_stale(cx)));
         }));
         let accounts = cx.new(crate::accounts_page::Accounts::new);
         subs.push(cx.observe(&accounts, |_, _, cx| cx.notify()));
@@ -335,6 +345,7 @@ impl RigelApp {
             settings,
             apply,
             compose,
+            recent,
             rightsizing,
             accounts,
             forwards,
@@ -673,6 +684,12 @@ impl RigelApp {
             self.accounts.update(cx, |a, cx| a.escape(cx));
             return;
         }
+        if self.purge.is_none() && self.confirm.is_none() && self.batch.is_none() && self.recent.read(cx).has_overlay() {
+            if key == "escape" {
+                self.recent.update(cx, |r, cx| r.escape(cx));
+            }
+            return;
+        }
         if self.helm_tools.read(cx).sheet.is_some() {
             if key == "escape" {
                 self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
@@ -991,6 +1008,11 @@ impl Render for RigelApp {
             let (ctx, demo) = (self.kube_context(), self.is_demo());
             let store = &self.store;
             if let Some(o) = self.catalog.update(cx, |c, cx| c.render_overlay(store, ctx, demo, cx)) {
+                root = root.child(o);
+            }
+            if self.batch.is_none()
+                && let Some(o) = self.recent.update(cx, |r, cx| r.render_overlay(cx))
+            {
                 root = root.child(o);
             }
             if self.batch.is_none()
@@ -2050,6 +2072,12 @@ impl RigelApp {
             );
         }
 
+        let (ctx, demo) = (self.kube_context(), self.is_demo());
+        let recent_card = self.recent.update(cx, |r, cx| {
+            r.sync(&ctx, demo, cx);
+            r.render_card(cx)
+        });
+
         let issues = panels::issues(s);
         let mut issue_list = div().flex().flex_col().gap(px(4.));
         if issues.is_empty() {
@@ -2103,7 +2131,8 @@ impl RigelApp {
                         .child(strip)
                         .child(card("server", "Needs attention", None, issue_list))
                         .child(card("server", "Node overview", None, nodes))
-                        .child(card("triangle-alert", "Recent warnings", Some("Last hour"), warn_list)),
+                        .child(card("triangle-alert", "Recent warnings", Some("Last hour"), warn_list))
+                        .child(recent_card),
                 ),
             )
             .into_any_element()

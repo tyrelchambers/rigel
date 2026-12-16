@@ -98,7 +98,7 @@ pub fn dry_run_argv(context: &str) -> Vec<String> {
 }
 
 pub fn apply_action(yaml: &str) -> Action {
-    Action { kind: "applyManifest".into(), label: Some("Apply YAML".into()), manifest: Some(yaml.to_string()), ..Default::default() }
+    Action { kind: "applyManifest".into(), label: Some("Apply YAML".into()), manifest: Some(yaml.to_string()), apply_source: Some("apply-yaml".into()), ..Default::default() }
 }
 
 impl ApplyYaml {

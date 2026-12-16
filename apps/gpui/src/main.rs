@@ -31,6 +31,7 @@ mod accounts_page;
 mod apply_page;
 mod compose;
 mod compose_page;
+mod ledger;
 mod backups;
 mod connectivity;
 mod manifest_edit;
