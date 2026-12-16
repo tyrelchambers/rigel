@@ -444,7 +444,9 @@ mod demo {
                      "selector": {"matchLabels": {"app": d.name}},
                      "template": {"spec": {"containers": [{"name": d.name, "image": d.image}]}}},
             "status": {"readyReplicas": d.ready, "updatedReplicas": d.updated, "availableReplicas": d.ready,
-                       "observedGeneration": 3}
+                       "observedGeneration": 3,
+                       "conditions": [{"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable",
+                                       "lastUpdateTime": ts(d.age), "lastTransitionTime": ts(d.age)}]}
         })
     }
 
