@@ -271,14 +271,23 @@ pub struct ChatPane {
     active_agent: String,
     agent_models: Vec<String>,
     agent_efforts: Vec<String>,
+    /// Every agent with its connection, for the agent section of the model menu.
+    agent_list: Vec<(&'static str, &'static str, agents::Connection)>,
+    agent_saving: bool,
+    /// Per-agent { model, effort } choices, persisted (`rigel.modelConfig.v2`).
+    model_configs: HashMap<String, ModelConfig>,
+    model_open: bool,
+    model_query: Entity<TextInput>,
+    /// Chat scope (`rigel.chat.scope`) and the kubeconfig contexts to pick from.
+    scope: ScopeSelection,
+    scope_open: bool,
+    context_names: Vec<String>,
     input: Entity<TextInput>,
     turn: Option<Turn>,
     started: Option<Instant>,
     live_thinking: String,
     thinking_open: bool,
     context: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
     scroll: ScrollHandle,
     open_tools: HashSet<String>,
     open_thinking: HashSet<String>,
@@ -300,7 +309,12 @@ impl ChatPane {
     /// `context` is the kubectl context the app is showing; `None` means the
     /// kubeconfig's current context, resolved when a turn starts.
     pub fn new(context: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("Ask Rigel…  (/ for commands, @ to mention a resource)", cx));
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new("Ask Rigel…  (/ for commands, @ to mention a resource)", cx);
+            // PaneComposer's textarea: 20px lines, 3 to 14 lines tall.
+            i.set_multiline(3, 14);
+            i
+        });
         cx.subscribe_in(&input, window, |this, _input, ev: &InputEvent, _w, cx| {
             match ev {
                 InputEvent::Changed => this.update_trigger(cx),
@@ -337,14 +351,24 @@ impl ChatPane {
             active_agent: "claude".into(),
             agent_models: bridge::MODELS.iter().map(|(id, _)| id.to_string()).collect(),
             agent_efforts: bridge::EFFORTS.iter().map(|e| e.to_string()).collect(),
+            agent_list: Vec::new(),
+            agent_saving: false,
+            model_configs: load_json("gpui-model-config.json").unwrap_or_default(),
+            model_open: false,
+            model_query: {
+                let q = cx.new(|cx| TextInput::new("Search models…", cx));
+                cx.subscribe(&q, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+                q
+            },
+            scope: load_json("gpui-chat-scope.json").unwrap_or_default(),
+            scope_open: false,
+            context_names: kube::config::Kubeconfig::read().map(|k| k.contexts.into_iter().map(|c| c.name).collect()).unwrap_or_default(),
             input,
             turn: None,
             started: None,
             live_thinking: String::new(),
             thinking_open: false,
             context,
-            model: None,
-            effort: None,
             scroll: ScrollHandle::new(),
             open_tools: HashSet::new(),
             open_thinking: HashSet::new(),
@@ -368,21 +392,20 @@ impl ChatPane {
                 let (chips, agent, models) = cx
                     .background_executor()
                     .spawn(async move {
-                        let agent = agents::read_user_config(ctx.as_deref()).agents().active_agent_id;
+                        let user = agents::read_user_config(ctx.as_deref());
+                        let agent = user.agents().active_agent_id;
                         let models = agents::agent_models(&agent);
-                        (suggestions::fetch(ctx.as_deref()), agent, models)
+                        let list: Vec<_> = agents::list_agents().iter().map(|d| (d.id, d.label, agents::agent_connection(d.id, &user))).collect();
+                        (suggestions::fetch(ctx.as_deref()), agent, (models, list))
                     })
                     .await;
+                let (models, list) = models;
                 if this.update(cx, |p, cx| {
                     p.suggestions = chips;
-                    if p.active_agent != agent {
-                        // Another agent's model/effort picks don't carry over.
-                        p.model = None;
-                        p.effort = None;
-                    }
                     p.active_agent = agent;
                     p.agent_models = models.models;
                     p.agent_efforts = models.efforts;
+                    p.agent_list = list;
                     cx.notify();
                 }).is_err() {
                     break;
@@ -602,11 +625,14 @@ impl ChatPane {
 
     fn run(&mut self, prompt: String, session_id: Option<String>, cx: &mut Context<Self>) {
         let context = self.context.clone().or_else(|| kube::config::Kubeconfig::read().ok().and_then(|k| k.current_context));
+        let resolved = self.model_config();
+        let read_contexts = resolve_read_contexts(&self.scope, context.as_deref(), &self.context_names);
         let opts = TurnOpts {
             context,
             session_id,
-            model: self.model.clone(),
-            effort: self.effort.clone(),
+            model: resolved.as_ref().map(|c| c.model.clone()),
+            effort: resolved.and_then(|c| c.effort),
+            read_contexts,
             ssh_hosts: crate::actions::ssh::enabled_hosts(),
             ..Default::default()
         };
@@ -726,20 +752,187 @@ impl ChatPane {
             .join("\n\n")
     }
 
-    fn cycle_model(&mut self) {
-        self.model = cycle(&self.agent_models, self.model.take());
+    /// The active agent's selection (`resolveModelConfig`): the stored choice
+    /// while the agent still offers it, else Claude's default, else the first.
+    fn model_config(&self) -> Option<ModelConfig> {
+        resolve_model_config(&self.active_agent, self.model_configs.get(&self.active_agent), &self.agent_models, &self.agent_efforts)
     }
 
-    fn cycle_effort(&mut self) {
-        self.effort = cycle(&self.agent_efforts, self.effort.take());
+    fn set_model_config(&mut self, c: ModelConfig, cx: &mut Context<Self>) {
+        self.model_configs.insert(self.active_agent.clone(), c);
+        save_json("gpui-model-config.json", &self.model_configs);
+        cx.notify();
+    }
+
+    /// Switch the active agent (`setActiveAgent`, saved to the cluster's
+    /// rigel-user-config like Electron's Settings), then load its models.
+    fn switch_agent(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if id == self.active_agent || self.agent_saving {
+            return;
+        }
+        self.agent_saving = true;
+        cx.notify();
+        let ctx = self.context.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { agents::set_active_agent(ctx.as_deref(), id).map(|_| agents::agent_models(id)) })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                p.agent_saving = false;
+                match res {
+                    Ok(m) => {
+                        p.active_agent = id.to_string();
+                        p.agent_models = m.models;
+                        p.agent_efforts = m.efforts;
+                    }
+                    Err(e) => p.messages.push(make_message("system", format!("⚠︎ Couldn't switch the agent: {e}"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set_scope(&mut self, scope: ScopeSelection, cx: &mut Context<Self>) {
+        self.scope = scope;
+        save_json("gpui-chat-scope.json", &self.scope);
+        cx.notify();
     }
 }
 
-/// Next value in `list`, then back to the agent's default (None).
-fn cycle(list: &[String], cur: Option<String>) -> Option<String> {
-    match cur.and_then(|c| list.iter().position(|x| *x == c)) {
-        None => list.first().cloned(),
-        Some(i) => list.get(i + 1).cloned(),
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+pub struct ModelConfig {
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+pub fn resolve_model_config(agent: &str, stored: Option<&ModelConfig>, models: &[String], efforts: &[String]) -> Option<ModelConfig> {
+    const DEFAULT_MODEL: &str = "claude-opus-5-5";
+    const DEFAULT_EFFORT: &str = "high";
+    let first = models.first()?;
+    let model = match stored {
+        Some(s) if models.contains(&s.model) => s.model.clone(),
+        _ if agent == "claude" && models.iter().any(|m| m == DEFAULT_MODEL) => DEFAULT_MODEL.into(),
+        _ => first.clone(),
+    };
+    if efforts.is_empty() {
+        return Some(ModelConfig { model, effort: None });
+    }
+    let effort = match stored.and_then(|s| s.effort.clone()) {
+        Some(e) if efforts.contains(&e) => e,
+        _ if efforts.iter().any(|e| e == DEFAULT_EFFORT) => DEFAULT_EFFORT.into(),
+        _ => efforts[0].clone(),
+    };
+    Some(ModelConfig { model, effort: Some(effort) })
+}
+
+/// "Opus 5.5" for a known Claude id; the raw id otherwise (`modelName`).
+fn model_name(agent: &str, model: &str) -> String {
+    if agent == "claude" {
+        if let Some((_, n)) = MODELS.iter().find(|(id, _)| *id == model) {
+            return n.to_string();
+        }
+    }
+    model.to_string()
+}
+
+/// `effortName`.
+fn effort_name(effort: &str) -> String {
+    match effort {
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra high",
+        "max" => "Max",
+        other => other,
+    }
+    .to_string()
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug, Default)]
+pub struct ScopeSelection {
+    /// "active" | "all" | "pick"
+    #[serde(default = "active_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub picked: Vec<String>,
+}
+
+fn active_mode() -> String {
+    "active".into()
+}
+
+/// `scopeLabel`.
+fn scope_label(s: &ScopeSelection) -> String {
+    match s.mode.as_str() {
+        "all" => "All clusters".into(),
+        "pick" if s.picked.is_empty() => "Pick clusters".into(),
+        "pick" => format!("{} cluster{}", s.picked.len(), if s.picked.len() == 1 { "" } else { "s" }),
+        _ => "Active cluster".into(),
+    }
+}
+
+/// `scopeToWire` + `resolveReadContexts`: the active-first, deduped contexts the
+/// model may read; a pick that resolves to nothing falls back to the active one.
+pub fn resolve_read_contexts(scope: &ScopeSelection, active: Option<&str>, all: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let push = |c: &str, out: &mut Vec<String>| {
+        if !out.iter().any(|x| x == c) {
+            out.push(c.to_string());
+        }
+    };
+    match scope.mode.as_str() {
+        "all" => {
+            if let Some(a) = active {
+                push(a, &mut out);
+            }
+            for c in all {
+                push(c, &mut out);
+            }
+        }
+        "pick" if !scope.picked.is_empty() => {
+            let real: Vec<&String> = scope.picked.iter().filter(|c| all.contains(c)).collect();
+            if real.is_empty() {
+                if let Some(a) = active {
+                    push(a, &mut out);
+                }
+            } else {
+                if let Some(a) = active.filter(|a| real.iter().any(|c| c == a)) {
+                    push(a, &mut out);
+                }
+                for c in real {
+                    push(c, &mut out);
+                }
+            }
+        }
+        _ => {
+            if let Some(a) = active {
+                push(a, &mut out);
+            }
+        }
+    }
+    out
+}
+
+fn data_file(name: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Rigel").join(name))
+}
+
+fn load_json<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_str(&std::fs::read_to_string(data_file(name)?).ok()?).ok()
+}
+
+fn save_json<T: Serialize>(name: &str, v: &T) {
+    if let Some(p) = data_file(name) {
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if let Ok(j) = serde_json::to_string(v) {
+            let _ = std::fs::write(p, j);
+        }
     }
 }
 
@@ -1281,18 +1474,95 @@ impl ChatPane {
         row.into_any_element()
     }
 
+    /// PaneComposer: a wrapping text area, then the control row (model pill,
+    /// scope pill when there are several clusters, commands pill, send/stop),
+    /// with the model and scope menus opening upward.
     fn render_composer(&self, running: bool, cx: &mut Context<Self>) -> AnyElement {
-        let model_label = match &self.model {
-            Some(m) => MODELS.iter().find(|(id, _)| id == m).map_or(m.as_str(), |(_, l)| *l),
-            None => "Default model",
+        let config = self.model_config();
+        let can_send = !self.input.read(cx).text().trim().is_empty();
+        let pill = |id: &'static str| {
+            sans(10.)
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(7.))
+                .py(px(2.))
+                .rounded_full()
+                .bg(t::elevated())
+                .border_1()
+                .border_color(t::border_strong())
+                .text_color(t::fg3())
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(|s| s.text_color(t::fg2()))
         };
-        let effort_label = self.effort.clone().map_or("Default effort".to_string(), |e| format!("Effort: {e}"));
+        let model_pill = pill("chat-model")
+            .child(icon("sparkles", 12., t::accent()))
+            .child(div().max_w(px(140.)).overflow_hidden().text_ellipsis().child(config.as_ref().map_or("Model".to_string(), |c| model_name(&self.active_agent, &c.model))))
+            .child(icon("chevron-down", 11., t::fg3()))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.model_open = !this.model_open;
+                this.scope_open = false;
+                if this.model_open && (this.active_agent == "opencode" || this.agent_models.len() > 8) {
+                    this.model_query.update(cx, |i, cx| i.set_text("", cx));
+                    let f = this.model_query.focus_handle(cx);
+                    window.focus(&f, cx);
+                }
+                cx.notify();
+            }));
         let send = if running {
-            icon_button("chat-stop", "square-dashed", 26., t::fg()).bg(t::white_a(0x17)).on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+            div()
+                .id("chat-stop")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded(px(7.))
+                .bg(t::bad())
+                .cursor_pointer()
+                .child(div().size(px(10.)).rounded(px(1.)).bg(t::fg()))
+                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
         } else {
-            icon_button("chat-send", "arrow-up", 26., t::inverse()).bg(t::accent()).hover(|s| s.bg(t::accent())).on_click(cx.listener(|this, _, _, cx| this.handle_send(cx)))
+            div()
+                .id("chat-send")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded(px(7.))
+                .bg(if can_send { t::accent() } else { t::border_strong() })
+                .when(can_send, |d| d.cursor_pointer())
+                .child(icon("arrow-up", 12., if can_send { t::inverse() } else { t::fg() }))
+                .on_click(cx.listener(|this, _, _, cx| this.handle_send(cx)))
         };
-        div()
+        let mut row = div().flex().items_center().gap(px(6.)).px(px(8.)).pt(px(6.)).pb(px(8.)).child(model_pill);
+        if self.context_names.len() > 1 {
+            row = row.child(pill("chat-scope").child(scope_label(&self.scope)).on_click(cx.listener(|this, _, _, cx| {
+                this.scope_open = !this.scope_open;
+                this.model_open = false;
+                cx.notify();
+            })));
+        }
+        row = row
+            .child(
+                pill("chat-commands")
+                    .child(mono(9.).child("</>"))
+                    .child("commands")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let text = this.input.read(cx).text().to_string();
+                        if !text.starts_with('/') {
+                            this.input.update(cx, |i, cx| i.set_text(format!("/{text}"), cx));
+                        }
+                        let f = this.input.focus_handle(cx);
+                        window.focus(&f, cx);
+                    })),
+            )
+            .child(div().flex_1())
+            .child(send);
+        let mut wrap = div()
+            .relative()
             .flex_none()
             .px(px(14.))
             .pb(px(12.))
@@ -1301,31 +1571,194 @@ impl ChatPane {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .p(px(10.))
                     .rounded(px(10.))
                     .bg(t::sunken())
                     .border_1()
+                    .border_color(t::border_strong())
+                    .overflow_hidden()
+                    .child(div().px(px(10.)).pt(px(10.)).font_family(MONO).text_size(px(12.)).line_height(px(20.)).text_color(t::fg()).child(self.input.clone()))
+                    .child(row),
+            );
+        if self.model_open {
+            if let Some(c) = config {
+                wrap = wrap.child(self.render_model_menu(c, cx));
+            }
+        }
+        if self.scope_open && self.context_names.len() > 1 {
+            wrap = wrap.child(self.render_scope_menu(cx));
+        }
+        wrap.into_any_element()
+    }
+
+    fn menu_shell(&self, id: &'static str) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .absolute()
+            .left(px(26.))
+            .bottom(gpui::relative(1.))
+            .w(px(280.))
+            .p(px(8.))
+            .rounded(px(12.))
+            .bg(gpui::rgb(0x18181b))
+            .border_1()
+            .border_color(t::white_a(0x14))
+            .shadow_lg()
+            .occlude()
+    }
+
+    fn menu_row(id: (&'static str, usize), active: bool) -> gpui::Stateful<gpui::Div> {
+        mono(12.)
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_color(if active { t::fg() } else { gpui::rgb(0xc9c9cf) })
+            .when(active, |d| d.bg(with_alpha(t::accent(), 0x14)))
+            .hover(|s| s.bg(t::hover()))
+    }
+
+    fn render_model_menu(&self, config: ModelConfig, cx: &mut Context<Self>) -> AnyElement {
+        let label = |t: String| sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).px(px(8.)).pt(px(4.)).pb(px(6.)).child(t);
+        let header = if self.active_agent == "opencode" { "OPENCODE · PROVIDER / MODEL".to_string() } else { format!("{} · MODEL", self.active_agent.to_uppercase()) };
+        let searchable = self.active_agent == "opencode" || self.agent_models.len() > 8;
+        let q = self.model_query.read(cx).text().to_lowercase();
+        let models: Vec<&String> = self.agent_models.iter().filter(|m| q.is_empty() || m.to_lowercase().contains(&q) || model_name(&self.active_agent, m).to_lowercase().contains(&q)).collect();
+        let mut list = div().id("model-list").flex().flex_col().max_h(px(220.)).overflow_y_scroll();
+        if models.is_empty() {
+            list = list.child(label("No matches".into()));
+        }
+        for (i, m) in models.iter().enumerate() {
+            let active = config.model == **m;
+            let pick = ModelConfig { model: (*m).clone(), effort: config.effort.clone() };
+            list = list.child(
+                Self::menu_row(("model-row", i), active)
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(model_name(&self.active_agent, m)))
+                    .when(active, |d| d.child(icon("circle-check", 14., t::accent())))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_model_config(pick.clone(), cx))),
+            );
+        }
+        let mut menu = self
+            .menu_shell("model-menu")
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.model_open = false;
+                cx.notify();
+            }));
+        if !self.agent_list.is_empty() {
+            menu = menu.child(label("AGENT".into()));
+            for (i, (id, name, conn)) in self.agent_list.iter().enumerate() {
+                let active = *id == self.active_agent;
+                let usable = *conn == agents::Connection::Connected;
+                let hint = match conn {
+                    agents::Connection::Connected => None,
+                    agents::Connection::NotInstalled => Some("not installed"),
+                    agents::Connection::NotSignedIn => Some("not signed in"),
+                    agents::Connection::ComingSoon => Some("coming soon"),
+                };
+                let id = *id;
+                menu = menu.child(
+                    Self::menu_row(("agent-row", i), active)
+                        .when(!usable && !active, |d| d.opacity(0.5))
+                        .child(icon("sparkles", 12., if active { t::accent() } else { t::fg3() }))
+                        .child(sans(12.).flex_1().child(*name))
+                        .children(hint.map(|h| sans(10.).text_color(t::fg3()).child(h)))
+                        .when(active, |d| d.child(icon("circle-check", 14., t::accent())))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if usable {
+                                this.switch_agent(id, cx);
+                            }
+                        })),
+                );
+            }
+            menu = menu.child(div().h(px(1.)).mx(px(2.)).my(px(6.)).bg(t::white_a(0x12)));
+        }
+        menu = menu.child(label(header));
+        if searchable {
+            menu = menu.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .mx(px(2.))
+                    .mb(px(6.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(8.))
+                    .bg(t::sunken())
+                    .border_1()
                     .border_color(t::border())
-                    .child(div().min_h(px(22.)).font_family(SANS).text_size(px(13.)).child(self.input.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(chip("chat-model", model_label.to_string()).on_click(cx.listener(|this, _, _, cx| {
-                                this.cycle_model();
-                                cx.notify();
-                            })))
-                            .child(chip("chat-effort", effort_label).on_click(cx.listener(|this, _, _, cx| {
-                                this.cycle_effort();
-                                cx.notify();
-                            })))
-                            .child(div().flex_1())
-                            .child(send),
-                    ),
-            )
-            .into_any_element()
+                    .child(icon("search", 13., t::fg3()))
+                    .child(div().flex_1().text_size(px(12.)).child(self.model_query.clone())),
+            );
+        }
+        menu = menu.child(list);
+        if !self.agent_efforts.is_empty() {
+            let mut seg = div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pb(px(2.));
+            for (i, ef) in self.agent_efforts.iter().enumerate() {
+                let active = config.effort.as_deref() == Some(ef.as_str());
+                let pick = ModelConfig { model: config.model.clone(), effort: Some(ef.clone()) };
+                seg = seg.child(
+                    sans(11.)
+                        .id(("effort", i))
+                        .flex_auto()
+                        .flex()
+                        .justify_center()
+                        .px(px(8.))
+                        .py(px(5.))
+                        .rounded(px(7.))
+                        .border_1()
+                        .border_color(if active { with_alpha(t::accent(), 0x80) } else { t::border_strong() })
+                        .bg(if active { with_alpha(t::accent(), 0x1f) } else { t::transparent() })
+                        .text_color(if active { t::fg() } else { t::fg2() })
+                        .font_weight(FontWeight::MEDIUM)
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .child(effort_name(ef))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_model_config(pick.clone(), cx))),
+                );
+            }
+            menu = menu.child(div().h(px(1.)).mx(px(2.)).my(px(6.)).bg(t::white_a(0x12))).child(label("Reasoning effort".into())).child(seg);
+        }
+        menu.into_any_element()
+    }
+
+    fn render_scope_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = |t: &'static str| sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).px(px(8.)).pt(px(4.)).pb(px(6.)).child(t);
+        let mode = self.scope.mode.clone();
+        let check = |on: bool| if on { icon("circle-check", 14., t::accent()).into_any_element() } else { div().w(px(14.)).into_any_element() };
+        let mut menu = self
+            .menu_shell("scope-menu")
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.scope_open = false;
+                cx.notify();
+            }))
+            .child(label("CHAT SCOPE"))
+            .child(Self::menu_row(("scope-mode", 0), mode == "active").child(check(mode == "active")).child("Active cluster").on_click(cx.listener(|this, _, _, cx| {
+                this.set_scope(ScopeSelection { mode: "active".into(), picked: Vec::new() }, cx);
+                this.scope_open = false;
+            })))
+            .child(Self::menu_row(("scope-mode", 1), mode == "all").child(check(mode == "all")).child("All clusters").on_click(cx.listener(|this, _, _, cx| {
+                this.set_scope(ScopeSelection { mode: "all".into(), picked: Vec::new() }, cx);
+                this.scope_open = false;
+            })))
+            .child(div().pt(px(6.)).child(label("PICK CLUSTERS")));
+        for (i, name) in self.context_names.iter().enumerate() {
+            let picked = mode == "pick" && self.scope.picked.contains(name);
+            let n = name.clone();
+            menu = menu.child(Self::menu_row(("scope-ctx", i), picked).child(check(picked)).child(name.clone()).on_click(cx.listener(move |this, _, _, cx| {
+                let mut picked = if this.scope.mode == "pick" { this.scope.picked.clone() } else { Vec::new() };
+                if let Some(p) = picked.iter().position(|x| *x == n) {
+                    picked.remove(p);
+                } else {
+                    picked.push(n.clone());
+                }
+                this.set_scope(ScopeSelection { mode: "pick".into(), picked }, cx);
+            })));
+        }
+        menu.into_any_element()
     }
 }
 
@@ -1351,22 +1784,6 @@ fn action_icon(kind: &str) -> &'static str {
         "applyManifest" => "package",
         _ => "settings",
     }
-}
-
-fn chip(id: &'static str, label: String) -> gpui::Stateful<gpui::Div> {
-    sans(11.)
-        .id(id)
-        .px(px(8.))
-        .h(px(22.))
-        .flex()
-        .items_center()
-        .rounded(px(4.))
-        .border_1()
-        .border_color(t::border())
-        .text_color(t::fg2())
-        .cursor_pointer()
-        .hover(|s| s.bg(t::hover()).text_color(t::fg()))
-        .child(label)
 }
 
 fn with_alpha(c: Rgba, a: u8) -> Rgba {
@@ -1668,6 +2085,25 @@ mod tests {
         assert_eq!(got, ["api", "api-7f9"]);
         assert_eq!(filter_mentions(&all, "")[0].name, "api");
         assert_eq!(filter_mentions(&all, "prod").len(), 2);
+    }
+
+    #[test]
+    fn model_and_scope_resolution() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let models = v(&["claude-sonnet-5-5", "claude-opus-5-5"]);
+        let efforts = v(&["low", "high"]);
+        assert_eq!(resolve_model_config("claude", None, &models, &efforts), Some(ModelConfig { model: "claude-opus-5-5".into(), effort: Some("high".into()) }));
+        let stale = ModelConfig { model: "gone".into(), effort: Some("low".into()) };
+        assert_eq!(resolve_model_config("claude", Some(&stale), &models, &efforts).unwrap(), ModelConfig { model: "claude-opus-5-5".into(), effort: Some("low".into()) });
+        assert_eq!(resolve_model_config("codex", None, &v(&["gpt-5"]), &[]), Some(ModelConfig { model: "gpt-5".into(), effort: None }));
+        assert_eq!(resolve_model_config("gemini", None, &[], &[]), None);
+        let all = v(&["a", "b", "c"]);
+        let sc = |mode: &str, picked: &[&str]| ScopeSelection { mode: mode.into(), picked: v(picked) };
+        assert_eq!(resolve_read_contexts(&sc("active", &[]), Some("b"), &all), v(&["b"]));
+        assert_eq!(resolve_read_contexts(&sc("all", &[]), Some("b"), &all), v(&["b", "a", "c"]));
+        assert_eq!(resolve_read_contexts(&sc("pick", &["c", "b", "zz"]), Some("b"), &all), v(&["b", "c"]));
+        assert_eq!(resolve_read_contexts(&sc("pick", &["zz"]), Some("b"), &all), v(&["b"]));
+        assert_eq!(scope_label(&sc("pick", &["a"])), "1 cluster");
     }
 
     #[test]

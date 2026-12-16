@@ -283,6 +283,109 @@ pub fn auth_env(agent_id: &str, config: &UserConfig) -> Vec<(String, String)> {
     token.map(|t| vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), t)]).unwrap_or_default()
 }
 
+/// `AgentConnection`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connection {
+    Connected,
+    NotInstalled,
+    NotSignedIn,
+    ComingSoon,
+}
+
+fn command_on_path(bin: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
+}
+
+fn home() -> std::path::PathBuf {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default()
+}
+
+fn auth_method_for(cfg: &AgentsConfig, id: &str) -> String {
+    cfg.agents
+        .get(id)
+        .and_then(|e| e.auth_method.clone())
+        .or_else(|| get_agent(id).and_then(|d| d.auth_methods.first()).map(|m| m.to_string()))
+        .unwrap_or_else(|| "subscription".into())
+}
+
+/// `agentConnection`: coming soon, CLI missing from PATH, no credential, or connected.
+pub fn agent_connection(id: &str, user: &UserConfig) -> Connection {
+    let Some(desc) = get_agent(id) else { return Connection::ComingSoon };
+    if desc.status != AgentStatus::Available {
+        return Connection::ComingSoon;
+    }
+    if !command_on_path(id) {
+        return Connection::NotInstalled;
+    }
+    let cfg = user.agents();
+    let api_key = || cfg.agents.get(id).and_then(|e| e.api_key.clone()).is_some_and(|k| !k.is_empty());
+    let has = match id {
+        "claude" if auth_method_for(&cfg, id) == "apiKey" => api_key(),
+        "claude" => !auth_env("claude", user).is_empty(),
+        "codex" if auth_method_for(&cfg, id) == "apiKey" => api_key(),
+        "codex" => std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".codex")).join("auth.json").exists(),
+        "gemini" if auth_method_for(&cfg, id) == "apiKey" => api_key(),
+        "gemini" => home().join(".gemini/oauth_creds.json").exists(),
+        "opencode" => {
+            let data = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
+            std::fs::read_to_string(data.join("opencode/auth.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .is_some_and(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+        }
+        _ => false,
+    };
+    if has { Connection::Connected } else { Connection::NotSignedIn }
+}
+
+/// `setActiveAgent`: write `activeAgentId` into agents.json in the cluster's
+/// `rigel-user-config` Secret (as `JSON.stringify({activeAgentId, agents})`).
+/// Only that key of the Secret is patched.
+pub fn set_active_agent(context: Option<&str>, id: &str) -> Result<(), String> {
+    use k8s_openapi::api::core::v1::Secret;
+    use k8s_openapi::ByteString;
+    use kube::api::{Patch, PatchParams};
+    let desc = get_agent(id).ok_or_else(|| format!("unknown agent: {id}"))?;
+    if desc.status != AgentStatus::Available {
+        return Err(format!("agent not available: {id}"));
+    }
+    let ns = std::env::var("HELMSMAN_NAMESPACE").unwrap_or_else(|_| "default".into());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let opts = kube::config::KubeConfigOptions { context: context.map(String::from), ..Default::default() };
+        let config = kube::Config::from_kubeconfig(&opts).await.map_err(|e| format!("no cluster to save to: {e}"))?;
+        let client = kube::Client::try_from(config).map_err(|e| e.to_string())?;
+        let api = kube::Api::<Secret>::namespaced(client, &ns);
+        let current = api.get_opt(USER_CONFIG_SECRET).await.map_err(|e| format!("no cluster to save to: {e}"))?;
+        let blob = current
+            .as_ref()
+            .and_then(|s| s.data.as_ref())
+            .and_then(|d| d.get(AGENTS_CONFIG_KEY))
+            .map(|v| String::from_utf8_lossy(&v.0).into_owned())
+            .unwrap_or_default();
+        // parseAgentsConfig keeps the agents map as-is; only activeAgentId changes.
+        let agents = serde_json::from_str::<Value>(if blob.is_empty() { "{}" } else { &blob })
+            .ok()
+            .and_then(|v| v.get("agents").cloned())
+            .filter(|a| !a.is_null())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let next = serde_json::json!({ "activeAgentId": id, "agents": agents }).to_string();
+        let data = serde_json::json!({ "data": { AGENTS_CONFIG_KEY: ByteString(next.into_bytes()) } });
+        if current.is_some() {
+            api.patch(USER_CONFIG_SECRET, &PatchParams::default(), &Patch::Merge(&data)).await.map_err(|e| e.to_string())?;
+        } else {
+            let mut secret: Secret = serde_json::from_value(serde_json::json!({
+                "metadata": { "name": USER_CONFIG_SECRET, "namespace": ns, "labels": { "app.kubernetes.io/managed-by": "rigel" } },
+                "type": "Opaque"
+            }))
+            .map_err(|e| e.to_string())?;
+            secret.data = serde_json::from_value(data["data"].clone()).ok();
+            api.create(&Default::default(), &secret).await.map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
