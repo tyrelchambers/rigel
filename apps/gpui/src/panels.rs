@@ -31,6 +31,7 @@ pub enum Panel {
     Nodes,
     Events,
     Certificates,
+    Connectivity,
     Orders,
     Challenges,
     Databases,
@@ -51,7 +52,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 24] = [
+    pub const ALL: [Panel; 25] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -67,6 +68,7 @@ impl Panel {
         Panel::Nodes,
         Panel::Events,
         Panel::Certificates,
+        Panel::Connectivity,
         Panel::Orders,
         Panel::Challenges,
         Panel::Databases,
@@ -96,6 +98,7 @@ impl Panel {
             Panel::Nodes => i("Nodes", "server", "Cluster", "Search name, role, version"),
             Panel::Events => i("Events", "activity", "Cluster", "Search reason, object, message"),
             Panel::Certificates => i("Certificates", "shield-check", "Network", "Search name or domain"),
+            Panel::Connectivity => i("Connectivity", "workflow", "Network", "Search host, service, pod"),
             Panel::Orders => i("Orders", "receipt", "Network", "Search name, certificate, state"),
             Panel::Challenges => i("Challenges", "flag", "Network", "Search name, domain, type, state"),
             Panel::Databases => i("Databases", "database", "Workloads", "Search name or engine"),
@@ -130,6 +133,7 @@ impl Panel {
             Panel::Namespaces => &["namespaces"],
             Panel::Access => &["rolebindings", "clusterrolebindings"],
             Panel::Certificates => &["certificates"],
+            Panel::Connectivity => &["services", "ingresses"],
             Panel::Orders => &["orders", "challenges", "certificaterequests"],
             Panel::Challenges => &["challenges"],
             Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
@@ -166,6 +170,7 @@ impl Panel {
             Panel::Events => &["Warnings", "Normal"],
             Panel::Certificates => &["Needs attention", "Renewing", "Valid"],
             Panel::Orders | Panel::Challenges => &["Failed", "In progress", "Valid"],
+            Panel::Connectivity => &crate::connectivity::GROUPS,
             Panel::Databases => &["Needs attention", "Changing", "Healthy", "Stopped"],
             Panel::Issues => &["Critical", "Warning", "Info"],
             Panel::Helm => &crate::helm::GROUPS,
@@ -722,6 +727,17 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
                 }
             }
         }
+        Panel::Connectivity => {
+            for fl in crate::connectivity::flows(store).iter() {
+                let mut fields: Vec<&str> = vec![&fl.service, &fl.namespace];
+                fields.extend(fl.hosts.iter().map(String::as_str));
+                fields.extend(fl.ingresses.iter().map(String::as_str));
+                fields.extend(fl.pods.iter().map(|p| p.name.as_str()));
+                if f.ns_ok(&fl.namespace) && f.text_ok(&fields) {
+                    push(fl.group(), (crate::connectivity::KIND, (fl.namespace.clone(), fl.service.clone())), None, 0.0);
+                }
+            }
+        }
         Panel::Orders => {
             for (k, v) in store.of("orders") {
                 let cert = order_certificate(store, v).unwrap_or_default();
@@ -1165,6 +1181,17 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
                 Cell::text(js(v, &["spec", "issuerRef", "name"]).to_string(), 140.),
                 Cell::text(expires, 110.),
                 Cell::Ns(key.0.clone().into()),
+            ])
+        }
+        crate::connectivity::KIND => {
+            let fl = crate::connectivity::find(store, key)?;
+            let c = [t::bad(), t::warn(), t::ok()][fl.group()];
+            let sub = crate::connectivity::summary(&fl, store).map(|s| (s.0, c));
+            rv(c, &fl.name(), sub, vec![
+                Cell::mono(format!("→ {}", fl.service), 170.),
+                Cell::text(fl.pods_text(), 100.),
+                Cell::text(if fl.external { fl.ingresses.join(", ") } else { "Internal only".into() }, 140.),
+                Cell::Ns(fl.namespace.clone().into()),
             ])
         }
         "orders" => {

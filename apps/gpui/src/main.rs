@@ -23,6 +23,7 @@ mod purge;
 mod repo_fix;
 mod settings_page;
 mod apply_page;
+mod connectivity;
 mod metrics_install;
 mod rightsizing;
 mod rightsizing_page;
