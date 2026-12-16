@@ -216,42 +216,12 @@ fn set_agent_auth(context: &str, id: &str, method: &str, secret: &str) -> Result
     Ok(())
 }
 
-// ── latest release (OverviewTab's update card) ─────────────────────────────
-
-enum Latest {
-    Idle,
-    Checking,
-    Found { version: String, url: String, notes: Vec<String> },
-    Failed,
-}
-
-pub(crate) fn fetch_latest() -> Result<(String, String, Vec<String>), String> {
-    let out = std::process::Command::new(crate::actions::find_program("curl"))
-        .args(["-sSf", "--max-time", "15", "-H", "Accept: application/vnd.github+json", "-A", "rigel", "https://api.github.com/repos/tyrelchambers/rigel/releases/latest"])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
-    }
-    let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-    let notes = v["body"]
-        .as_str()
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("- ").or_else(|| l.trim().strip_prefix("* ")))
-        .map(|l| l.replace("**", ""))
-        .take(6)
-        .collect();
-    Ok((v["tag_name"].as_str().unwrap_or_default().trim_start_matches('v').to_string(), v["html_url"].as_str().unwrap_or_default().to_string(), notes))
-}
-
 // ── the view ───────────────────────────────────────────────────────────────
 
 pub struct Settings {
     pub tab: Tab,
     context: String,
-    latest: Latest,
-    checked: Option<chrono::DateTime<chrono::Local>>,
+    update: Entity<crate::app_update::AppUpdate>,
     agents: Option<(Vec<AgentRow>, String)>,
     agents_loading: bool,
     agent_open: Option<&'static str>,
@@ -294,12 +264,13 @@ impl Settings {
         let channels = cx.new(crate::channels_page::ChannelsPage::new);
         let mut subs: Vec<Subscription> = subs;
         subs.push(cx.observe(&channels, |_, _, cx| cx.notify()));
+        let update = crate::app_update::entity(cx);
+        subs.push(cx.observe(&update, |_, _, cx| cx.notify()));
         Self {
             channels,
             tab: Tab::Overview,
             context: "\u{0}".into(),
-            latest: Latest::Idle,
-            checked: None,
+            update,
             agents: None,
             agents_loading: false,
             agent_open: None,
@@ -340,26 +311,6 @@ impl Settings {
         }
         self.saved = false;
         self.agents = None;
-        if matches!(self.latest, Latest::Idle) {
-            self.check_updates(cx);
-        }
-    }
-
-    fn check_updates(&mut self, cx: &mut Context<Self>) {
-        self.latest = Latest::Checking;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { fetch_latest() }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.checked = Some(chrono::Local::now());
-                this.latest = match r {
-                    Ok((version, url, notes)) => Latest::Found { version, url, notes },
-                    Err(_) => Latest::Failed,
-                };
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn load_agents(&mut self, cx: &mut Context<Self>) {
@@ -528,62 +479,7 @@ impl Settings {
                     )
                     .child(sans(12.).text_color(t::fg3()).child("Native build (GPUI preview)")),
             );
-        let checking = matches!(self.latest, Latest::Checking);
-        let check_btn = ui::button("set-check", Some("refresh-cw"), if checking { "Checking…" } else { "Check for updates" }).on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)));
-        let status: gpui::Div = match &self.latest {
-            Latest::Idle | Latest::Checking => sans(13.).text_color(t::fg3()).child("Checking for the latest release…"),
-            Latest::Failed => div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(icon("triangle-alert", 18., t::warn()))
-                .child(div().flex().flex_col().gap(px(2.)).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Couldn't check for updates")).child(sans(13.).text_color(t::fg3()).child("Try again in a moment, or download from the website."))),
-            Latest::Found { version, url, notes } => {
-                let mut list = div().flex().flex_col().gap(px(8.));
-                for n in notes {
-                    list = list.child(div().flex().items_start().gap(px(10.)).child(icon("check", 14., t::ok())).child(sans(13.).flex_1().min_w(px(0.)).text_color(t::fg2()).line_height(px(19.)).child(n.clone())));
-                }
-                let url = url.clone();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .rounded(px(6.))
-                            .bg(t::sunken())
-                            .border_1()
-                            .border_color(t::border())
-                            .child(div().flex().justify_between().px(px(16.)).py(px(12.)).child(sans(13.).text_color(t::fg3()).child("This build")).child(mono(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(format!("v{} (native preview)", env!("CARGO_PKG_VERSION")))))
-                            .child(div().h(px(1.)).bg(t::border()))
-                            .child(div().flex().justify_between().px(px(16.)).py(px(12.)).child(sans(13.).text_color(t::fg3()).child("Latest Rigel release")).child(mono(13.).font_weight(FontWeight::SEMIBOLD).child(format!("v{version}")))),
-                    )
-                    .when(!notes.is_empty(), |d| d.child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(format!("What's new in v{version}"))).child(list))
-                    .child(div().flex().child(ui::button("set-release", Some("external-link"), "View release").on_click(move |_, _, cx| cx.open_url(&url))))
-                    .child(sans(12.).text_color(t::fg3()).child("The native app doesn't update itself yet; that comes with the signed Mac build."))
-            }
-        };
-        let checked = self.checked.map(|c| format!("Checked {}", c.format("%-I:%M %p"))).unwrap_or_default();
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .p(px(20.))
-            .rounded(px(8.))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().flex().flex_col().gap(px(2.)).child(sans(15.).font_weight(FontWeight::SEMIBOLD).child("Software updates")).child(sans(12.).text_color(t::fg3()).child(if checked.is_empty() { "Rigel checks GitHub for the latest release.".to_string() } else { checked })))
-                    .child(check_btn),
-            )
-            .child(status);
+        let card = crate::app_update::settings_card(&self.update, cx);
         div().flex().flex_col().gap(px(32.)).child(identity).child(card).into_any_element()
     }
 

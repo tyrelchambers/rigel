@@ -109,7 +109,7 @@ pub struct RigelApp {
     /// Overview's Recent deployments card (the apply ledger).
     pub(crate) recent: Entity<crate::ledger::RecentDeploys>,
     /// The header's app update chip.
-    update_chip: Entity<crate::app_update::AppUpdate>,
+    update_chip: Entity<crate::app_update::UpdateChip>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -239,7 +239,7 @@ impl RigelApp {
         let pages = pages::Pages::new(&source, &mut subs, window, cx);
         let pickers = launcher::Pickers::new(&mut subs, window, cx);
         let ui = crate::prefs::UiState::load();
-        let update_chip = cx.new(crate::app_update::AppUpdate::new);
+        let update_chip = cx.new(crate::app_update::UpdateChip::new);
         let recent = cx.new(crate::ledger::RecentDeploys::new);
         subs.push(cx.observe(&recent, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&recent, window, |this, _, ev: &crate::ledger::RecentEvent, window, cx| {

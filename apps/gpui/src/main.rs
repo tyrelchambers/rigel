@@ -12,6 +12,7 @@
 mod actions;
 mod app;
 mod app_update;
+mod updater;
 mod assets;
 mod forwards;
 mod platform;
@@ -228,6 +229,13 @@ fn main() {
         // The rail's last pick (Electron's rigel.activeContext) when no --context.
         context: flag("--context").or_else(|| clusters::initial_context(&clusters::list_contexts(), clusters::Prefs::load().active.as_deref())),
     };
+
+    // Relaunched by a self-update: let the old process exit first (it still
+    // holds the single-instance port), then clear what it left behind.
+    if let Some(pid) = flag("--after-update").and_then(|p| p.parse().ok()) {
+        updater::wait_for_exit(pid);
+    }
+    updater::cleanup_previous();
 
     // One Rigel at a time: a second launch brings the running one forward.
     let Some(focus_requests) = single_instance::claim() else {

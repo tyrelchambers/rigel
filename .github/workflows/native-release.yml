@@ -6,7 +6,8 @@ name: Release Rigel native (GPUI)
 #   Windows -> zip with rigel-gpui.exe (x64)
 # Manual runs (workflow_dispatch) upload the packages as workflow artifacts,
 # unsigned. Tag pushes sign + notarize the macOS build (same 1Password items as
-# desktop-release.yml) and attach everything to a DRAFT GitHub Release:
+# desktop-release.yml) and attach everything, plus a SHA256SUMS file the in-app
+# updater checks downloads against, to a DRAFT GitHub Release:
 #   bump apps/gpui/Cargo.toml "version", then
 #   git tag native-v0.1.0 && git push origin native-v0.1.0
 # The tag prefix is native-v so it never triggers (or collides with) the
@@ -214,6 +215,14 @@ jobs:
         with:
           path: packages
           merge-multiple: true
+
+      # The in-app updater (apps/gpui/src/updater.rs) refuses a package that
+      # isn't listed here with a matching hash.
+      - name: Write SHA256SUMS
+        working-directory: packages
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
 
       - uses: softprops/action-gh-release@v2
         with:
