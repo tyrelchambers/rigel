@@ -243,6 +243,11 @@ impl RigelApp {
         }));
         let settings = cx.new(crate::settings_page::Settings::new);
         subs.push(cx.observe(&settings, |_, _, cx| cx.notify()));
+        let channels = settings.read(cx).channels.clone();
+        subs.push(cx.subscribe_in(&channels, window, |this, _, ev: &crate::channels_page::ChannelsEvent, window, cx| {
+            let crate::channels_page::ChannelsEvent::Confirm(action) = ev;
+            actions::open_confirm(this, action.clone(), window, cx);
+        }));
         let rightsizing = cx.new(crate::rightsizing_page::RightSizing::new);
         subs.push(cx.observe(&rightsizing, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&rightsizing, window, |this, _, ev: &crate::rightsizing_page::RightSizingEvent, window, cx| match ev {

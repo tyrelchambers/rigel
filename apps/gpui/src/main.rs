@@ -11,6 +11,8 @@ mod assets;
 mod forwards;
 mod assistant;
 mod catalog_page;
+mod channels;
+mod channels_page;
 mod chat;
 mod kinds;
 mod logs_page;

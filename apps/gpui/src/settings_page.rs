@@ -267,6 +267,7 @@ pub struct Settings {
     ssh_err: Option<String>,
     fields: [Entity<TextInput>; 4],
     saved: bool,
+    pub channels: Entity<crate::channels_page::ChannelsPage>,
     _subs: Vec<Subscription>,
 }
 
@@ -290,7 +291,11 @@ impl Settings {
                 })
             })
             .collect();
+        let channels = cx.new(crate::channels_page::ChannelsPage::new);
+        let mut subs: Vec<Subscription> = subs;
+        subs.push(cx.observe(&channels, |_, _, cx| cx.notify()));
         Self {
+            channels,
             tab: Tab::Overview,
             context: "\u{0}".into(),
             latest: Latest::Idle,
@@ -473,10 +478,16 @@ impl Settings {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx))),
             );
         }
+        let mut modal = None;
         let body = match self.tab {
             Tab::Overview => self.render_overview(cx),
             Tab::Agents => self.render_agents(cx),
-            Tab::Channels => self.render_channels(),
+            Tab::Channels => {
+                let ctx = self.context.clone();
+                let (body, m) = self.channels.update(cx, |c, cx| c.render_tab(&ctx, cx));
+                modal = m;
+                body
+            }
             Tab::Defaults => self.render_defaults(cx),
             Tab::Keyboard => self.render_keyboard(),
         };
@@ -486,6 +497,8 @@ impl Settings {
             .size_full()
             .child(header.child(tabs).border_b_1().border_color(t::border()))
             .child(div().id("settings-scroll").flex_1().min_h(px(0.)).overflow_y_scroll().child(div().max_w(px(860.)).p(px(24.)).child(body)))
+            .relative()
+            .children(modal)
             .into_any_element()
     }
 
@@ -764,21 +777,6 @@ impl Settings {
             .child(div().flex().items_center().child(ui::section_title("SSH hosts")).child(div().flex_1()).child(sans(11.).text_color(t::fg3()).child(format!("{enabled} of {} enabled", self.ssh.as_ref().map_or(0, Vec::len)))))
             .child(list)
             .children(self.ssh_err.clone().map(|e| sans(12.).text_color(t::bad()).child(e)))
-            .into_any_element()
-    }
-
-    fn render_channels(&self) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .p(px(20.))
-            .rounded(px(8.))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border())
-            .child(sans(15.).font_weight(FontWeight::SEMIBOLD).child("Alert channels"))
-            .child(sans(13.).text_color(t::fg2()).line_height(px(20.)).child("Matrix, Signal and webhook alerts are sent by the desktop app's background server. The native app doesn't send them yet, so keep using the desktop app's Settings for these."))
             .into_any_element()
     }
 
