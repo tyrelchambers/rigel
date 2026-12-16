@@ -217,6 +217,9 @@ fn main() {
         assistant::policy::run_hook();
         return;
     }
+    // Launched from Finder/Dock, macOS hands apps a bare PATH; take the login
+    // shell's, like Electron's fix-path, so claude, kubectl, helm, … resolve.
+    platform::apply_login_path();
     let flag = |name: &str| {
         args.iter()
             .position(|a| a == name)

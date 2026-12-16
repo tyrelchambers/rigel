@@ -155,3 +155,85 @@ mod tests {
         }
     }
 }
+
+/// Electron's `fix-path` (shell-path): on macOS, ask the user's login shell for
+/// its PATH and use it for this process, so CLIs installed by Homebrew, npm,
+/// installers in ~/.something/bin, etc. are found when the app is opened from
+/// Finder or the Dock. Must run before any other thread starts. On failure the
+/// PATH is left as it was, as fix-path does.
+pub fn apply_login_path() {
+    if !MAC {
+        return;
+    }
+    if let Some(path) = login_shell_path() {
+        // SAFETY: called at the very start of main, before any thread exists.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
+fn login_shell_path() -> Option<String> {
+    const MARK: &str = "_RIGEL_PATH_DELIMITER_";
+    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
+    let mut child = std::process::Command::new(shell)
+        .args(["-ilc", &format!("echo -n \"{MARK}\"; echo -n \"$PATH\"; echo -n \"{MARK}\"; exit")])
+        // Keep oh-my-zsh and friends from prompting or updating (shell-env does the same).
+        .env("DISABLE_AUTO_UPDATE", "true")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if child.try_wait().ok()?.is_some() {
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(child.stdout.as_mut()?, &mut out).ok()?;
+    parse_marked_path(&out, MARK)
+}
+
+/// The PATH between the two markers, with ANSI escapes removed.
+fn parse_marked_path(out: &str, mark: &str) -> Option<String> {
+    let mut parts = out.split(mark);
+    parts.next()?;
+    let path = parts.next()?;
+    let mut clean = String::with_capacity(path.len());
+    let mut chars = path.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // Skip a CSI sequence: ESC [ … final byte.
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for f in chars.by_ref() {
+                    if ('@'..='~').contains(&f) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        clean.push(c);
+    }
+    let clean = clean.trim().to_string();
+    (!clean.is_empty()).then_some(clean)
+}
+
+#[cfg(test)]
+mod login_path_tests {
+    use super::parse_marked_path;
+
+    #[test]
+    fn reads_the_path_between_markers() {
+        let out = "motd noise\nM/opt/homebrew/bin:/usr/bin\u{1b}[0mM trailing";
+        assert_eq!(parse_marked_path(out, "M").as_deref(), Some("/opt/homebrew/bin:/usr/bin"));
+        assert_eq!(parse_marked_path("no markers", "M"), None);
+        assert_eq!(parse_marked_path("MM", "M"), None);
+    }
+}
