@@ -147,7 +147,7 @@ impl RigelApp {
     }
 
     /// An internal link pill (DrawerPill with an arrow) to another row.
-    fn row_link(&self, id: impl Into<SharedString>, ic: &'static str, label: String, kind: &'static str, key: Key, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn row_link(&self, id: impl Into<SharedString>, ic: &'static str, label: String, kind: &'static str, key: Key, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         pill(id, ic, label, Some("arrow-right")).on_click(cx.listener(move |this, _, _, cx| {
             this.go_to(kind, key.clone());
             cx.notify();

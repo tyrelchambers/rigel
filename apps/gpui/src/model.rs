@@ -87,6 +87,8 @@ pub struct Pod {
     /// Last ~32 CPU samples in millicores (from `kubectl top` or the demo).
     pub cpu: Vec<f32>,
     pub mem_mi: f32,
+    /// Last ~32 memory samples in MiB, for the Pods page's sparkline.
+    pub mem: Vec<f32>,
     /// ConfigMaps, Secrets and PVCs the pod mounts or reads, as "cm/x", "secret/x", "pvc/x".
     pub refs: Vec<String>,
     /// The same references with how they're used.
@@ -212,6 +214,7 @@ impl Pod {
             containers,
             cpu: Vec::new(),
             mem_mi: 0.0,
+            mem: Vec::new(),
             raw: raw_of(v),
         }
     }

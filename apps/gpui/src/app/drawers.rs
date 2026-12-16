@@ -12,6 +12,7 @@ mod cluster;
 mod flow;
 mod helm;
 pub(super) mod nodes;
+mod pod;
 mod resource;
 
 /// What a drawer shows above the shared sections.

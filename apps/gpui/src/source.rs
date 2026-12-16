@@ -165,58 +165,6 @@ impl Source {
         }
     }
 
-    /// Start tailing a pod's logs; returns a handle that stops the tail when dropped.
-    pub fn tail_logs(&self, session: u64, pod: &Pod, tx: Tx) -> LogTail {
-        let stop = Arc::new(AtomicBool::new(false));
-        if self.demo {
-            let stop2 = stop.clone();
-            let name = pod.name.clone();
-            thread::spawn(move || demo::logs(session, name, stop2, tx));
-            return LogTail { stop, task: None };
-        }
-        let Some(client) = self.inner.client.get().cloned() else {
-            let _ = tx.unbounded_send(Update::LogLines(session, vec!["not connected yet".into()]));
-            return LogTail { stop, task: None };
-        };
-        let api: Api<k8s_openapi::api::core::v1::Pod> = Api::namespaced(client, &pod.namespace);
-        let name = pod.name.clone();
-        let containers: Vec<String> = pod.containers.iter().map(|c| c.name.clone()).collect();
-        let prefix = containers.len() > 1;
-        let task = runtime().spawn(async move {
-            let tails = containers.into_iter().map(|c| {
-                let (api, name, tx) = (api.clone(), name.clone(), tx.clone());
-                async move {
-                    let lp = LogParams {
-                        container: Some(c.clone()),
-                        follow: true,
-                        tail_lines: Some(2000),
-                        ..Default::default()
-                    };
-                    match api.log_stream(&name, &lp).await {
-                        Ok(stream) => {
-                            let mut lines = stream.lines().ready_chunks(512);
-                            while let Some(chunk) = lines.next().await {
-                                let batch: Vec<String> = chunk
-                                    .into_iter()
-                                    .filter_map(Result::ok)
-                                    .map(|l| if prefix { format!("[{c}] {l}") } else { l })
-                                    .collect();
-                                if tx.unbounded_send(Update::LogLines(session, batch)).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            let _ = tx.unbounded_send(Update::LogLines(session, vec![format!("[{c}] {e}")]));
-                        }
-                    }
-                }
-            });
-            futures::future::join_all(tails).await;
-        });
-        LogTail { stop, task: Some(task) }
-    }
-
     /// Stream one container's log, like `kubectl logs --timestamps -c <c> <pod>`
     /// with the Logs page's tail / since / previous options. Lines arrive raw
     /// ("<RFC3339> <text>") on `session`; failures arrive on `session | LOG_ERR`.
@@ -836,33 +784,6 @@ mod demo {
         }))
     }
 
-    /// ~600 lines/sec of plausible structured logs.
-    pub fn logs(session: u64, pod: String, stop: Arc<AtomicBool>, tx: Tx) {
-        let mut rng = rand::rng();
-        let paths = [
-            "/api/v1/orders",
-            "/api/v1/cart",
-            "/healthz",
-            "/api/v1/users/me",
-            "/metrics",
-            "/api/v1/search?q=k8s",
-        ];
-        let mut n: u64 = 0;
-        let backlog: Vec<String> = (0..2000)
-            .map(|_| line(&mut rng, &pod, &paths, &mut n))
-            .collect();
-        let _ = tx.unbounded_send(Update::LogLines(session, backlog));
-        while !stop.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_millis(16));
-            let batch: Vec<String> = (0..rng.random_range(4..16))
-                .map(|_| line(&mut rng, &pod, &paths, &mut n))
-                .collect();
-            if tx.unbounded_send(Update::LogLines(session, batch)).is_err() {
-                return;
-            }
-        }
-    }
-
     /// One container's log for the Logs page, kubectl `--timestamps` style:
     /// a backlog of `opts.tail` lines, then a live trickle (none for `previous`).
     pub fn container_logs(session: u64, pod: String, container: String, opts: LogOpts, stop: Arc<AtomicBool>, tx: Tx) {
@@ -911,30 +832,6 @@ mod demo {
                 paths[rng.random_range(0..paths.len())],
                 [200, 200, 200, 201, 204, 304, 404][rng.random_range(0..7)],
                 rng.random_range(1..90),
-                n
-            ),
-        }
-    }
-
-    fn line(rng: &mut impl Rng, pod: &str, paths: &[&str], n: &mut u64) -> String {
-        *n += 1;
-        let now = Utc::now().format("%H:%M:%S%.3f");
-        match rng.random_range(0..40) {
-            0 => format!(
-                "{now} ERROR [{pod}] upstream timed out after 3000ms req_id={:08x}",
-                rng.random::<u32>()
-            ),
-            1..=3 => format!(
-                "{now} WARN  [{pod}] slow query took {}ms table=orders",
-                rng.random_range(200..1500)
-            ),
-            _ => format!(
-                "{now} INFO  [{pod}] {} {} {} {}ms bytes={} seq={}",
-                ["GET", "GET", "POST", "PUT"][rng.random_range(0..4)],
-                paths[rng.random_range(0..paths.len())],
-                [200, 200, 200, 201, 204, 304, 404][rng.random_range(0..7)],
-                rng.random_range(1..90),
-                rng.random_range(80..40_000),
                 n
             ),
         }

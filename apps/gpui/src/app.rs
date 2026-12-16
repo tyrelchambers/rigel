@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Subscription, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba, ScrollEvent,
+    AnyElement, App, Context, Entity, FocusHandle, Subscription, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba,
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
@@ -25,9 +25,9 @@ use crate::chat::{ChatPane, ChatPaneEvent, MentionCandidate, MentionKind};
 use crate::input::{InputEvent, TextInput};
 use crate::logs_page::LogsPage;
 use crate::forwards::Forwards;
-use crate::model::{Key, age, split_image};
+use crate::model::{Key, age};
 use crate::panels::{self, Cell, Filter, Panel, RowId, RowView};
-use crate::source::{LogTail, Source, Tx, Update};
+use crate::source::{Source, Update};
 use crate::store::Store;
 use crate::theme::{self as t};
 use crate::ui::{self, ago, dot, icon, icon_button, mono, ns_pill, sans};
@@ -36,15 +36,8 @@ use crate::ui::{self, ago, dot, icon, icon_button, mono, ns_pill, sans};
 mod databases_page;
 
 const ITEM_H: f32 = 46.0;
-const MAX_LOG_LINES: usize = 100_000;
 const DRAWER_W: f32 = 480.0;
 const CHAT_W: f32 = 360.0;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DrawerTab {
-    Details,
-    Logs,
-}
 
 /// One line of a grouped list: a group's header or a row (index into `rows`).
 #[derive(Clone, Copy)]
@@ -68,7 +61,6 @@ enum Hit {
 pub struct RigelApp {
     store: Store,
     source: Source,
-    tx: Tx,
     focus: FocusHandle,
 
     panel: Panel,
@@ -125,15 +117,9 @@ pub struct RigelApp {
     selected: Option<RowId>,
     /// Bumped each time the drawer opens from closed, to replay its slide-in.
     drawer_seq: u64,
-    drawer_tab: DrawerTab,
     open_sections: HashSet<&'static str>,
     /// Annotations whose JSON value is expanded in the drawer.
     open_json: HashSet<String>,
-    logs: VecDeque<SharedString>,
-    log_session: u64,
-    log_tail: Option<LogTail>,
-    logs_scroll: UniformListScrollHandle,
-    follow: bool,
 
     last_batch: (usize, Duration),
     last_build: Duration,
@@ -286,7 +272,6 @@ impl RigelApp {
         let mut app = RigelApp {
             store: Store::default(),
             source,
-            tx,
             focus,
             panel: Panel::Overview,
             back: Vec::new(),
@@ -331,14 +316,8 @@ impl RigelApp {
             cursor: None,
             selected: None,
             drawer_seq: 0,
-            drawer_tab: DrawerTab::Details,
             open_sections: HashSet::new(),
             open_json: HashSet::new(),
-            logs: VecDeque::new(),
-            log_session: 0,
-            log_tail: None,
-            logs_scroll: UniformListScrollHandle::new(),
-            follow: true,
             last_batch: (0, Duration::ZERO),
             last_build: Duration::ZERO,
             frames: VecDeque::new(),
@@ -348,21 +327,7 @@ impl RigelApp {
     }
 
     fn apply(&mut self, u: Update) {
-        match u {
-            Update::LogLines(session, lines) => {
-                if session != self.log_session {
-                    return;
-                }
-                self.logs.extend(lines.into_iter().map(SharedString::from));
-                while self.logs.len() > MAX_LOG_LINES {
-                    self.logs.pop_front();
-                }
-                if self.follow && !self.logs.is_empty() {
-                    self.logs_scroll.scroll_to_item(self.logs.len() - 1, ScrollStrategy::Bottom);
-                }
-            }
-            other => self.store.apply(other),
-        }
+        self.store.apply(u);
     }
 
     fn ensure_kinds(&self) {
@@ -416,6 +381,13 @@ impl RigelApp {
         );
         if self.items_key.as_ref() == Some(&key) {
             return;
+        }
+        // PodsPanel drops a node selection with no pods left in scope.
+        if self.panel == Panel::Pods
+            && self.pick.get(&Panel::Pods).is_some_and(|n| !crate::pods::node_names(&self.store, self.ns.as_deref()).contains(n))
+        {
+            self.pick.remove(&Panel::Pods);
+            return self.refresh_items();
         }
         let started = Instant::now();
         self.items_key = Some(key);
@@ -522,8 +494,6 @@ impl RigelApp {
             self.drawer_seq += 1;
         }
         if self.selected != sel {
-            self.drawer_tab = DrawerTab::Details;
-            self.log_tail = None;
             self.open_sections.clear();
         }
         self.selected = sel;
@@ -533,14 +503,11 @@ impl RigelApp {
         let Some(("pods", k)) = &self.selected else {
             return;
         };
-        let Some(pod) = self.store.pods.get(k) else {
+        // Like the drawer's Logs button: the Logs page on this pod (goToLogs).
+        let (k, Some(raw)) = (k.clone(), self.store.pods.get(k).map(|p| (*p.raw).clone())) else {
             return;
         };
-        self.drawer_tab = DrawerTab::Logs;
-        self.log_session += 1;
-        self.logs.clear();
-        self.follow = true;
-        self.log_tail = Some(self.source.tail_logs(self.log_session, pod, self.tx.clone()));
+        self.open_workload_logs("pods", &k, &raw, cx);
         cx.notify();
     }
 
@@ -1467,6 +1434,8 @@ impl RigelApp {
         let info = self.panel.info();
         let (sort, desc) = self.sort_of();
         let sorts = self.panel.sorts();
+        // Pods offers CPU and Mem only with metrics; a dropped sort reads as Name.
+        let (sorts, sort) = if self.panel == Panel::Pods { (&sorts[..crate::pods::sort_count(&self.store)], crate::pods::effective_sort(&self.store, sort)) } else { (sorts, sort) };
         let search = div()
             .id("list-search")
             .flex()
@@ -1494,7 +1463,8 @@ impl RigelApp {
                     .child(self.search_input.clone()),
             );
 
-        let total = self.rows.len();
+        // PanelHeader's count is what the health filter shows (shown.length).
+        let total = self.rows.iter().filter(|(g, _)| self.tab.is_none_or(|t| t == *g)).count();
         let helm_tabs = (self.panel == Panel::Helm).then(|| self.helm_tabs(cx));
         let header = self
             .page_header(info.title, Some(total))
@@ -1513,9 +1483,9 @@ impl RigelApp {
             .child(
                 ui::select("sort", format!("Sort: {}", sorts[sort.min(sorts.len() - 1)]), 142., 36.).on_click(cx.listener(
                     move |this, _, _, cx| {
-                        let n = this.panel.sorts().len();
+                        let n = if this.panel == Panel::Pods { crate::pods::sort_count(&this.store) } else { this.panel.sorts().len() };
                         let e = this.sort.entry(this.panel).or_insert((0, false));
-                        e.0 = (e.0 + 1) % n;
+                        e.0 = (e.0.min(n - 1) + 1) % n;
                         cx.notify();
                     },
                 )),
@@ -1647,9 +1617,13 @@ impl RigelApp {
         } else if self.items.is_empty() {
             div()
                 .p(px(20.))
-                .child(sans(12.).text_color(t::fg2()).child(status.unwrap_or_else(|| {
-                    if self.query.is_empty() { format!("No {} found.", info.title.to_lowercase()) } else { "Nothing matches.".into() }
-                })))
+                .child(sans(12.).text_color(t::fg2()).child(match (self.panel, status) {
+                    (Panel::Pods, Some(s)) if s == "Loading…" => "Loading pods…".to_string(),
+                    (_, Some(s)) => s,
+                    (Panel::Pods, None) => crate::pods::empty_text(&self.store, self.ns.as_deref()).to_string(),
+                    _ if self.query.is_empty() => format!("No {} found.", info.title.to_lowercase()),
+                    _ => "Nothing matches.".into(),
+                }))
                 .into_any_element()
         } else {
             uniform_list(
@@ -2146,7 +2120,6 @@ fn render_cell(cell: Cell) -> AnyElement {
             .text_color(t::fg2())
             .child(text)
             .into_any_element(),
-        Cell::Spark(samples) => ui::sparkline(&samples, 96.).into_any_element(),
         Cell::Meter { fraction, text, w } => div()
             .w(px(w))
             .flex_none()
@@ -2158,13 +2131,29 @@ fn render_cell(cell: Cell) -> AnyElement {
             .into_any_element(),
         Cell::Usage { label, fraction, detail, missing } => drawers::nodes::usage_cell(label, fraction, detail, missing),
         Cell::Right(text, w) => mono(11.).w(px(w)).flex_none().flex().justify_end().text_color(t::fg2()).child(text).into_any_element(),
-        Cell::Restarts(n) => div()
-            .w(px(44.))
+        Cell::Metric { values, text, color } => div()
+            .w(px(96.))
             .flex_none()
             .flex()
             .items_center()
+            .gap(px(8.))
+            .children(text.map(|text| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().w(px(40.)).flex_none().child(crate::pods::line_sparkline(&values, color, Some(40.), 14.)))
+                    .child(mono(11.).text_color(t::fg2()).child(text))
+            }))
+            .into_any_element(),
+        Cell::Restarts(n) => div()
+            .w(px(36.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_end()
             .gap(px(4.))
-            .child(icon("rotate-cw", 11., if n > 0 { t::warn() } else { t::fg3() }))
+            .child(icon("rotate-cw", 10., if n > 0 { t::warn() } else { t::fg3() }))
             .child(mono(11.).text_color(if n > 0 { t::warn() } else { t::fg3() }).child(n.to_string()))
             .into_any_element(),
     }

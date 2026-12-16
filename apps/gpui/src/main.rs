@@ -38,6 +38,7 @@ mod list_parity;
 mod model;
 mod nodes;
 mod panels;
+mod pods;
 mod plugins;
 mod plugins_page;
 mod purge;
