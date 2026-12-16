@@ -119,7 +119,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::RightSizing | Panel::Logs | Panel::Settings)
+        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::RightSizing | Panel::Logs | Panel::Settings | Panel::Access)
     }
 
     /// Kinds this page needs watched.
@@ -134,7 +134,7 @@ impl Panel {
             Panel::Secrets => &["secrets", "ingresses"],
             Panel::Storage => &["persistentvolumeclaims", "persistentvolumes", "storageclasses"],
             Panel::Namespaces => &["namespaces"],
-            Panel::Access => &["rolebindings", "clusterrolebindings"],
+            Panel::Access => &["roles", "rolebindings", "clusterroles", "clusterrolebindings"],
             Panel::Certificates => &["certificates"],
             Panel::Connectivity => &["services", "ingresses"],
             Panel::Orders => &["orders", "challenges", "certificaterequests"],
@@ -169,7 +169,6 @@ impl Panel {
             Panel::Secrets => &["Needs attention", "In use", "Not used by anything", "System"],
             Panel::Storage => &["Needs attention", "In use", "Not attached", "Volumes", "Storage classes"],
             Panel::Namespaces => &["Needs attention", "Deleting", "Healthy", "System"],
-            Panel::Access => &["Can change anything", "Can change some things", "Read only", "System"],
             Panel::Nodes => &["Needs attention", "Cordoned", "Healthy"],
             Panel::Events => &["Warnings", "Normal"],
             Panel::Certificates => &["Needs attention", "Renewing", "Valid"],
@@ -186,7 +185,7 @@ impl Panel {
     /// Groups that start collapsed (system objects, inventory).
     pub fn collapsed(self) -> &'static [usize] {
         match self {
-            Panel::ConfigMaps | Panel::Secrets | Panel::Namespaces | Panel::Access => &[3],
+            Panel::ConfigMaps | Panel::Secrets | Panel::Namespaces => &[3],
             Panel::Storage => &[3, 4],
             _ => &[],
         }
@@ -484,52 +483,6 @@ fn engine(image: &str) -> Option<&'static str> {
     })
 }
 
-/// Access level of a role name: 0 anything, 1 some things, 2 read only.
-fn access_level(role: &str) -> usize {
-    match role {
-        "cluster-admin" | "admin" => 0,
-        r if r == "view" || r.ends_with("-view") || r.ends_with("viewer") || r.contains("read") => 2,
-        _ => 1,
-    }
-}
-
-struct Subject {
-    kind: String,
-    roles: Vec<String>,
-    bindings: usize,
-    system: bool,
-}
-
-fn subjects(store: &Store) -> HashMap<Key, Subject> {
-    let mut out: HashMap<Key, Subject> = HashMap::new();
-    for kind in ["rolebindings", "clusterrolebindings"] {
-        for ((bns, bname), b) in store.of(kind) {
-            let role = js(b, &["roleRef", "name"]).to_string();
-            for s in b["subjects"].as_array().into_iter().flatten() {
-                let name = js(s, &["name"]).to_string();
-                let ns = s["namespace"].as_str().map(str::to_string).unwrap_or_else(|| {
-                    if js(s, &["kind"]) == "ServiceAccount" { bns.clone() } else { String::new() }
-                });
-                let e = out.entry((ns.clone(), name.clone())).or_insert(Subject {
-                    kind: js(s, &["kind"]).to_string(),
-                    roles: Vec::new(),
-                    bindings: 0,
-                    system: false,
-                });
-                e.bindings += 1;
-                if !e.roles.contains(&role) {
-                    e.roles.push(role.clone());
-                }
-                e.system |= name.starts_with("system:")
-                    || bname.starts_with("system:")
-                    || system_ns(&ns)
-                    || role.starts_with("system:");
-            }
-        }
-    }
-    out
-}
-
 /// Every problem worth a look, newest first per severity: (severity, title, category, detail, row).
 pub fn issues(store: &Store) -> Vec<(usize, String, &'static str, String, RowId)> {
     let mut out = Vec::new();
@@ -709,14 +662,6 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
                         2
                     };
                     push(g, ("namespaces", k.clone()), created(v), 0.0);
-                }
-            }
-        }
-        Panel::Access => {
-            for (k, s) in subjects(store) {
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, &s.kind, &s.roles.join(",")]) {
-                    let g = if s.system { 3 } else { s.roles.iter().map(|r| access_level(r)).min().unwrap_or(2) };
-                    push(g, ("subjects", k), None, s.bindings as f64);
                 }
             }
         }
@@ -1166,24 +1111,6 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
                 Cell::text(plural(pods, "pod"), 70.),
                 Cell::text(ago(created(v)).replace(" ago", ""), 50.),
             ])
-        }
-        "subjects" => {
-            let s = subjects(store).remove(key)?;
-            let level = s.roles.iter().map(|r| access_level(r)).min().unwrap_or(2);
-            let c = [t::bad(), t::warn(), t::ok()][level];
-            let kind_label = match s.kind.as_str() {
-                "ServiceAccount" => "Service account",
-                k => k,
-            };
-            let mut cells = vec![
-                Cell::text(kind_label.to_string(), 110.),
-                Cell::mono(s.roles.join(", "), 200.),
-                Cell::text(plural(s.bindings, "binding"), 80.),
-            ];
-            if !key.0.is_empty() {
-                cells.push(Cell::Ns(key.0.clone().into()));
-            }
-            rv(c, &key.1, None, cells)
         }
         "certificates" => {
             let v = store.of(kind).get(key)?;
