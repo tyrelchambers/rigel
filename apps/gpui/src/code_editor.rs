@@ -6,12 +6,24 @@
 //!
 //! Escape is not handled here: the editor lets it through, so the app's key
 //! handler closes whatever sheet or dialog the editor sits in.
+//!
+//! Every editor is schema-aware like Electron's monaco-yaml setup: key and
+//! enum completion, hover docs and validation markers from the live
+//! cluster's schema (yaml_schema.rs), for documents that name an apiVersion
+//! and kind. Ctrl+Space asks for completions explicitly.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{AnyWindowHandle, App, AppContext as _, Context, Entity, Hsla, SharedString, Subscription, Window, px, rgb, rgba};
+use anyhow::Result;
+use gpui::{AnyWindowHandle, App, AppContext as _, Context, Entity, Hsla, KeyBinding, SharedString, Subscription, Task, Window, px, rgb, rgba};
 use gpui_component::highlighter::HighlightTheme;
-use gpui_component::input::{Editor, EditorState, GutterStyle, InputEvent};
+use gpui_component::input::{CompletionProvider, Editor, EditorState, GutterStyle, HoverProvider, InputEvent, Rope, ShowCompletions, highlight_contains};
+use lsp_types::{CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit, CompletionTriggerKind, Documentation, Hover, HoverContents, MarkupContent, MarkupKind, Position, Range, TextEdit};
+
+use crate::yaml_schema::{self, Status};
 use gpui_component::{Theme, ThemeMode};
 use serde_json::json;
 
@@ -56,6 +68,8 @@ pub fn init(cx: &mut App) {
         t.caret = crate::theme::accent().into();
         t.highlight_theme = highlight;
     });
+    // Monaco's "trigger suggest".
+    cx.bind_keys([KeyBinding::new("ctrl-space", ShowCompletions, Some("Input"))]);
 }
 
 /// The dark highlight theme with rigel-dark's editor and token colours.
@@ -95,6 +109,23 @@ impl CodeEditor {
     pub fn yaml(text: &str, window: &mut Window, cx: &mut App) -> Self {
         let text = SharedString::from(text.to_string());
         let state = cx.new(|cx| EditorState::new(window, cx).language("yaml").default_value(text));
+        let lsp = Rc::new(SchemaLsp);
+        state.update(cx, |s, _| {
+            let l = s.lsp_mut();
+            l.completion_provider = Some(lsp.clone());
+            l.hover_provider = Some(lsp);
+            // Matches can be mid-word ("re" → minReadySeconds).
+            l.set_completion_highlighter(Rc::new(highlight_contains));
+        });
+        let generation = Rc::new(Cell::new(0u64));
+        let g = generation.clone();
+        cx.subscribe(&state, move |state, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                schedule_validation(state, g.clone(), cx);
+            }
+        })
+        .detach();
+        schedule_validation(state.clone(), generation, cx);
         CodeEditor { state, window: window.window_handle() }
     }
 
@@ -137,6 +168,124 @@ impl CodeEditor {
             .bordered(false)
             .gutter_style(GutterStyle::default().with_line_number_color(rgb(LINE_NUMBER).into()).with_active_line_number_color(accent))
     }
+}
+
+// ── Schema features ─────────────────────────────────────────────────────────
+
+/// Documents past this size get a plain editor.
+const MAX_SCHEMA_TEXT: usize = 512 * 1024;
+
+/// Completion and hover from the cluster schema.
+struct SchemaLsp;
+
+fn pos(line: usize, ch: usize) -> Position {
+    Position::new(line as u32, ch as u32)
+}
+
+impl CompletionProvider for SchemaLsp {
+    fn completions(&self, text: &Rope, offset: usize, trigger: CompletionContext, _: &mut Window, cx: &mut App) -> Task<Result<CompletionResponse>> {
+        let Status::Ready(schema) = yaml_schema::active() else { return Task::ready(Ok(CompletionResponse::Array(vec![]))) };
+        if text.len() > MAX_SCHEMA_TEXT {
+            return Task::ready(Ok(CompletionResponse::Array(vec![])));
+        }
+        let text = text.to_string();
+        let invoked = trigger.trigger_kind == CompletionTriggerKind::INVOKED;
+        cx.background_spawn(async move {
+            let items = yaml_schema::complete(&schema, &text, offset, invoked)
+                .into_iter()
+                .map(|c| {
+                    let (line, a, b) = c.range;
+                    CompletionItem {
+                        label: c.label,
+                        kind: Some(match c.kind {
+                            yaml_schema::CompletionKind::Property => CompletionItemKind::PROPERTY,
+                            yaml_schema::CompletionKind::Value => CompletionItemKind::ENUM_MEMBER,
+                        }),
+                        detail: c.detail,
+                        documentation: c.documentation.map(Documentation::String),
+                        text_edit: Some(CompletionTextEdit::Edit(TextEdit { range: Range { start: pos(line, a), end: pos(line, b) }, new_text: c.insert })),
+                        ..Default::default()
+                    }
+                })
+                .collect();
+            Ok(CompletionResponse::Array(items))
+        })
+    }
+
+    fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+        let mut chars = new_text.chars();
+        matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric() || matches!(c, ' ' | '_' | '.' | '/' | '"'))
+    }
+}
+
+impl HoverProvider for SchemaLsp {
+    fn hover(&self, text: &Rope, offset: usize, _: &mut Window, cx: &mut App) -> Task<Result<Option<Hover>>> {
+        let Status::Ready(schema) = yaml_schema::active() else { return Task::ready(Ok(None)) };
+        if text.len() > MAX_SCHEMA_TEXT {
+            return Task::ready(Ok(None));
+        }
+        let text = text.to_string();
+        cx.background_spawn(async move {
+            Ok(yaml_schema::hover(&schema, &text, offset).map(|(md, (line, a, b))| Hover {
+                contents: HoverContents::Markup(MarkupContent { kind: MarkupKind::Markdown, value: md }),
+                range: Some(Range { start: pos(line, a), end: pos(line, b) }),
+            }))
+        })
+    }
+}
+
+/// Validate the editor's text a moment after its last edit (waiting for the
+/// schema if it's still loading) and show the problems as diagnostics.
+fn schedule_validation(state: Entity<EditorState>, generation: Rc<Cell<u64>>, cx: &mut App) {
+    let mine = generation.get() + 1;
+    generation.set(mine);
+    let state = state.downgrade();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(200)).await;
+        let mut waited = Duration::ZERO;
+        let schema = loop {
+            if generation.get() != mine {
+                return;
+            }
+            match yaml_schema::active() {
+                Status::Ready(s) => break s,
+                Status::Loading if waited < Duration::from_secs(90) => {
+                    cx.background_executor().timer(Duration::from_millis(300)).await;
+                    waited += Duration::from_millis(300);
+                }
+                _ => return,
+            }
+        };
+        let Ok(text) = state.read_with(cx, |s, _| s.value().to_string()) else { return };
+        if text.len() > MAX_SCHEMA_TEXT {
+            return;
+        }
+        let t = text.clone();
+        let problems = cx.background_spawn(async move { yaml_schema::validate(&schema, &t) }).await;
+        let _ = state.update(cx, |s, cx| {
+            if generation.get() != mine || s.value().as_ref() != text.as_str() {
+                return;
+            }
+            if let Some(set) = s.diagnostics_mut() {
+                set.clear();
+                set.extend(problems.into_iter().map(|p| {
+                    let severity = match p.severity {
+                        yaml_schema::Severity::Error => lsp_types::DiagnosticSeverity::ERROR,
+                        yaml_schema::Severity::Warning => lsp_types::DiagnosticSeverity::WARNING,
+                    };
+                    lsp_types::Diagnostic {
+                        range: Range { start: pos(p.line, p.start), end: pos(p.line, p.end) },
+                        severity: Some(severity),
+                        source: Some("kubernetes".into()),
+                        message: p.message,
+                        ..Default::default()
+                    }
+                }));
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 #[cfg(test)]
