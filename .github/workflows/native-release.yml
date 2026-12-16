@@ -182,10 +182,14 @@ jobs:
           desktop-file-validate "$APPDIR/rigel.desktop"
           printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/rigel-gpui" "$@"' > "$APPDIR/AppRun"
           chmod +x "$APPDIR/AppRun"
-          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/appimagetool" \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          # Fetch the runtime ourselves (with retries); appimagetool's own download has no retry.
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/runtime-x86_64" \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
           chmod +x "$RUNNER_TEMP/appimagetool"
-          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$RUNNER_TEMP/appimagetool" "$APPDIR" "dist/Rigel-native-$VERSION-x86_64.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$RUNNER_TEMP/appimagetool" --runtime-file "$RUNNER_TEMP/runtime-x86_64" \
+            "$APPDIR" "dist/Rigel-native-$VERSION-x86_64.AppImage"
           echo "PACKAGE_GLOB=apps/gpui/dist/*" >> "$GITHUB_ENV"
 
       # ── Windows: zip ─────────────────────────────────────────────────────
