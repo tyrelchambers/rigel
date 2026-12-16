@@ -99,6 +99,7 @@ icons![
     "file-text",
     "file-code",
     "folder",
+    "folder-open",
     "folder-plus",
     "folder-tree",
     "gauge",

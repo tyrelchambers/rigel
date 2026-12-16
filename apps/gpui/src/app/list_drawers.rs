@@ -163,7 +163,7 @@ impl RigelApp {
     }
 
     /// Pods with their tone; a click opens the pod (PodList.tsx).
-    fn pod_list(&self, pods: &[(&crate::model::Pod, Tone)], cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn pod_list(&self, pods: &[(&crate::model::Pod, Tone)], cx: &mut Context<Self>) -> gpui::Div {
         let mut list = card_list();
         for (i, (p, tone)) in pods.iter().enumerate() {
             let target: RowId = ("pods", (p.namespace.clone(), p.name.clone()));

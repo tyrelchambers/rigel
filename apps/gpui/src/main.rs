@@ -59,6 +59,8 @@ mod compose_page;
 mod ledger;
 mod backups;
 mod databases;
+mod deployments;
+mod deployment_dialogs;
 mod config_logic;
 mod config_usage;
 mod config_editors;

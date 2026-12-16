@@ -33,6 +33,8 @@ pub enum Act {
     Yaml { editable: bool },
     /// Narrows the app to this namespace ("Show only this namespace").
     ShowNamespace,
+    /// One of a Deployment's own dialogs (Scale, Edit config, Move to namespace).
+    Deployment(crate::deployment_dialogs::Dialog),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -192,25 +194,28 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
     match *kind {
         "events" => return crate::events::menu(store, key, drawer),
         "deployments" => {
+            use crate::deployment_dialogs::Dialog;
             let d = store.deployments.get(key)?;
-            let failing = store.health(d).0 as usize == 0;
+            let failing = crate::deployments::summarize(store, d, now).group() == crate::deployments::ATTENTION;
             let a = deployment_actions(d);
             m.quick.push(e("rotate-cw", "Restart", Act::Confirm(a.restart.clone())));
-            m.quick.push(e("sliders-horizontal", "Scale", Act::Confirm(a.scale.clone())));
+            m.quick.push(e("sliders-horizontal", "Scale", Act::Deployment(Dialog::Scale)));
             m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("deployment", name, Some(ns), failing)))]);
             if !drawer {
                 m.menu.push(vec![
                     e("scroll-text", "View logs", Act::Logs),
                     e("rotate-cw", "Restart…", Act::Confirm(a.restart)),
-                    e("sliders-horizontal", "Scale…", Act::Confirm(a.scale)),
+                    e("sliders-horizontal", "Scale…", Act::Deployment(Dialog::Scale)),
                     e("history", "Roll back…", Act::Confirm(a.rollback)),
                 ]);
             }
             let toggle = if a.paused { e("play", "Resume rollout…", Act::Confirm(a.toggle)) } else { e("pause", "Pause rollout…", Act::Confirm(a.toggle)) };
-            m.menu.push(vec![toggle, edit_yaml(), view_yaml()]);
+            m.menu.push(vec![toggle, e("pencil", "Edit config…", Act::Deployment(Dialog::EditConfig)), edit_yaml(), view_yaml()]);
+            let mut place = vec![e("folder-open", "Move to namespace…", Act::Deployment(Dialog::Move))];
             if let Some((source, unlink)) = a.unlink {
-                m.menu.push(vec![e("unlink", format!("Unlink from {source}"), Act::Confirm(unlink))]);
+                place.push(e("unlink", format!("Unlink from {source}"), Act::Confirm(unlink)));
             }
+            m.menu.push(place);
             m.menu.push(delete_entry(a.delete));
         }
         "pods" => {
@@ -397,15 +402,15 @@ mod tests {
             vec![
                 vec!["Ask Rigel"],
                 vec!["View logs", "Restart…", "Scale…", "Roll back…"],
-                vec!["Resume rollout…", "Edit YAML…", "View YAML…"],
-                vec!["Unlink from site"],
+                vec!["Resume rollout…", "Edit config…", "Edit YAML…", "View YAML…"],
+                vec!["Move to namespace…", "Unlink from site"],
                 vec!["Delete…"],
             ]
         );
         assert_eq!(m.quick.iter().map(|e| e.label.to_string()).collect::<Vec<_>>(), ["Restart", "Scale"]);
         // The drawer's "…" menu leaves out what its toolbar shows.
         let m = for_row(&store, &id, Utc::now(), true).unwrap();
-        assert_eq!(labels(&m.menu)[1], ["Resume rollout…", "Edit YAML…", "View YAML…"]);
+        assert_eq!(labels(&m.menu)[1], ["Resume rollout…", "Edit config…", "Edit YAML…", "View YAML…"]);
         let a = deployment_actions(store.deployments.get(&key("web")).unwrap());
         assert_eq!(a.toggle.kind, "resume");
         assert_eq!(a.delete.label.as_deref(), Some("Delete deployment web"));
