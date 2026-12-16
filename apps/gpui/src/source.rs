@@ -81,6 +81,7 @@ pub const CORE_KINDS: [Kind; 4] = ["pods", "deployments", "nodes", "events"];
 pub struct Source {
     pub demo: bool,
     pub demo_pods: usize,
+    /// The context asked for at launch (`--context`, else the saved one).
     pub context: Option<String>,
     inner: Arc<Inner>,
 }
@@ -88,8 +89,37 @@ pub struct Source {
 #[derive(Default)]
 struct Inner {
     tx: OnceLock<Tx>,
-    client: OnceLock<Client>,
-    started: Mutex<HashSet<Kind>>,
+    /// The live connection, once its client is ready.
+    conn: Mutex<Option<Conn>>,
+    /// Every kind a panel has asked for; each connection watches them all.
+    wanted: Mutex<HashSet<Kind>>,
+    /// Bumped on every connect. Held while a connection sends, so nothing from
+    /// an old context lands after the switch's `Update::Context`.
+    epoch: Mutex<u64>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+struct Conn {
+    client: Client,
+    epoch: u64,
+    /// Kinds this connection is watching.
+    running: HashSet<Kind>,
+}
+
+/// One connection's way into the update channel. Its sends stop (and its
+/// task ends) once the app has switched to another context.
+#[derive(Clone)]
+struct Feed {
+    tx: Tx,
+    epoch: u64,
+    inner: Arc<Inner>,
+}
+
+impl Feed {
+    fn send(&self, u: Update) -> bool {
+        let e = self.inner.epoch.lock().unwrap();
+        *e == self.epoch && self.tx.unbounded_send(u).is_ok()
+    }
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -117,13 +147,34 @@ impl Source {
             thread::spawn(move || demo::run(n, tx));
             return;
         }
-        let me = self.clone();
-        runtime().spawn(async move {
-            let ctx = me
-                .context
-                .clone()
-                .or_else(|| Kubeconfig::read().ok().and_then(|k| k.current_context));
+        self.connect(self.context.clone());
+    }
+
+    /// Point every watch at another kubeconfig context: the old connection's
+    /// watches stop, the store starts over (`Update::Context`), and every kind
+    /// a panel asked for is watched again under the new context.
+    pub fn switch(&self, context: String) {
+        if !self.demo {
+            self.connect(Some(context));
+        }
+    }
+
+    fn connect(&self, context: Option<String>) {
+        let Some(tx) = self.inner.tx.get().cloned() else { return };
+        let ctx = context.or_else(|| Kubeconfig::read().ok().and_then(|k| k.current_context));
+        let epoch = {
+            let mut e = self.inner.epoch.lock().unwrap();
+            *e += 1;
             let _ = tx.unbounded_send(Update::Context(ctx.clone().unwrap_or_else(|| "in-cluster".into())));
+            *e
+        };
+        *self.inner.conn.lock().unwrap() = None;
+        for t in self.inner.tasks.lock().unwrap().drain(..) {
+            t.abort();
+        }
+        let feed = Feed { tx, epoch, inner: self.inner.clone() };
+        let me = self.clone();
+        self.spawn(async move {
             let opts = KubeConfigOptions { context: ctx, ..Default::default() };
             let config = match Config::from_kubeconfig(&opts).await {
                 Ok(c) => Ok(c),
@@ -133,18 +184,35 @@ impl Source {
                 Ok(c) => c,
                 Err(e) => {
                     for k in CORE_KINDS {
-                        let _ = tx.unbounded_send(Update::Status(k, format!("kubeconfig: {e}")));
+                        feed.send(Update::Status(k, format!("kubeconfig: {e}")));
                     }
                     return;
                 }
             };
-            let _ = me.inner.client.set(client.clone());
-            let pending: Vec<Kind> = me.inner.started.lock().unwrap().drain().collect();
-            for k in CORE_KINDS.into_iter().chain(pending) {
-                me.ensure(k);
+            {
+                let mut slot = me.inner.conn.lock().unwrap();
+                if *me.inner.epoch.lock().unwrap() != epoch {
+                    return;
+                }
+                *slot = Some(Conn { client: client.clone(), epoch, running: HashSet::new() });
             }
-            runtime().spawn(metrics_loop(client, tx));
+            let wanted: Vec<Kind> = me.inner.wanted.lock().unwrap().iter().copied().collect();
+            for k in CORE_KINDS.into_iter().chain(wanted) {
+                me.watch(k);
+            }
+            me.spawn(metrics_loop(client, feed));
         });
+    }
+
+    fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        let handle = runtime().spawn(task);
+        let mut tasks = self.inner.tasks.lock().unwrap();
+        tasks.retain(|t| !t.is_finished());
+        tasks.push(handle);
+    }
+
+    fn client(&self) -> Option<Client> {
+        self.inner.conn.lock().unwrap().as_ref().map(|c| c.client.clone())
     }
 
     /// Start watching a kind if nothing is watching it yet. Before the client is
@@ -153,15 +221,23 @@ impl Source {
         if self.demo {
             return;
         }
-        let mut started = self.inner.started.lock().unwrap();
-        if !started.insert(kind) {
-            return;
-        }
-        let (Some(client), Some(tx)) = (self.inner.client.get().cloned(), self.inner.tx.get().cloned()) else {
-            return;
+        self.inner.wanted.lock().unwrap().insert(kind);
+        self.watch(kind);
+    }
+
+    /// Watch `kind` on the live connection unless it already is.
+    fn watch(&self, kind: Kind) {
+        let Some(tx) = self.inner.tx.get().cloned() else { return };
+        let (client, epoch) = {
+            let mut slot = self.inner.conn.lock().unwrap();
+            let Some(conn) = slot.as_mut() else { return };
+            if !conn.running.insert(kind) {
+                return;
+            }
+            (conn.client.clone(), conn.epoch)
         };
         if let Some(k) = spec(kind) {
-            runtime().spawn(watch_kind(client, k, tx));
+            self.spawn(watch_kind(client, k, Feed { tx, epoch, inner: self.inner.clone() }));
         }
     }
 
@@ -175,7 +251,7 @@ impl Source {
             thread::spawn(move || demo::container_logs(session, pod, container, opts, stop2, tx));
             return LogTail { stop, task: None };
         }
-        let Some(client) = self.inner.client.get().cloned() else {
+        let Some(client) = self.client() else {
             let _ = tx.unbounded_send(Update::LogLines(session | LOG_ERR, vec!["not connected to a cluster yet".into()]));
             return LogTail { stop, task: None };
         };
@@ -246,7 +322,7 @@ fn api_resource(k: &KindSpec) -> ApiResource {
     ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk(k.group, k.version, k.kind), k.plural())
 }
 
-async fn watch_kind(client: Client, k: &'static KindSpec, tx: Tx) {
+async fn watch_kind(client: Client, k: &'static KindSpec, feed: Feed) {
     let api: Api<DynamicObject> = Api::all_with(client, &api_resource(k));
     let cfg = watcher::Config::default().page_size(500);
     let mut stream = watcher(api, cfg).default_backoff().boxed();
@@ -266,7 +342,9 @@ async fn watch_kind(client: Client, k: &'static KindSpec, tx: Tx) {
             Ok(Some(watcher::Event::InitDone)) => {
                 if !live {
                     live = true;
-                    let _ = tx.unbounded_send(Update::Status(k.name, "live".into()));
+                    if !feed.send(Update::Status(k.name, "live".into())) {
+                        return;
+                    }
                 }
                 Update::Snapshot(k.name, std::mem::take(&mut buf))
             }
@@ -286,7 +364,7 @@ async fn watch_kind(client: Client, k: &'static KindSpec, tx: Tx) {
                 Update::Status(k.name, s)
             }
         };
-        if tx.unbounded_send(msg).is_err() {
+        if !feed.send(msg) {
             return;
         }
     }
@@ -331,7 +409,7 @@ pub fn mem_mi(q: &str) -> f32 {
 
 /// metrics.k8s.io every 10s. Keeps retrying when metrics-server is missing or
 /// still warming up, so CPU shows up as soon as it's available.
-async fn metrics_loop(client: Client, tx: Tx) {
+async fn metrics_loop(client: Client, feed: Feed) {
     let gvk = |kind| GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", kind);
     let pod_api: Api<DynamicObject> =
         Api::all_with(client.clone(), &ApiResource::from_gvk_with_plural(&gvk("PodMetrics"), "pods"));
@@ -353,7 +431,7 @@ async fn metrics_loop(client: Client, tx: Tx) {
                         (key_of(&v), cpu, mem)
                     })
                     .collect();
-                if tx.unbounded_send(Update::Metrics(rows)).is_err() {
+                if !feed.send(Update::Metrics(rows)) {
                     return;
                 }
             }
@@ -372,7 +450,9 @@ async fn metrics_loop(client: Client, tx: Tx) {
                     )
                 })
                 .collect();
-            let _ = tx.unbounded_send(Update::NodeMetrics(rows));
+            if !feed.send(Update::NodeMetrics(rows)) {
+                return;
+            }
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
     }

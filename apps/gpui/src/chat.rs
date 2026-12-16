@@ -458,11 +458,12 @@ impl ChatPane {
         pane
     }
 
+    /// The cluster rail switched or the kubeconfig changed. Like Electron the
+    /// conversation stays; the next turn runs against the new context.
     pub fn set_context(&mut self, context: Option<String>, cx: &mut Context<Self>) {
-        if self.context != context {
-            self.context = context;
-            self.reset_conversation(cx);
-        }
+        self.context = context;
+        self.context_names = kube::config::Kubeconfig::read().map(|k| k.contexts.into_iter().map(|c| c.name).collect()).unwrap_or_default();
+        cx.notify();
     }
 
     /// The live resources for @-mentions (deployments, pods, nodes).

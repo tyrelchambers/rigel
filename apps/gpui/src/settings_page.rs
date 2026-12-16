@@ -323,6 +323,11 @@ impl Settings {
         cx.notify();
     }
 
+    /// The active agent is connected (onboarding's "Provider connected").
+    pub(crate) fn agent_connected(&self) -> bool {
+        self.agents.as_ref().is_some_and(|(rows, active)| rows.iter().any(|a| a.id == active.as_str() && a.connection == Connection::Connected))
+    }
+
     /// Called each render: reload what depends on the context when it changes.
     fn sync(&mut self, context: &str, cx: &mut Context<Self>) {
         if self.context == context {
@@ -459,9 +464,6 @@ impl Settings {
 
     pub fn render_page(&mut self, context: &str, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         self.sync(context, cx);
-        if self.tab == Tab::Agents && self.agents.is_none() {
-            self.load_agents(cx);
-        }
         let mut tabs = div().flex().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
         for (tab, ic, label) in TABS {
             let on = self.tab == tab;
@@ -484,7 +486,7 @@ impl Settings {
         let mut modal = None;
         let body = match self.tab {
             Tab::Overview => self.render_overview(cx),
-            Tab::Agents => self.render_agents(cx),
+            Tab::Agents => self.render_agents(context, cx),
             Tab::Channels => {
                 let ctx = self.context.clone();
                 let (body, m) = self.channels.update(cx, |c, cx| c.render_tab(&ctx, cx));
@@ -585,7 +587,12 @@ impl Settings {
         div().flex().flex_col().gap(px(32.)).child(identity).child(card).into_any_element()
     }
 
-    fn render_agents(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The AI agents tab; onboarding's AI agent step shows it too.
+    pub(crate) fn render_agents(&mut self, context: &str, cx: &mut Context<Self>) -> AnyElement {
+        self.sync(context, cx);
+        if self.agents.is_none() {
+            self.load_agents(cx);
+        }
         let Some((rows, active)) = self.agents.clone() else {
             return sans(13.).text_color(t::fg3()).child("Checking which agents are installed…").into_any_element();
         };

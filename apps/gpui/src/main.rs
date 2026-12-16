@@ -35,6 +35,7 @@ mod crash;
 mod action_toast;
 mod adopt;
 mod rich_text;
+mod clusters;
 mod code_editor;
 mod kinds;
 mod logs_page;
@@ -222,7 +223,8 @@ fn main() {
     let launch = Launch {
         demo: args.iter().any(|a| a == "--demo"),
         pods: flag("--pods").and_then(|n| n.parse().ok()).unwrap_or(5000),
-        context: flag("--context"),
+        // The rail's last pick (Electron's rigel.activeContext) when no --context.
+        context: flag("--context").or_else(|| clusters::initial_context(&clusters::list_contexts(), clusters::Prefs::load().active.as_deref())),
     };
 
     // One Rigel at a time: a second launch brings the running one forward.

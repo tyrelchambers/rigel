@@ -93,7 +93,11 @@ impl Store {
             Update::Status(kind, s) => {
                 self.status.insert(kind, s);
             }
-            Update::Context(c) => self.context = c,
+            // A (re)connect: what the old context's watches left is gone.
+            Update::Context(c) => {
+                let generation = self.generation;
+                *self = Store { context: c, generation, ..Store::default() };
+            }
             Update::LogLines(..) => {}
         }
     }
