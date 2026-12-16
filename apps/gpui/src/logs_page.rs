@@ -1348,7 +1348,7 @@ impl LogsPage {
                     .opacity(0.)
                     .group_hover("log-row", |s| s.opacity(1.))
                     .cursor_pointer()
-                    .child(icon("sparkles", 14., t::fg3()))
+                    .child(icon("rigel", 14., t::fg3()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.ask(id, cx);

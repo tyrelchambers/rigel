@@ -1159,7 +1159,7 @@ impl ChatPane {
             .px(px(14.))
             .border_b_1()
             .border_color(t::border())
-            .child(icon("sparkles", 16., t::accent()))
+            .child(crate::rigel_mark::rigel_mark(18., t::accent()))
             .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
             .children(session.map(|s| mono(10.).text_color(t::fg3()).child(s)))
             .child(div().flex_1())
@@ -1707,7 +1707,7 @@ impl ChatPane {
                     .gap(px(8.))
                     .text_color(t::fg3())
                     .when(has, |d| d.cursor_pointer())
-                    .child(icon("sparkles", 14., t::accent()))
+                    .child(crate::rigel_mark::rigel_loader(14., t::accent()))
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(verb))
                     .child(format!("{}s", (ms as f64 / 1000.).round() as u64))
                     .child("· esc to interrupt")
@@ -1792,7 +1792,7 @@ impl ChatPane {
                 ChipKind::Deploy => ("layers", t::warn()),
                 ChipKind::Warn => ("circle-alert", t::bad()),
                 ChipKind::Node => ("server", t::warn()),
-                ChipKind::Investigate => ("sparkles", t::accent()),
+                ChipKind::Investigate => ("rigel", t::accent()),
             };
             let prompt = p.prompt.clone();
             row = row.child(
@@ -2205,7 +2205,7 @@ fn empty_state(cx: &mut Context<ChatPane>) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(icon("sparkles", 15., t::accent()))
+                .child(crate::rigel_mark::rigel_mark(15., t::accent()))
                 .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child("The Rigel assistant isn't set up yet")),
         )
         .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("Chat needs an AI agent. Open Settings, then Agents, to connect one."))

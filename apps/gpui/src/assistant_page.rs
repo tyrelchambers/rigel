@@ -971,7 +971,7 @@ impl AssistantPage {
                         .flex()
                         .flex_col()
                         .gap(px(8.))
-                        .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::accent().alpha(0.1)).child(icon("sparkles", 12., t::accent())).child(mono(9.5).text_color(t::accent()).child("AI ANALYSIS"))))
+                        .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::accent().alpha(0.1)).child(icon("rigel", 12., t::accent())).child(mono(9.5).text_color(t::accent()).child("AI ANALYSIS"))))
                         .child(crate::chat::markdown(&format!("as-syn-{id}"), &synopsis)),
                 );
             }

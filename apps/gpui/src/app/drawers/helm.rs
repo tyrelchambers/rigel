@@ -41,7 +41,7 @@ impl RigelApp {
             .flex()
             .flex_wrap()
             .gap(px(8.))
-            .child(ui::button("helm-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask_prompt.clone(), cx))))
+            .child(ui::button("helm-ask", Some("rigel"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask_prompt.clone(), cx))))
             .child(ui::button("helm-upgrade", Some("arrow-up"), "Upgrade").on_click(cx.listener(move |this, _, _, cx| {
                 this.pages.helm_tools.update(cx, |h, cx| h.prefill_release(&up, cx));
                 this.select(None);

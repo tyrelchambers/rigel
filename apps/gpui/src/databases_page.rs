@@ -264,7 +264,7 @@ impl RigelApp {
             .flex()
             .flex_wrap()
             .gap(px(8.))
-            .child(ui::button("db-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))));
+            .child(ui::button("db-ask", Some("rigel"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))));
         let enabled: Vec<DbAction> = caps.enabled().cloned().collect();
         for (n, a) in enabled.iter().filter(|a| a.toolbar()).chain(enabled.iter().filter(|a| !a.toolbar() && **a != DbAction::RevealCredentials)).enumerate() {
             let mutates = !matches!(a, DbAction::PortForward | DbAction::CopyDsn);
@@ -279,7 +279,7 @@ impl RigelApp {
                 .flex_wrap()
                 .gap(px(8.))
                 .pt(px(4.))
-                .child(ui::button("db-ask-why", Some("sparkles"), "Ask Rigel why").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(p2.clone(), cx))));
+                .child(ui::button("db-ask-why", Some("rigel"), "Ask Rigel why").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(p2.clone(), cx))));
             if enabled.contains(&DbAction::BackupNow) && sm.status.is_some_and(|st| st.to_lowercase().contains("backup")) {
                 acts = acts.child(self.db_button("db-problem-backup".into(), DbAction::BackupNow, "Back up now".into(), &i, conn.clone(), cx));
             }

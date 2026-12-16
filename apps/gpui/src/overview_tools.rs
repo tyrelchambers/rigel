@@ -273,7 +273,7 @@ impl OverviewTools {
             .child(btn("ov-purge", "trash-2", "Purge an app", t::bad(), t::bad().alpha(0.08), t::bad().alpha(0.35), t::bad().alpha(0.16)).on_click(cx.listener(
                 |this, _, window, cx| this.open_picker(window, cx),
             )))
-            .child(btn("ov-investigate", "sparkles", "Investigate cluster", t::surface(), t::accent(), t::accent(), t::accent().alpha(0.85)).on_click(cx.listener(
+            .child(btn("ov-investigate", "rigel", "Investigate cluster", t::surface(), t::accent(), t::accent(), t::accent().alpha(0.85)).on_click(cx.listener(
                 |_, _, _, cx| cx.emit(PageEvent::AskRigel(INVESTIGATE_CLUSTER.into())),
             )))
     }

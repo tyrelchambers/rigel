@@ -27,7 +27,7 @@ impl RigelApp {
             let url = format!("{scheme}://{h}");
             buttons = buttons.child(ui::button("flow-open", Some("external-link"), "Open site").on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))));
         }
-        buttons = buttons.child(ui::button("flow-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))));
+        buttons = buttons.child(ui::button("flow-ask", Some("rigel"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))));
 
         // One row of a path/pods/routes list.
         let step = |id: SharedString, c: Rgba, label: Option<String>, detail: String, bad: bool, trail: Option<String>, target: Option<(Panel, RowId)>, cx: &mut Context<Self>| {

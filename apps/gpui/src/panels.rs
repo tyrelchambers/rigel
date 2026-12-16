@@ -98,7 +98,7 @@ impl Panel {
         match self {
             Panel::Overview => i("Overview", "gauge", "Cluster", ""),
             Panel::Issues => i("Issues", "triangle-alert", "Cluster", "Search issues"),
-            Panel::Assistant => i("Assistant", "sparkles", "Cluster", ""),
+            Panel::Assistant => i("Assistant", "rigel", "Cluster", ""),
             Panel::Workloads => i("Workloads", "boxes", "Workloads", "Search name, namespace, image"),
             Panel::Deployments => i("Deployments", "layers", "Workloads", "Search name, image, namespace"),
             Panel::Pods => i("Pods", "box", "Workloads", "Search name, namespace, label"),

@@ -2325,7 +2325,7 @@ impl Catalog {
                     .border_1()
                     .border_color(gpui::rgba(0xf59e0b66))
                     .child(sans(12.5).flex_1().child("This is taking a while."))
-                    .child(ui::button("wz-handoff", Some("sparkles"), "Hand off to chat").on_click(cx.listener(|this, _, _, cx| this.handoff("Taking a while — handed off to chat", cx)))),
+                    .child(ui::button("wz-handoff", Some("rigel"), "Hand off to chat").on_click(cx.listener(|this, _, _, cx| this.handoff("Taking a while — handed off to chat", cx)))),
             );
         }
         div().flex().flex_col().child(body).child(wiz_footer().child(sans(11.).text_color(t::fg3()).child("Watching pods labeled app.kubernetes.io/instance…"))).into_any_element()

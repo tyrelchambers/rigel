@@ -641,7 +641,7 @@ impl AssistantPage {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::accent().alpha(0.08)).child(icon("sparkles", 10., t::accent())).child(mono(9.5).text_color(t::accent()).child("AI ANALYSIS"))))
+                    .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::accent().alpha(0.08)).child(icon("rigel", 10., t::accent())).child(mono(9.5).text_color(t::accent()).child("AI ANALYSIS"))))
                     .child(sans(12.).line_height(px(18.6)).text_color(t::fg2()).child(text)),
             );
         }

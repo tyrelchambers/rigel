@@ -156,7 +156,7 @@ fn menu_for(item: &Item, omit_toolbar: bool) -> Vec<Vec<(&'static str, &'static 
     if !unlinked {
         end.push(("trash-2", "Remove repo", Act::RemoveRepo, true));
     }
-    vec![vec![("sparkles", "Ask Rigel", Act::Ask, false)], mid, end].into_iter().filter(|g| !g.is_empty()).collect()
+    vec![vec![("rigel", "Ask Rigel", Act::Ask, false)], mid, end].into_iter().filter(|g| !g.is_empty()).collect()
 }
 
 fn tone_color(tone: Tone) -> Rgba {
@@ -970,7 +970,7 @@ impl GitOps {
                                 .flex()
                                 .flex_wrap()
                                 .gap(px(8.))
-                                .child(primary("gitops-why", Some("sparkles"), "Ask Rigel why", true).on_click(cx.listener(move |this, _, _, cx| this.act(&it, Act::Ask, cx))))
+                                .child(primary("gitops-why", Some("rigel"), "Ask Rigel why", true).on_click(cx.listener(move |this, _, _, cx| this.act(&it, Act::Ask, cx))))
                                 .child(btn("gitops-p-edit", "file-code", "Edit files", Act::Edit, cx)),
                         ),
                 ),

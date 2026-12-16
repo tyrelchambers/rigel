@@ -1779,7 +1779,7 @@ impl RigelApp {
         let shown_warnings: Vec<&crate::model::Event> = warnings.iter().take(8).copied().collect();
         let investigate_recent = (!shown_warnings.is_empty()).then(|| {
             let prompt = crate::overview_tools::warning_prompt(&shown_warnings);
-            ui::button("ov-warn-recent", Some("sparkles"), "Investigate recent").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))).into_any_element()
+            ui::button("ov-warn-recent", Some("rigel"), "Investigate recent").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))).into_any_element()
         });
         for (i, e) in shown_warnings.iter().enumerate() {
             let prompt = crate::overview_tools::warning_prompt(&[e]);

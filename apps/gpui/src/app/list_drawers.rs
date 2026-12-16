@@ -430,7 +430,7 @@ impl RigelApp {
         // The "…" menu carries Ask Rigel where the kind has one (DetailDrawer).
         let more = self.drawer_more(cx);
         let ask_button = more.is_none().then(|| {
-            ui::button("lp-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask.clone(), cx))).into_any_element()
+            ui::button("lp-ask", Some("rigel"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask.clone(), cx))).into_any_element()
         });
         let header = div()
             .flex()
@@ -486,7 +486,7 @@ impl RigelApp {
                                 .flex_wrap()
                                 .gap(px(8.))
                                 .child(
-                                    ui::button("lp-ask-why", Some("sparkles"), "Ask Rigel why")
+                                    ui::button("lp-ask-why", Some("rigel"), "Ask Rigel why")
                                         .bg(t::accent_dim())
                                         .border_color(t::accent())
                                         .on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask2.clone(), cx))),

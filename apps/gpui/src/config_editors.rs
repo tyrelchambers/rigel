@@ -439,7 +439,7 @@ impl ConfigEditors {
     }
 
     fn ask_button(&self, id: &'static str, prompt: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        ui::button(id, Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::AskRigel(prompt.clone()))))
+        ui::button(id, Some("rigel"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::AskRigel(prompt.clone()))))
     }
 
     fn delete_button(&self, store: &Store, kind: &str, key: &Key, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {

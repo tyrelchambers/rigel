@@ -44,7 +44,7 @@ impl RigelApp {
             }
         });
         let prompt = b::ask_prompt(other, &key.0, &key.1, sm.group == 0);
-        parts.buttons = parts.buttons.child(ui::button("bk-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))));
+        parts.buttons = parts.buttons.child(ui::button("bk-ask", Some("rigel"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))));
         let restore = if is_run { b::restore_manifest(cluster, &key.0, &key.1, v, now) } else { None };
         if let Some(m) = restore.clone() {
             let a = Action { label: Some(format!("Restore {db} from {} into a new database", key.1)), manifest: Some(m), ..Action::named("applyManifest", "", "") };

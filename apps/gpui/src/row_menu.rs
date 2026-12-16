@@ -241,7 +241,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let a = deployment_actions(d);
             m.quick.push(e("rotate-cw", "Restart", Act::Confirm(a.restart.clone())));
             m.quick.push(e("sliders-horizontal", "Scale", Act::Deployment(Dialog::Scale)));
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("deployment", name, Some(ns), failing)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("deployment", name, Some(ns), failing)))]);
             if !drawer {
                 m.menu.push(vec![
                     e("scroll-text", "View logs", Act::Logs),
@@ -265,7 +265,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let del = delete_pod(ns, name);
             m.quick.push(e("scroll-text", "View logs", Act::Logs));
             m.quick.push(Entry { icon: "trash-2", label: "Delete".into(), act: Act::Confirm(del.clone()), destructive: false });
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("pod", name, Some(ns), failing)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("pod", name, Some(ns), failing)))]);
             // podMenu: the toolbar group is View logs and View YAML, both drawer buttons.
             if !drawer {
                 m.menu.push(vec![e("scroll-text", "View logs", Act::Logs), view_yaml()]);
@@ -285,7 +285,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
                 e(if n.unschedulable { "play" } else { "ban" }, label, Act::Confirm(toggle.clone()))
             };
             m.quick.push(toggle_entry(false));
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("node", name, None, crate::panels::node_group(n) == 0)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("node", name, None, crate::panels::node_group(n) == 0)))]);
             // nodeMenu: the drawer's toolbar has Cordon and View YAML, so its "…" leaves them out.
             if !drawer {
                 m.menu.push(vec![toggle_entry(true), view_yaml()]);
@@ -296,7 +296,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let v = store.of(kind).get(key)?;
             let healthy = lp::namespace(store, v, now).0.group == 2;
             m.quick.push(e("funnel", "Show only", Act::ShowNamespace));
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("namespace", name, None, !healthy)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("namespace", name, None, !healthy)))]);
             let mut group = Vec::new();
             if !drawer {
                 group.push(e("funnel", "Show only this namespace", Act::ShowNamespace));
@@ -317,7 +317,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let expand = expand_claim(store, kind, key, v);
             m.quick.extend(expand.clone().map(|a| e("maximize-2", "Expand", Act::Confirm(a))));
             let claim_ns = (*kind == "persistentvolumeclaims").then_some(ns);
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt(what, name, claim_ns, failing)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt(what, name, claim_ns, failing)))]);
             let mut group = Vec::new();
             if !drawer {
                 group.extend(expand.map(|a| e("maximize-2", "Expand…", Act::Confirm(a))));
@@ -339,7 +339,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             if a.logs {
                 toolbar.push(e("scroll-text", "View logs", Act::Logs));
             }
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt(lp::resource_kind(kind), name, Some(ns), failing)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt(lp::resource_kind(kind), name, Some(ns), failing)))]);
             if !drawer && !toolbar.is_empty() {
                 m.menu.push(toolbar);
             }
@@ -349,7 +349,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
         "services" => {
             let v = store.of(kind).get(key)?;
             let failing = lp::service(store, key, v, now).summary.group == 0;
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("service", name, Some(ns), failing)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("service", name, Some(ns), failing)))]);
             if let Some(port) = forward_port(v) {
                 m.quick.push(e("arrow-right-left", "Forward port", Act::Forward(port)));
                 if !drawer {
@@ -365,7 +365,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let site = cu::site_url(v).map(|u| e("arrow-up-right", "Open site", Act::OpenSite(u)));
             m.quick.extend(site.clone());
             m.quick.push(e("pencil", "Edit", Act::Edit));
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(cu::ask_prompt("ingress", name, ns, failing)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(cu::ask_prompt("ingress", name, ns, failing)))]);
             let mut group: Vec<Entry> = if drawer { Vec::new() } else { site.into_iter().chain([e("pencil", "Edit…", Act::Edit)]).collect() };
             group.extend([edit_yaml(), view_yaml()]);
             m.menu.push(group);
@@ -376,7 +376,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let what = if *kind == "configmaps" { "configmap" } else { "secret" };
             let failing = *kind == "secrets" && cu::secret_summary(store, kind, key, now).group == 0;
             m.quick.push(e("pencil", "Edit", Act::Edit));
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(cu::ask_prompt(what, name, ns, failing)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(cu::ask_prompt(what, name, ns, failing)))]);
             let mut group = if drawer { Vec::new() } else { vec![e("pencil", "Edit…", Act::Edit)] };
             group.extend([view_yaml(), edit_yaml()]);
             m.menu.push(group);
@@ -388,7 +388,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let health = lp::certificate(&view, now).group;
             let a = certificate_actions(&view, key, lp::cert_manager_plugin(&store.context));
             m.quick.extend(a.retry.clone().filter(|_| health == 0).map(|r| e("refresh-cw", "Retry", Act::Confirm(r))));
-            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("certificate", name, Some(ns), health != 2)))]);
+            m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("certificate", name, Some(ns), health != 2)))]);
             let mut group = Vec::new();
             if !drawer {
                 group.extend(a.retry.map(|r| e("refresh-cw", "Retry now", Act::Confirm(r))));

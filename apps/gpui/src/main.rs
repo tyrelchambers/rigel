@@ -14,6 +14,7 @@ mod app;
 mod app_update;
 mod updater;
 mod assets;
+mod rigel_mark;
 mod forwards;
 mod platform;
 mod gitops;

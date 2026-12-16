@@ -15,6 +15,7 @@ macro_rules! icons {
 }
 
 icons![
+    "rigel",
     "agent-claude",
     "agent-codex",
     "agent-gemini",

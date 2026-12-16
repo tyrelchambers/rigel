@@ -980,7 +980,7 @@ impl RbacPage {
             )
             .when(a.summary.group == Power::Anything, |d| {
                 d.child(
-                    ui::icon_button(gpui::SharedString::from(format!("rbac-ask-{key}")), "sparkles", 24., t::fg2())
+                    ui::icon_button(gpui::SharedString::from(format!("rbac-ask-{key}")), "rigel", 24., t::fg2())
                         .opacity(0.)
                         .group_hover("rbac-row", |s| s.opacity(1.))
                         .on_click(cx.listener(move |_, _, _, cx| {
@@ -1019,7 +1019,7 @@ impl RbacPage {
             .flex()
             .flex_wrap()
             .gap(px(6.))
-            .child(ui::button("rbac-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| cx.emit(RbacEvent::AskRigel(p1.clone())))))
+            .child(ui::button("rbac-ask", Some("rigel"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| cx.emit(RbacEvent::AskRigel(p1.clone())))))
             .child(
                 ui::button("rbac-check", Some("shield-check"), "Check a permission")
                     .when(self.checking, |d| d.bg(t::accent_dim()).border_color(t::accent_line()))
@@ -1045,7 +1045,7 @@ impl RbacPage {
                         .border_color(t::bad().alpha(0.25))
                         .child(div().flex().items_center().gap(px(8.)).child(icon("circle-alert", 14., t::bad())).child(sans(14.).font_weight(FontWeight::BOLD).child(headline)))
                         .child(sans(12.).text_color(t::fg2()).child(detail))
-                        .child(div().flex().child(primary("rbac-ask-why", Some("sparkles"), "Ask Rigel why").on_click(cx.listener(move |_, _, _, cx| cx.emit(RbacEvent::AskRigel(p2.clone())))))),
+                        .child(div().flex().child(primary("rbac-ask-why", Some("rigel"), "Ask Rigel why").on_click(cx.listener(move |_, _, _, cx| cx.emit(RbacEvent::AskRigel(p2.clone())))))),
                 ),
             );
         }

@@ -256,7 +256,7 @@ pub fn row(store: &Store, key: &Key) -> Option<RowView> {
 /// raw event; the drawer's "…" carries Ask Rigel only.
 pub fn menu(store: &Store, key: &Key, drawer: bool) -> Option<RowMenu> {
     let e = store.events.get(key)?;
-    let ask = Entry { icon: "sparkles", label: "Ask Rigel".into(), act: Act::Ask(ask_prompt(e)), destructive: false };
+    let ask = Entry { icon: "rigel", label: "Ask Rigel".into(), act: Act::Ask(ask_prompt(e)), destructive: false };
     let mut m = RowMenu::default();
     if e.warning {
         m.quick.push(ask.clone());

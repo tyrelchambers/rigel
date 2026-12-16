@@ -40,7 +40,7 @@ impl RigelApp {
         // Header: dot, the title (a sentence, so it wraps), namespace, Warning chip.
         let ask2 = ask.clone();
         let mut toolbar = div().flex().flex_wrap().items_center().gap(px(6.)).child(
-            ui::button("ev-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask2.clone(), cx))),
+            ui::button("ev-ask", Some("rigel"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask2.clone(), cx))),
         );
         if let Some(kind) = ev::log_kind(&e.obj_kind).filter(|_| !e.obj_name.is_empty()) {
             let target: Key = (ns.clone(), e.obj_name.clone());

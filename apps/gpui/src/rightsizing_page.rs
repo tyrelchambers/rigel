@@ -770,7 +770,7 @@ impl RightSizing {
         let toolbar = div()
             .flex()
             .gap(px(8.))
-            .child(ui::button("rs-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| {
+            .child(ui::button("rs-ask", Some("rigel"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(RightSizingEvent::AskRigel(prompt.clone()));
             })))
             .child(ui::button("rs-yaml", Some("eye"), "View YAML").on_click(cx.listener(move |_, _, _, cx| {
@@ -1465,7 +1465,7 @@ fn row_menu(w: &Workload, store: &Store) -> RowMenu {
     let label = if w.linked_source.is_some() { "Open pull request" } else { "Apply suggestion" };
     let apply = sole.map(|c| RowAct::Emit(RightSizingEvent::Confirm(rs::apply_action(w, c, store))));
     let yaml = |editable: bool| crate::yaml_sheet::YamlTarget { editable, ..crate::yaml_sheet::YamlTarget::view(w.kind, &w.name, Some(&w.namespace)) };
-    let mut menu = vec![vec![("sparkles", "Ask Rigel".to_string(), RowAct::Emit(RightSizingEvent::AskRigel(rs::ask_prompt(w))))]];
+    let mut menu = vec![vec![("rigel", "Ask Rigel".to_string(), RowAct::Emit(RightSizingEvent::AskRigel(rs::ask_prompt(w))))]];
     if let Some(a) = apply.clone() {
         menu.push(vec![("check", format!("{label}…"), a)]);
     }
