@@ -104,6 +104,8 @@ pub struct RigelApp {
     cursor: Option<usize>,
 
     selected: Option<RowId>,
+    /// Bumped each time the drawer opens from closed, to replay its slide-in.
+    drawer_seq: u64,
     drawer_tab: DrawerTab,
     open_sections: HashSet<&'static str>,
     logs: VecDeque<SharedString>,
@@ -356,6 +358,7 @@ impl RigelApp {
             list_scroll: UniformListScrollHandle::new(),
             cursor: None,
             selected: None,
+            drawer_seq: 0,
             drawer_tab: DrawerTab::Details,
             open_sections: HashSet::new(),
             logs: VecDeque::new(),
@@ -515,6 +518,10 @@ impl RigelApp {
     }
 
     fn select(&mut self, sel: Option<RowId>) {
+        if self.selected.is_none() && sel.is_some() {
+            // A fresh open slides in; moving between rows doesn't.
+            self.drawer_seq += 1;
+        }
         if self.selected != sel {
             self.drawer_tab = DrawerTab::Details;
             self.log_tail = None;
@@ -880,7 +887,10 @@ impl Render for RigelApp {
             p if p.is_list() => self.render_list_page(cx),
             _ => self.render_placeholder(),
         };
-        let drawer = self.selected.clone().map(|s| self.render_drawer(s, window, cx));
+        let drawer = self.selected.clone().map(|s| {
+            let d = self.render_drawer(s, window, cx);
+            crate::ui::slide_drawer(SharedString::from(format!("drawer-slide-{}", self.drawer_seq)), d)
+        });
         let mut root = div()
             .id("root")
             .track_focus(&self.focus)
@@ -902,6 +912,7 @@ impl Render for RigelApp {
                     .child(self.render_rail(cx))
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .flex_1()
                             .min_w(px(0.))

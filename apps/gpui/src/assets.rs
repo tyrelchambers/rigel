@@ -126,7 +126,6 @@ fn icon(name: &str) -> Option<&'static [u8]> {
         "file-code" => include_bytes!("../assets/icons/file-code.svg"),
         "user-round-key" => include_bytes!("../assets/icons/user-round-key.svg"),
         "x" => include_bytes!("../assets/icons/x.svg"),
-        "file-code" => include_bytes!("../assets/icons/file-code.svg"),
         "flask-conical" => include_bytes!("../assets/icons/flask-conical.svg"),
         "share-2" => include_bytes!("../assets/icons/share-2.svg"),
         "upload" => include_bytes!("../assets/icons/upload.svg"),

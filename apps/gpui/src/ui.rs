@@ -136,7 +136,6 @@ fn icon_path(name: &'static str) -> &'static str {
         "user-lock" => "icons/user-lock.svg",
         "users" => "icons/users.svg",
         "workflow" => "icons/workflow.svg",
-        "file-code" => "icons/file-code.svg",
         "flask-conical" => "icons/flask-conical.svg",
         "share-2" => "icons/share-2.svg",
         "upload" => "icons/upload.svg",
@@ -408,4 +407,23 @@ mod yaml_tests {
         let v = serde_json::json!({"kind":"Deployment","metadata":{"name":"web","labels":{}},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","args":["--port","8080"]}]}}}});
         assert_eq!(super::to_yaml(&v), "kind: Deployment\nmetadata:\n  name: web\n  labels: {}\nspec:\n  replicas: 2\n  template:\n    spec:\n      containers:\n      - name: web\n        args:\n        - --port\n        - \"8080\"\n");
     }
+}
+
+/// A detail drawer laid over the page's right edge (next to the assistant
+/// pane) instead of squeezing the list: slides in when `id` first appears.
+pub fn slide_drawer(id: impl Into<gpui::ElementId>, content: gpui::AnyElement) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt, IntoElement, ParentElement, Styled, div, ease_out_quint, px};
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .flex()
+        .shadow_2xl()
+        .occlude()
+        .child(content)
+        .with_animation(id, Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()), |d, delta| {
+            d.right(px(-40. * (1. - delta))).opacity(0.4 + 0.6 * delta)
+        })
+        .into_any_element()
 }

@@ -358,7 +358,7 @@ impl Plugins {
                 let nw = f32::from(bounds.size.width);
                 if (nw - gw.get()).abs() > 0.5 {
                     gw.set(nw);
-                    window.refresh();
+                    window.request_animation_frame();
                 }
             },
             |_, _, _, _| {},
