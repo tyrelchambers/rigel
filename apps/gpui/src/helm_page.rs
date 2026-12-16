@@ -122,6 +122,8 @@ pub struct Chart {
     pub description: String,
     pub repo_name: String,
     pub stars: i64,
+    /// Artifact Hub's package id, for its values endpoint.
+    pub package_id: String,
     pub official: bool,
     pub verified: bool,
     pub source: Source,
@@ -173,6 +175,7 @@ pub fn parse_results(v: &Value) -> Vec<Chart> {
                 description: s(&p["description"]),
                 repo_name,
                 stars: p["stars"].as_i64().unwrap_or(0),
+                package_id: s(&p["package_id"]),
                 official: p["official"].as_bool().unwrap_or(false) || p["repository"]["official"].as_bool().unwrap_or(false),
                 verified: p["repository"]["verified_publisher"].as_bool().unwrap_or(false),
                 source,
@@ -201,6 +204,12 @@ fn fetch(url: &str) -> Result<(Vec<Chart>, usize), String> {
         .unwrap_or(0);
     let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     Ok((parse_results(&v), total))
+}
+
+/// A YAML values file, not an HTML page (a wrong Artifact Hub route serves its SPA).
+fn looks_like_values(body: &str) -> bool {
+    let t = body.trim_start();
+    !t.is_empty() && !t.starts_with('<') && !t.to_ascii_lowercase().contains("<!doctype html")
 }
 
 /// GET a text body (Artifact Hub's values endpoint).
@@ -316,7 +325,7 @@ pub struct HelmTools {
     namespace: Entity<TextInput>,
     values: Entity<TextInput>,
     defaults_note: Option<String>,
-    /// The Artifact Hub package (repo, name, version) the form was filled from, for its values endpoint.
+    /// The Artifact Hub package (package id, name, version) the form was filled from, for its values endpoint.
     hub_pick: Option<(String, String, String)>,
     form_error: Option<String>,
     pub sheet: Option<Sheet>,
@@ -417,7 +426,7 @@ impl HelmTools {
             }
         }
         Self::set(&self.version, &c.version, cx);
-        self.hub_pick = Some((c.repo_name.clone(), c.name.clone(), c.version.clone()));
+        self.hub_pick = (!c.package_id.is_empty()).then(|| (c.package_id.clone(), c.name.clone(), c.version.clone()));
         if self.text(&self.release, cx).is_empty() {
             Self::set(&self.release, &c.name, cx);
         }
@@ -526,10 +535,10 @@ impl HelmTools {
         argv.extend(["--".into(), reference]);
         // A chart picked in Browse: Artifact Hub serves its default values directly,
         // which is much faster than helm downloading a large repo index.
-        let hub_url = self.hub_pick.as_ref().and_then(|(repo, name, ver)| {
+        let hub_url = self.hub_pick.as_ref().and_then(|(id, name, ver)| {
             let (chart, v) = (self.text(&self.chart, cx), self.text(&self.version, cx));
             (self.mode == Mode::Repo && chart == *name && (v.is_empty() || v == *ver))
-                .then(|| format!("https://artifacthub.io/api/v1/packages/helm/{}/{}/{}/values", enc(repo), enc(name), enc(ver)))
+                .then(|| format!("https://artifacthub.io/api/v1/packages/{}/{}/values", enc(id), enc(ver)))
         });
         self.defaults_note = Some("Loading defaults…".into());
         cx.notify();
@@ -540,7 +549,7 @@ impl HelmTools {
                 .background_spawn(async move {
                     if let Some(url) = &hub_url {
                         let r = curl_text(url);
-                        if r.ok && !r.output.trim().is_empty() {
+                        if r.ok && looks_like_values(&r.output) {
                             return r;
                         }
                     }

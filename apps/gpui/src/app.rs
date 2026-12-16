@@ -76,6 +76,7 @@ pub struct RigelApp {
     logs_page: Entity<LogsPage>,
     helm_tools: Entity<crate::helm_page::HelmTools>,
     catalog: Entity<crate::catalog_page::Catalog>,
+    settings: Entity<crate::settings_page::Settings>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -224,6 +225,8 @@ impl RigelApp {
                 actions::open_confirm(this, crate::catalog_page::purge_action(ns, name), window, cx);
             }
         }));
+        let settings = cx.new(crate::settings_page::Settings::new);
+        subs.push(cx.observe(&settings, |_, _, cx| cx.notify()));
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
@@ -282,6 +285,7 @@ impl RigelApp {
             logs_page,
             helm_tools,
             catalog,
+            settings,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -770,6 +774,11 @@ impl Render for RigelApp {
                 let header = self.page_header("Apps", None);
                 let store = &self.store;
                 self.catalog.update(cx, |c, cx| c.render_page(store, header, cx))
+            }
+            Panel::Settings => {
+                let header = self.page_header("Settings", None);
+                let ctx = self.kube_context();
+                self.settings.update(cx, |s, cx| s.render_page(&ctx, header, cx))
             }
             p if p.is_list() => self.render_list_page(cx),
             _ => self.render_placeholder(),

@@ -672,6 +672,8 @@ pub struct Wizard {
     issuer: Entity<TextInput>,
     notes: Entity<TextInput>,
     pull_secret: Entity<TextInput>,
+    /// App defaults' redirect middleware; empty means `<instance>-redirect`.
+    redirect: String,
     node_pin: Option<String>,
     artifact: String,
     secrets: Vec<SecretField>,
@@ -681,6 +683,8 @@ pub struct Wizard {
     fail: String,
     log: String,
     verify_start: Option<Instant>,
+    /// Esc in any field closes the wizard (InputEvent::Cancel).
+    _subs: Vec<Subscription>,
 }
 
 impl Wizard {
@@ -718,7 +722,7 @@ impl Wizard {
         let instance = self.instance(cx);
         let storage = self.storage_gib(cx);
         vec![
-            ("redirectMiddleware", format!("{instance}-redirect")),
+            ("redirectMiddleware", if self.redirect.is_empty() { format!("{instance}-redirect") } else { self.redirect.clone() }),
             ("instance", instance),
             ("namespace", self.ns(cx)),
             ("hostname", Self::text(&self.hostname, cx)),
@@ -856,14 +860,18 @@ impl Catalog {
         let issuer = store.raw.get("clusterissuers").and_then(|m| m.values().next()).and_then(|v| v["metadata"]["name"].as_str()).unwrap_or_default().to_string();
         let storage = app.requirements.storage_gib.map(|g| if g.fract() == 0. { format!("{}", g as i64) } else { g.to_string() }).unwrap_or_else(|| "0".into());
         let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
+        // Settings > App defaults, per context.
+        let d = crate::settings_page::load_defaults(&context);
+        let host = if d.ingress_domain.is_empty() { String::new() } else { format!("{}.{}", app.id, d.ingress_domain) };
         let w = Wizard {
             instance: field(cx, &app.id, &app.id),
             namespace: field(cx, "default", "default"),
-            hostname: field(cx, &format!("{}.example.com", app.id), ""),
+            hostname: field(cx, &format!("{}.example.com", app.id), &host),
             storage: field(cx, "10", &storage),
             issuer: field(cx, "letsencrypt-prod", &issuer),
             notes: field(cx, "Anything the install should know", ""),
-            pull_secret: field(cx, "none", ""),
+            pull_secret: field(cx, "none", &d.image_pull_secret),
+            redirect: d.redirect_middleware.clone(),
             node_pin: self.detail_node.clone(),
             step: Step::Configure,
             farthest: 0,
@@ -875,11 +883,23 @@ impl Catalog {
             fail: String::new(),
             log: String::new(),
             verify_start: None,
+            _subs: Vec::new(),
             app,
         };
+        let mut w = w;
+        let inputs = [w.instance.clone(), w.namespace.clone(), w.hostname.clone(), w.storage.clone(), w.issuer.clone(), w.notes.clone(), w.pull_secret.clone()];
+        w._subs = inputs.iter().map(|i| Self::esc_closes(i, cx)).collect();
         self.detail = None;
         self.wizard = Some(w);
         cx.notify();
+    }
+
+    fn esc_closes(i: &Entity<TextInput>, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(i, |this: &mut Self, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Cancel) {
+                this.escape(cx);
+            }
+        })
     }
 
     fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -920,6 +940,10 @@ impl Catalog {
                 SecretField { spec, input }
             })
             .collect();
+        let subs: Vec<Subscription> = w.secrets.iter().map(|f| f.input.clone()).collect::<Vec<_>>().iter().map(|i| Self::esc_closes(i, cx)).collect();
+        if let Some(w) = self.wizard.as_mut() {
+            w._subs.extend(subs);
+        }
         self.set_step(Step::Secrets, cx);
     }
 
@@ -1775,6 +1799,10 @@ impl Catalog {
         let footer = wiz_footer()
             .child(ui::button("wz-back", None, "Back").on_click(cx.listener(|this, _, _, cx| this.set_step(Step::Configure, cx))))
             .child(div().flex_1())
+            .child(ui::button("wz-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                this.wizard = None;
+                cx.notify();
+            })))
             .child(primary("wz-next", "Continue".into(), can).on_click(cx.listener(|this, _, _, cx| this.continue_from_secrets(cx))));
         div().flex().flex_col().child(list).child(footer).into_any_element()
     }
@@ -1849,6 +1877,10 @@ impl Catalog {
         let footer = wiz_footer()
             .child(ui::button("wz-back", None, "Back").on_click(cx.listener(move |this, _, _, cx| this.set_step(back, cx))))
             .child(div().flex_1())
+            .child(ui::button("wz-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                this.wizard = None;
+                cx.notify();
+            })))
             .child(primary("wz-install", "Install".into(), can).on_click(cx.listener(|this, _, _, cx| this.install(cx))));
         div().flex().flex_col().child(body).child(footer).into_any_element()
     }

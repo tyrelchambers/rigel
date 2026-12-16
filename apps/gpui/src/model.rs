@@ -206,13 +206,16 @@ impl Pod {
             .as_object()
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
             .unwrap_or_default();
-        let requests = v["spec"]["containers"].as_array().into_iter().flatten().fold((0.0, 0.0), |(c, m), x| {
-            let r = &x["resources"]["requests"];
-            (
-                c + r["cpu"].as_str().map(crate::source::cpu_milli).unwrap_or(0.0),
-                m + r["memory"].as_str().map(crate::source::mem_mi).unwrap_or(0.0),
-            )
-        });
+        // What the scheduler counts (kubectl describe node): a missing request
+        // defaults to the limit, init containers count by their max, plus overhead.
+        let req = |x: &Value, k: &str| -> f32 {
+            let q = x["resources"]["requests"][k].as_str().or_else(|| x["resources"]["limits"][k].as_str());
+            q.map(|q| if k == "cpu" { crate::source::cpu_milli(q) } else { crate::source::mem_mi(q) }).unwrap_or(0.0)
+        };
+        let sum = |k: &str| v["spec"]["containers"].as_array().into_iter().flatten().map(|x| req(x, k)).sum::<f32>();
+        let init = |k: &str| v["spec"]["initContainers"].as_array().into_iter().flatten().map(|x| req(x, k)).fold(0.0f32, f32::max);
+        let overhead = |k: &str| v["spec"]["overhead"][k].as_str().map(|q| if k == "cpu" { crate::source::cpu_milli(q) } else { crate::source::mem_mi(q) }).unwrap_or(0.0);
+        let requests = (sum("cpu").max(init("cpu")) + overhead("cpu"), sum("memory").max(init("memory")) + overhead("memory"));
         Pod {
             requests,
             refs,

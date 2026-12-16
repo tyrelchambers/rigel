@@ -21,6 +21,7 @@ mod model;
 mod panels;
 mod purge;
 mod repo_fix;
+mod settings_page;
 mod source;
 mod store;
 mod terminal;

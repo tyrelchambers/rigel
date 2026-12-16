@@ -1,0 +1,911 @@
+//! Settings page: port of SettingsPanel's tabs. Overview (version and the
+//! latest release), AI agents (agent cards and setup, SSH hosts), App defaults
+//! (self-host defaults the catalog wizard fills in) and Keyboard.
+
+use std::{collections::HashMap, path::PathBuf};
+
+use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, Subscription, div, prelude::*, px};
+use serde_json::Value;
+
+use crate::{
+    actions::ssh,
+    assistant::agents::{self, AgentStatus, Connection},
+    input::{InputEvent, TextInput},
+    theme as t,
+    ui::{self, icon, mono, sans},
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tab {
+    Overview,
+    Agents,
+    Channels,
+    Defaults,
+    Keyboard,
+}
+
+const TABS: [(Tab, &str, &str); 5] = [
+    (Tab::Overview, "layout-dashboard", "Overview"),
+    (Tab::Agents, "sparkles", "AI agents"),
+    (Tab::Channels, "radio", "Channels"),
+    (Tab::Defaults, "sliders-horizontal", "App defaults"),
+    (Tab::Keyboard, "terminal", "Keyboard"),
+];
+
+// ── self-host defaults (useSettings.ts) ─────────────────────────────────────
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SelfHostDefaults {
+    pub ingress_domain: String,
+    pub image_pull_secret: String,
+    pub redirect_middleware: String,
+    pub edge_ip: String,
+}
+
+fn rigel_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("RIGEL_USER_DATA_DIR") {
+        return PathBuf::from(d);
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let mac = home.join("Library/Application Support/Rigel");
+    if mac.is_dir() {
+        return mac;
+    }
+    let linux = home.join(".config/Rigel");
+    if linux.is_dir() {
+        return linux;
+    }
+    home.join(".rigel")
+}
+
+fn defaults_file() -> PathBuf {
+    rigel_dir().join("self-host-defaults.json")
+}
+
+/// Per kubectl context, like Electron's per-context localStorage key.
+pub fn load_defaults(context: &str) -> SelfHostDefaults {
+    let v: Value = std::fs::read_to_string(defaults_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let e = &v[if context.is_empty() { "default" } else { context }];
+    let s = |k: &str| e[k].as_str().unwrap_or_default().trim().to_string();
+    SelfHostDefaults { ingress_domain: s("ingressDomain"), image_pull_secret: s("imagePullSecret"), redirect_middleware: s("redirectMiddleware"), edge_ip: s("edgeIP") }
+}
+
+fn save_defaults(context: &str, d: &SelfHostDefaults) -> Result<(), String> {
+    let f = defaults_file();
+    let mut v: Value = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
+    v[if context.is_empty() { "default" } else { context }] = serde_json::json!({
+        "ingressDomain": d.ingress_domain.trim(),
+        "imagePullSecret": d.image_pull_secret.trim(),
+        "redirectMiddleware": d.redirect_middleware.trim(),
+        "edgeIP": d.edge_ip.trim(),
+    });
+    if let Some(p) = f.parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&f, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+// ── ssh hosts (server/ssh.ts listSshHosts / setEnabledSshHosts) ─────────────
+
+#[derive(Clone, Debug)]
+pub struct SshHost {
+    alias: String,
+    user: String,
+    host: String,
+    port: String,
+    enabled: bool,
+}
+
+fn list_ssh_hosts() -> Vec<SshHost> {
+    let enabled = ssh::enabled_hosts();
+    ssh::aliases()
+        .into_iter()
+        .map(|alias| {
+            let out = std::process::Command::new(crate::actions::find_program("ssh")).args(["-G", "--", &alias]).output().ok();
+            let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k} ")).map(str::to_string)).unwrap_or_default();
+            SshHost { user: get("user"), host: get("hostname"), port: get("port"), enabled: enabled.contains(&alias), alias }
+        })
+        .collect()
+}
+
+fn set_enabled_ssh_hosts(enabled: &[String]) -> Result<(), String> {
+    // Write where Electron reads it: the first existing file, else the first candidate.
+    let files = ssh::enabled_file();
+    let f = files.iter().find(|f| f.exists()).cloned().unwrap_or_else(|| rigel_dir().join("ssh-hosts.json"));
+    if let Some(p) = f.parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&f, serde_json::to_string_pretty(&serde_json::json!({ "enabled": enabled })).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+// ── agents (agentConfig.ts setAgentAuth) ───────────────────────────────────
+
+#[derive(Clone)]
+struct AgentRow {
+    id: &'static str,
+    label: &'static str,
+    vendor: &'static str,
+    methods: &'static [&'static str],
+    install_url: &'static str,
+    install_label: &'static str,
+    connection: Connection,
+    method: String,
+}
+
+fn load_agents(context: &str) -> (Vec<AgentRow>, String) {
+    let user = agents::read_user_config((!context.is_empty()).then_some(context));
+    let cfg = user.agents();
+    let rows = agents::list_agents()
+        .iter()
+        .map(|d| AgentRow {
+            id: d.id,
+            label: d.label,
+            vendor: d.vendor,
+            methods: d.auth_methods,
+            install_url: d.install_url,
+            install_label: d.install_label,
+            connection: if d.status == AgentStatus::Available { agents::agent_connection(d.id, &user) } else { Connection::ComingSoon },
+            method: cfg.agents.get(d.id).and_then(|e| e.auth_method.clone()).unwrap_or_else(|| d.auth_methods.first().unwrap_or(&"subscription").to_string()),
+        })
+        .collect();
+    (rows, cfg.active_agent_id)
+}
+
+/// Merge `keys` into the `rigel-user-config` Secret (writeUserConfig).
+fn write_user_config(context: &str, edit: impl FnOnce(&HashMap<String, String>) -> Vec<(&'static str, String)>) -> Result<(), String> {
+    use k8s_openapi::{ByteString, api::core::v1::Secret};
+    use kube::api::{Patch, PatchParams};
+    let ns = std::env::var("HELMSMAN_NAMESPACE").unwrap_or_else(|_| "default".into());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let opts = kube::config::KubeConfigOptions { context: (!context.is_empty()).then(|| context.to_string()), ..Default::default() };
+        let config = kube::Config::from_kubeconfig(&opts).await.map_err(|e| format!("no cluster to save to: {e}"))?;
+        let client = kube::Client::try_from(config).map_err(|e| e.to_string())?;
+        let api = kube::Api::<Secret>::namespaced(client, &ns);
+        let current = api.get_opt("rigel-user-config").await.map_err(|e| format!("no cluster to save to: {e}"))?;
+        let data: HashMap<String, String> = current
+            .as_ref()
+            .and_then(|s| s.data.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(k, v)| (k, String::from_utf8_lossy(&v.0).into_owned()))
+            .collect();
+        let mut patch = serde_json::Map::new();
+        for (k, v) in edit(&data) {
+            patch.insert(k.to_string(), serde_json::to_value(ByteString(v.into_bytes())).unwrap_or_default());
+        }
+        let body = serde_json::json!({ "data": patch });
+        if current.is_some() {
+            api.patch("rigel-user-config", &PatchParams::default(), &Patch::Merge(&body)).await.map_err(|e| e.to_string())?;
+        } else {
+            let mut secret: Secret = serde_json::from_value(serde_json::json!({
+                "metadata": { "name": "rigel-user-config", "namespace": ns, "labels": { "app.kubernetes.io/managed-by": "rigel" } },
+                "type": "Opaque"
+            }))
+            .map_err(|e| e.to_string())?;
+            secret.data = serde_json::from_value(body["data"].clone()).ok();
+            api.create(&Default::default(), &secret).await.map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+}
+
+/// setAgentAuth: record the method (and key); Claude's subscription token goes
+/// in its own key, after the method is saved.
+fn set_agent_auth(context: &str, id: &str, method: &str, secret: &str) -> Result<(), String> {
+    let secret = secret.trim().to_string();
+    let claude_sub = id == "claude" && method != "apiKey";
+    let (id_s, method_s, key) = (id.to_string(), method.to_string(), secret.clone());
+    write_user_config(context, move |data| {
+        let mut cfg: Value = serde_json::from_str(data.get("agents.json").map(String::as_str).filter(|s| !s.is_empty()).unwrap_or("{}")).unwrap_or_else(|_| serde_json::json!({}));
+        if cfg["activeAgentId"].is_null() {
+            cfg["activeAgentId"] = "claude".into();
+        }
+        if !cfg["agents"].is_object() {
+            cfg["agents"] = serde_json::json!({});
+        }
+        cfg["agents"][&id_s] = if claude_sub {
+            serde_json::json!({ "authMethod": "subscription" })
+        } else if method_s == "apiKey" && !key.is_empty() {
+            serde_json::json!({ "authMethod": method_s, "apiKey": key })
+        } else {
+            serde_json::json!({ "authMethod": method_s })
+        };
+        vec![("agents.json", cfg.to_string())]
+    })?;
+    if claude_sub && !secret.is_empty() {
+        write_user_config(context, move |_| vec![("claude-oauth-token", secret)])?;
+    }
+    Ok(())
+}
+
+// ── latest release (OverviewTab's update card) ─────────────────────────────
+
+enum Latest {
+    Idle,
+    Checking,
+    Found { version: String, url: String, notes: Vec<String> },
+    Failed,
+}
+
+fn fetch_latest() -> Result<(String, String, Vec<String>), String> {
+    let out = std::process::Command::new(crate::actions::find_program("curl"))
+        .args(["-sSf", "--max-time", "15", "-H", "Accept: application/vnd.github+json", "-A", "rigel", "https://api.github.com/repos/tyrelchambers/rigel/releases/latest"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let notes = v["body"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("- ").or_else(|| l.trim().strip_prefix("* ")))
+        .map(|l| l.replace("**", ""))
+        .take(6)
+        .collect();
+    Ok((v["tag_name"].as_str().unwrap_or_default().trim_start_matches('v').to_string(), v["html_url"].as_str().unwrap_or_default().to_string(), notes))
+}
+
+// ── the view ───────────────────────────────────────────────────────────────
+
+pub struct Settings {
+    pub tab: Tab,
+    context: String,
+    latest: Latest,
+    checked: Option<chrono::DateTime<chrono::Local>>,
+    agents: Option<(Vec<AgentRow>, String)>,
+    agents_loading: bool,
+    agent_open: Option<&'static str>,
+    method: String,
+    secret: Entity<TextInput>,
+    agent_msg: Option<(bool, String)>,
+    saving: bool,
+    ssh: Option<Vec<SshHost>>,
+    ssh_err: Option<String>,
+    fields: [Entity<TextInput>; 4],
+    saved: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl Settings {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let field = |cx: &mut Context<Self>, ph: &str| cx.new(|cx| TextInput::new(ph.to_string(), cx));
+        let fields = [field(cx, "apps.example.com"), field(cx, "(none)"), field(cx, "(none)"), field(cx, "(optional)")];
+        let secret = cx.new(|cx| {
+            let mut i = TextInput::new("Paste a key", cx);
+            i.set_masked(true);
+            i
+        });
+        let subs = fields
+            .iter()
+            .map(|f| {
+                cx.subscribe(f, |this: &mut Self, _, ev: &InputEvent, cx| {
+                    if matches!(ev, InputEvent::Changed) {
+                        this.saved = false;
+                        cx.notify();
+                    }
+                })
+            })
+            .collect();
+        Self {
+            tab: Tab::Overview,
+            context: "\u{0}".into(),
+            latest: Latest::Idle,
+            checked: None,
+            agents: None,
+            agents_loading: false,
+            agent_open: None,
+            method: String::new(),
+            secret,
+            agent_msg: None,
+            saving: false,
+            ssh: None,
+            ssh_err: None,
+            fields,
+            saved: false,
+            _subs: subs,
+        }
+    }
+
+    fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    /// Called each render: reload what depends on the context when it changes.
+    fn sync(&mut self, context: &str, cx: &mut Context<Self>) {
+        if self.context == context {
+            return;
+        }
+        self.context = context.to_string();
+        let d = load_defaults(context);
+        for (f, v) in self.fields.iter().zip([d.ingress_domain, d.image_pull_secret, d.redirect_middleware, d.edge_ip]) {
+            f.update(cx, |i, cx| i.set_text(v, cx));
+        }
+        self.saved = false;
+        self.agents = None;
+        if matches!(self.latest, Latest::Idle) {
+            self.check_updates(cx);
+        }
+    }
+
+    fn check_updates(&mut self, cx: &mut Context<Self>) {
+        self.latest = Latest::Checking;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { fetch_latest() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.checked = Some(chrono::Local::now());
+                this.latest = match r {
+                    Ok((version, url, notes)) => Latest::Found { version, url, notes },
+                    Err(_) => Latest::Failed,
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_agents(&mut self, cx: &mut Context<Self>) {
+        if self.agents_loading {
+            return;
+        }
+        self.agents_loading = true;
+        let ctx = self.context.clone();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move {
+                    let a = load_agents(&ctx);
+                    let s = list_ssh_hosts();
+                    (a, s)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.agents_loading = false;
+                this.agents = Some(r.0);
+                this.ssh = Some(r.1);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn defaults_now(&self, cx: &gpui::App) -> SelfHostDefaults {
+        let g = |i: usize| self.fields[i].read(cx).text().trim().to_string();
+        SelfHostDefaults { ingress_domain: g(0), image_pull_secret: g(1), redirect_middleware: g(2), edge_ip: g(3) }
+    }
+
+    fn toggle_ssh(&mut self, alias: String, cx: &mut Context<Self>) {
+        let Some(hosts) = self.ssh.as_mut() else { return };
+        if let Some(h) = hosts.iter_mut().find(|h| h.alias == alias) {
+            h.enabled = !h.enabled;
+        }
+        let enabled: Vec<String> = hosts.iter().filter(|h| h.enabled).map(|h| h.alias.clone()).collect();
+        self.ssh_err = set_enabled_ssh_hosts(&enabled).err();
+        cx.notify();
+    }
+
+    fn open_agent(&mut self, a: &AgentRow, cx: &mut Context<Self>) {
+        self.agent_open = Some(a.id);
+        self.method = a.method.clone();
+        self.agent_msg = None;
+        self.secret.update(cx, |i, cx| i.set_text("", cx));
+        cx.notify();
+    }
+
+    fn save_agent(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let (ctx, method, secret) = (self.context.clone(), self.method.clone(), self.secret.read(cx).text().to_string());
+        if method == "apiKey" && secret.trim().is_empty() {
+            return;
+        }
+        self.saving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { set_agent_auth(&ctx, id, &method, &secret).map(|_| load_agents(&ctx)) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                match r {
+                    Ok(a) => {
+                        this.agents = Some(a);
+                        this.agent_msg = Some((true, "Saved".into()));
+                        this.secret.update(cx, |i, cx| i.set_text("", cx));
+                    }
+                    Err(e) => this.agent_msg = Some((false, e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn use_agent(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let ctx = self.context.clone();
+        self.saving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move {
+                    agents::set_active_agent((!ctx.is_empty()).then_some(ctx.as_str()), id)?;
+                    Ok::<_, String>(load_agents(&ctx))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                match r {
+                    Ok(a) => {
+                        this.agents = Some(a);
+                        this.agent_msg = Some((true, "Now the active agent".into()));
+                    }
+                    Err(e) => this.agent_msg = Some((false, e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ── rendering ──────────────────────────────────────────────────────────
+
+    pub fn render_page(&mut self, context: &str, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        self.sync(context, cx);
+        if self.tab == Tab::Agents && self.agents.is_none() {
+            self.load_agents(cx);
+        }
+        let mut tabs = div().flex().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
+        for (tab, ic, label) in TABS {
+            let on = self.tab == tab;
+            tabs = tabs.child(
+                div()
+                    .id(gpui::ElementId::Name(format!("set-tab-{label}").into()))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(28.))
+                    .px(px(12.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .bg(if on { t::white_a(0x14) } else { t::transparent() })
+                    .child(icon(ic, 13., if on { t::fg() } else { t::fg3() }))
+                    .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx))),
+            );
+        }
+        let body = match self.tab {
+            Tab::Overview => self.render_overview(cx),
+            Tab::Agents => self.render_agents(cx),
+            Tab::Channels => self.render_channels(),
+            Tab::Defaults => self.render_defaults(cx),
+            Tab::Keyboard => self.render_keyboard(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header.child(tabs).border_b_1().border_color(t::border()))
+            .child(div().id("settings-scroll").flex_1().min_h(px(0.)).overflow_y_scroll().child(div().max_w(px(860.)).p(px(24.)).child(body)))
+            .into_any_element()
+    }
+
+    fn render_overview(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let identity = div()
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .child(div().size(px(72.)).rounded(px(18.)).flex().items_center().justify_center().bg(t::elevated()).border_1().border_color(t::border()).child(icon("sparkles", 34., t::accent())))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(sans(24.).font_weight(FontWeight::BOLD).child("Rigel"))
+                            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0d)).border_1().border_color(t::border()).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
+                    )
+                    .child(sans(12.).text_color(t::fg3()).child("Native build (GPUI preview)")),
+            );
+        let checking = matches!(self.latest, Latest::Checking);
+        let check_btn = ui::button("set-check", Some("refresh-cw"), if checking { "Checking…" } else { "Check for updates" }).on_click(cx.listener(|this, _, _, cx| this.check_updates(cx)));
+        let status: gpui::Div = match &self.latest {
+            Latest::Idle | Latest::Checking => sans(13.).text_color(t::fg3()).child("Checking for the latest release…"),
+            Latest::Failed => div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(icon("triangle-alert", 18., t::warn()))
+                .child(div().flex().flex_col().gap(px(2.)).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Couldn't check for updates")).child(sans(13.).text_color(t::fg3()).child("Try again in a moment, or download from the website."))),
+            Latest::Found { version, url, notes } => {
+                let mut list = div().flex().flex_col().gap(px(8.));
+                for n in notes {
+                    list = list.child(div().flex().items_start().gap(px(10.)).child(icon("check", 14., t::ok())).child(sans(13.).flex_1().min_w(px(0.)).text_color(t::fg2()).line_height(px(19.)).child(n.clone())));
+                }
+                let url = url.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .rounded(px(6.))
+                            .bg(t::sunken())
+                            .border_1()
+                            .border_color(t::border())
+                            .child(div().flex().justify_between().px(px(16.)).py(px(12.)).child(sans(13.).text_color(t::fg3()).child("This build")).child(mono(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(format!("v{} (native preview)", env!("CARGO_PKG_VERSION")))))
+                            .child(div().h(px(1.)).bg(t::border()))
+                            .child(div().flex().justify_between().px(px(16.)).py(px(12.)).child(sans(13.).text_color(t::fg3()).child("Latest Rigel release")).child(mono(13.).font_weight(FontWeight::SEMIBOLD).child(format!("v{version}")))),
+                    )
+                    .when(!notes.is_empty(), |d| d.child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(format!("What's new in v{version}"))).child(list))
+                    .child(div().flex().child(ui::button("set-release", Some("external-link"), "View release").on_click(move |_, _, cx| cx.open_url(&url))))
+                    .child(sans(12.).text_color(t::fg3()).child("The native app doesn't update itself yet; that comes with the signed Mac build."))
+            }
+        };
+        let checked = self.checked.map(|c| format!("Checked {}", c.format("%-I:%M %p"))).unwrap_or_default();
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .p(px(20.))
+            .rounded(px(8.))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().flex().flex_col().gap(px(2.)).child(sans(15.).font_weight(FontWeight::SEMIBOLD).child("Software updates")).child(sans(12.).text_color(t::fg3()).child(if checked.is_empty() { "Rigel checks GitHub for the latest release.".to_string() } else { checked })))
+                    .child(check_btn),
+            )
+            .child(status);
+        div().flex().flex_col().gap(px(32.)).child(identity).child(card).into_any_element()
+    }
+
+    fn render_agents(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some((rows, active)) = self.agents.clone() else {
+            return sans(13.).text_color(t::fg3()).child("Checking which agents are installed…").into_any_element();
+        };
+        let mut page = div().flex().flex_col().gap(px(28.));
+        if let Some(id) = self.agent_open
+            && let Some(a) = rows.iter().find(|a| a.id == id)
+        {
+            page = page.child(self.render_agent_setup(a, a.id == active, cx));
+        } else {
+            let mut grid = div().grid().grid_cols(4).gap(px(12.));
+            for a in &rows {
+                let is_active = a.id == active;
+                let (dot, label) = connection_look(a.connection);
+                let row = a.clone();
+                grid = grid.child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("agent-{}", a.id).into()))
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .gap(px(16.))
+                        .min_h(px(112.))
+                        .p(px(16.))
+                        .rounded(px(12.))
+                        .bg(t::elevated())
+                        .border_1()
+                        .border_color(if is_active { t::accent() } else { t::border() })
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(t::border_strong()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_agent(&row, cx)))
+                        .child(div().flex().flex_col().gap(px(12.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(a.vendor)).child(sans(16.).font_weight(FontWeight::BOLD).child(a.label)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().flex().items_center().gap(px(7.)).child(div().size(px(7.)).rounded_full().bg(dot)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if a.connection == Connection::Connected { t::ok() } else { t::fg() }).child(label)))
+                                .child(icon("arrow-right", 15., t::fg3())),
+                        ),
+                );
+            }
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Connect an agent"))
+                    .child(sans(12.).text_color(t::fg2()).child("Pick which AI CLI powers Ask Rigel. The one outlined in blue is active."))
+                    .child(grid),
+            );
+        }
+        page = page.child(self.render_ssh(cx));
+        page.into_any_element()
+    }
+
+    fn render_agent_setup(&mut self, a: &AgentRow, is_active: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (dot, label) = connection_look(a.connection);
+        let id = a.id;
+        let mut methods = div().flex().flex_col().gap(px(8.));
+        for m in a.methods {
+            let on = self.method == *m;
+            let (title, sub) = if *m == "apiKey" { ("API key", format!("Paste your {} API key instead.", a.vendor)) } else { ("Your existing CLI login", format!("Use your current {} subscription session.", a.vendor)) };
+            let m2 = m.to_string();
+            methods = methods.child(
+                div()
+                    .id(gpui::ElementId::Name(format!("method-{m}").into()))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .p(px(14.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(if on { t::accent() } else { t::border() })
+                    .bg(if on { t::accent_faint() } else { t::sunken() })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.method = m2.clone();
+                        cx.notify();
+                    }))
+                    .child(div().size(px(14.)).rounded_full().border_1().border_color(if on { t::accent() } else { t::fg3() }).flex().items_center().justify_center().when(on, |d| d.child(div().size(px(7.)).rounded_full().bg(t::accent()))))
+                    .child(div().flex().flex_col().gap(px(2.)).child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(title)).child(sans(12.).text_color(t::fg3()).child(sub))),
+            );
+        }
+        let needs_secret = self.method == "apiKey" || (id == "claude" && self.method == "subscription");
+        let secret_label = if self.method == "apiKey" { "API key" } else { "OAuth token (optional; from `claude setup-token`)" };
+        let install = a.install_url;
+        let installed = a.connection != Connection::NotInstalled;
+        let steps = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(step_row(1, if installed { format!("{} is installed", a.label) } else { format!("Install {}", a.label) }, installed))
+            .child(step_row(2, if a.connection == Connection::Connected { "Signed in".into() } else { format!("Sign in with `{}`, or choose an API key below", a.id) }, a.connection == Connection::Connected));
+        let can_save = !self.saving && !(self.method == "apiKey" && self.secret.read(cx).text().trim().is_empty());
+        let footer = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .children(self.agent_msg.clone().map(|(ok, m)| sans(12.).text_color(if ok { t::ok() } else { t::bad() }).child(m)))
+            .child(div().flex_1())
+            .when(!installed, |d| d.child(ui::button("agent-install", Some("external-link"), a.install_label).on_click(move |_, _, cx| cx.open_url(install))))
+            .when(!is_active && a.connection == Connection::Connected, |d| d.child(ui::button("agent-use", Some("check"), "Use this agent").on_click(cx.listener(move |this, _, _, cx| this.use_agent(id, cx)))))
+            .child(
+                div()
+                    .id("agent-save")
+                    .flex()
+                    .items_center()
+                    .h(px(30.))
+                    .px(px(14.))
+                    .rounded(px(4.8))
+                    .bg(if can_save { t::accent() } else { t::white_a(0x0d) })
+                    .text_color(if can_save { t::inverse() } else { t::fg3() })
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(12.8))
+                    .when(can_save, |d| d.cursor_pointer())
+                    .child(if self.saving { "Saving…" } else { "Save" })
+                    .on_click(cx.listener(move |this, _, _, cx| this.save_agent(id, cx))),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .p(px(20.))
+            .rounded(px(12.))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(if is_active { t::accent() } else { t::border() })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(ui::icon_button("agent-back", "arrow-left", 15., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                        this.agent_open = None;
+                        cx.notify();
+                    })))
+                    .child(div().flex().flex_col().gap(px(2.)).child(sans(18.).font_weight(FontWeight::BOLD).child(a.label)).child(sans(12.).text_color(t::fg3()).child(a.vendor)))
+                    .child(div().flex_1())
+                    .when(is_active, |d| d.child(sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child("Active")))
+                    .child(div().flex().items_center().gap(px(7.)).child(div().size(px(7.)).rounded_full().bg(dot)).child(sans(12.).child(label))),
+            )
+            .child(steps)
+            .child(div().flex().flex_col().gap(px(8.)).child(ui::section_title("How it signs in")).child(methods))
+            .when(needs_secret, |d| {
+                d.child(div().flex().flex_col().gap(px(6.)).child(sans(11.).text_color(t::fg2()).child(secret_label)).child(
+                    div().flex().items_center().min_h(px(32.)).px(px(10.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border_strong()).font_family(t::MONO).text_size(px(12.5)).child(div().flex_1().min_w(px(0.)).overflow_hidden().child(self.secret.clone())),
+                ).child(sans(11.).text_color(t::fg3()).child("Stored in the cluster's rigel-user-config Secret, like the desktop app. A saved key is never shown again.")))
+            })
+            .child(footer)
+            .into_any_element()
+    }
+
+    fn render_ssh(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let hosts = self.ssh.clone().unwrap_or_default();
+        let enabled = hosts.iter().filter(|h| h.enabled).count();
+        let mut list = div().flex().flex_col();
+        if hosts.is_empty() {
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .p(px(16.))
+                    .rounded(px(6.))
+                    .bg(t::sunken())
+                    .border_1()
+                    .border_color(t::border())
+                    .child(sans(12.).text_color(t::fg2()).child("No hosts found in ~/.ssh/config."))
+                    .child(sans(11.).text_color(t::fg3()).child("Add a Host entry to your SSH config and it shows up here.")),
+            );
+        }
+        for h in hosts {
+            let alias = h.alias.clone();
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(10.))
+                    .border_b_1()
+                    .border_color(t::border())
+                    .child(div().flex().flex_col().gap(px(2.)).child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(h.alias.clone())).child(mono(10.5).text_color(t::fg3()).child(format!("{}@{}:{}", h.user, h.host, h.port))))
+                    .child(div().flex_1())
+                    .child(switch(gpui::ElementId::Name(format!("ssh-{}", h.alias).into()), h.enabled).on_click(cx.listener(move |this, _, _, cx| this.toggle_ssh(alias.clone(), cx)))),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(sans(12.).text_color(t::fg2()).child("Hosts from your ~/.ssh/config that the chat may run commands on. Reads run on their own; anything that changes a host asks you first."))
+            .child(div().flex().items_center().child(ui::section_title("SSH hosts")).child(div().flex_1()).child(sans(11.).text_color(t::fg3()).child(format!("{enabled} of {} enabled", self.ssh.as_ref().map_or(0, Vec::len)))))
+            .child(list)
+            .children(self.ssh_err.clone().map(|e| sans(12.).text_color(t::bad()).child(e)))
+            .into_any_element()
+    }
+
+    fn render_channels(&self) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(20.))
+            .rounded(px(8.))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border())
+            .child(sans(15.).font_weight(FontWeight::SEMIBOLD).child("Alert channels"))
+            .child(sans(13.).text_color(t::fg2()).line_height(px(20.)).child("Matrix, Signal and webhook alerts are sent by the desktop app's background server. The native app doesn't send them yet, so keep using the desktop app's Settings for these."))
+            .into_any_element()
+    }
+
+    fn render_defaults(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let labels = ["Ingress domain", "Image pull secret", "Redirect middleware", "Edge IP"];
+        let field = |i: usize, f: &Entity<TextInput>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(sans(12.).text_color(t::fg2()).child(labels[i]))
+                .child(div().flex().items_center().min_h(px(34.)).px(px(12.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border()).text_size(px(13.)).child(div().flex_1().min_w(px(0.)).overflow_hidden().child(f.clone())))
+        };
+        let mut grid = div().grid().grid_cols(2).gap(px(14.));
+        for (i, f) in self.fields.iter().enumerate() {
+            grid = grid.child(field(i, f));
+        }
+        let ctx = if self.context.is_empty() { "default".to_string() } else { self.context.clone() };
+        let dirty = self.defaults_now(cx) != load_defaults(&self.context);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .p(px(18.))
+            .rounded(px(14.))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border())
+            .child(div().flex().items_center().justify_between().child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Self-hosted app defaults")).child(mono(10.5).text_color(t::fg3()).px(px(8.)).py(px(4.)).rounded(px(4.)).bg(t::sunken()).border_1().border_color(t::border()).child(format!("context: {ctx}"))))
+            .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("Defaults the catalog install wizard fills in for new self-hosted apps. Stored on this machine per cluster context; nothing is written to the cluster."))
+            .child(grid)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(sans(12.).text_color(t::fg3()).child("Saved on this machine only."))
+                    .child(div().flex_1())
+                    .when(self.saved, |d| d.child(div().flex().items_center().gap(px(4.)).child(icon("check", 14., t::ok())).child(sans(12.).text_color(t::ok()).child("Saved"))))
+                    .child(ui::button("defaults-cancel", None, "Cancel").when(!dirty, |d| d.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
+                        this.context = "\u{0}".into();
+                        cx.notify();
+                    })))
+                    .child(ui::button("defaults-save", None, "Save defaults").on_click(cx.listener(|this, _, _, cx| {
+                        let d = this.defaults_now(cx);
+                        this.saved = save_defaults(&this.context, &d).is_ok();
+                        cx.notify();
+                    }))),
+            )
+            .into_any_element()
+    }
+
+    fn render_keyboard(&self) -> AnyElement {
+        let groups: [(&str, &[(&str, &str)]); 3] = [
+            ("General", &[("Command palette", "Ctrl+K"), ("Search this page", "/ or Ctrl+F"), ("Toggle the assistant", "Ctrl+J"), ("Toggle the terminal", "Ctrl+`"), ("Back / forward", "Ctrl+[ / Ctrl+]")]),
+            ("Navigate", &[("Overview", "1"), ("Deployments", "2"), ("Pods", "3"), ("Nodes", "4"), ("Events", "5")]),
+            ("Lists", &[("Next / previous row", "J / K or ↓ / ↑"), ("Open the row", "Enter"), ("Logs for the row", "L"), ("Close", "Esc")]),
+        ];
+        let mut page = div().flex().flex_col().gap(px(24.)).child(sans(13.).text_color(t::fg2()).child("Shortcuts in the native app. On a Mac, Cmd works wherever Ctrl is shown. Rebinding comes later."));
+        for (title, rows) in groups {
+            let mut g = div().flex().flex_col().child(div().pb(px(6.)).child(mono(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(title.to_uppercase())));
+            for (label, keys) in rows {
+                g = g.child(div().flex().items_center().py(px(9.)).border_b_1().border_color(t::border()).child(sans(13.).child(*label)).child(div().flex_1()).child(mono(11.5).text_color(t::fg2()).px(px(8.)).py(px(3.)).rounded(px(4.)).bg(t::sunken()).border_1().border_color(t::border_strong()).child(*keys)));
+            }
+            page = page.child(g);
+        }
+        page.into_any_element()
+    }
+}
+
+fn connection_look(c: Connection) -> (Rgba, &'static str) {
+    match c {
+        Connection::Connected => (t::ok(), "Connected"),
+        Connection::NotInstalled => (t::warn(), "Not installed"),
+        Connection::NotSignedIn => (t::warn(), "Not signed in"),
+        Connection::ComingSoon => (t::fg3(), "Coming soon"),
+    }
+}
+
+fn step_row(n: usize, text: String, done: bool) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            div()
+                .size(px(20.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(if done { t::ok() } else { t::white_a(0x14) })
+                .child(if done { icon("check", 12., t::inverse()).into_any_element() } else { mono(10.).text_color(t::fg2()).child(n.to_string()).into_any_element() }),
+        )
+        .child(sans(13.).text_color(if done { t::fg() } else { t::fg2() }).child(text))
+}
+
+fn switch(id: gpui::ElementId, on: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w(px(34.))
+        .h(px(20.))
+        .p(px(2.))
+        .rounded_full()
+        .cursor_pointer()
+        .flex()
+        .when(on, |d| d.justify_end())
+        .bg(if on { t::accent() } else { t::white_a(0x1f) })
+        .child(div().size(px(16.)).rounded_full().bg(t::fg()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_round_trip() {
+        let dir = std::env::temp_dir().join(format!("rigel-set-{}", std::process::id()));
+        // SAFETY: tests in this module run single-threaded over this variable.
+        unsafe { std::env::set_var("RIGEL_USER_DATA_DIR", &dir) };
+        let d = SelfHostDefaults { ingress_domain: " apps.home ".into(), image_pull_secret: "regcred".into(), ..Default::default() };
+        save_defaults("ctx-a", &d).unwrap();
+        let got = load_defaults("ctx-a");
+        assert_eq!(got.ingress_domain, "apps.home");
+        assert_eq!(got.image_pull_secret, "regcred");
+        assert_eq!(load_defaults("ctx-b"), SelfHostDefaults::default());
+        let _ = std::fs::remove_dir_all(&dir);
+        unsafe { std::env::remove_var("RIGEL_USER_DATA_DIR") };
+    }
+}
