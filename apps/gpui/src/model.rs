@@ -302,6 +302,7 @@ pub struct Deployment {
     /// Pod template containers as JSON (right-sizing reads their resources).
     pub containers: Value,
     pub annotations: Value,
+    pub labels: Value,
 }
 
 impl Deployment {
@@ -346,6 +347,7 @@ impl Deployment {
             selector,
             catalog_app: s(v, &["metadata", "annotations", "rigel.dev/catalog-app"]),
             containers: v["spec"]["template"]["spec"]["containers"].clone(),
+            labels: v["metadata"]["labels"].clone(),
             annotations: v["metadata"]["annotations"].clone(),
         }
     }

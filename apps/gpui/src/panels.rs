@@ -18,6 +18,7 @@ use crate::ui::ago;
 pub enum Panel {
     Overview,
     Issues,
+    Assistant,
     Workloads,
     Deployments,
     Pods,
@@ -54,9 +55,10 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 27] = [
+    pub const ALL: [Panel; 28] = [
         Panel::Overview,
         Panel::Issues,
+        Panel::Assistant,
         Panel::Workloads,
         Panel::Deployments,
         Panel::Pods,
@@ -89,6 +91,7 @@ impl Panel {
         match self {
             Panel::Overview => i("Overview", "gauge", "Cluster", ""),
             Panel::Issues => i("Issues", "triangle-alert", "Cluster", "Search issues"),
+            Panel::Assistant => i("Assistant", "sparkles", "Cluster", ""),
             Panel::Workloads => i("Workloads", "boxes", "Workloads", "Search name, namespace, image"),
             Panel::Deployments => i("Deployments", "layers", "Workloads", "Search name, image, namespace"),
             Panel::Pods => i("Pods", "box", "Workloads", "Search name, namespace, node"),
@@ -122,7 +125,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::GitOps | Panel::RightSizing | Panel::Logs | Panel::Settings | Panel::Access)
+        !matches!(self, Panel::Overview | Panel::Assistant | Panel::Apps | Panel::Apply | Panel::GitOps | Panel::RightSizing | Panel::Logs | Panel::Settings | Panel::Access)
     }
 
     /// Kinds this page needs watched.
@@ -148,6 +151,7 @@ impl Panel {
             Panel::GitOps => &["configmaps", "secrets"],
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
+            Panel::Assistant => &["configmaps", "secrets", "namespaces", "serviceaccounts", "clusterroles", "clusterrolebindings"],
             _ => &[],
         }
     }

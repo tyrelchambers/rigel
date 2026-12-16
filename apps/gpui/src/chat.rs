@@ -2008,7 +2008,7 @@ fn styled(spans: &[Span], size: f32, base: Rgba, weight: FontWeight) -> AnyEleme
         .into_any_element()
 }
 
-fn markdown(md: &str) -> AnyElement {
+pub(crate) fn markdown(md: &str) -> AnyElement {
     let mut col = div().flex().flex_col().gap(px(8.)).min_w(px(0.));
     for b in parse_markdown(md) {
         col = col.child(match b {

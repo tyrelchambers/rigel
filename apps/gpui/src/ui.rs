@@ -20,6 +20,11 @@ fn icon_path(name: &'static str) -> &'static str {
     // The asset source answers "icons/<name>.svg"; keep the strings static.
     match name {
         "chart-column" => "icons/chart-column.svg",
+        "chevron-left" => "icons/chevron-left.svg",
+        "arrow-up-right" => "icons/arrow-up-right.svg",
+        "timer" => "icons/timer.svg",
+        "radar" => "icons/radar.svg",
+        "audio-waveform" => "icons/audio-waveform.svg",
         "code" => "icons/code.svg",
         "zap" => "icons/zap.svg",
         "cloud" => "icons/cloud.svg",

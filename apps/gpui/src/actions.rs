@@ -77,6 +77,14 @@ pub struct Action {
     /// never by chat blocks.
     #[serde(skip)]
     pub notice: Option<String>,
+    /// What the sheet shows in place of `manifest` (Secret values hidden).
+    /// The real manifest is still what goes to stdin.
+    #[serde(skip)]
+    pub shown_manifest: Option<String>,
+    /// A follow-up the sheet offers once this one succeeds (e.g. restart the
+    /// agent after its credentials Secret changes). It opens its own sheet.
+    #[serde(skip)]
+    pub then: Option<Box<Action>>,
 }
 
 const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall"];
@@ -1124,7 +1132,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         }
     });
 
-    if let Some(m) = c.action.manifest.as_ref().filter(|_| c.action.kind == "applyManifest") {
+    if let Some(m) = c.action.shown_manifest.as_ref().or(c.action.manifest.as_ref()).filter(|_| c.action.kind == "applyManifest") {
         body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
             div()
                 .id("confirm-manifest")
@@ -1204,7 +1212,14 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
         .child(div().flex_1())
         .child(ui::button("confirm-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, window, cx| close(this, window, cx))))
-        .when(!done, |d| d.child(run_btn));
+        .when(!done, |d| d.child(run_btn))
+        .when_some(c.action.then.clone().filter(|_| matches!(&c.state, RunState::Done(r) if r.ok)), |d, next| {
+            let label = next.title();
+            d.child(ui::button("confirm-then", Some("play"), label).on_click(cx.listener(move |this, _, window, cx| {
+                this.confirm = None;
+                open_confirm(this, (*next).clone(), window, cx);
+            })))
+        });
 
     div()
         .id("confirm-backdrop")
