@@ -136,7 +136,11 @@ impl RigelApp {
                 }
                 cx.notify();
             }
-            PageEvent::Finished(cmd, ok, out) => self.action_finished(cmd, *ok, out, cx),
+            PageEvent::Finished(cmd, ok, out) => {
+                self.action_finished(cmd, *ok, out, cx);
+                // An install may have written to the apply ledger.
+                self.recent.update(cx, |r, cx| r.mark_stale(cx));
+            }
             PageEvent::GrantRole(ns) => self.pages.rbac.update(cx, |r, cx| r.open_grant(ns, cx)),
             PageEvent::ManageAssistant => {
                 self.navigate(Panel::Assistant);
@@ -263,6 +267,8 @@ impl RigelApp {
             Some(esc.then(|| p.config_editors.update(cx, |e, cx| e.escape(cx))))
         } else if !purge && !confirm && !batch && p.plugins.read(cx).has_overlay() {
             Some(esc.then(|| p.plugins.update(cx, |p, cx| p.escape(cx))))
+        } else if !purge && !confirm && !batch && self.recent.read(cx).has_overlay() {
+            Some(esc.then(|| self.recent.update(cx, |r, cx| r.escape(cx))))
         } else {
             None
         };
@@ -302,6 +308,7 @@ impl RigelApp {
             let store = &self.store;
             out.extend(p.catalog.update(cx, |c, cx| c.render_overlay(store, ctx, demo, cx)));
             if self.batch.is_none() {
+                out.extend(self.recent.update(cx, |r, cx| r.render_overlay(cx)));
                 out.extend(p.plugins.update(cx, |p, cx| p.render_overlay(cx)));
             }
         }

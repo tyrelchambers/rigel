@@ -71,6 +71,7 @@ pub fn apply_action(manifest: &str, skipped: usize) -> Action {
         kind: "applyManifest".into(),
         label: Some(if skipped > 0 { format!("Apply new resources (skip {skipped} existing)") } else { "Apply migrated manifests".into() }),
         manifest: Some(manifest.to_string()),
+        apply_source: Some("compose-migration".into()),
         ..Default::default()
     }
 }

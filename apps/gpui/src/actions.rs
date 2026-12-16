@@ -92,9 +92,17 @@ pub struct Action {
     /// pages that write to several clusters, never by chat blocks).
     #[serde(skip)]
     pub target_context: Option<String>,
+    /// ui:helmUpgrade only (Apps page [Update]): (repo URL, chart, version).
+    #[serde(skip)]
+    pub helm_chart: Option<(String, String, String)>,
+    /// applyManifest only: the Rigel surface that applied it (apply-yaml,
+    /// compose-migration, catalog-install), so what it creates is recorded in
+    /// the apply ledger for Overview's Undo. Set by pages, never by chat blocks.
+    #[serde(skip)]
+    pub apply_source: Option<String>,
 }
 
-const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall"];
+const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall", "ui:deleteManifest", "ui:deleteIfPresent"];
 
 impl Action {
     pub fn new(kind: &str) -> Self {
@@ -152,7 +160,7 @@ impl Action {
     pub fn program(&self) -> &'static str {
         match self.kind.as_str() {
             "sshCommand" => "ssh",
-            "ui:helmRollback" | "ui:helmUninstall" => "helm",
+            "ui:helmRollback" | "ui:helmUninstall" | "ui:helmUpgrade" => "helm",
             _ => "kubectl",
         }
     }
@@ -412,6 +420,23 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
             need(a.manifest.as_deref(), "manifest")?;
             vec![s("apply"), s("-f"), s("-")]
         }
+        // Page-only (Right-sizing's Remove dialog): delete what a manifest declares.
+        "ui:deleteManifest" => {
+            need(a.manifest.as_deref(), "manifest")?;
+            vec![s("delete"), s("-f"), s("-"), s("--ignore-not-found")]
+        }
+        // Page-only (Overview's Undo): delete one recorded resource, if it's still there.
+        "ui:deleteIfPresent" => {
+            let kind = need(a.resource_kind.as_deref(), "resourceKind")?;
+            let name = tgt()?;
+            if kind.starts_with('-') || name.starts_with('-') {
+                return Err("invalid resource".into());
+            }
+            let mut v = vec![s("delete"), kind, name];
+            v.extend(ns);
+            v.push(s("--ignore-not-found"));
+            return Ok(v);
+        }
         "sshCommand" => {
             let host = need(a.host.as_deref().map(str::trim), "host")?;
             let command = need(a.command.as_deref().map(str::trim), "command")?;
@@ -445,6 +470,10 @@ pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
             return crate::helm::rollback_argv(a.target(), rev, a.namespace.as_deref().unwrap_or(""), context);
         }
         "ui:helmUninstall" => return crate::helm::uninstall_argv(a.target(), a.namespace.as_deref().unwrap_or(""), context),
+        "ui:helmUpgrade" => {
+            let (repo_url, chart, version) = a.helm_chart.as_ref().ok_or("missing chart")?;
+            return crate::helm::upgrade_argv(a.target(), a.namespace.as_deref().unwrap_or(""), repo_url, chart, version, context);
+        }
         _ => {}
     }
     let args = build_args(a)?;
@@ -931,7 +960,8 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     let Ok(argv) = full_argv(&a, &c.context) else { return };
     let argv_shown = argv.clone();
     c.state = RunState::Running;
-    let stdin = if a.kind == "applyManifest" { a.manifest.clone() } else { None };
+    let stdin = if matches!(a.kind.as_str(), "applyManifest" | "ui:deleteManifest") { a.manifest.clone() } else { None };
+    let ledger = a.apply_source.clone().filter(|_| a.kind == "applyManifest").map(|src| (c.context.clone(), src));
     let password = c.password.as_ref().map(|p| p.read(cx).text().to_string());
     if let Some(p) = &c.password {
         p.update(cx, |i, cx| i.set_text("", cx));
@@ -939,13 +969,20 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     let task = cx.background_spawn(async move {
         match password {
             Some(pw) => execute_sudo(&argv, &pw),
-            None => execute(&argv, stdin.as_deref()),
+            None => {
+                let r = execute(&argv, stdin.as_deref());
+                if let (true, Some((ctx, src)), Some(m)) = (r.ok, &ledger, &stdin) {
+                    crate::ledger::record(ctx, src, m, &r.output);
+                }
+                r
+            }
         }
     });
     cx.spawn(async move |this, cx| {
         let res = task.await;
         let _ = this.update(cx, |app, cx| {
             app.action_finished(&shell_quote(&argv_shown), res.ok, &res.output, cx);
+            app.recent.update(cx, |r, cx| r.mark_stale(cx));
             if let Some(c) = app.confirm.as_mut() {
                 c.state = RunState::Done(res);
             }
@@ -1015,6 +1052,13 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     };
 
     let mut body = div().flex().flex_col().gap(px(14.)).px(px(20.)).pt(px(16.)).pb(px(18.)).child(sans(12.).text_color(t::fg2()).child(description));
+    if c.action.apply_source.is_some() && is_apply {
+        body = body.child(sans(11.5).line_height(px(17.)).text_color(t::fg3()).child(format!(
+            "Rigel also records what this creates in a ConfigMap labelled {}={} (kubectl apply -f -), so Overview can undo it for 14 days.",
+            crate::ledger::LABEL_KEY,
+            crate::ledger::LABEL_VALUE
+        )));
+    }
     if let Some(n) = c.action.notice.as_ref() {
         body = body.child(
             div()
@@ -1027,7 +1071,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .bg(t::warn().alpha(0.1))
                 .border_1()
                 .border_color(t::warn().alpha(0.4))
-                .child(sans(12.).flex_1().text_color(t::warn()).child(n.clone())),
+                .child(sans(12.).flex_1().min_w(px(0.)).line_height(px(18.)).text_color(t::warn()).child(n.clone())),
         );
     }
     if let Some((target, mono_font)) = runs_on {
@@ -1172,7 +1216,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         }
     });
 
-    if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| c.action.kind == "applyManifest") {
+    if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| matches!(c.action.kind.as_str(), "applyManifest" | "ui:deleteManifest")) {
         body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
             div()
                 .id("confirm-manifest")
@@ -1585,6 +1629,7 @@ mod tests {
             (json!({"kind":"deleteResource","name":"x","namespace":"web","resourceKind":"clusterrole"}), "delete clusterrole x"),
             (json!({"kind":"label","name":"api","namespace":"web","labels":{"b":null,"a":"1"}}), "label deployment/api -n web --overwrite a=1 b-"),
             (json!({"kind":"command","args":["get","pods","","-A"]}), "get pods -A"),
+            (json!({"kind":"ui:deleteManifest","manifest":"kind: Namespace"}), "delete -f - --ignore-not-found"),
         ];
         for (v, want) in cases {
             assert_eq!(build_args(&a(v.clone())).unwrap().join(" "), want, "{v}");

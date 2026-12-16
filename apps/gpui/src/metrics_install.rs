@@ -215,9 +215,56 @@ spec:
     docs.join("\n---\n") + "\n"
 }
 
+/// One document of a rendered manifest, for the Remove dialog's switches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Doc {
+    pub kind: String,
+    pub name: String,
+    pub namespace: String,
+    pub text: String,
+}
+
+impl Doc {
+    pub fn key(&self) -> String {
+        format!("{}/{}/{}", self.kind, self.namespace, self.name)
+    }
+}
+
+/// listResourceDocs: every resource of the full (persistent) install manifest.
+/// Size is irrelevant to a delete, which matches by kind/name/namespace.
+pub fn remove_docs(f: Flavor, ns: &str) -> Vec<Doc> {
+    render(f, ns, true, 1)
+        .split("\n---\n")
+        .filter_map(|text| {
+            let r = crate::apply_page::list_resources(text).into_iter().next()?;
+            Some(Doc { kind: r.kind, name: r.name, namespace: r.namespace, text: text.trim_end().to_string() })
+        })
+        .collect()
+}
+
+/// joinResourceDocs: the chosen subset as one multi-doc YAML for stdin.
+pub fn join_docs<'a>(docs: impl IntoIterator<Item = &'a Doc>) -> String {
+    docs.into_iter().map(|d| d.text.as_str()).collect::<Vec<_>>().join("\n---\n") + "\n"
+}
+
+pub fn flavor_of(b: &Backend) -> Flavor {
+    if b.flavor == "VictoriaMetrics" { Flavor::Victoria } else { Flavor::Prometheus }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_docs_cover_the_install() {
+        let d = remove_docs(Flavor::Victoria, "mon");
+        let kinds: Vec<&str> = d.iter().map(|d| d.kind.as_str()).collect();
+        assert_eq!(kinds, ["Namespace", "ServiceAccount", "ClusterRole", "ClusterRoleBinding", "ConfigMap", "Deployment", "Service", "PersistentVolumeClaim"]);
+        assert_eq!(d[0].key(), "Namespace//mon");
+        let y = join_docs(d.iter().filter(|d| d.kind != "Namespace"));
+        assert_eq!(crate::apply_page::list_resources(&y).len(), 7);
+        assert!(!y.contains("kind: Namespace"));
+    }
 
     #[test]
     fn renders_both() {

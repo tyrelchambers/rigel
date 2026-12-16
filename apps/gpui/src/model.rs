@@ -66,6 +66,8 @@ pub struct Container {
     pub last_exit: Option<String>,
     /// The waiting state's message (why an image pull failed, say).
     pub message: String,
+    /// containerStatuses[].imageID (the digest the node pulled).
+    pub image_id: String,
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +126,7 @@ impl Pod {
         for (name, image) in &images {
             let st = statuses.iter().find(|c| c["name"].as_str() == Some(name));
             let message = st.and_then(|c| c["state"]["waiting"]["message"].as_str()).unwrap_or_default().to_string();
+            let image_id = st.and_then(|c| c["imageID"].as_str()).unwrap_or_default().to_string();
             let (ready, restarts, state, last_exit) = match st {
                 Some(c) => {
                     let state = if c["state"]["running"].is_object() {
@@ -155,6 +158,7 @@ impl Pod {
                 state,
                 last_exit,
                 message,
+                image_id,
             });
         }
         let ready = (
