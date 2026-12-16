@@ -78,6 +78,7 @@ pub struct RigelApp {
     catalog: Entity<crate::catalog_page::Catalog>,
     settings: Entity<crate::settings_page::Settings>,
     apply: Entity<crate::apply_page::ApplyYaml>,
+    compose: Entity<crate::compose_page::ComposeMigrate>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
@@ -246,6 +247,12 @@ impl RigelApp {
             let crate::apply_page::ApplyEvent::Confirm(action) = ev;
             actions::open_confirm(this, action.clone(), window, cx);
         }));
+        let compose = cx.new(crate::compose_page::ComposeMigrate::new);
+        subs.push(cx.observe(&compose, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&compose, window, |this, _, ev: &crate::compose_page::ComposeEvent, window, cx| {
+            let crate::compose_page::ComposeEvent::Confirm(action) = ev;
+            actions::open_confirm(this, action.clone(), window, cx);
+        }));
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
@@ -306,6 +313,7 @@ impl RigelApp {
             catalog,
             settings,
             apply,
+            compose,
             rightsizing,
             forwards,
             terminal: None,
@@ -817,6 +825,11 @@ impl Render for RigelApp {
                 let header = self.page_header("Apply YAML", None);
                 let (ctx, demo) = (self.kube_context(), self.is_demo());
                 self.apply.update(cx, |a, cx| a.render_page(ctx, demo, header, cx))
+            }
+            Panel::Compose => {
+                let header = self.page_title("Migrate from Compose", None);
+                let (ctx, demo) = (self.kube_context(), self.is_demo());
+                self.compose.update(cx, |c, cx| c.render_page(ctx, demo, header, cx))
             }
             Panel::Settings => {
                 let header = self.page_header("Settings", None);
