@@ -16,6 +16,11 @@ on:
     tags:
       - "native-v*"
   workflow_dispatch:
+  # Build (unsigned, no release) on PRs that touch the native app.
+  pull_request:
+    paths:
+      - "apps/gpui/**"
+      - ".github/workflows/native-release.yml"
 
 env:
   CARGO_TERM_COLOR: always
