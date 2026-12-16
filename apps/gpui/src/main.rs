@@ -7,6 +7,7 @@
 
 mod actions;
 mod app;
+mod app_update;
 mod assets;
 mod forwards;
 mod assistant;

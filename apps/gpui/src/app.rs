@@ -81,6 +81,7 @@ pub struct RigelApp {
     apply: Entity<crate::apply_page::ApplyYaml>,
     compose: Entity<crate::compose_page::ComposeMigrate>,
     pub(crate) recent: Entity<crate::ledger::RecentDeploys>,
+    update_chip: Entity<crate::app_update::AppUpdate>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
     accounts: Entity<crate::accounts_page::Accounts>,
     forwards: Entity<Forwards>,
@@ -271,6 +272,7 @@ impl RigelApp {
             let crate::compose_page::ComposeEvent::Confirm(action) = ev;
             actions::open_confirm(this, action.clone(), window, cx);
         }));
+        let update_chip = cx.new(crate::app_update::AppUpdate::new);
         let recent = cx.new(crate::ledger::RecentDeploys::new);
         subs.push(cx.observe(&recent, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&recent, window, |this, _, ev: &crate::ledger::RecentEvent, window, cx| {
@@ -346,6 +348,7 @@ impl RigelApp {
             apply,
             compose,
             recent,
+            update_chip,
             rightsizing,
             accounts,
             forwards,
@@ -1131,6 +1134,7 @@ impl RigelApp {
                 ),
             )
             .child(div().flex_1())
+            .child(self.update_chip.clone())
             .when(alarm, |d| {
                 d.child(
                     div()

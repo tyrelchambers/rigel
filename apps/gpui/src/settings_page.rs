@@ -230,7 +230,7 @@ enum Latest {
     Failed,
 }
 
-fn fetch_latest() -> Result<(String, String, Vec<String>), String> {
+pub(crate) fn fetch_latest() -> Result<(String, String, Vec<String>), String> {
     let out = std::process::Command::new(crate::actions::find_program("curl"))
         .args(["-sSf", "--max-time", "15", "-H", "Accept: application/vnd.github+json", "-A", "rigel", "https://api.github.com/repos/tyrelchambers/rigel/releases/latest"])
         .output()
