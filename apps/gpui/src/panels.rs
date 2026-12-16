@@ -233,6 +233,34 @@ impl Panel {
         }
     }
 
+    /// The "Group:" select's choices (Electron's GroupBy; 0 = health). Just
+    /// "Health" means always grouped by health with no select; none means the
+    /// page keeps the Health/None toggle.
+    pub fn group_bys(self) -> &'static [&'static str] {
+        match self {
+            Panel::Workloads => &["Health", "Namespace", "Kind"],
+            Panel::Services => &["Health", "Namespace", "Type"],
+            Panel::Ingresses => &["Health", "Namespace", "Class"],
+            Panel::ConfigMaps | Panel::Secrets => &["Health"],
+            _ => &[],
+        }
+    }
+
+    /// A header filter select ("All kinds", "All types") and its choices.
+    pub fn pick_options(self, store: &Store, ns: Option<&str>) -> Option<(&'static str, Vec<String>)> {
+        match self {
+            Panel::Workloads => Some(("All kinds", lp::WORKLOAD_KINDS.iter().map(|k| format!("{}s", lp::kind_singular(k))).collect())),
+            Panel::Secrets => {
+                let mut types: Vec<String> =
+                    store.of("secrets").iter().filter(|(k, _)| ns.is_none_or(|n| n == k.0)).map(|(_, v)| cl::secret_type_name(js(v, &["type"]))).collect();
+                types.sort();
+                types.dedup();
+                Some(("All types", types))
+            }
+            _ => None,
+        }
+    }
+
     /// Groups that start collapsed (system objects, inventory).
     pub fn collapsed(self) -> &'static [usize] {
         match self {
@@ -292,9 +320,16 @@ pub struct Filter<'a> {
     pub query: &'a str,
     pub sort: usize,
     pub desc: bool,
+    /// The page's pick_options choice (a workload kind, a secret type).
+    pub pick: Option<&'a str>,
+    /// Order rows by health group first; off when sections group them instead.
+    pub by_health: bool,
 }
 
 impl Filter<'_> {
+    fn pick_ok(&self, value: Option<&str>) -> bool {
+        self.pick.is_none_or(|p| value == Some(p))
+    }
     fn ns_ok(&self, ns: &str) -> bool {
         self.ns.is_none_or(|f| ns.is_empty() || f == ns)
     }
@@ -568,7 +603,7 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
                     }
                     let mut fields: Vec<&str> = vec![&k.1, &k.0, lp::kind_singular(kind), js(v, &["spec", "schedule"])];
                     fields.extend(lp::containers(kind, v).iter().filter_map(|c| c["image"].as_str()));
-                    if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                    if f.ns_ok(&k.0) && f.text_ok(&fields) && f.pick_ok(Some(&format!("{}s", lp::kind_singular(kind)))) {
                         push(lp::workload(store, kind, k, v, now).summary.group, (kind, k.clone()), created(v), rank as f64);
                     }
                 }
@@ -627,14 +662,14 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
                 let name = cl::secret_type_name(ty);
                 let mut fields: Vec<&str> = vec![&k.1, &k.0, ty, &name];
                 fields.extend(v["data"].as_object().into_iter().flat_map(|m| m.keys().map(String::as_str)));
-                if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                if f.ns_ok(&k.0) && f.text_ok(&fields) && f.pick_ok(Some(&name)) {
                     let metric = if f.sort == 2 { cl::secret_cert(v).map_or(f64::NEG_INFINITY, |c| -(c.not_after.timestamp() as f64)) } else { 0.0 };
                     push(cu::secret_summary(store, "secrets", k, now).group, ("secrets", k.clone()), created(v), metric);
                 }
             }
             if store.status.get("secrets").is_some_and(|s| s == "live") {
                 for k in cu::usage(store).missing("secrets", store) {
-                    if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0]) {
+                    if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0]) && f.pick_ok(None) {
                         push(0, ("secrets-missing", k.clone()), None, f64::NEG_INFINITY);
                     }
                 }
@@ -796,7 +831,9 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
     if f.desc {
         rows.reverse();
     }
-    rows.sort_by_key(|e| e.group); // stable: keeps the order inside each group
+    if f.by_health {
+        rows.sort_by_key(|e| e.group); // stable: keeps the order inside each group
+    }
     rows.into_iter().map(|e| (e.group, e.id)).collect()
 }
 
@@ -1190,6 +1227,21 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
     })
 }
 
+/// The section a row falls in when the page is grouped by its `group_bys`
+/// choice `by` (1 = namespace, 2 = kind, type or class).
+pub fn section_of(store: &Store, by: usize, id: &RowId) -> String {
+    let (kind, key) = id;
+    if by == 1 {
+        return if key.0.is_empty() { "default".into() } else { key.0.clone() };
+    }
+    let v = store.of(kind).get(key);
+    match *kind {
+        "services" => v.map_or("ClusterIP", lp::type_label).to_string(),
+        "ingresses" => v.map(|v| js(v, &["spec", "ingressClassName"])).filter(|c| !c.is_empty()).unwrap_or("Cluster default").to_string(),
+        k => format!("{}s", lp::kind_singular(k)),
+    }
+}
+
 /// A row whose dot, subtitle and colours come from a health summary
 /// (ResourceRow.tsx): the reason sits under the name in the tone's colour.
 fn summary_row(name: &str, sm: &lp::Summary, cells: Vec<Cell>) -> RowView {
@@ -1275,6 +1327,24 @@ pub fn order_certificate(store: &Store, order: &Value) -> Option<String> {
         .find(|r| owned_by(order, r))
         .and_then(|r| r["metadata"]["annotations"]["cert-manager.io/certificate-name"].as_str())
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    #[test]
+    fn sections_by_namespace_kind_type_and_class() {
+        let mut store = Store::default();
+        let ing = serde_json::json!({"metadata": {"name": "web", "namespace": "apps"}, "spec": {}});
+        store.raw.entry("ingresses").or_default().insert(("apps".into(), "web".into()), ing);
+        assert_eq!(section_of(&store, 1, &("ingresses", ("apps".into(), "web".into()))), "apps");
+        assert_eq!(section_of(&store, 2, &("ingresses", ("apps".into(), "web".into()))), "Cluster default");
+        assert_eq!(section_of(&store, 2, &("cronjobs", ("apps".into(), "x".into()))), "CronJobs");
+        assert_eq!(section_of(&store, 2, &("services", ("apps".into(), "gone".into()))), "ClusterIP");
+        assert_eq!(Panel::Workloads.pick_options(&store, None).unwrap().1[0], "StatefulSets");
+        assert!(Panel::Pods.pick_options(&store, None).is_none());
+    }
 }
 
 #[cfg(test)]

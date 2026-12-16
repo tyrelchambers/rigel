@@ -12,6 +12,7 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+mod list_controls;
 mod list_drawers;
 
 use crate::actions::{self, Action};
@@ -44,6 +45,8 @@ enum DrawerTab {
 #[derive(Clone, Copy)]
 enum Item {
     Header(usize),
+    /// A section of a page grouped by namespace, kind, type or class (index into `sections`).
+    Section(usize),
     Row(usize, bool),
 }
 
@@ -106,11 +109,20 @@ pub struct RigelApp {
     sort: HashMap<Panel, (usize, bool)>,
     grouped: bool,
     collapsed: HashMap<Panel, HashSet<usize>>,
+    /// The "Group:" choice per page (index into `Panel::group_bys`; 0 = health).
+    group_by: HashMap<Panel, usize>,
+    /// The page's kind or type filter (`Panel::pick_options`).
+    pick: HashMap<Panel, String>,
+    /// Section titles and row counts when grouped by something other than health.
+    sections: Vec<(String, usize)>,
+    collapsed_sections: HashMap<(Panel, usize), HashSet<String>>,
+    /// The open header dropdown or row menu on a list page.
+    list_menu: Option<list_controls::ListMenu>,
 
     rows: Vec<(usize, RowId)>,
     counts: Vec<usize>,
     items: Vec<Item>,
-    items_key: Option<(u64, Panel, String, Option<String>, Option<usize>, (usize, bool), bool, usize)>,
+    items_key: Option<(u64, Panel, String, Option<String>, Option<usize>, (usize, bool), bool, usize, u64)>,
     list_scroll: UniformListScrollHandle,
     cursor: Option<usize>,
 
@@ -428,6 +440,11 @@ impl RigelApp {
             sort: HashMap::new(),
             grouped: true,
             collapsed: HashMap::new(),
+            group_by: HashMap::new(),
+            pick: HashMap::new(),
+            sections: Vec::new(),
+            collapsed_sections: HashMap::new(),
+            list_menu: None,
             rows: Vec::new(),
             counts: Vec::new(),
             items: Vec::new(),
@@ -510,6 +527,7 @@ impl RigelApp {
             self.sort_of(),
             self.grouped,
             collapsed_hash,
+            self.controls_hash(),
         );
         if self.items_key.as_ref() == Some(&key) {
             return;
@@ -518,10 +536,11 @@ impl RigelApp {
         self.items_key = Some(key);
         let (sort, desc) = self.sort_of();
         let q = self.query.to_lowercase();
+        let by = self.group_by_of();
         let rows = panels::build(
             self.panel,
             &self.store,
-            &Filter { ns: self.ns.as_deref(), query: &q, sort, desc },
+            &Filter { ns: self.ns.as_deref(), query: &q, sort, desc, pick: self.pick.get(&self.panel).map(String::as_str), by_health: by == 0 },
         );
         let ngroups = self.panel.groups().len().max(1);
         let mut counts = vec![0; ngroups];
@@ -536,7 +555,23 @@ impl RigelApp {
             .filter(|(_, (g, _))| self.tab.is_none_or(|t| t == *g))
             .map(|(i, _)| i)
             .collect();
-        if self.grouped {
+        self.sections.clear();
+        if by > 0 {
+            let titles: Vec<String> = visible.iter().map(|&i| panels::section_of(&self.store, by, &rows[i].1)).collect();
+            let mut names = titles.clone();
+            names.sort();
+            names.dedup();
+            let shut = self.collapsed_sections.get(&(self.panel, by)).cloned().unwrap_or_default();
+            for name in names {
+                let members: Vec<usize> = visible.iter().zip(&titles).filter(|(_, t)| **t == name).map(|(i, _)| *i).collect();
+                let n = members.len();
+                items.push(Item::Section(self.sections.len()));
+                if !shut.contains(&name) {
+                    items.extend(members.into_iter().enumerate().map(|(j, ix)| Item::Row(ix, j + 1 == n)));
+                }
+                self.sections.push((name, n));
+            }
+        } else if self.grouped || !self.panel.group_bys().is_empty() {
             let mut i = 0;
             while i < visible.len() {
                 let g = rows[visible[i]].0;
@@ -588,6 +623,8 @@ impl RigelApp {
         self.tab = None;
         self.cursor = None;
         self.query.clear();
+        self.pick.remove(&p);
+        self.list_menu = None;
         self.launcher_open = false;
         self.ns_open = false;
         self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -726,6 +763,11 @@ impl RigelApp {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let before = self.panel;
+        if key == "escape" && self.list_menu.is_some() {
+            self.list_menu = None;
+            cx.notify();
+            return;
+        }
         if self.purge.is_none() && self.confirm.is_none() && self.catalog.read(cx).has_overlay() {
             if key == "escape" {
                 self.catalog.update(cx, |c, cx| c.escape(cx));
@@ -1718,7 +1760,8 @@ impl RigelApp {
         let header = self
             .page_header(info.title, Some(total))
             .child(search)
-            .when(self.panel.groups().len() > 1 && self.selected.is_none(), |d| {
+            .children(self.list_selects(cx))
+            .when(self.panel.group_bys().is_empty() && self.panel.groups().len() > 1 && self.selected.is_none(), |d| {
                 d.child(
                     ui::select("group", if self.grouped { "Group: Health" } else { "Group: None" }, 152., 36.).on_click(cx.listener(
                         |this, _, _, cx| {
@@ -1889,15 +1932,25 @@ impl RigelApp {
             .child(header)
             .child(tabs)
             .child(body)
+            .children(self.render_row_menu(cx))
             .into_any_element()
     }
 
     fn render_item(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.items[ix] {
-            Item::Header(g) => {
-                let collapsed = self.collapsed.get(&self.panel).map_or_else(|| self.panel.collapsed().contains(&g), |s| s.contains(&g));
-                let label = self.panel.groups().get(g).copied().unwrap_or("All");
-                let count = if g == usize::MAX { self.items.len() - 1 } else { self.counts[g] };
+            item @ (Item::Header(_) | Item::Section(_)) => {
+                let (label, count, collapsed): (SharedString, usize, bool) = match item {
+                    Item::Section(i) => {
+                        let (name, n) = &self.sections[i];
+                        (name.clone().into(), *n, self.section_collapsed(name))
+                    }
+                    _ => {
+                        let g = if let Item::Header(g) = item { g } else { 0 };
+                        let collapsed = self.collapsed.get(&self.panel).map_or_else(|| self.panel.collapsed().contains(&g), |s| s.contains(&g));
+                        let label = self.panel.groups().get(g).copied().unwrap_or("All");
+                        (label.into(), if g == usize::MAX { self.items.len() - 1 } else { self.counts[g] }, collapsed)
+                    }
+                };
                 div()
                     .id(("h", ix))
                     .w_full()
@@ -1923,9 +1976,15 @@ impl RigelApp {
                             .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(label))
                             .child(mono(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(count.to_string()))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let set = this.collapsed_set();
-                                if !set.remove(&g) {
-                                    set.insert(g);
+                                match item {
+                                    Item::Section(i) => this.toggle_section(i),
+                                    Item::Header(g) => {
+                                        let set = this.collapsed_set();
+                                        if !set.remove(&g) {
+                                            set.insert(g);
+                                        }
+                                    }
+                                    Item::Row(..) => {}
                                 }
                                 cx.notify();
                             })),
@@ -1941,8 +2000,13 @@ impl RigelApp {
                 };
                 let selected = self.selected.as_ref() == Some(&id);
                 let cursor = self.cursor == Some(ix);
+                let group = SharedString::from(format!("list-row-{ix}"));
+                let quick = self.row_quick_actions(ix, &id, group.clone(), cx);
+                let badge = (id.0 == "services" && self.forwarding(&id.1, cx)).then(|| icon("arrow-right-left", 12., t::accent()).into_any_element());
+                let menu_id = id.clone();
                 let inner = div()
                     .id(("r", ix))
+                    .group(group)
                     .flex_1()
                     .flex()
                     .items_center()
@@ -1956,7 +2020,8 @@ impl RigelApp {
                     .when(cursor && !selected, |d| d.bg(t::hover()))
                     .hover(|s| s.bg(t::hover()))
                     .cursor_pointer()
-                    .children(view.map(|v| self.row_contents(v)))
+                    .children(view.map(|v| self.row_contents(v, badge, quick)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| this.open_row_menu(menu_id.clone(), ev, cx)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.cursor = Some(ix);
                         let sel = Some(id.clone());
@@ -1989,7 +2054,9 @@ impl RigelApp {
         }
     }
 
-    fn row_contents(&self, v: RowView) -> impl IntoElement {
+    /// A row: dot, name (with an optional badge) over its subtitle, the hover
+    /// actions, then the page's cells.
+    fn row_contents(&self, v: RowView, badge: Option<AnyElement>, actions: Option<AnyElement>) -> impl IntoElement {
         let narrow = self.selected.is_some();
         let mut name = div()
             .flex()
@@ -2000,12 +2067,20 @@ impl RigelApp {
             .flex_basis(px(0.))
             .min_w(px(180.))
             .overflow_hidden()
-            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).truncate().child(v.name));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_w(px(0.))
+                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(v.name))
+                    .children(badge),
+            );
         if let Some((sub, c)) = v.sub {
             name = name.child(sans(11.).text_color(c).truncate().child(sub));
         }
         // Fixed-size row: a long subtitle truncates instead of pushing the columns right.
-        let mut row = div().flex().flex_1().w_full().overflow_hidden().items_center().gap(px(16.)).min_w(px(0.)).child(dot(v.dot, v.hollow)).child(name);
+        let mut row = div().flex().flex_1().w_full().overflow_hidden().items_center().gap(px(16.)).min_w(px(0.)).child(dot(v.dot, v.hollow)).child(name).children(actions);
         for cell in v.cells.into_iter().filter(|c| !narrow || c.keep_narrow()) {
             row = row.child(render_cell(cell));
         }
@@ -2246,6 +2321,7 @@ impl RigelApp {
         let (kind, key) = &id;
         let mut dot_color = t::fg3();
         let mut sub = String::new();
+        let mut chip: Option<gpui::Div> = None;
         let mut body = div().flex().flex_col();
         let mut buttons = div().flex().gap(px(8.));
         let mut raw: Option<&serde_json::Value> = None;
@@ -2300,7 +2376,7 @@ impl RigelApp {
                         })))
                     });
                 if self.drawer_tab == DrawerTab::Logs {
-                    return self.drawer_frame(dot_color, key, sub, buttons, self.render_logs(cx), cx);
+                    return self.drawer_frame(dot_color, key, None, sub, buttons, self.render_logs(cx), cx);
                 }
                 let mut containers = div().flex().flex_col().gap(px(10.));
                 for c in &p.containers {
@@ -2457,6 +2533,7 @@ impl RigelApp {
                 let ns = self.ns.clone();
                 let Some(p) = self.config_editors.update(cx, |e, cx| e.drawer(s, &id, ns, cx)) else { return self.drawer_gone(cx) };
                 dot_color = p.color;
+                chip = p.chip;
                 sub = p.sub;
                 buttons = p.buttons;
                 body = body.child(p.body);
@@ -2742,7 +2819,7 @@ impl RigelApp {
             }
         }
         let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body.flex_none()).into_any_element();
-        self.drawer_frame(dot_color, key, sub, buttons, content, cx)
+        self.drawer_frame(dot_color, key, chip, sub, buttons, content, cx)
     }
 
     /// FlowDrawer: the path a request takes, the pods behind it, other routes on the host.
@@ -2873,7 +2950,7 @@ impl RigelApp {
             body = body.child(div().flex().flex_col().gap(px(10.)).child(ui::section_title("Other routes on this host")).child(l));
         }
         let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body).into_any_element();
-        self.drawer_frame(color, &(ns.clone(), f.name()), sub, buttons, content, cx)
+        self.drawer_frame(color, &(ns.clone(), f.name()), None, sub, buttons, content, cx)
     }
 
     /// Open the assistant on a new thread with `prompt` (Electron's handoffToChat).
@@ -3138,7 +3215,7 @@ impl RigelApp {
 
         let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body.flex_none()).into_any_element();
         let key = key.clone();
-        self.drawer_frame(color, &key, sub, buttons, content, cx)
+        self.drawer_frame(color, &key, None, sub, buttons, content, cx)
     }
 
     fn action_button_owned(&self, id: impl Into<gpui::ElementId>, ic: &'static str, label: String, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -3165,7 +3242,10 @@ impl RigelApp {
             .into_any_element()
     }
 
-    fn drawer_frame(&self, color: Rgba, key: &Key, sub: String, buttons: gpui::Div, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    /// The drawer header (dot, name, namespace, optional status chip, close),
+    /// subtitle and toolbar over `content`.
+    #[allow(clippy::too_many_arguments)]
+    fn drawer_frame(&self, color: Rgba, key: &Key, chip: Option<gpui::Div>, sub: String, buttons: gpui::Div, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
             .flex_col()
@@ -3190,6 +3270,7 @@ impl RigelApp {
                             .child(dot(color, false))
                             .child(mono(16.).font_weight(FontWeight::BOLD).truncate().child(key.1.clone()))
                             .when(!key.0.is_empty(), |d| d.child(ns_pill(key.0.clone())))
+                            .children(chip)
                             .child(div().flex_1())
                             .child(icon_button("close", "x", 26., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                                 this.select(None);

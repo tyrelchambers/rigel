@@ -27,16 +27,7 @@ const KINDS: [&str; 10] = [
 use lp::panel_for;
 
 fn chip(text: &str, tone: Tone) -> gpui::Div {
-    sans(10.5)
-        .font_weight(FontWeight::MEDIUM)
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(px(3.))
-        .border_1()
-        .border_color(if tone == Tone::Inactive { t::border_strong() } else { tone.color().alpha(0.25) })
-        .bg(if tone == Tone::Inactive { t::white_a(0x0a) } else { tone.color().alpha(0.1) })
-        .text_color(tone.text())
-        .child(text.to_string())
+    ui::status_chip(text.to_string(), tone.color(), tone == Tone::Inactive)
 }
 
 /// A bordered list with dividers (the drawers' `CARD`).
@@ -349,39 +340,29 @@ impl RigelApp {
             _ => format!("Job, {created}"),
         };
 
-        let paused = v["spec"]["suspend"] == true;
+        let acts = crate::row_menu::workload_actions(kind, key, v, now);
+        let paused = acts.paused;
         let mut toolbar = div().flex().items_center().gap(px(8.));
-        if kind == "cronjobs" {
-            let run = Action { pod: Some(lp::trigger_job_name(name, now)), label: Some(format!("Run {name} now")), ..Action::named("triggerCronJob", ns, name) };
+        if let Some(run) = acts.run {
             toolbar = toolbar.child(self.confirm_button("wl-run", "play", "Run now", run, cx));
-            let toggle = Action {
-                label: Some(format!("{} cronjob {name}", if paused { "Resume" } else { "Suspend" })),
-                ..Action::named(if paused { "resumeCronJob" } else { "suspendCronJob" }, ns, name)
-            };
+        }
+        if let Some(toggle) = acts.toggle {
             toolbar = toolbar.child(self.confirm_button("wl-pause", if paused { "play" } else { "pause" }, if paused { "Resume" } else { "Suspend" }, toggle, cx));
         }
-        if kind == "statefulsets" || kind == "daemonsets" {
-            let restart = Action { resource_kind: Some(rk.into()), label: Some(format!("Restart {rk} {name}")), ..Action::named("restart", ns, name) };
+        if let Some(restart) = acts.restart {
             toolbar = toolbar.child(self.confirm_button("wl-restart", "rotate-cw", "Restart", restart, cx));
         }
-        if kind == "statefulsets" {
-            let scale = Action { resource_kind: Some(rk.into()), replicas: Some(lp::sts_desired(v)), ..Action::named("scale", ns, name) };
+        if let Some(scale) = acts.scale {
             toolbar = toolbar.child(self.confirm_button("wl-scale", "sliders-horizontal", "Scale", scale, cx));
         }
-        if kind == "statefulsets" || kind == "daemonsets" {
-            let selector: Vec<(String, String)> = v["spec"]["selector"]["matchLabels"]
-                .as_object()
-                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
-                .unwrap_or_default();
-            let (ns2, name2) = (ns.to_string(), name.to_string());
+        if acts.logs {
+            let (kind, key, v) = (kind, key.clone(), v.clone());
             toolbar = toolbar.child(ui::button("wl-logs", Some("scroll-text"), "Logs").on_click(cx.listener(move |this, _, _, cx| {
-                this.logs_page.update(cx, |p, _| p.open(kind, &ns2, &name2, selector.clone()));
-                this.navigate(Panel::Logs);
+                this.open_workload_logs(kind, &key, &v, cx);
                 cx.notify();
             })));
         }
-        let delete = Action { resource_kind: Some(rk.into()), destructive: Some(true), label: Some(format!("Delete {rk} {name}")), ..Action::named("deleteWorkload", ns, name) };
-        toolbar = toolbar.child(self.confirm_button("wl-delete", "trash-2", "Delete", delete, cx));
+        toolbar = toolbar.child(self.confirm_button("wl-delete", "trash-2", "Delete", acts.delete, cx));
 
         let mut body: Vec<AnyElement> = Vec::new();
         if kind == "cronjobs" {
@@ -740,7 +721,7 @@ impl RigelApp {
         let (ns, name) = (key.0.as_str(), key.1.as_str());
         let mut sub = vec![lp::type_label(v).to_string()];
         sub.extend(lp::ts(v, &["metadata", "creationTimestamp"]).map(|c| format!("created {}", lp::fuzzy_rel(c, now))));
-        let delete = Action { resource_kind: Some("service".into()), destructive: Some(true), label: Some(format!("Delete service {name}")), ..Action::named("deleteResource", ns, name) };
+        let delete = crate::row_menu::delete_action(s, "services", key);
         let toolbar = div().flex().items_center().gap(px(8.)).child(self.confirm_button("svc-delete", "trash-2", "Delete", delete, cx));
 
         let mut body: Vec<AnyElement> = vec![self.render_forward_ports(key, v, cx)];

@@ -38,6 +38,8 @@ pub enum ConfigEvent {
 /// What the app's drawer frame needs from a drawer.
 pub struct DrawerParts {
     pub color: Rgba,
+    /// "Missing", "Rejected", "Expired"…: the summary's status, beside the name.
+    pub chip: Option<gpui::Div>,
     pub sub: String,
     pub buttons: gpui::Div,
     pub body: gpui::Div,
@@ -446,9 +448,9 @@ impl ConfigEditors {
         ui::button(id, Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::AskRigel(prompt.clone()))))
     }
 
-    fn delete_button(&self, what: &'static str, label: &str, key: &Key, notice: Option<String>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let a = Action { resource_kind: Some(what.into()), destructive: Some(true), label: Some(format!("Delete {label} {}", key.1)), notice, ..Action::named("deleteResource", &key.0, &key.1) };
-        ui::button(SharedString::from(format!("cfg-delete-{what}")), Some("trash-2"), "Delete").on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::Confirm(a.clone()))))
+    fn delete_button(&self, store: &Store, kind: &str, key: &Key, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let a = crate::row_menu::delete_action(store, kind, key);
+        ui::button(SharedString::from(format!("cfg-delete-{kind}")), Some("trash-2"), "Delete").on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::Confirm(a.clone()))))
     }
 
     fn problem(&self, sm: &cu::Summary, action: Option<gpui::Stateful<gpui::Div>>) -> Option<gpui::Div> {
@@ -518,7 +520,7 @@ impl ConfigEditors {
             .flex_col()
             .children(self.problem(&sm, Some(create("cfg-create-problem", "Create it", cx))))
             .child(self.consumers_section("Needed by", &key.0, &consumers, Tone::Failing, cx));
-        DrawerParts { color: t::bad(), sub: format!("Needed by {}", plural(consumers.len(), "app")), buttons, body }
+        DrawerParts { color: t::bad(), chip: status_chip(&sm), sub: format!("Needed by {}", plural(consumers.len(), "app")), buttons, body }
     }
 
     fn configmap_drawer(&mut self, store: &Store, key: &Key, v: &Value, cx: &mut Context<Self>) -> DrawerParts {
@@ -532,9 +534,6 @@ impl ConfigEditors {
         let live = v.clone();
         let yaml = object_yaml(v);
         let (yaml2, name) = (yaml.clone(), key.1.clone());
-        let notice = (!consumers.is_empty()).then(|| {
-            format!("{} {} it and won't start again without it.", consumers.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "), if consumers.len() == 1 { "reads" } else { "read" })
-        });
         let buttons = div()
             .flex()
             .flex_wrap()
@@ -556,7 +555,7 @@ impl ConfigEditors {
                 })
                 .detach();
             })))
-            .child(self.delete_button("configmap", "ConfigMap", key, notice, cx));
+            .child(self.delete_button(store, "configmaps", key, cx));
 
         let mut list = list_box();
         for (i, k) in keys.iter().enumerate() {
@@ -585,7 +584,7 @@ impl ConfigEditors {
             }
             body = body.child(section("After you edit", sans(12.).text_color(t::fg2()).line_height(px(18.)).child(text.trim_end().to_string())));
         }
-        DrawerParts { color: if sm.tone == Tone::Inactive { t::fg3() } else { sm.tone.color() }, sub: sub.join(", "), buttons, body }
+        DrawerParts { color: if sm.tone == Tone::Inactive { t::fg3() } else { sm.tone.color() }, chip: status_chip(&sm), sub: sub.join(", "), buttons, body }
     }
 
     fn cm_key_row(&self, cm: &Value, k: &str, i: usize, cx: &mut Context<Self>) -> gpui::Div {
@@ -647,9 +646,6 @@ impl ConfigEditors {
         }
         let live = v.clone();
         let live2 = v.clone();
-        let notice = (!consumers.is_empty()).then(|| {
-            format!("{} {} it and will fail without it.", consumers.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "), if consumers.len() == 1 { "uses" } else { "use" })
-        });
         let shown = self.shown;
         let buttons = div()
             .flex()
@@ -661,7 +657,7 @@ impl ConfigEditors {
                 this.shown = !this.shown;
                 cx.notify();
             })))
-            .child(self.delete_button("secret", "Secret", key, notice, cx));
+            .child(self.delete_button(store, "secrets", key, cx));
         let update = (sm.status.as_deref() == Some("Rejected"))
             .then(|| ui::button("cfg-update-login", Some("pencil"), "Update login").on_click(cx.listener(move |this, _, _, cx| this.edit_secret(Some(live2.clone()), None, cx))));
 
@@ -734,7 +730,7 @@ impl ConfigEditors {
             details = details.child(kv("Created", sans(12.).flex_1().child(ago_words(c, now)).into_any_element()));
         }
         body = body.child(section("Details", details));
-        DrawerParts { color: if sm.tone == Tone::Inactive { t::fg3() } else { sm.tone.color() }, sub: sub.join(", "), buttons, body }
+        DrawerParts { color: if sm.tone == Tone::Inactive { t::fg3() } else { sm.tone.color() }, chip: status_chip(&sm), sub: sub.join(", "), buttons, body }
     }
 
     fn ingress_drawer(&mut self, store: &Store, key: &Key, v: &Value, now: chrono::DateTime<Utc>, cx: &mut Context<Self>) -> DrawerParts {
@@ -756,7 +752,7 @@ impl ConfigEditors {
         }
         buttons = buttons
             .child(ui::button("cfg-edit", Some("pencil"), "Edit").on_click(cx.listener(move |this, _, _, cx| this.edit_ingress(&live, cx))))
-            .child(self.delete_button("ingress", "ingress", key, None, cx));
+            .child(self.delete_button(store, "ingresses", key, cx));
 
         // Routes, one box per host.
         let mut route_hosts: Vec<&str> = Vec::new();
@@ -867,7 +863,7 @@ impl ConfigEditors {
             .child(section("Routes", routes))
             .child(section("HTTPS", https))
             .child(section("Details", details));
-        DrawerParts { color: sm.base.tone.color(), sub: sub.join(", "), buttons, body }
+        DrawerParts { color: sm.base.tone.color(), chip: status_chip(&sm.base), sub: sub.join(", "), buttons, body }
     }
 
     // ── editor overlay ─────────────────────────────────────────────────────
@@ -1588,4 +1584,9 @@ fn danger_button(id: SharedString, label: Option<&'static str>) -> gpui::Statefu
         .hover(|d| d.bg(rgba_alpha(c, 0.2)))
         .child(icon(if label.is_some() { "trash-2" } else { "x" }, 13., c))
         .children(label)
+}
+
+/// The drawer header's chip for a summary's status, if it has one.
+fn status_chip(sm: &cu::Summary) -> Option<gpui::Div> {
+    sm.status.as_ref().map(|s| ui::status_chip(s.clone(), sm.tone.color(), sm.tone == Tone::Inactive))
 }

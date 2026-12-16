@@ -1,0 +1,231 @@
+//! The shared list page's header selects ("Group:", "All kinds", "All
+//! types"), row hover actions and right-click menu (ResourceRow.tsx), all
+//! driven by `Panel::group_bys`, `Panel::pick_options` and `row_menu`.
+//! Every mutation goes through the confirm sheet.
+
+use chrono::Utc;
+use gpui::{ClickEvent, MouseDownEvent, Pixels, Point, anchored, deferred};
+use serde_json::Value;
+
+use super::*;
+use crate::row_menu::{self, Act};
+
+#[derive(Clone, PartialEq)]
+pub(super) enum ListMenu {
+    /// The "Group:" dropdown.
+    Group,
+    /// The kind or type filter dropdown.
+    Pick,
+    /// A row's menu, opened at this window position.
+    Row(RowId, Point<Pixels>),
+}
+
+impl RigelApp {
+    pub(super) fn group_by_of(&self) -> usize {
+        self.group_by.get(&self.panel).copied().filter(|b| *b < self.panel.group_bys().len()).unwrap_or(0)
+    }
+
+    /// Changes in the header selects and section folds, for the list cache key.
+    pub(super) fn controls_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let by = self.group_by_of();
+        by.hash(&mut h);
+        self.pick.get(&self.panel).hash(&mut h);
+        let mut shut: Vec<&String> = self.collapsed_sections.get(&(self.panel, by)).into_iter().flatten().collect();
+        shut.sort();
+        shut.hash(&mut h);
+        h.finish()
+    }
+
+    pub(super) fn section_collapsed(&self, name: &str) -> bool {
+        self.collapsed_sections.get(&(self.panel, self.group_by_of())).is_some_and(|s| s.contains(name))
+    }
+
+    pub(super) fn toggle_section(&mut self, i: usize) {
+        let Some((name, _)) = self.sections.get(i).cloned() else { return };
+        let set = self.collapsed_sections.entry((self.panel, self.group_by_of())).or_default();
+        if !set.remove(&name) {
+            set.insert(name);
+        }
+    }
+
+    /// The Logs page on a StatefulSet's or DaemonSet's pods.
+    pub(super) fn open_workload_logs(&mut self, kind: &str, key: &Key, v: &Value, cx: &mut Context<Self>) {
+        let selector: Vec<(String, String)> = v["spec"]["selector"]["matchLabels"]
+            .as_object()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
+            .unwrap_or_default();
+        self.logs_page.update(cx, |p, _| p.open(kind, &key.0, &key.1, selector));
+        self.navigate(Panel::Logs);
+    }
+
+    /// Whether a running port-forward targets this service (the row's badge).
+    pub(super) fn forwarding(&self, key: &Key, cx: &App) -> bool {
+        let Some(v) = self.store.of("services").get(key) else { return false };
+        let fw = self.forwards.read(cx);
+        v["spec"]["ports"].as_array().into_iter().flatten().filter_map(|p| p["port"].as_u64()).any(|port| {
+            fw.find(&key.0, "svc", &key.1, port as u16).is_some_and(|f| f.status == FwdStatus::Running)
+        })
+    }
+
+    fn run_row_act(&mut self, id: RowId, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        self.list_menu = None;
+        let (kind, key) = id.clone();
+        let live = self.store.of(kind.trim_end_matches("-missing")).get(&key).cloned();
+        match act {
+            Act::Confirm(a) => actions::open_confirm(self, a, window, cx),
+            Act::Ask(prompt) => self.ask_rigel(prompt, cx),
+            Act::Logs => {
+                if let Some(v) = live {
+                    self.open_workload_logs(kind, &key, &v, cx);
+                }
+            }
+            Act::Forward(port) => {
+                if !self.source.demo && self.forwards.read(cx).find(&key.0, "svc", &key.1, port).is_none() {
+                    let ctx = self.kube_context();
+                    self.forwards.update(cx, |f, cx| f.start(&ctx, &key.0, "svc", &key.1, port, cx));
+                }
+                // The drawer shows the forward's address and Stop.
+                self.select(Some(id));
+            }
+            Act::OpenSite(url) => cx.open_url(&url),
+            Act::Edit => {
+                let ns = self.ns.clone();
+                self.config_editors.update(cx, |e, cx| match kind {
+                    "configmaps" => e.edit_configmap(live, None, None, cx),
+                    "configmaps-missing" => e.edit_configmap(None, Some(key), ns, cx),
+                    "secrets" => e.edit_secret(live, None, cx),
+                    "secrets-missing" => e.edit_secret(None, Some(key), cx),
+                    _ => {
+                        if let Some(v) = live {
+                            e.edit_ingress(&v, cx)
+                        }
+                    }
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// The header's kind/type filter and "Group:" select, where Electron has them.
+    pub(super) fn list_selects(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        if let Some((all, options)) = self.panel.pick_options(&self.store, self.ns.as_deref()) {
+            let current = self.pick.get(&self.panel);
+            let label = current.cloned().unwrap_or_else(|| all.to_string());
+            let mut choices = vec![(all.to_string(), current.is_none())];
+            choices.extend(options.into_iter().map(|o| {
+                let on = current == Some(&o);
+                (o, on)
+            }));
+            out.push(self.dropdown(ListMenu::Pick, "list-pick", label, 176., choices, cx));
+        }
+        let bys = self.panel.group_bys();
+        if bys.len() > 1 {
+            let by = self.group_by_of();
+            let choices = bys.iter().enumerate().map(|(i, b)| (format!("Group: {b}"), i == by)).collect();
+            out.push(self.dropdown(ListMenu::Group, "list-group", format!("Group: {}", bys[by]), 160., choices, cx));
+        }
+        out
+    }
+
+    fn dropdown(&self, which: ListMenu, id: &'static str, label: String, w: f32, choices: Vec<(String, bool)>, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.list_menu.as_ref() == Some(&which);
+        let w2 = which.clone();
+        let trigger = ui::select(id, label, w, 36.).on_click(cx.listener(move |this, _, _, cx| {
+            this.list_menu = if this.list_menu.as_ref() == Some(&w2) { None } else { Some(w2.clone()) };
+            cx.notify();
+        }));
+        let mut wrap = div().relative().flex_none().child(trigger);
+        if open {
+            let mut menu = ui::menu_box(SharedString::from(format!("{id}-menu")), w).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.list_menu = None;
+                cx.notify();
+            }));
+            for (i, (text, on)) in choices.into_iter().enumerate() {
+                let which = which.clone();
+                let value = text.clone();
+                menu = menu.child(ui::menu_item((id, i), None, text, false, on).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        match which {
+                            ListMenu::Group => {
+                                this.group_by.insert(this.panel, i);
+                            }
+                            _ if i == 0 => {
+                                this.pick.remove(&this.panel);
+                            }
+                            _ => {
+                                this.pick.insert(this.panel, value.clone());
+                            }
+                        }
+                        this.tab = None;
+                        this.list_menu = None;
+                        this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        cx.notify();
+                    }),
+                ));
+            }
+            wrap = wrap.child(div().absolute().top(gpui::relative(1.)).left_0().child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(div().pt(px(4.)).child(menu))).with_priority(2)));
+        }
+        wrap.into_any_element()
+    }
+
+    /// A row's hover buttons and "More" button, shown while the pointer is over
+    /// the row (or its menu is open). None for kinds without actions.
+    pub(super) fn row_quick_actions(&self, ix: usize, id: &RowId, group: SharedString, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = row_menu::for_row(&self.store, id, Utc::now())?;
+        let open = matches!(&self.list_menu, Some(ListMenu::Row(r, _)) if r == id);
+        let mut el = div().flex().flex_none().items_center().opacity(if open { 1. } else { 0. }).group_hover(group, |s| s.opacity(1.));
+        for (qi, q) in m.quick.into_iter().enumerate() {
+            let (id, act) = (id.clone(), q.act);
+            el = el.child(icon_button(("rq", ix * 8 + qi), q.icon, 24., t::fg2()).on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.run_row_act(id.clone(), act.clone(), window, cx);
+            })));
+        }
+        let id = id.clone();
+        el = el.child(icon_button(("rm", ix), "ellipsis", 24., t::fg2()).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.list_menu = if matches!(&this.list_menu, Some(ListMenu::Row(r, _)) if *r == id) { None } else { Some(ListMenu::Row(id.clone(), ev.position())) };
+            cx.notify();
+        })));
+        Some(el.into_any_element())
+    }
+
+    /// Right-click on a row opens its menu at the pointer.
+    pub(super) fn open_row_menu(&mut self, id: RowId, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        if row_menu::for_row(&self.store, &id, Utc::now()).is_some() {
+            self.list_menu = Some(ListMenu::Row(id, ev.position));
+            cx.notify();
+        }
+    }
+
+    /// The open row menu, floating at the point it was opened from.
+    pub(super) fn render_row_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(ListMenu::Row(id, at)) = &self.list_menu else { return None };
+        let m = row_menu::for_row(&self.store, id, Utc::now())?;
+        let mut menu = ui::menu_box("row-menu", 200.).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.list_menu = None;
+            cx.notify();
+        }));
+        for (gi, group) in m.menu.into_iter().enumerate() {
+            if gi > 0 {
+                menu = menu.child(ui::menu_separator());
+            }
+            for (ei, entry) in group.into_iter().enumerate() {
+                let (id, act) = (id.clone(), entry.act);
+                menu = menu.child(ui::menu_item(("row-mi", gi * 16 + ei), Some(entry.icon), entry.label, entry.destructive, false).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.run_row_act(id.clone(), act.clone(), window, cx);
+                    }),
+                ));
+            }
+        }
+        Some(deferred(anchored().position(*at).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(2).into_any_element())
+    }
+}

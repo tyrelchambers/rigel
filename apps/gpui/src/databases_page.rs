@@ -553,7 +553,7 @@ impl RigelApp {
         }
 
         let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body.flex_none()).into_any_element();
-        self.drawer_frame(color, &key, sub, buttons, content, cx)
+        self.drawer_frame(color, &key, None, sub, buttons, content, cx)
     }
 }
 

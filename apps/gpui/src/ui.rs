@@ -471,3 +471,59 @@ pub fn slide_drawer(id: impl Into<gpui::ElementId>, content: gpui::AnyElement) -
         })
         .into_any_element()
 }
+
+/// A status chip beside a drawer's name (DetailDrawer's TONE_CHIP): a tinted
+/// border and fill in the tone's colour, or neutral for inactive tones.
+pub fn status_chip(text: impl Into<SharedString>, color: Rgba, inactive: bool) -> Div {
+    sans(10.5)
+        .flex_none()
+        .font_weight(FontWeight::MEDIUM)
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(if inactive { t::border_strong() } else { color.alpha(0.25) })
+        .bg(if inactive { t::white_a(0x0a) } else { color.alpha(0.1) })
+        .text_color(if inactive { t::fg2() } else { color })
+        .child(text.into())
+}
+
+/// The floating box of a dropdown or context menu. The caller closes it with
+/// `on_mouse_down_out` and positions it with `anchored`.
+pub fn menu_box(id: impl Into<gpui::ElementId>, min_w: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .occlude()
+        .min_w(px(min_w))
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .p(px(4.))
+        .rounded(px(8.))
+        .bg(t::elevated())
+        .border_1()
+        .border_color(t::border_strong())
+        .shadow_lg()
+        .flex()
+        .flex_col()
+}
+
+/// One menu entry: optional icon, label, red when destructive, a check when chosen.
+pub fn menu_item(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>, destructive: bool, checked: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(8.))
+        .py(px(6.))
+        .rounded(px(5.))
+        .cursor_pointer()
+        .hover(|s| s.bg(t::hover()))
+        .children(icon_name.map(|n| icon(n, 13., if destructive { t::bad() } else { t::fg2() })))
+        .child(sans(12.).flex_1().whitespace_nowrap().text_color(if destructive { t::bad() } else { t::fg() }).child(label.into()))
+        .when(checked, |d| d.child(icon("check", 13., t::accent())))
+}
+
+pub fn menu_separator() -> Div {
+    div().h(px(1.)).my(px(4.)).bg(t::border())
+}

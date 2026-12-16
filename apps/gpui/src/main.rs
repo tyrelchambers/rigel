@@ -33,6 +33,7 @@ mod purge;
 mod rbac;
 mod rbac_page;
 mod rbac_policy;
+mod row_menu;
 mod repo_fix;
 mod settings_page;
 mod accounts;
