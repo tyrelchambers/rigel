@@ -206,16 +206,7 @@ impl Pod {
             .as_object()
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
             .unwrap_or_default();
-        // What the scheduler counts (kubectl describe node): a missing request
-        // defaults to the limit, init containers count by their max, plus overhead.
-        let req = |x: &Value, k: &str| -> f32 {
-            let q = x["resources"]["requests"][k].as_str().or_else(|| x["resources"]["limits"][k].as_str());
-            q.map(|q| if k == "cpu" { crate::source::cpu_milli(q) } else { crate::source::mem_mi(q) }).unwrap_or(0.0)
-        };
-        let sum = |k: &str| v["spec"]["containers"].as_array().into_iter().flatten().map(|x| req(x, k)).sum::<f32>();
-        let init = |k: &str| v["spec"]["initContainers"].as_array().into_iter().flatten().map(|x| req(x, k)).fold(0.0f32, f32::max);
-        let overhead = |k: &str| v["spec"]["overhead"][k].as_str().map(|q| if k == "cpu" { crate::source::cpu_milli(q) } else { crate::source::mem_mi(q) }).unwrap_or(0.0);
-        let requests = (sum("cpu").max(init("cpu")) + overhead("cpu"), sum("memory").max(init("memory")) + overhead("memory"));
+        let requests = (pod_request(v, "cpu"), pod_request(v, "memory"));
         Pod {
             requests,
             refs,
@@ -469,5 +460,49 @@ pub fn split_image(image: &str) -> (&str, &str) {
     match image.rsplit_once(':') {
         Some((repo, tag)) if !tag.contains('/') => (repo, tag),
         _ => (image, "latest"),
+    }
+}
+
+/// What the scheduler counts for one resource (kubectl describe node): a
+/// missing request defaults to the limit; native sidecars (init containers
+/// with restartPolicy Always) run alongside the app containers, so they add to
+/// the sum and to every regular init container that starts after them; then
+/// the larger of the two, plus pod overhead.
+pub fn pod_request(v: &Value, k: &str) -> f32 {
+    let qty = |q: &str| if k == "cpu" { crate::source::cpu_milli(q) } else { crate::source::mem_mi(q) };
+    let req = |x: &Value| -> f32 {
+        let q = x["resources"]["requests"][k].as_str().or_else(|| x["resources"]["limits"][k].as_str());
+        q.map(qty).unwrap_or(0.0)
+    };
+    let mut sidecars = 0.0f32;
+    let mut init_max = 0.0f32;
+    for x in v["spec"]["initContainers"].as_array().into_iter().flatten() {
+        if x["restartPolicy"].as_str() == Some("Always") {
+            sidecars += req(x);
+            init_max = init_max.max(sidecars);
+        } else {
+            init_max = init_max.max(sidecars + req(x));
+        }
+    }
+    let app: f32 = v["spec"]["containers"].as_array().into_iter().flatten().map(req).sum();
+    let overhead = v["spec"]["overhead"][k].as_str().map(qty).unwrap_or(0.0);
+    (app + sidecars).max(init_max) + overhead
+}
+
+#[cfg(test)]
+mod request_tests {
+    #[test]
+    fn counts_native_sidecars() {
+        let v = serde_json::json!({"spec": {
+            "initContainers": [
+                {"name": "bootstrap", "resources": {"requests": {"cpu": "100m"}}},
+                {"name": "barman", "restartPolicy": "Always", "resources": {"requests": {"cpu": "500m", "memory": "64Mi"}}},
+                {"name": "late", "resources": {"requests": {"cpu": "2"}}}
+            ],
+            "containers": [{"name": "pg", "resources": {"requests": {"cpu": "1", "memory": "1Gi"}}}],
+            "overhead": {"cpu": "50m"}
+        }});
+        assert_eq!(super::pod_request(&v, "cpu"), 2550.0);
+        assert_eq!(super::pod_request(&v, "memory"), 1088.0);
     }
 }

@@ -77,6 +77,7 @@ pub struct RigelApp {
     helm_tools: Entity<crate::helm_page::HelmTools>,
     catalog: Entity<crate::catalog_page::Catalog>,
     settings: Entity<crate::settings_page::Settings>,
+    apply: Entity<crate::apply_page::ApplyYaml>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -227,6 +228,12 @@ impl RigelApp {
         }));
         let settings = cx.new(crate::settings_page::Settings::new);
         subs.push(cx.observe(&settings, |_, _, cx| cx.notify()));
+        let apply = cx.new(crate::apply_page::ApplyYaml::new);
+        subs.push(cx.observe(&apply, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&apply, window, |this, _, ev: &crate::apply_page::ApplyEvent, window, cx| {
+            let crate::apply_page::ApplyEvent::Confirm(action) = ev;
+            actions::open_confirm(this, action.clone(), window, cx);
+        }));
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
@@ -286,6 +293,7 @@ impl RigelApp {
             helm_tools,
             catalog,
             settings,
+            apply,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -774,6 +782,11 @@ impl Render for RigelApp {
                 let header = self.page_header("Apps", None);
                 let store = &self.store;
                 self.catalog.update(cx, |c, cx| c.render_page(store, header, cx))
+            }
+            Panel::Apply => {
+                let header = self.page_header("Apply YAML", None);
+                let (ctx, demo) = (self.kube_context(), self.is_demo());
+                self.apply.update(cx, |a, cx| a.render_page(ctx, demo, header, cx))
             }
             Panel::Settings => {
                 let header = self.page_header("Settings", None);

@@ -131,7 +131,8 @@ impl TextInput {
 
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = text.into();
-        let n = self.content.len();
+        // Editors open a loaded file at the top; fields keep the cursor at the end.
+        let n = if self.enter_newline { 0 } else { self.content.len() };
         self.selected_range = n..n;
         self.selection_reversed = false;
         self.marked_range = None;

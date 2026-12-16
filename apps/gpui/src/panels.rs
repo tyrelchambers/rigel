@@ -35,6 +35,7 @@ pub enum Panel {
     /// Pages that need mutations, an agent or a server: not in this prototype.
     Apps,
     Helm,
+    Apply,
     Logs,
     Settings,
 }
@@ -47,7 +48,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 20] = [
+    pub const ALL: [Panel; 21] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -66,6 +67,7 @@ impl Panel {
         Panel::Databases,
         Panel::Apps,
         Panel::Helm,
+        Panel::Apply,
         Panel::Logs,
         Panel::Settings,
     ];
@@ -91,6 +93,7 @@ impl Panel {
             Panel::Databases => i("Databases", "database", "Workloads", "Search name or engine"),
             Panel::Apps => i("Apps", "package", "Tools", ""),
             Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
+            Panel::Apply => i("Apply YAML", "file-plus", "Tools", ""),
             Panel::Logs => i("Logs", "scroll-text", "Tools", ""),
             Panel::Settings => i("Settings", "settings", "Tools", ""),
         }
@@ -101,7 +104,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Logs | Panel::Settings)
+        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::Logs | Panel::Settings)
     }
 
     /// Kinds this page needs watched.
