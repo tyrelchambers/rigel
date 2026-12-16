@@ -74,6 +74,7 @@ pub struct RigelApp {
     pub(crate) purge: Option<crate::purge::PurgeSheet>,
     pub(crate) fix: Option<crate::repo_fix::FixSheet>,
     logs_page: Entity<LogsPage>,
+    helm_tools: Entity<crate::helm_page::HelmTools>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -207,6 +208,12 @@ impl RigelApp {
         let logs_page = cx.new(|cx| LogsPage::new(source.clone(), window, cx));
         let mut subs = subs;
         subs.push(cx.observe(&logs_page, |_, _, cx| cx.notify()));
+        let helm_tools = cx.new(crate::helm_page::HelmTools::new);
+        subs.push(cx.observe(&helm_tools, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe(&helm_tools, |this, _, ev: &crate::helm_page::HelmEvent, cx| {
+            let crate::helm_page::HelmEvent::Finished(cmd, ok, out) = ev;
+            this.action_finished(cmd, *ok, out, cx);
+        }));
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
@@ -263,6 +270,7 @@ impl RigelApp {
             purge: None,
             fix: None,
             logs_page,
+            helm_tools,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -567,6 +575,12 @@ impl RigelApp {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let before = self.panel;
+        if self.helm_tools.read(cx).sheet.is_some() {
+            if key == "escape" {
+                self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
+            }
+            return;
+        }
         if self.fix.is_some() {
             if key == "escape" {
                 crate::repo_fix::close(self, window, cx);
@@ -723,6 +737,18 @@ impl Render for RigelApp {
                     p.render_page(cx)
                 })
             }
+            Panel::Helm if self.helm_tools.read(cx).tab != crate::helm_page::Tab::Releases => {
+                let (ctx, demo) = (self.kube_context(), self.is_demo());
+                let tabs = self.helm_tabs(cx);
+                let body = self.helm_tools.update(cx, |h, cx| h.render_tab(ctx, demo, cx));
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .child(self.page_header("Helm", None).child(tabs).border_b_1().border_color(t::border()))
+                    .child(body)
+                    .into_any_element()
+            }
             p if p.is_list() => self.render_list_page(cx),
             _ => self.render_placeholder(),
         };
@@ -785,6 +811,9 @@ impl Render for RigelApp {
         }
         if let Some(f) = &self.fix {
             root = root.child(crate::repo_fix::render(f, cx));
+        }
+        if let Some(sheet) = self.helm_tools.update(cx, |h, cx| h.render_sheet(cx)) {
+            root = root.child(sheet);
         }
         root
     }
@@ -1399,6 +1428,7 @@ impl RigelApp {
             );
 
         let total = self.rows.len();
+        let helm_tabs = (self.panel == Panel::Helm).then(|| self.helm_tabs(cx));
         let header = self
             .page_header(info.title, Some(total))
             .child(search)
@@ -1440,7 +1470,8 @@ impl RigelApp {
                         e.1 = !e.1;
                         cx.notify();
                     })),
-            );
+            )
+            .children(helm_tabs);
 
         // Filter tabs.
         let mut tabs = div()
@@ -2178,6 +2209,37 @@ impl RigelApp {
         cx.notify();
     }
 
+    /// Releases / Browse charts / Install chart (HelmPanel's TabBar).
+    fn helm_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::helm_page::{Tab, tab_label};
+        let cur = self.helm_tools.read(cx).tab;
+        let mut bar = div().flex().items_center().gap(px(2.)).p(px(3.)).rounded(px(7.)).bg(t::sunken()).border_1().border_color(t::border());
+        for (i, tab) in [Tab::Releases, Tab::Browse, Tab::Install].into_iter().enumerate() {
+            let (ic, label) = tab_label(tab);
+            let active = tab == cur;
+            bar = bar.child(
+                div()
+                    .id(("helm-tab", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(28.))
+                    .px(px(10.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(t::elevated()))
+                    .child(icon(ic, 13., if active { t::fg() } else { t::fg2() }))
+                    .child(sans(12.).text_color(if active { t::fg() } else { t::fg2() }).child(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.helm_tools.update(cx, |h, cx| h.set_tab(tab, cx));
+                        this.select(None);
+                        cx.notify();
+                    })),
+            );
+        }
+        bar
+    }
+
     fn helm_action(kind: &str, r: &crate::helm::Release, revision: Option<i64>) -> Action {
         Action { revision, ..Action::named(kind, &r.namespace, &r.name) }
     }
@@ -2211,9 +2273,17 @@ impl RigelApp {
                 format!("Explain what helm release {} in namespace {} does and its current state.", r.name, r.namespace)
             }
         );
-        let mut buttons = div().flex().flex_wrap().gap(px(8.)).child(ui::button("helm-ask", Some("sparkles"), "Ask Rigel").on_click(
-            cx.listener(move |this, _, _, cx| this.ask_rigel(ask_prompt.clone(), cx)),
-        ));
+        let up = r.clone();
+        let mut buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(ui::button("helm-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask_prompt.clone(), cx))))
+            .child(ui::button("helm-upgrade", Some("arrow-up"), "Upgrade").on_click(cx.listener(move |this, _, _, cx| {
+                this.helm_tools.update(cx, |h, cx| h.prefill_release(&up, cx));
+                this.select(None);
+                cx.notify();
+            })));
         if let Some(rev) = target {
             buttons = buttons.child(self.action_button_owned(
                 "helm-rollback",

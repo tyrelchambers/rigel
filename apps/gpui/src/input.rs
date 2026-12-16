@@ -92,8 +92,14 @@ impl TextInput {
         self.multiline = Some((min_lines.max(1), max_lines.max(min_lines.max(1))));
     }
 
+    /// A multi-line editor where Enter inserts a newline (Shift+Enter too).
+    pub fn set_enter_newline(&mut self, on: bool) {
+        self.enter_newline = on;
+    }
+
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         TextInput {
+            enter_newline: false,
             multiline: None,
             wrapped: Vec::new(),
             line_height: px(0.),
@@ -135,6 +141,8 @@ impl TextInput {
 }
 
 pub struct TextInput {
+    /// Editor mode (YAML values): Enter adds a line instead of submitting.
+    enter_newline: bool,
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
@@ -973,7 +981,13 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(|_, _: &Submit, _, cx| cx.emit(InputEvent::Submit)))
+            .on_action(cx.listener(|this, _: &Submit, window, cx| {
+                if this.enter_newline && this.multiline.is_some() {
+                    this.replace_text_in_range(None, "\n", window, cx);
+                } else {
+                    cx.emit(InputEvent::Submit)
+                }
+            }))
             .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(InputEvent::Cancel)))
             .on_action(cx.listener(|this, _: &Up, window, cx| {
                 if !this.vertical(-1., window, cx) {
