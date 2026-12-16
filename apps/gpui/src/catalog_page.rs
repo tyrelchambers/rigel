@@ -1996,7 +1996,7 @@ fn kv(label: &'static str, value: gpui::Div) -> gpui::Div {
     div().flex().flex_col().gap(px(3.)).min_w(px(0.)).child(sans(10.5).text_color(t::fg3()).child(label)).child(value)
 }
 
-fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
+pub(crate) fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -2013,11 +2013,11 @@ fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
         .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
 }
 
-fn field(label: &'static str, e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
+pub(crate) fn field(label: &'static str, e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
     div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(sans(11.).text_color(t::fg2()).child(label)).child(input_box(e, mono_font))
 }
 
-fn primary(id: &'static str, label: String, enabled: bool) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn primary(id: &'static str, label: String, enabled: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex()
@@ -2033,11 +2033,11 @@ fn primary(id: &'static str, label: String, enabled: bool) -> gpui::Stateful<gpu
         .child(label)
 }
 
-fn wiz_footer() -> gpui::Div {
+pub(crate) fn wiz_footer() -> gpui::Div {
     div().flex().items_center().gap(px(8.)).px(px(20.)).py(px(12.)).border_t_1().border_color(t::border())
 }
 
-fn modal(id: &'static str, width: f32, cx: &mut Context<Catalog>, content: gpui::Div, on_close: impl Fn(&mut Catalog, &mut Context<Catalog>) + 'static) -> AnyElement {
+pub(crate) fn modal<V: 'static>(id: &'static str, width: f32, cx: &mut Context<V>, content: gpui::Div, on_close: impl Fn(&mut V, &mut Context<V>) + 'static) -> AnyElement {
     div()
         .id(gpui::ElementId::Name(format!("{id}-backdrop").into()))
         .absolute()

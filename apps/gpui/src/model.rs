@@ -53,6 +53,8 @@ pub struct Container {
     /// "running", or the waiting/terminated reason (CrashLoopBackOff, OOMKilled…)
     pub state: String,
     pub last_exit: Option<String>,
+    /// The waiting state's message (why an image pull failed, say).
+    pub message: String,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +76,8 @@ pub struct Pod {
     pub mem_mi: f32,
     /// ConfigMaps, Secrets and PVCs the pod mounts or reads, as "cm/x", "secret/x", "pvc/x".
     pub refs: Vec<String>,
+    /// The same references with how they're used.
+    pub uses: Vec<crate::config_usage::Ref>,
     pub labels: Vec<(String, String)>,
     pub owner_kind: String,
     /// Summed container requests: (millicores, MiB). Used by the catalog's node fit.
@@ -103,6 +107,7 @@ impl Pod {
         let mut containers = Vec::new();
         for (name, image) in &images {
             let st = statuses.iter().find(|c| c["name"].as_str() == Some(name));
+            let message = st.and_then(|c| c["state"]["waiting"]["message"].as_str()).unwrap_or_default().to_string();
             let (ready, restarts, state, last_exit) = match st {
                 Some(c) => {
                     let state = if c["state"]["running"].is_object() {
@@ -133,6 +138,7 @@ impl Pod {
                 restarts,
                 state,
                 last_exit,
+                message,
             });
         }
         let ready = (
@@ -157,49 +163,8 @@ impl Pod {
             .as_str()
             .unwrap_or_default()
             .to_string();
-        let mut refs = Vec::new();
-        for vol in v["spec"]["volumes"].as_array().into_iter().flatten() {
-            if let Some(n) = vol["configMap"]["name"].as_str() {
-                refs.push(format!("cm/{n}"));
-            }
-            if let Some(n) = vol["secret"]["secretName"].as_str() {
-                refs.push(format!("secret/{n}"));
-            }
-            if let Some(n) = vol["persistentVolumeClaim"]["claimName"].as_str() {
-                refs.push(format!("pvc/{n}"));
-            }
-            for src in vol["projected"]["sources"].as_array().into_iter().flatten() {
-                if let Some(n) = src["configMap"]["name"].as_str() {
-                    refs.push(format!("cm/{n}"));
-                }
-                if let Some(n) = src["secret"]["name"].as_str() {
-                    refs.push(format!("secret/{n}"));
-                }
-            }
-        }
-        for c in v["spec"]["containers"].as_array().into_iter().flatten() {
-            for e in c["envFrom"].as_array().into_iter().flatten() {
-                if let Some(n) = e["configMapRef"]["name"].as_str() {
-                    refs.push(format!("cm/{n}"));
-                }
-                if let Some(n) = e["secretRef"]["name"].as_str() {
-                    refs.push(format!("secret/{n}"));
-                }
-            }
-            for e in c["env"].as_array().into_iter().flatten() {
-                if let Some(n) = e["valueFrom"]["configMapKeyRef"]["name"].as_str() {
-                    refs.push(format!("cm/{n}"));
-                }
-                if let Some(n) = e["valueFrom"]["secretKeyRef"]["name"].as_str() {
-                    refs.push(format!("secret/{n}"));
-                }
-            }
-        }
-        for p in v["spec"]["imagePullSecrets"].as_array().into_iter().flatten() {
-            if let Some(n) = p["name"].as_str() {
-                refs.push(format!("secret/{n}"));
-            }
-        }
+        let uses = crate::config_usage::referenced(&v["spec"]);
+        let mut refs: Vec<String> = uses.iter().map(|r| r.tag()).collect();
         refs.sort();
         refs.dedup();
         let labels = v["metadata"]["labels"]
@@ -210,6 +175,7 @@ impl Pod {
         Pod {
             requests,
             refs,
+            uses,
             labels,
             owner_kind: v["metadata"]["ownerReferences"][0]["kind"].as_str().unwrap_or_default().to_string(),
             namespace: s(v, &["metadata", "namespace"]),
@@ -299,6 +265,8 @@ pub struct Deployment {
     /// Pod template containers as JSON (right-sizing reads their resources).
     pub containers: Value,
     pub annotations: Value,
+    /// ConfigMaps, Secrets and PVCs its pod template references.
+    pub uses: Vec<crate::config_usage::Ref>,
 }
 
 impl Deployment {
@@ -344,6 +312,7 @@ impl Deployment {
             catalog_app: s(v, &["metadata", "annotations", "rigel.dev/catalog-app"]),
             containers: v["spec"]["template"]["spec"]["containers"].clone(),
             annotations: v["metadata"]["annotations"].clone(),
+            uses: crate::config_usage::referenced(&v["spec"]["template"]["spec"]),
         }
     }
 }
