@@ -146,7 +146,7 @@ impl RigelApp {
         // Other events for the same object, newest first.
         let related = ev::related(s, self.ns.as_deref(), key, e);
         if !related.is_empty() {
-            let mut list = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden();
+            let mut list = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden();
             for (i, (k, r)) in related.into_iter().take(6).enumerate() {
                 let rt = ev::tone(ev::group(r));
                 let target: RowId = ("events", k.clone());

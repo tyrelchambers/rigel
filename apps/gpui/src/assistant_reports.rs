@@ -41,7 +41,7 @@ impl AssistantPage {
         let mut list = div()
             .flex()
             .flex_col()
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border())
@@ -266,7 +266,7 @@ impl AssistantPage {
                     .items_center()
                     .justify_center()
                     .h(px(32.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .border_1()
                     .border_color(if on { t::accent() } else { t::border() })
                     .bg(if on { t::accent_dim() } else { t::sunken() })
@@ -332,7 +332,7 @@ impl AssistantPage {
                     }
                 }))),
             )
-            .child(div().p(px(12.)).rounded(px(6.)).border_1().border_color(t::border()).bg(gpui::rgba(0x00000040)).child(preview_body));
+            .child(div().p(px(12.)).rounded(px(6.)).border_1().border_color(t::border()).bg(crate::theme::black_a(0x40)).child(preview_body));
 
         let enabled = st.digest_enabled;
         let save = primary_button("as-dg-save", "Save digest", valid).on_click(cx.listener(move |this, _, _, cx| {
@@ -421,7 +421,7 @@ impl AssistantPage {
                     .flex()
                     .flex_col()
                     .p(px(16.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::elevated())
                     .border_1()
                     .border_color(t::border())

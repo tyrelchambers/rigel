@@ -89,7 +89,7 @@ impl RigelApp {
             .gap(px(6.))
             .h(px(26.))
             .px(px(8.))
-            .rounded(px(4.))
+            .rounded(px(4.8))
             .bg(t::white_a(0x0d))
             .border_1()
             .border_color(t::border_strong())

@@ -344,7 +344,7 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                 .child(icon("trash-2", 16., t::bad()))
                 .child(sans(15.).font_weight(FontWeight::BOLD).child(format!("Purge {}", p.app_name))),
         )
-        .child(mono(11.5).text_color(t::fg2()).child(format!("namespace: {}", p.namespace)));
+        .child(mono(12.).text_color(t::fg2()).child(format!("namespace: {}", p.namespace)));
     let mut can_purge = false;
     match &p.state {
         PurgeState::Discovering => body = body.child(div().flex().items_center().gap(px(8.)).child(crate::rigel_mark::rigel_loader(16., t::fg2())).child(sans(12.).text_color(t::fg2()).child("Discovering resources…"))),
@@ -392,12 +392,12 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                             .child(
                                 div()
                                     .size(px(14.))
-                                    .rounded(px(3.))
+                                    .rounded(px(3.6))
                                     .border_1()
                                     .border_color(if r.selected { t::bad() } else { t::border_strong() })
                                     .bg(if r.selected { t::bad() } else { t::transparent() }),
                             )
-                            .child(mono(10.).px(px(5.)).rounded(px(3.)).bg(t::white_a(0x12)).text_color(t::fg2()).child(r.kind))
+                            .child(mono(10.).px(px(5.)).rounded(px(3.6)).bg(t::white_a(0x12)).text_color(t::fg2()).child(r.kind))
                             .child(mono(12.).flex_1().truncate().child(r.name.clone()))
                             .children(outcome.map(|(_, ok, d)| sans(11.).max_w(px(240.)).truncate().text_color(if *ok { t::ok() } else { t::bad() }).child(d.clone())))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -424,7 +424,7 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(sans(10.5).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(format!("TYPE {} TO CONFIRM", p.app_name.to_uppercase())))
+                            .child(sans(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(format!("TYPE {} TO CONFIRM", p.app_name.to_uppercase())))
                             .child(
                                 div()
                                     .h(px(32.))
@@ -482,7 +482,7 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         .absolute()
         .inset_0()
         .occlude()
-        .bg(gpui::rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .flex()
         .justify_center()
         .items_start()
@@ -492,7 +492,7 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                 .id("purge")
                 .mt(px(90.))
                 .w(px(640.))
-                .rounded(px(10.))
+                .rounded(px(10.8))
                 .bg(t::elevated())
                 .border_1()
                 .border_t_2()

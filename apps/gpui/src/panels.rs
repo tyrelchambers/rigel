@@ -335,6 +335,19 @@ impl Cell {
     fn colored(text: impl Into<SharedString>, w: f32, color: Rgba) -> Cell {
         Cell::Text { text: text.into(), w, color, mono: false }
     }
+    /// The width the cell takes in a row (its renderer's fixed width).
+    pub fn width(&self) -> f32 {
+        match self {
+            Cell::Text { w, .. } | Cell::Image { w, .. } | Cell::Right(_, w) | Cell::Meter { w, .. } => *w,
+            Cell::Ns(_) => 110.,
+            Cell::Bar { .. } | Cell::Replicas { .. } => 48.,
+            Cell::Ready(_) => 56.,
+            Cell::Restarts(_) => 36.,
+            Cell::Usage { .. } => 144.,
+            Cell::Metric { .. } => 96.,
+            Cell::Keep(inner) => inner.width(),
+        }
+    }
     /// Cells kept when the drawer squeezes the list.
     pub fn keep_narrow(&self) -> bool {
         matches!(self, Cell::Ns(_) | Cell::Ready(_) | Cell::Right(..) | Cell::Keep(_) | Cell::Replicas { .. })

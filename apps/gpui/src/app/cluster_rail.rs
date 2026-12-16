@@ -142,7 +142,7 @@ impl Render for ClusterTip {
             .border_1()
             .border_color(t::border_strong())
             .shadow_md()
-            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(self.name.clone()))
+            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(self.name.clone()))
             .child(sans(11.).text_color(t::accent()).child(self.provider))
             .when(!self.server.is_empty(), |d| d.child(sans(11.).text_color(t::fg2()).child(self.server.clone())))
             .child(sans(10.).mt(px(2.)).text_color(t::fg3()).child("Right-click to change icon"))
@@ -190,7 +190,7 @@ fn dialog_frame(
         .absolute()
         .inset_0()
         .occlude()
-        .bg(gpui::rgba(0x0000001a))
+        .bg(crate::theme::black_a(0x1a))
         .flex()
         .justify_center()
         .items_start()
@@ -202,7 +202,7 @@ fn dialog_frame(
                 .w(px(width))
                 .max_h(px(760.))
                 .overflow_y_scroll()
-                .rounded(px(16.))
+                .rounded(px(15.6))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::white_a(0x1a))
@@ -425,7 +425,7 @@ impl RigelApp {
                     .flex()
                     .flex_none()
                     .justify_center()
-                    .when(active, |d| d.child(div().absolute().left_0().top(px(9.)).w(px(4.)).h(px(20.)).rounded_r(px(3.)).bg(t::accent())))
+                    .when(active, |d| d.child(div().absolute().left_0().top(px(9.)).w(px(4.)).h(px(20.)).rounded_r(px(3.6)).bg(t::accent())))
                     .child(
                         div()
                             .id(eid("rail-tile", &c.name))
@@ -433,7 +433,7 @@ impl RigelApp {
                             .items_center()
                             .justify_center()
                             .size(px(38.))
-                            .rounded(px(10.))
+                            .rounded(px(10.8))
                             .cursor_pointer()
                             .bg(if active { t::elevated() } else { t::surface() })
                             .border_1()
@@ -468,7 +468,7 @@ impl RigelApp {
                 .justify_center()
                 .mt(px(2.))
                 .size(px(38.))
-                .rounded(px(10.))
+                .rounded(px(10.8))
                 .bg(t::surface())
                 .border_1()
                 .border_dashed()
@@ -604,7 +604,7 @@ impl RigelApp {
                     .items_center()
                     .justify_center()
                     .h(px(50.))
-                    .rounded(px(10.))
+                    .rounded(px(10.8))
                     .cursor_pointer()
                     .bg(if selected { t::accent_dim() } else { t::elevated() })
                     .border_1()
@@ -625,7 +625,7 @@ impl RigelApp {
             .px(px(10.))
             .flex()
             .items_center()
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::surface())
             .border_1()
             .border_color(t::border())
@@ -684,14 +684,14 @@ impl RigelApp {
         let r = self.clusters.remove.as_ref().expect("remove dialog");
         let provider = cl::classify(&r.context.name, &r.context.server);
         let path = cl::kubeconfig_path();
-        let card = |d: gpui::Div| d.flex().gap(px(10.)).px(px(12.)).py(px(11.)).rounded(px(10.)).bg(t::elevated()).border_1().border_color(t::border());
+        let card = |d: gpui::Div| d.flex().gap(px(10.)).px(px(12.)).py(px(11.)).rounded(px(10.8)).bg(t::elevated()).border_1().border_color(t::border());
         let mut body = div()
             .flex()
             .flex_col()
             .gap(px(16.))
             .child(sans(15.).font_weight(FontWeight::SEMIBOLD).child("Remove this cluster from Rigel?"))
             .child(
-                card(div()).items_center().child(div().size(px(28.)).flex_none().rounded(px(8.)).flex().items_center().justify_center().bg(t::accent_dim()).child(icon(cl::icon_asset(provider.default_icon()), 15., t::accent()))).child(
+                card(div()).items_center().child(div().size(px(28.)).flex_none().rounded(px(8.4)).flex().items_center().justify_center().bg(t::accent_dim()).child(icon(cl::icon_asset(provider.default_icon()), 15., t::accent()))).child(
                     div()
                         .flex()
                         .flex_col()
@@ -710,7 +710,7 @@ impl RigelApp {
         // What the kubeconfig write does, verbatim.
         match &r.plan {
             Ok(cmds) => {
-                let mut lines = div().flex().flex_col().gap(px(4.)).px(px(12.)).py(px(10.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border());
+                let mut lines = div().flex().flex_col().gap(px(4.)).px(px(12.)).py(px(10.)).rounded(px(8.4)).bg(t::sunken()).border_1().border_color(t::border());
                 for c in cmds {
                     lines = lines.child(mono(11.).text_color(t::fg()).child(cl::show_command(&path, c)));
                 }
@@ -773,7 +773,7 @@ impl RigelApp {
                         .gap(px(12.))
                         .px(px(14.))
                         .py(px(12.))
-                        .rounded(px(10.))
+                        .rounded(px(10.8))
                         .bg(t::surface())
                         .border_1()
                         .border_color(t::border_strong())
@@ -830,7 +830,7 @@ impl RigelApp {
                 .gap(px(8.))
                 .px(px(10.))
                 .py(px(16.))
-                .rounded(px(10.))
+                .rounded(px(10.8))
                 .bg(t::surface())
                 .border_1()
                 .border_color(t::border_strong())
@@ -934,7 +934,7 @@ impl RigelApp {
         match &self.clusters.import {
             Import::Review(plan) | Import::Writing(plan) => {
                 let writing = matches!(self.clusters.import, Import::Writing(_));
-                let mut list = div().flex().flex_col().gap(px(4.)).px(px(12.)).py(px(10.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border());
+                let mut list = div().flex().flex_col().gap(px(4.)).px(px(12.)).py(px(10.)).rounded(px(8.4)).bg(t::sunken()).border_1().border_color(t::border());
                 for n in &plan.incoming {
                     let kept = plan.kept.contains(n);
                     list = list.child(
@@ -1009,7 +1009,7 @@ impl RigelApp {
                     .child(
                         div()
                             .p(px(8.))
-                            .rounded(px(8.))
+                            .rounded(px(8.4))
                             .bg(t::surface())
                             .border_1()
                             .border_color(t::border_strong())
@@ -1040,15 +1040,18 @@ impl RigelApp {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(28.))
+                .gap(px(6.))
+                .h(px(28.))
+                .px(px(10.))
                 .mr(px(8.))
                 .rounded_full()
                 .bg(t::sunken())
                 .border_1()
                 .border_color(t::warn())
                 .cursor_pointer()
-                .hover(|s| s.opacity(0.9))
-                .child(icon("triangle-alert", 14., t::warn()))
+                .hover(|s| s.bg(t::hover()))
+                .child(icon("wrench", 13., t::warn()))
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::warn()).child(if self.clusters.missing_tools.len() == 1 { "1 tool missing".to_string() } else { format!("{} tools missing", self.clusters.missing_tools.len()) }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.clusters.tools_open = !this.clusters.tools_open;
                     cx.notify();
@@ -1065,7 +1068,7 @@ impl RigelApp {
             .top(px(44.))
             .right(px(150.))
             .w(px(372.))
-            .rounded(px(10.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -1174,7 +1177,7 @@ impl RigelApp {
                     .flex_col()
                     .items_center()
                     .gap(px(14.))
-                    .child(div().size(px(56.)).rounded(px(14.)).flex().items_center().justify_center().bg(t::accent_dim()).child(icon("boxes", 26., t::accent())))
+                    .child(div().size(px(56.)).rounded(px(13.2)).flex().items_center().justify_center().bg(t::accent_dim()).child(icon("boxes", 26., t::accent())))
                     .child(sans(18.).font_weight(FontWeight::BOLD).child("No cluster connected yet"))
                     .child(
                         sans(13.)
@@ -1189,7 +1192,7 @@ impl RigelApp {
                             .gap(px(8.))
                             .mt(px(4.))
                             .child(primary("empty-add", Some("plus"), "Add a cluster", true).on_click(cx.listener(|this, _, _, cx| this.open_add_cluster(cx))))
-                            .child(ui::button("empty-setup", Some("sparkles"), "Setup guide").on_click(cx.listener(|this, _, _, cx| this.open_onboarding(cx)))),
+                            .child(ui::button("empty-setup", Some("book-open"), "Setup guide").on_click(cx.listener(|this, _, _, cx| this.open_onboarding(cx)))),
                     ),
             )
             .into_any_element()

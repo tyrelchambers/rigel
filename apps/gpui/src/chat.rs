@@ -31,11 +31,15 @@ use crate::assistant::blocks::{self, SuggestedAction, SuggestedQuestion};
 use crate::assistant::bridge::{self, AgentEvent, MODELS, Turn, TurnOpts};
 use crate::assistant::suggestions::{self, Kind as ChipKind, SuggestedPrompt};
 use crate::assistant::agents;
+use crate::assistant::watch::{self, State as WatchState, Watch};
 use crate::input::{InputEvent, TextInput};
 use crate::prefs::{data_file, load_json, save_json};
 use crate::rich_text::RichText;
 use crate::theme::{self as t, MONO, SANS};
 use crate::ui::{icon, icon_button, mono, sans};
+
+mod watches;
+use watches::load_watches;
 
 pub enum ChatPaneEvent {
     /// The user clicked an action button: open the confirm sheet for it.
@@ -163,6 +167,10 @@ pub struct ChatMessage {
     pub thinking_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolActivity>,
+    /// A system notice with its own look: "noWatch" (the reply promised to
+    /// keep watching but started no watch) or "watchEnded".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -219,7 +227,7 @@ fn new_id() -> String {
 }
 
 fn make_message(role: &str, text: impl Into<String>) -> ChatMessage {
-    ChatMessage { id: new_id(), role: role.into(), text: text.into(), thinking: None, thinking_seconds: None, tool: None }
+    ChatMessage { id: new_id(), role: role.into(), text: text.into(), thinking: None, thinking_seconds: None, tool: None, notice: None }
 }
 
 fn history_path() -> Option<PathBuf> {
@@ -321,6 +329,16 @@ pub struct ChatPane {
     pr_status: HashMap<String, Option<(u64, &'static str)>>,
     /// Chat history's "Search title or messages…" filter.
     history_query: Entity<TextInput>,
+    /// Watches the assistant handed to the app (`assistant::watch`), across
+    /// conversations, saved to gpui-watches.json; and the ones mid-check.
+    watches: Vec<Watch>,
+    watch_inflight: HashSet<String>,
+    open_watch_checks: HashSet<String>,
+    /// Where the running turn's messages start, to find its watch blocks.
+    turn_start: usize,
+    /// The automatic retry after a reply promised to watch but started no
+    /// watch: 0 none, 1 queued, 2 running.
+    watch_nudge: u8,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
@@ -416,7 +434,24 @@ impl ChatPane {
                 cx.subscribe(&q, |_, _, _: &InputEvent, cx| cx.notify()).detach();
                 q
             },
+            watches: load_watches(),
+            watch_inflight: HashSet::new(),
+            open_watch_checks: HashSet::new(),
+            turn_start: 0,
+            watch_nudge: 0,
         };
+        pane.save_watches();
+        // The watch clock: runs due checks, hands ended watches back to the
+        // assistant, and repaints the countdowns once a second.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                if this.update(cx, |p, cx| p.tick_watches(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // A relaunch restores the most recent conversation, like a refresh in Electron.
         if let Some(e) = load_sessions().into_iter().next() {
             pane.restore(e);
@@ -547,6 +582,7 @@ impl ChatPane {
         if new_thread {
             self.reset_conversation(cx);
         }
+        self.watch_nudge = 0;
         self.messages.push(make_message("user", display.unwrap_or_else(|| prompt.clone())));
         let session = if new_thread || fresh_session { None } else { self.session_by_agent.get(&self.active_agent).cloned() };
         self.run(prompt, session, cx);
@@ -686,6 +722,9 @@ impl ChatPane {
             ..Default::default()
         };
         let (tx, mut rx) = unbounded::<AgentEvent>();
+        // A new turn: anything still arriving from an earlier one is stale.
+        self.generation += 1;
+        self.turn_start = self.messages.len();
         self.turn = Some(bridge::start(prompt, opts, tx));
         self.started = Some(Instant::now());
         self.live_thinking.clear();
@@ -771,10 +810,12 @@ impl ChatPane {
                 if self.messages.last().is_some_and(|m| m.role == "user") {
                     self.messages.push(make_message("system", EMPTY_TURN_NOTICE));
                 }
+                self.start_turn_watches();
                 self.finish();
             }
             AgentEvent::Error(text) => {
                 self.messages.push(make_message("system", format!("⚠︎ {text}")));
+                self.start_turn_watches();
                 self.finish();
             }
         }
@@ -1072,6 +1113,7 @@ impl Render for ChatPane {
                     "assistant" => self.render_assistant(mi, m, parsed.as_ref().unwrap(), running && Some(mi) == last_assistant, cx),
                     _ => match &m.tool {
                         Some(tool) => self.tool_card(tool, cx),
+                        None if m.notice.as_deref() == Some("noWatch") => self.no_watch_notice(m),
                         None => system_line(&m.id, &m.text),
                     },
                 };
@@ -1163,6 +1205,7 @@ impl ChatPane {
             .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
             .children(session.map(|s| mono(10.).text_color(t::fg3()).child(s)))
             .child(div().flex_1())
+            .children(self.watch_header_chip())
             .child(icon_button("chat-copy", "copy", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.transcript()));
             })))
@@ -1195,7 +1238,7 @@ impl ChatPane {
                     .mb(px(4.))
                     .px(px(10.))
                     .py(px(6.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::sunken())
                     .border_1()
                     .border_color(t::border())
@@ -1310,6 +1353,9 @@ impl ChatPane {
         if !parsed.alerts.is_empty() {
             col = col.child(self.alert_list(&m.id, &parsed.alerts, cx));
         }
+        for (i, w) in parsed.watches.iter().enumerate() {
+            col = col.child(self.watch_card(&m.id, i, w, streaming, cx));
+        }
         // MessageAvatar: the Rigel mark in an accent-tinted circle beside each reply.
         let avatar = div()
             .flex()
@@ -1334,7 +1380,7 @@ impl ChatPane {
             let key = (msg_id.to_string(), i);
             let state = self.alert_saves.get(&key);
             let saved = matches!(state, Some(Ok(())));
-            let (color, bg, border) = if saved { (gpui::rgb(0x22c55e), gpui::rgba(0x22c55e26), gpui::rgba(0x22c55e66)) } else { (gpui::rgb(0x38bdf8), t::accent_dim(), gpui::rgba(0x38bdf866)) };
+            let (color, bg, border) = if saved { (gpui::rgb(0x22c55e), gpui::rgba(0x22c55e26), gpui::rgba(0x22c55e66)) } else { (gpui::rgb(0x38bdf8), t::accent_dim(), crate::theme::accent_a(0x66)) };
             let pending = self.alert_pending;
             let raw = a.raw.clone();
             let mut btn = sans(12.)
@@ -1345,7 +1391,7 @@ impl ChatPane {
                 .w_full()
                 .px(px(10.))
                 .py(px(7.))
-                .rounded(px(4.))
+                .rounded(px(4.8))
                 .border_1()
                 .border_color(border)
                 .bg(bg)
@@ -1355,7 +1401,7 @@ impl ChatPane {
                 .child(icon(if saved { "check" } else { "bell" }, 11., color))
                 .child(div().flex_1().child(if saved { format!("Saved: {}", a.label) } else { a.label.clone() }));
             if !saved && !pending {
-                btn = btn.cursor_pointer().hover(|s| s.bg(gpui::rgba(0x38bdf838))).on_click(cx.listener(move |this, _, _, cx| {
+                btn = btn.cursor_pointer().hover(|s| s.bg(crate::theme::accent_a(0x38))).on_click(cx.listener(move |this, _, _, cx| {
                     if this.alert_pending {
                         return;
                     }
@@ -1404,7 +1450,7 @@ impl ChatPane {
                         .items_center()
                         .justify_center()
                         .size(px(16.))
-                        .rounded(px(4.))
+                        .rounded(px(4.8))
                         .border_1()
                         .border_color(with_alpha(color, 0x66))
                         .when(on, |d| d.bg(with_alpha(color, 0x26)).child(icon("circle-check", 11., color)))
@@ -1426,7 +1472,7 @@ impl ChatPane {
                     .id((id, mi))
                     .px(px(8.))
                     .py(px(3.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .border_1()
                     .border_color(t::border_strong())
                     .text_color(if disabled { t::fg3() } else { t::fg2() })
@@ -1458,7 +1504,7 @@ impl ChatPane {
                             .id(("batch-run", mi))
                             .px(px(10.))
                             .py(px(4.))
-                            .rounded(px(4.))
+                            .rounded(px(4.8))
                             .font_weight(FontWeight::SEMIBOLD)
                             .bg(with_alpha(t::accent(), if selected.is_empty() || streaming { 0x10 } else { 0x26 }))
                             .border_1()
@@ -1491,7 +1537,7 @@ impl ChatPane {
             .gap(px(6.))
             .px(px(10.))
             .py(px(7.))
-            .rounded(px(4.))
+            .rounded(px(4.8))
             .bg(with_alpha(color, bg))
             .border_1()
             .border_color(with_alpha(color, border))
@@ -1569,10 +1615,10 @@ impl ChatPane {
                     div()
                         .px(px(8.))
                         .py(px(5.))
-                        .rounded(px(4.))
+                        .rounded(px(4.8))
                         .bg(t::accent_dim())
                         .border_1()
-                        .border_color(gpui::rgba(0x38bdf866))
+                        .border_color(crate::theme::accent_a(0x66))
                         .text_size(px(12.))
                         .text_color(t::fg())
                         .when(locked, |d| d.opacity(0.6))
@@ -1590,12 +1636,12 @@ impl ChatPane {
                 .gap(px(4.))
                 .px(px(8.))
                 .py(px(4.))
-                .rounded(px(4.))
+                .rounded(px(4.8))
                 .bg(t::accent_dim())
                 .border_1()
-                .border_color(gpui::rgba(0x38bdf866))
+                .border_color(crate::theme::accent_a(0x66))
                 .opacity(if can_submit { 1. } else { 0.4 })
-                .when(can_submit, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0x38bdf838))))
+                .when(can_submit, |d| d.cursor_pointer().hover(|s| s.bg(crate::theme::accent_a(0x38))))
                 .child(icon("corner-down-left", 11., t::accent()))
                 .on_click(cx.listener(move |this, _, _, cx| this.submit_question(&k, cx))),
         )
@@ -1611,7 +1657,7 @@ impl ChatPane {
             let status = href.as_ref().and_then(|h| self.pr_status.get(h).copied().flatten());
             let (color, hover) = match status.map(|s| s.1) {
                 Some("open") => (gpui::rgb(0xf59e0b), gpui::rgb(0xf59e0b)),
-                Some("merged") => (gpui::rgb(0xa855f7), gpui::rgb(0xa855f7)),
+                Some("merged") => (crate::theme::violet(), crate::theme::violet()),
                 _ => (t::fg3(), t::fg()),
             };
             let label = [Some(slug.clone()), status.map(|s| format!("#{}", s.0)), status.map(|s| format!("· {}", s.1))].into_iter().flatten().collect::<Vec<_>>().join(" ");
@@ -1620,7 +1666,7 @@ impl ChatPane {
                 div()
                     .id(("repo-badge", mi * 100 + bi))
                     .flex_none()
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .text_color(color)
                     .hover(move |s| s.text_color(hover))
                     .when(href.is_some(), |d| d.cursor_pointer())
@@ -1662,8 +1708,8 @@ impl ChatPane {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover()))
                     .child(icon("settings", 12., t::fg3()))
-                    .child(mono(11.5).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(tool.name.clone()))
-                    .child(sans(11.5).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg3()).child(tool.description.clone().unwrap_or_default()))
+                    .child(mono(12.).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(tool.name.clone()))
+                    .child(sans(12.).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg3()).child(tool.description.clone().unwrap_or_default()))
                     .child(div().flex().flex_none().items_center().gap(px(4.)).child(icon(ic, 12., color)).child(sans(11.).text_color(t::fg2()).child(label)))
                     .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., t::fg3()))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1682,14 +1728,14 @@ impl ChatPane {
                     .gap(px(6.))
                     .px(px(10.))
                     .pb(px(8.))
-                    .child(div().px(px(8.)).py(px(4.)).rounded(px(4.)).bg(t::sunken()).child(mono(11.).text_color(t::fg()).line_height(px(16.)).child(format!("$ {cmd}"))))
+                    .child(div().px(px(8.)).py(px(4.)).rounded(px(4.8)).bg(t::sunken()).child(mono(11.).text_color(t::fg()).line_height(px(16.)).child(format!("$ {cmd}"))))
                     .children(tool.output.as_ref().map(|out| {
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(sans(9.5).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(if tool.status == "error" { "ERROR" } else { "OUTPUT" }))
-                            .child(div().px(px(8.)).py(px(4.)).rounded(px(4.)).bg(t::white_a(0x08)).child(mono(10.5).text_color(if tool.status == "error" { t::bad() } else { t::fg2() }).line_height(px(15.)).child(if out.is_empty() { "(no output)".to_string() } else { out.clone() })))
+                            .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(if tool.status == "error" { "ERROR" } else { "OUTPUT" }))
+                            .child(div().px(px(8.)).py(px(4.)).rounded(px(4.8)).bg(t::white_a(0x08)).child(mono(11.).text_color(if tool.status == "error" { t::bad() } else { t::fg2() }).line_height(px(15.)).child(if out.is_empty() { "(no output)".to_string() } else { out.clone() })))
                     })),
             );
         }
@@ -1744,7 +1790,7 @@ impl ChatPane {
     }
 
     fn render_trigger(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div().flex().flex_col().mx(px(14.)).p(px(4.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border_strong());
+        let mut list = div().flex().flex_col().mx(px(14.)).p(px(4.)).rounded(px(8.4)).bg(t::sunken()).border_1().border_color(t::border_strong());
         let row = |i: usize, sel: bool| {
             div()
                 .id(("trig", i))
@@ -1753,7 +1799,7 @@ impl ChatPane {
                 .gap(px(8.))
                 .px(px(8.))
                 .h(px(28.))
-                .rounded(px(5.))
+                .rounded(px(4.8))
                 .cursor_pointer()
                 .when(sel, |d| d.bg(t::white_a(0x12)))
                 .hover(|s| s.bg(t::hover()))
@@ -1765,7 +1811,7 @@ impl ChatPane {
                     list = list.child(
                         row(k, k == self.trigger_sel)
                             .child(mono(12.).text_color(t::fg()).child(format!("/{name}{}", arg.map(|a| format!(" {a}")).unwrap_or_default())))
-                            .child(sans(11.5).text_color(t::fg3()).child(desc))
+                            .child(sans(12.).text_color(t::fg3()).child(desc))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.trigger_sel = k;
                                 this.pick_trigger(cx);
@@ -1782,9 +1828,9 @@ impl ChatPane {
                     };
                     list = list.child(
                         row(k, k == self.trigger_sel)
-                            .child(mono(9.5).w(px(44.)).text_color(t::fg3()).child(label))
+                            .child(mono(10.).w(px(44.)).text_color(t::fg3()).child(label))
                             .child(mono(12.).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg()).child(c.name.clone()))
-                            .children(c.namespace.clone().map(|ns| mono(10.5).text_color(t::fg3()).child(ns)))
+                            .children(c.namespace.clone().map(|ns| mono(11.).text_color(t::fg3()).child(ns)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.trigger_sel = k;
                                 this.pick_trigger(cx);
@@ -1879,7 +1925,7 @@ impl ChatPane {
                 .items_center()
                 .justify_center()
                 .size(px(28.))
-                .rounded(px(7.))
+                .rounded(px(6.))
                 .bg(t::bad())
                 .cursor_pointer()
                 .child(div().size(px(10.)).rounded(px(1.)).bg(t::fg()))
@@ -1891,7 +1937,7 @@ impl ChatPane {
                 .items_center()
                 .justify_center()
                 .size(px(28.))
-                .rounded(px(7.))
+                .rounded(px(6.))
                 .bg(if can_send { t::accent() } else { t::border_strong() })
                 .when(can_send, |d| d.cursor_pointer())
                 .child(icon("arrow-up", 12., if can_send { t::inverse() } else { t::fg() }))
@@ -1908,7 +1954,7 @@ impl ChatPane {
         row = row
             .child(
                 pill("chat-commands")
-                    .child(mono(9.).child("</>"))
+                    .child(mono(10.).child("</>"))
                     .child("commands")
                     .on_click(cx.listener(|this, _, window, cx| {
                         let text = this.input.read(cx).text().to_string();
@@ -1931,7 +1977,7 @@ impl ChatPane {
                 div()
                     .flex()
                     .flex_col()
-                    .rounded(px(10.))
+                    .rounded(px(10.8))
                     .bg(t::sunken())
                     .border_1()
                     .border_color(t::border_strong())
@@ -1963,8 +2009,8 @@ impl ChatPane {
             .bottom(px(46.))
             .w(px(280.))
             .p(px(8.))
-            .rounded(px(12.))
-            .bg(gpui::rgb(0x18181b))
+            .rounded(px(10.8))
+            .bg(crate::theme::raised())
             .border_1()
             .border_color(t::white_a(0x14))
             .shadow_lg()
@@ -1979,7 +2025,7 @@ impl ChatPane {
             .gap(px(8.))
             .px(px(10.))
             .py(px(8.))
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .cursor_pointer()
             .text_color(if active { t::fg() } else { gpui::rgb(0xc9c9cf) })
             .when(active, |d| d.bg(with_alpha(t::accent(), 0x14)))
@@ -2051,7 +2097,7 @@ impl ChatPane {
                     .mb(px(6.))
                     .px(px(10.))
                     .py(px(7.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::sunken())
                     .border_1()
                     .border_color(t::border())
@@ -2073,7 +2119,7 @@ impl ChatPane {
                         .justify_center()
                         .px(px(8.))
                         .py(px(5.))
-                        .rounded(px(7.))
+                        .rounded(px(6.))
                         .border_1()
                         .border_color(if active { with_alpha(t::accent(), 0x80) } else { t::border_strong() })
                         .bg(if active { with_alpha(t::accent(), 0x1f) } else { t::transparent() })
@@ -2162,7 +2208,7 @@ fn agent_glyph(agent: &str, size: f32) -> AnyElement {
         "codex" => ("agent-codex", gpui::rgb(0xECECEC)),
         "gemini" => ("agent-gemini", gpui::rgb(0x4796E3)),
         "opencode" => ("agent-opencode", gpui::rgb(0xECECEC)),
-        _ => return icon("sparkles", size, t::accent()).into_any_element(),
+        _ => return icon("rigel", size, t::accent()).into_any_element(),
     };
     icon(name, size, color).into_any_element()
 }
@@ -2176,7 +2222,7 @@ fn user_bubble(id: &str, s: &str) -> AnyElement {
                 .max_w(gpui::relative(0.85))
                 .px(px(12.))
                 .py(px(8.))
-                .rounded(px(10.))
+                .rounded(px(10.8))
                 .bg(t::white_a(0x0f))
                 .border_1()
                 .border_color(t::border())
@@ -2206,7 +2252,7 @@ fn empty_state(cx: &mut Context<ChatPane>) -> AnyElement {
     div()
         .my(px(8.))
         .p(px(14.))
-        .rounded(px(10.))
+        .rounded(px(10.8))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
@@ -2252,13 +2298,13 @@ fn question_row(id: (&'static str, usize), glyph: &'static str, glyph_opacity: f
         .w_full()
         .px(px(10.))
         .py(px(7.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .bg(t::accent_dim())
         .border_1()
-        .border_color(gpui::rgba(0x38bdf866))
+        .border_color(crate::theme::accent_a(0x66))
         .text_color(t::accent())
         .font_weight(FontWeight::SEMIBOLD)
-        .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0x38bdf838))))
+        .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(crate::theme::accent_a(0x38))))
         .when(disabled && glyph == "circle", |d| d.opacity(0.5))
         .child(div().flex_none().opacity(glyph_opacity).child(icon(glyph, 10., t::accent())))
         .child(div().flex_1().child(label.to_string()))
@@ -2301,7 +2347,7 @@ struct Tip(SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        sans(11.).px(px(8.)).py(px(4.)).rounded(px(6.)).bg(gpui::rgb(0x18181b)).border_1().border_color(t::white_a(0x14)).text_color(t::fg()).child(self.0.clone())
+        sans(11.).px(px(8.)).py(px(4.)).rounded(px(6.)).bg(crate::theme::raised()).border_1().border_color(t::white_a(0x14)).text_color(t::fg()).child(self.0.clone())
     }
 }
 

@@ -40,7 +40,7 @@ fn level_dot(level: &str) -> Rgba {
 }
 
 fn sev_colors(critical: bool) -> Rgba {
-    if critical { t::bad() } else { gpui::rgb(0xfbbf24) }
+    if critical { t::bad() } else { crate::theme::warn_soft() }
 }
 
 impl AssistantPage {
@@ -167,7 +167,7 @@ impl AssistantPage {
                 let (scope_ic, scope_label) = r::scope_meta(&rule.target);
                 let color = sev_colors(critical);
                 let chip = |ic: &'static str, text: String| {
-                    div().flex().items_center().gap(px(5.)).px(px(8.)).py(px(2.)).rounded(px(4.)).border_1().border_color(t::border()).bg(t::white_a(0x0a)).child(icon(ic, 11., t::fg3())).child(mono(11.).text_color(t::fg3()).child(text))
+                    div().flex().items_center().gap(px(5.)).px(px(8.)).py(px(2.)).rounded(px(4.8)).border_1().border_color(t::border()).bg(t::white_a(0x0a)).child(icon(ic, 11., t::fg3())).child(mono(11.).text_color(t::fg3()).child(text))
                 };
                 let last = fired.get(&rule.id).map(|at| format!("{} ago", crate::assistant_model::relative_time(at, chrono::Utc::now()))).unwrap_or_else(|| "never".into());
                 let (id, enabled) = (rule.id.clone(), rule.enabled);
@@ -185,7 +185,7 @@ impl AssistantPage {
                         .border_1()
                         .border_color(t::border())
                         .when(!rule.enabled, |d| d.opacity(0.55))
-                        .child(div().size(px(36.)).flex_none().rounded(px(9.)).flex().items_center().justify_center().bg(color.alpha(0.1)).child(icon(ic, 17., color)))
+                        .child(div().size(px(36.)).flex_none().rounded(px(8.4)).flex().items_center().justify_center().bg(color.alpha(0.1)).child(icon(ic, 17., color)))
                         .child(
                             div()
                                 .flex()
@@ -200,11 +200,11 @@ impl AssistantPage {
                                         .flex_wrap()
                                         .items_center()
                                         .gap(px(8.))
-                                        .child(mono(11.).font_weight(FontWeight::SEMIBOLD).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(color.alpha(0.1)).text_color(color).child(badge))
+                                        .child(mono(11.).font_weight(FontWeight::SEMIBOLD).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(color.alpha(0.1)).text_color(color).child(badge))
                                         .child(chip(scope_ic, scope_label))
                                         .when(has_webhook, |d| d.child(chip("bell", "Webhook".into())))
                                         .child(div().flex().items_center().gap(px(5.)).child(icon("history", 11., t::fg3())).child(sans(11.).text_color(t::fg3()).child(last)))
-                                        .when(!rule.enabled, |d| d.child(mono(10.).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0d)).text_color(t::fg3()).child("Disabled"))),
+                                        .when(!rule.enabled, |d| d.child(mono(10.).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0d)).text_color(t::fg3()).child("Disabled"))),
                                 ),
                         )
                         .child(
@@ -389,7 +389,7 @@ impl AssistantPage {
                         .gap(px(5.))
                         .w(px(66.))
                         .h(px(26.))
-                        .rounded(px(4.))
+                        .rounded(px(4.8))
                         .cursor_pointer()
                         .bg(if on { t::white_a(0x14) } else { t::transparent() })
                         .child(div().size(px(6.)).rounded_full().bg(level_dot(v)))
@@ -531,7 +531,7 @@ impl AssistantPage {
                 ))
                 .child(form_field("For (minutes)", None, div().flex().child(input_box(&self.tabs.alert_minutes, true))));
         }
-        let auto_chip = div().flex().items_center().gap(px(4.)).px(px(8.)).py(px(2.)).rounded_full().bg(t::white_a(0x0a)).child(icon("sparkles", 10., t::fg3())).child(mono(10.).text_color(t::fg3()).child("auto"));
+        let auto_chip = div().flex().items_center().gap(px(4.)).px(px(8.)).py(px(2.)).rounded_full().bg(t::white_a(0x0a)).child(icon("rigel", 10., t::fg3())).child(mono(10.).text_color(t::fg3()).child("auto"));
         self.tabs.alert_label.update(cx, |i, _| i.set_placeholder(fm.default_label()));
         condition = condition.child(
             div()

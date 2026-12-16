@@ -239,10 +239,10 @@ impl AssistantPage {
                 .items_center()
                 .h(px(28.))
                 .px(px(12.))
-                .rounded(px(4.))
+                .rounded(px(4.8))
                 .cursor_pointer()
                 .bg(if on { t::white_a(0x14) } else { t::transparent() })
-                .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
+                .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
         };
         let adv = self.perms.advanced;
         let header = div()
@@ -342,9 +342,9 @@ impl AssistantPage {
                     .id(id)
                     .px(px(10.))
                     .py(px(6.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(t::white_a(0x0d))))
-                    .child(sans(12.5).text_color(if enabled { t::fg() } else { t::fg3() }).child(text))
+                    .child(sans(13.).text_color(if enabled { t::fg() } else { t::fg3() }).child(text))
             };
             let menu = div()
                 .id("as-perm-menu")
@@ -353,7 +353,7 @@ impl AssistantPage {
                 .right(px(0.))
                 .w(px(220.))
                 .p(px(4.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())
@@ -386,7 +386,7 @@ impl AssistantPage {
                 .pt(px(12.))
                 .border_t_1()
                 .border_color(t::border())
-                .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if count == 0 { t::transparent() } else { gpui::rgb(0xfbbf24) }).child(format!("{count} change{} pending", if count == 1 { "" } else { "s" })))
+                .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if count == 0 { t::transparent() } else { crate::theme::warn_soft() }).child(format!("{count} change{} pending", if count == 1 { "" } else { "s" })))
                 .child(apply_group),
         )
         .into_any_element()
@@ -394,16 +394,16 @@ impl AssistantPage {
 
     /// SimpleView: one row per capability with its risk chip and toggle.
     fn simple_view(&mut self, staged: &Policy, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border()).bg(t::elevated());
+        let mut list = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border()).bg(t::elevated());
         for (i, cap) in rp::capabilities().into_iter().enumerate() {
             let state = rp::capability_state(staged, cap.id);
             let chip = match cap.risk {
                 PolicyRisk::Safe => None,
-                PolicyRisk::Secret => Some((cap.risk_label.unwrap_or("Secrets"), gpui::rgb(0xf87171), t::bad().alpha(0.15))),
-                PolicyRisk::Destructive => Some((cap.risk_label.unwrap_or("Destructive"), gpui::rgb(0xfbbf24), t::warn().alpha(0.15))),
+                PolicyRisk::Secret => Some((cap.risk_label.unwrap_or("Secrets"), crate::theme::bad_soft(), t::bad().alpha(0.15))),
+                PolicyRisk::Destructive => Some((cap.risk_label.unwrap_or("Destructive"), crate::theme::warn_soft(), t::warn().alpha(0.15))),
             };
             let control: AnyElement = if cap.baseline {
-                sans(10.5).flex_none().font_weight(FontWeight::SEMIBOLD).px(px(10.)).py(px(4.)).rounded_full().bg(t::accent_dim()).text_color(t::accent()).child("Always on").into_any_element()
+                sans(11.).flex_none().font_weight(FontWeight::SEMIBOLD).px(px(10.)).py(px(4.)).rounded_full().bg(t::accent_dim()).text_color(t::accent()).child("Always on").into_any_element()
             } else {
                 let (id, sp) = (cap.id, staged.clone());
                 let track = div().id(eid(format!("as-cap-{id}"))).flex().flex_none().items_center().w(px(36.)).h(px(20.)).p(px(2.)).rounded_full().cursor_pointer();
@@ -437,7 +437,7 @@ impl AssistantPage {
                                     .items_center()
                                     .gap(px(8.))
                                     .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(cap.label))
-                                    .children(chip.map(|(text, fg, bg)| sans(9.5).font_weight(FontWeight::SEMIBOLD).px(px(8.)).py(px(2.)).rounded_full().bg(bg).text_color(fg).child(text.to_uppercase()))),
+                                    .children(chip.map(|(text, fg, bg)| sans(10.).font_weight(FontWeight::SEMIBOLD).px(px(8.)).py(px(2.)).rounded_full().bg(bg).text_color(fg).child(text.to_uppercase()))),
                             )
                             .child(sans(12.).text_color(t::fg3()).child(cap.description)),
                     )
@@ -469,7 +469,7 @@ impl AssistantPage {
             }
         }
         for g in groups {
-            table = table.child(div().px(px(16.)).py(px(6.)).bg(t::white_a(0x08)).child(mono(10.5).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(if g.is_empty() { "core" } else { g })));
+            table = table.child(div().px(px(16.)).py(px(6.)).bg(t::white_a(0x08)).child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(if g.is_empty() { "core" } else { g })));
             for r in MATRIX_RESOURCES.iter().filter(|r| r.api_group == g) {
                 let allowed = r.only_verbs.unwrap_or(&VERBS);
                 let mut row = div()
@@ -480,7 +480,7 @@ impl AssistantPage {
                     .border_b_1()
                     .border_color(t::border().alpha(0.6))
                     .when(r.secret, |d| d.bg(t::bad().alpha(0.04)))
-                    .child(div().w(px(RES_W)).flex().items_center().gap(px(6.)).child(mono(12.).child(r.resource)).when(r.secret, |d| d.child(icon("lock", 12., gpui::rgb(0xf87171)))));
+                    .child(div().w(px(RES_W)).flex().items_center().gap(px(6.)).child(mono(12.).child(r.resource)).when(r.secret, |d| d.child(icon("lock", 12., crate::theme::bad_soft()))));
                 for v in VERBS {
                     let c = rp::cell(r.api_group, r.resource, v);
                     let baseline = rp::is_baseline_read_cell(&c);
@@ -492,7 +492,7 @@ impl AssistantPage {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(3.))
+                        .rounded(px(3.6))
                         .border_1()
                         .border_color(if checked { t::accent() } else { t::border_strong() })
                         .when(checked, |d| d.bg(t::accent()).child(icon("check", 11., t::inverse())))
@@ -510,7 +510,7 @@ impl AssistantPage {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(div().id("as-perm-matrix").overflow_x_scroll().rounded(px(8.)).border_1().border_color(t::border()).bg(t::elevated()).child(table))
+            .child(div().id("as-perm-matrix").overflow_x_scroll().rounded(px(8.4)).border_1().border_color(t::border()).bg(t::elevated()).child(table))
             .child(
                 div()
                     .flex()
@@ -543,7 +543,7 @@ impl AssistantPage {
         };
         let mut right = div().flex().flex_none().items_center().gap(px(12.));
         if let Some(l) = m::actor_label(e.actor.as_deref()) {
-            right = right.child(mono(9.5).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(l.to_uppercase()));
+            right = right.child(mono(10.).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(l.to_uppercase()));
         }
         if !e.tier.is_empty() {
             right = right.child(
@@ -553,10 +553,10 @@ impl AssistantPage {
                     .gap(px(6.))
                     .px(px(8.))
                     .py(px(2.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .bg(t::white_a(0x0d))
                     .child(div().size(px(6.)).rounded_full().bg(t::fg3()))
-                    .child(mono(9.5).text_color(t::fg3()).child(m::tier_label(&e.tier).to_uppercase())),
+                    .child(mono(10.).text_color(t::fg3()).child(m::tier_label(&e.tier).to_uppercase())),
             );
         }
         right = right.child(mono(12.).text_color(t::fg3()).child(m::relative_time(&e.at, chrono::Utc::now())));
@@ -577,7 +577,7 @@ impl AssistantPage {
             .flex_col()
             .gap(px(12.))
             .p(px(18.))
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border())
@@ -603,7 +603,7 @@ impl AssistantPage {
                     .gap(px(10.))
                     .px(px(12.))
                     .py(px(8.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .border_1()
                     .border_color(t::border())
                     .bg(t::sunken())
@@ -641,7 +641,7 @@ impl AssistantPage {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::accent().alpha(0.08)).child(icon("rigel", 10., t::accent())).child(mono(9.5).text_color(t::accent()).child("AI ANALYSIS"))))
+                    .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::accent().alpha(0.08)).child(icon("rigel", 10., t::accent())).child(mono(10.).text_color(t::accent()).child("AI ANALYSIS"))))
                     .child(sans(12.).line_height(px(18.6)).text_color(t::fg2()).child(text)),
             );
         }
@@ -818,7 +818,7 @@ impl AssistantPage {
             .flex_col()
             .gap(px(4.))
             .children(diff.added.iter().map(|c| mono(12.).text_color(gpui::rgb(0x22c55e)).child(format!("+ {}", humanize_cell(c)))))
-            .children(diff.removed.iter().map(|c| mono(12.).text_color(gpui::rgb(0xf87171)).child(format!("− {}", humanize_cell(c)))))
+            .children(diff.removed.iter().map(|c| mono(12.).text_color(crate::theme::bad_soft()).child(format!("− {}", humanize_cell(c)))))
     }
 
     fn review_dialog(&mut self, d: &Rc<Derived>, contexts: Vec<(Option<String>, String)>, label: String, cx: &mut Context<Self>) -> AnyElement {
@@ -865,7 +865,7 @@ impl AssistantPage {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(3.))
+                                .rounded(px(3.6))
                                 .border_1()
                                 .border_color(if on { t::accent() } else { t::border_strong() })
                                 .when(on, |d| d.bg(t::accent()).child(icon("check", 11., t::inverse()))),
@@ -911,8 +911,8 @@ impl AssistantPage {
         for (i, e) in audit.iter().enumerate() {
             let (glyph, color): (&str, Rgba) = match e.outcome.as_str() {
                 "success" => ("✓", gpui::rgb(0x4ade80)),
-                "failure" => ("✗", gpui::rgb(0xf87171)),
-                "queued" => ("▸", gpui::rgb(0xfbbf24)),
+                "failure" => ("✗", crate::theme::bad_soft()),
+                "queued" => ("▸", crate::theme::warn_soft()),
                 _ => ("•", t::fg3()),
             };
             let backup = e.backup_ref.as_ref().and_then(|r| d.extra.backups.get(r)).cloned();
@@ -933,10 +933,10 @@ impl AssistantPage {
                         .child(sans(13.).text_color(color).child(glyph))
                         .child(mono(13.).font_weight(FontWeight::MEDIUM).overflow_hidden().text_ellipsis().whitespace_nowrap().child(e.incident.clone()))
                         .child(div().flex_1())
-                        .child(mono(9.5).text_color(t::fg3()).child(m::relative_time(&e.at, chrono::Utc::now()))),
+                        .child(mono(10.).text_color(t::fg3()).child(m::relative_time(&e.at, chrono::Utc::now()))),
                 )
                 .children(e.proposal.clone().map(|p| sans(13.).mt(px(4.)).text_color(t::fg3()).child(p)))
-                .children(e.command.clone().map(|c| mono(9.5).text_color(t::fg3()).child(c)))
+                .children(e.command.clone().map(|c| mono(10.).text_color(t::fg3()).child(c)))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| this.silence(&sns, silenced.clone(), &fp, cx)));
             if let Some(yaml) = backup {
                 let label = e.proposal.clone().unwrap_or_else(|| e.incident.clone());
@@ -955,7 +955,7 @@ fn modal(id: &'static str, title: &str, body: gpui::Div, footer: Option<gpui::Di
         .absolute()
         .inset_0()
         .occlude()
-        .bg(gpui::rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .flex()
         .justify_center()
         .items_start()
@@ -967,7 +967,7 @@ fn modal(id: &'static str, title: &str, body: gpui::Div, footer: Option<gpui::Di
                 .w(px(width))
                 .max_h(px(640.))
                 .overflow_y_scroll()
-                .rounded(px(10.))
+                .rounded(px(10.8))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())

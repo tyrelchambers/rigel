@@ -61,7 +61,7 @@ impl RigelApp {
                 .m(px(20.))
                 .mb(px(0.))
                 .p(px(12.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(t::bad().alpha(0.08))
                 .border_1()
                 .border_color(t::bad().alpha(0.3))
@@ -139,7 +139,7 @@ impl RigelApp {
             .collect();
         newer.sort_by(|a, b2| b2.2.cmp(&a.2));
         if !newer.is_empty() {
-            let mut list = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).overflow_hidden();
+            let mut list = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border_strong()).overflow_hidden();
             for (i, (k2, key2, t2)) in newer.into_iter().take(5).enumerate() {
                 let v2 = &s.of(k2)[&key2];
                 let sm2 = b::summarize(k2, v2, now);

@@ -172,7 +172,7 @@ impl RigelApp {
             .h(px(616f32.min(vh - 120.)))
             .flex()
             .flex_col()
-            .rounded(px(14.))
+            .rounded(px(13.2))
             .overflow_hidden()
             .bg(t::elevated())
             .border_1()
@@ -194,7 +194,7 @@ impl RigelApp {
                         .border_color(t::border())
                         .child(icon("search", 16., t::fg3()))
                         .child(div().flex_1().text_size(px(12.)).child(self.pickers.launcher_input.clone()))
-                        .child(mono(10.).text_color(t::fg3()).bg(t::elevated()).px(px(6.)).py(px(2.)).rounded(px(4.)).child("Esc")),
+                        .child(mono(10.).text_color(t::fg3()).bg(t::elevated()).px(px(6.)).py(px(2.)).rounded(px(4.8)).child("Esc")),
                 ),
             )
             .child(body);
@@ -253,7 +253,7 @@ impl RigelApp {
                     .items_center()
                     .gap(px(10.))
                     .min_w(px(0.))
-                    .child(div().flex().flex_none().items_center().justify_center().size(px(26.)).rounded(px(4.)).bg(t::sunken()).child(icon(info.icon, 15., t::fg2())))
+                    .child(div().flex().flex_none().items_center().justify_center().size(px(26.)).rounded(px(4.8)).bg(t::sunken()).child(icon(info.icon, 15., t::fg2())))
                     .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).truncate().child(info.title)),
             )
             .child(
@@ -437,7 +437,7 @@ impl RigelApp {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(gpui::rgba(0x0000008c))
+            .bg(crate::theme::black_a(0x8c))
             .flex()
             .justify_center()
             .on_mouse_down(
@@ -457,7 +457,7 @@ impl RigelApp {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded(px(12.))
+                    .rounded(px(10.8))
                     .bg(t::elevated())
                     .border_1()
                     .border_color(gpui::rgb(0x2a2a2e))
@@ -475,7 +475,7 @@ impl RigelApp {
                             .border_color(gpui::rgb(0x2a2a2e))
                             .child(icon("search", 14., t::fg3()))
                             .child(div().flex_1().text_size(px(14.)).child(self.palette_input.clone()))
-                            .child(mono(10.).text_color(t::fg3()).bg(t::sunken()).px(px(5.)).py(px(2.)).rounded(px(4.)).child(crate::shortcuts::label(crate::shortcuts::Cmd::PaletteOpen))),
+                            .child(mono(10.).text_color(t::fg3()).bg(t::sunken()).px(px(5.)).py(px(2.)).rounded(px(4.8)).child(crate::shortcuts::label(crate::shortcuts::Cmd::PaletteOpen))),
                     )
                     .child(list),
             )

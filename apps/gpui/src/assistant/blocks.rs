@@ -1,6 +1,7 @@
 //! The fenced blocks the model writes, parsed as `packages/k8s/src/actionBlocks.ts`
 //! does: ```action (a button that runs a change after confirmation), ```question
-//! (options the user picks from) and ```alert (a suggested alert rule). The
+//! (options the user picks from), ```alert (a suggested alert rule) and
+//! ```watch (something the app keeps checking after the turn, `watch.rs`). The
 //! display text has them stripped.
 
 use serde_json::Value;
@@ -54,12 +55,21 @@ pub struct SuggestedAlert {
     pub raw: Value,
 }
 
+/// One ```watch block: `spec` is None when the JSON doesn't make a valid
+/// watch (the card says so rather than quietly showing nothing).
+#[derive(Debug, Clone)]
+pub struct SuggestedWatch {
+    pub label: String,
+    pub spec: Option<super::watch::Spec>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Parsed {
     pub display: String,
     pub actions: Vec<SuggestedAction>,
     pub questions: Vec<SuggestedQuestion>,
     pub alerts: Vec<SuggestedAlert>,
+    pub watches: Vec<SuggestedWatch>,
 }
 
 /// A fenced block: its info string, body, and byte span in the source.
@@ -104,6 +114,22 @@ fn str_of(v: &Value, k: &str) -> Option<String> {
     v[k].as_str().map(String::from)
 }
 
+/// A block's JSON as a list of objects: one object, an array of them, or
+/// several objects one after another (models sometimes put two actions in
+/// one block).
+fn json_items(body: &str) -> Vec<Value> {
+    let body = body.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(body) {
+        return match v {
+            Value::Array(a) => a.into_iter().filter(Value::is_object).collect(),
+            Value::Object(_) => vec![v],
+            _ => Vec::new(),
+        };
+    }
+    let items: Result<Vec<Value>, _> = serde_json::Deserializer::from_str(body).into_iter::<Value>().collect();
+    items.map(|v| v.into_iter().filter(Value::is_object).collect()).unwrap_or_default()
+}
+
 pub fn parse(md: &str) -> Parsed {
     let fs = fences(md);
     let mut p = Parsed::default();
@@ -113,9 +139,21 @@ pub fn parse(md: &str) -> Parsed {
         let f = &fs[i];
         let gap_to_next = |j: usize| fs.get(j).filter(|n| md[f.end..n.start].trim().is_empty());
         match f.info {
+            "action" if json_items(f.body).len() > 1 => {
+                // Several actions in one block: one button each (no paired
+                // yaml/content block, which only follows a single action).
+                drop.push((f.start, f.end));
+                for raw in json_items(f.body) {
+                    if let (Some(label), Some(kind)) = (raw["label"].as_str(), raw["kind"].as_str()) {
+                        if kind != "applyManifest" && kind != "proposeRepoFix" {
+                            p.actions.push(SuggestedAction { label: label.into(), kind: kind.into(), raw });
+                        }
+                    }
+                }
+            }
             "action" => {
                 drop.push((f.start, f.end));
-                let json: Option<Value> = serde_json::from_str(f.body.trim()).ok();
+                let json: Option<Value> = json_items(f.body).pop();
                 let ok = json.as_ref().is_some_and(|j| j["label"].is_string() && j["kind"].is_string());
                 if let (true, Some(mut raw)) = (ok, json) {
                     let kind = raw["kind"].as_str().unwrap_or("").to_string();
@@ -175,6 +213,18 @@ pub fn parse(md: &str) -> Parsed {
                     }
                 }
             }
+            "watch" => {
+                drop.push((f.start, f.end));
+                let items = json_items(f.body);
+                if items.is_empty() {
+                    p.watches.push(SuggestedWatch { label: "Watch".into(), spec: None });
+                }
+                for j in items {
+                    let spec = super::watch::Spec::from_json(&j);
+                    let label = j["label"].as_str().map(String::from).unwrap_or_else(|| "Watch".into());
+                    p.watches.push(SuggestedWatch { label, spec });
+                }
+            }
             _ => {}
         }
         i += 1;
@@ -187,7 +237,7 @@ pub fn parse(md: &str) -> Parsed {
     }
     display.push_str(&md[last..]);
     // An unterminated action/question/alert fence is still being written: hide it.
-    for tag in ["```action", "```question", "```alert"] {
+    for tag in ["```action", "```question", "```alert", "```watch"] {
         if let Some(i) = display.rfind(tag) {
             if !display[i + tag.len()..].contains("\n```") {
                 display.truncate(i);
@@ -325,6 +375,29 @@ mod tests {
         assert_eq!(p.display, "after");
         let lone = parse("```action\n{\"label\":\"Apply\",\"kind\":\"applyManifest\"}\n```\n");
         assert!(lone.actions.is_empty());
+    }
+
+    #[test]
+    fn several_actions_in_one_block() {
+        let a = r#"{"label":"Restart web","kind":"restart","name":"web","namespace":"apps"}"#;
+        let b = r#"{"label":"Scale api","kind":"scale","name":"api","namespace":"apps","replicas":2}"#;
+        for body in [format!("[{a},{b}]"), format!("{a}\n{b}"), format!("{a}\n\n{b}\n")] {
+            let p = parse(&format!("Two fixes:\n\n```action\n{body}\n```\n"));
+            assert_eq!(p.display, "Two fixes:");
+            assert_eq!(p.actions.iter().map(|a| a.label.as_str()).collect::<Vec<_>>(), ["Restart web", "Scale api"]);
+        }
+        let p = parse(&format!("```action\n[{a}]\n```\n"));
+        assert_eq!(p.actions.len(), 1);
+    }
+
+    #[test]
+    fn watch_blocks() {
+        let md = "Started.\n\n```watch\n{\"label\":\"Backup\",\"command\":\"kubectl get backup b\",\"done\":[\"completed\"]}\n```\n\n```watch\n{\"label\":\"Broken\"}\n```\n";
+        let p = parse(md);
+        assert_eq!(p.display, "Started.");
+        assert_eq!(p.watches.len(), 2);
+        assert!(p.watches[0].spec.is_some() && p.watches[1].spec.is_none());
+        assert_eq!(parse("Hi\n```watch\n{\"label\"").display, "Hi");
     }
 
     #[test]

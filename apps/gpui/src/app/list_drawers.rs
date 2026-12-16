@@ -32,7 +32,7 @@ fn chip(text: &str, tone: Tone) -> gpui::Div {
 
 /// A bordered list with dividers (the drawers' `CARD`).
 fn card_list() -> gpui::Div {
-    div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden()
+    div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden()
 }
 
 fn card_row(i: usize) -> gpui::Div {
@@ -79,14 +79,14 @@ pub(super) fn pill(id: impl Into<SharedString>, ic: &'static str, label: String,
         .gap(px(6.))
         .h(px(24.))
         .px(px(8.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .bg(t::white_a(0x0d))
         .border_1()
         .border_color(t::border_strong())
         .cursor_pointer()
         .hover(|s| s.bg(t::white_a(0x17)))
         .child(icon(ic, 12., t::fg2()))
-        .child(mono(11.5).font_weight(FontWeight::MEDIUM).truncate().child(label))
+        .child(mono(12.).font_weight(FontWeight::MEDIUM).truncate().child(label))
         .children(trailing.map(|i| icon(i, 12., t::fg2())))
 }
 
@@ -231,7 +231,7 @@ impl RigelApp {
                                     .when(missing, |d| d.text_color(t::fg2()).line_through())
                                     .child(r.name.clone()),
                             )
-                            .child(sans(10.5).text_color(if missing { t::bad() } else { t::fg2() }).child(if missing { format!("{singular} not found") } else { singular.to_string() })),
+                            .child(sans(11.).text_color(if missing { t::bad() } else { t::fg2() }).child(if missing { format!("{singular} not found") } else { singular.to_string() })),
                     );
                 if !missing {
                     let (k, key) = (r.kind, r.key());
@@ -299,7 +299,7 @@ impl RigelApp {
                             .font_weight(FontWeight::MEDIUM)
                             .px(px(6.))
                             .py(px(2.))
-                            .rounded(px(3.))
+                            .rounded(px(3.6))
                             .border_1()
                             .border_color(t::border_strong())
                             .bg(t::white_a(0x0a))
@@ -327,7 +327,7 @@ impl RigelApp {
             .flex_col()
             .min_w(px(0.))
             .children(annotation_label(k).map(|l| sans(12.).font_weight(FontWeight::SEMIBOLD).child(l)))
-            .child(mono(10.5).text_color(t::fg2()).child(k.to_string()));
+            .child(mono(11.).text_color(t::fg2()).child(k.to_string()));
         let right: AnyElement = match &json {
             Some(_) => pill(SharedString::from(format!("ann-{i}")), "braces", if shown { "Hide JSON" } else { "View JSON" }.into(), None)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -341,7 +341,7 @@ impl RigelApp {
         };
         row = row.child(div().flex().items_center().justify_between().gap(px(12.)).child(name).child(right));
         if let (true, Some(j)) = (shown, json) {
-            let mut body = div().flex().flex_col().mt(px(8.)).p(px(12.)).rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08));
+            let mut body = div().flex().flex_col().mt(px(8.)).p(px(12.)).rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08));
             for line in serde_json::to_string_pretty(&j).unwrap_or_default().lines().take(400) {
                 body = body.child(mono(11.).text_color(t::fg2()).whitespace_nowrap().child(line.to_string()));
             }
@@ -372,7 +372,7 @@ impl RigelApp {
             let target = crate::yaml_sheet::YamlTarget::of(kind, key, true);
             header = header.child(pill("spec-edit", "pencil", "Edit YAML".into(), None).on_click(cx.listener(move |this, _, _, cx| this.open_yaml(target.clone(), cx))));
         }
-        let mut card = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden().child(header);
+        let mut card = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden().child(header);
         if !lines.is_empty() {
             let mut list = div().flex().flex_col().px(px(12.)).py(px(10.));
             for (i, line) in lines.iter().enumerate().take(if all { usize::MAX } else { PREVIEW }) {
@@ -467,7 +467,7 @@ impl RigelApp {
                         .flex_col()
                         .gap(px(10.))
                         .p(px(14.))
-                        .rounded(px(8.))
+                        .rounded(px(8.4))
                         .bg(t::bad().alpha(0.1))
                         .border_1()
                         .border_color(t::bad().alpha(0.25))
@@ -562,7 +562,7 @@ impl RigelApp {
         let mut body: Vec<AnyElement> = Vec::new();
         if kind == "cronjobs" {
             let runs = if view.runs.is_empty() {
-                sans(11.5).text_color(t::fg2()).child("No runs yet")
+                sans(12.).text_color(t::fg2()).child("No runs yet")
             } else {
                 let mut list = card_list();
                 for (i, (_, run)) in view.runs.iter().take(6).enumerate() {
@@ -571,8 +571,8 @@ impl RigelApp {
                     list = list.child(
                         card_row(i)
                             .child(dot(tone.color(), tone.hollow()).size(px(6.)))
-                            .child(sans(11.5).font_weight(FontWeight::SEMIBOLD).w(px(112.)).flex_none().child(at.map_or("Not started".into(), lp::short_local)))
-                            .child(sans(11.5).flex_1().min_w(px(0.)).truncate().text_color(if tone == Tone::Failing { t::bad() } else { t::fg2() }).child(text)),
+                            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).w(px(112.)).flex_none().child(at.map_or("Not started".into(), lp::short_local)))
+                            .child(sans(12.).flex_1().min_w(px(0.)).truncate().text_color(if tone == Tone::Failing { t::bad() } else { t::fg2() }).child(text)),
                     );
                 }
                 list
@@ -599,7 +599,7 @@ impl RigelApp {
                         .flex_wrap()
                         .gap(px(4.))
                         .child(sans(12.).child(lp::schedule_in_words(Some(schedule).filter(|s| !s.is_empty()))))
-                        .child(mono(11.5).text_color(t::fg2()).child(format!("({schedule})"))),
+                        .child(mono(12.).text_color(t::fg2()).child(format!("({schedule})"))),
                 ))
                 .child(kv_sans("Time zone", v["spec"]["timeZone"].as_str().unwrap_or("The cluster's time zone").to_string()))
                 .child(kv_sans(
@@ -641,9 +641,9 @@ impl RigelApp {
                     let class = c["spec"]["storageClassName"].as_str();
                     list = list.child(
                         card_row(i)
-                            .child(mono(11.5).font_weight(FontWeight::SEMIBOLD).w(px(128.)).flex_none().truncate().child(c["metadata"]["name"].as_str().unwrap_or("—").to_string()))
-                            .child(sans(11.5).flex_1().text_color(t::fg2()).child(class.unwrap_or("Default storage class").to_string()))
-                            .child(mono(11.5).child(c["spec"]["resources"]["requests"]["storage"].as_str().unwrap_or("—").to_string())),
+                            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(128.)).flex_none().truncate().child(c["metadata"]["name"].as_str().unwrap_or("—").to_string()))
+                            .child(sans(12.).flex_1().text_color(t::fg2()).child(class.unwrap_or("Default storage class").to_string()))
+                            .child(mono(12.).child(c["spec"]["resources"]["requests"]["storage"].as_str().unwrap_or("—").to_string())),
                     );
                 }
                 body.push(section("Storage per pod", list).into_any_element());
@@ -725,8 +725,8 @@ impl RigelApp {
                         .cursor_pointer()
                         .hover(|d| d.bg(t::white_a(0x0f)))
                         .child(dot(t::bad(), false).size(px(6.)))
-                        .child(mono(11.5).font_weight(FontWeight::SEMIBOLD).w(px(144.)).flex_none().truncate().child(p.name.clone()))
-                        .child(sans(11.5).flex_1().min_w(px(0.)).truncate().text_color(t::bad()).child(p.reason.clone()))
+                        .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(144.)).flex_none().truncate().child(p.name.clone()))
+                        .child(sans(12.).flex_1().min_w(px(0.)).truncate().text_color(t::bad()).child(p.reason.clone()))
                         .child(icon("arrow-right", 12., t::fg3()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.go_to(kind, target.clone());
@@ -752,8 +752,8 @@ impl RigelApp {
                     .id(SharedString::from(format!("ns-content-{i}")))
                     .cursor_pointer()
                     .hover(|d| d.bg(t::white_a(0x0f)))
-                    .child(sans(11.5).flex_1().child(label))
-                    .child(mono(11.5).font_weight(FontWeight::SEMIBOLD).child(lp::ns_count(s, kind, &name).to_string()))
+                    .child(sans(12.).flex_1().child(label))
+                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(lp::ns_count(s, kind, &name).to_string()))
                     .child(icon("arrow-right", 12., t::fg3()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(p) = panel_for(kind) {
@@ -821,8 +821,8 @@ impl RigelApp {
                                 .cursor_pointer()
                                 .hover(|d| d.bg(t::white_a(0x0f)))
                                 .child(dot(sm.tone.color(), sm.tone.hollow()).size(px(6.)))
-                                .child(mono(11.5).font_weight(FontWeight::SEMIBOLD).flex_shrink(1.).min_w(px(0.)).truncate().child(m.pod.clone()))
-                                .child(sans(11.5).flex_1().min_w(px(0.)).text_color(t::fg2()).flex().justify_end().child(place))
+                                .child(mono(12.).font_weight(FontWeight::SEMIBOLD).flex_shrink(1.).min_w(px(0.)).truncate().child(m.pod.clone()))
+                                .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).flex().justify_end().child(place))
                                 .child(icon("arrow-right", 12., t::fg3()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.navigate(Panel::Pods);
@@ -928,7 +928,7 @@ impl RigelApp {
                 .items_center()
                 .justify_between()
                 .child(ui::section_title("Pods"))
-                .child(sans(11.5).text_color(t::fg2()).child(format!("{} of {} ready", view.ready, pods.len())));
+                .child(sans(12.).text_color(t::fg2()).child(format!("{} of {} ready", view.ready, pods.len())));
             body.push(
                 div()
                     .flex()
@@ -1007,8 +1007,8 @@ impl RigelApp {
             let mut row = card_row(i)
                 .id(SharedString::from(format!("cert-step-{i}")))
                 .child(dot(tone.color(), tone.hollow()).size(px(6.)))
-                .child(sans(11.5).font_weight(FontWeight::SEMIBOLD).w(px(128.)).flex_none().child(st.label))
-                .child(sans(11.5).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(st.detail));
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).w(px(128.)).flex_none().child(st.label))
+                .child(sans(12.).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(st.detail));
             if let Some((kind, target)) = st.link {
                 let k = (ns.to_string(), target);
                 row = row

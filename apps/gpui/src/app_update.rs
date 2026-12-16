@@ -551,7 +551,7 @@ pub fn settings_card(e: &Entity<AppUpdate>, cx: &mut App) -> AnyElement {
         .flex_col()
         .gap(px(16.))
         .p(px(20.))
-        .rounded(px(8.))
+        .rounded(px(8.4))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border())

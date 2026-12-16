@@ -125,7 +125,7 @@ impl RigelApp {
                             )
                             // Electron keeps helm's reason in a tooltip; show it, it's the useful part.
                             .when(rv.status == "failed" && !rv.description.is_empty(), |d| {
-                                d.child(mono(10.5).text_color(t::bad()).line_height(px(15.)).child(rv.description.clone()))
+                                d.child(mono(11.).text_color(t::bad()).line_height(px(15.)).child(rv.description.clone()))
                             }),
                     )
                     .child(sans(11.).text_color(t::fg3()).flex_none().child(ago(rv.updated)))

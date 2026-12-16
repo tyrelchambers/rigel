@@ -1129,11 +1129,11 @@ impl Catalog {
                 .gap(px(6.))
                 .h(px(28.))
                 .px(px(12.))
-                .rounded(px(4.))
+                .rounded(px(4.8))
                 .cursor_pointer()
                 .bg(if s == cur { t::white_a(0x14) } else { t::transparent() })
-                .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(if s == cur { t::fg() } else { t::fg2() }).child(label))
-                .children(badge.map(|n| mono(10.).text_color(t::fg2()).px(px(5.)).rounded(px(3.)).bg(t::white_a(0x0d)).child(n.to_string())))
+                .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(if s == cur { t::fg() } else { t::fg2() }).child(label))
+                .children(badge.map(|n| mono(10.).text_color(t::fg2()).px(px(5.)).rounded(px(3.6)).bg(t::white_a(0x0d)).child(n.to_string())))
         };
         let cur = self.scope;
         let scope = div()
@@ -1162,8 +1162,8 @@ impl Catalog {
                 .rounded_full()
                 .border_1()
                 .cursor_pointer()
-                .border_color(if active { gpui::rgba(0x38bdf859) } else { t::transparent() })
-                .bg(if active { gpui::rgba(0x38bdf81f) } else { t::elevated() })
+                .border_color(if active { crate::theme::accent_a(0x59) } else { t::transparent() })
+                .bg(if active { crate::theme::accent_a(0x1f) } else { t::elevated() })
                 .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if active { t::accent() } else { t::fg3() }).child(label))
         };
         let mut rail = div().flex().gap(px(6.)).px(px(20.)).pb(px(12.)).child(pill("cat-pill-all".into(), "All", self.category.is_none()).on_click(cx.listener(|this, _, _, cx| {
@@ -1247,7 +1247,7 @@ impl Catalog {
                 .mt(px(-6.))
                 .py(px(2.))
                 .cursor_pointer()
-                .text_color(gpui::rgb(0x71717a))
+                .text_color(t::fg3())
                 .hover(|s| s.text_color(t::accent()))
                 .child(sans(11.).font_weight(FontWeight::MEDIUM).child("Already installed? Link it…"))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1279,9 +1279,9 @@ impl Catalog {
                     .px(px(8.))
                     .py(px(3.))
                     .rounded(px(6.))
-                    .bg(gpui::rgba(0x38bdf814))
+                    .bg(t::accent_faint())
                     .border_1()
-                    .border_color(gpui::rgba(0x38bdf833))
+                    .border_color(t::accent_line())
                     .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child(category_name(&a.category))),
             )
             .child(chip(Some("cpu"), req.cpu_request.clone()))
@@ -1296,17 +1296,19 @@ impl Catalog {
             .items_center()
             .justify_center()
             .h(px(32.))
-            .rounded(px(7.))
+            .rounded(px(6.))
             .border_1()
             .cursor_pointer()
             .map(|d| {
                 if is_installed {
                     d.border_color(t::border_strong()).hover(|s| s.bg(t::white_a(0x0a))).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Manage"))
                 } else {
-                    d.bg(gpui::rgba(0x38bdf81a))
-                        .border_color(gpui::rgba(0x38bdf866))
-                        .hover(|s| s.bg(gpui::rgba(0x38bdf82e)))
-                        .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child("Install"))
+                    // Neutral like Manage: a grid of accent buttons flattens the
+                    // page; the accent appears on hover instead.
+                    d.bg(t::white_a(0x0d))
+                        .border_color(t::border_strong())
+                        .hover(|s| s.border_color(t::accent_line()).bg(t::accent_faint()))
+                        .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child("Install"))
                 }
             })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1322,7 +1324,7 @@ impl Catalog {
             .gap(px(12.))
             .min_w(px(0.))
             .p(px(16.))
-            .rounded(px(12.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -1342,7 +1344,7 @@ impl Catalog {
                         div()
                             .size(px(48.))
                             .flex_none()
-                            .rounded(px(12.))
+                            .rounded(px(10.8))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1512,7 +1514,7 @@ impl Catalog {
                             .gap(px(4.))
                             .px(px(8.))
                             .py(px(3.))
-                            .rounded(px(5.))
+                            .rounded(px(4.8))
                             .border_1()
                             .border_color(t::warn().alpha(0.3))
                             .bg(t::warn().alpha(0.06))
@@ -1633,7 +1635,7 @@ impl Catalog {
                             .when(i + 1 < len, |d| d.border_b_1().border_color(t::border()))
                             .cursor_pointer()
                             .hover(|s| s.bg(t::hover()))
-                            .child(mono(10.).flex_none().text_color(t::fg3()).px(px(6.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0d)).child(w.kind))
+                            .child(mono(10.).flex_none().text_color(t::fg3()).px(px(6.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0d)).child(w.kind))
                             .child(mono(12.).truncate().child(w.name.clone()))
                             .child(div().flex_1())
                             .children(bound.map(|b| mono(10.).flex_none().text_color(t::fg3()).child(format!("bound to {b}"))))
@@ -1721,7 +1723,7 @@ impl Catalog {
                         .flex_col()
                         .gap(px(10.))
                         .p(px(12.))
-                        .rounded(px(8.))
+                        .rounded(px(8.4))
                         .bg(t::sunken())
                         .border_1()
                         .border_color(t::border())
@@ -1733,7 +1735,7 @@ impl Catalog {
                                 .child(kv("Status", status)),
                         )
                         .child(kv(image_label, mono(11.).text_color(t::fg2()).child(image)))
-                        .children(reason.map(|r| sans(11.5).text_color(t::fg3()).line_height(px(17.)).child(r))),
+                        .children(reason.map(|r| sans(12.).text_color(t::fg3()).line_height(px(17.)).child(r))),
                 ),
             );
         }
@@ -1756,12 +1758,12 @@ impl Catalog {
         if !app.tags.is_empty() {
             let mut row = div().flex().flex_wrap().gap(px(6.));
             for tag in &app.tags {
-                row = row.child(mono(11.).text_color(t::fg2()).px(px(7.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0a)).child(tag.clone()));
+                row = row.child(mono(11.).text_color(t::fg2()).px(px(7.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0a)).child(tag.clone()));
             }
             left = left.child(section("Tags").child(row));
         }
         if let Some(n) = app.notes.as_ref().filter(|n| !n.is_empty()) {
-            left = left.child(section("Notes").child(sans(12.5).text_color(t::fg2()).line_height(px(19.)).child(n.clone())));
+            left = left.child(section("Notes").child(sans(13.).text_color(t::fg2()).line_height(px(19.)).child(n.clone())));
         }
         // Workload binding (Link / Unlink) — every app.
         let binding = cu::scan(store).into_iter().find(|w| w.bound() == Some(app.id.as_str()) && !w.name.is_empty());
@@ -1809,11 +1811,11 @@ impl Catalog {
                 .gap(px(4.))
                 .flex_1()
                 .p(px(10.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(t::sunken())
                 .border_1()
                 .border_color(t::border())
-                .child(div().flex().items_center().gap(px(5.)).child(icon(ic, 11., t::fg3())).child(sans(10.5).text_color(t::fg3()).child(label)))
+                .child(div().flex().items_center().gap(px(5.)).child(icon(ic, 11., t::fg3())).child(sans(11.).text_color(t::fg3()).child(label)))
                 .child(mono(12.).child(value))
         };
         let with_limit = |r: &str, l: &Option<String>| match l {
@@ -1895,7 +1897,7 @@ impl Catalog {
                 div()
                     .size(px(52.))
                     .flex_none()
-                    .rounded(px(12.))
+                    .rounded(px(10.8))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1910,7 +1912,7 @@ impl Catalog {
                     .flex_col()
                     .gap(px(3.))
                     .child(div().flex().items_center().gap(px(8.)).child(sans(18.).font_weight(FontWeight::SEMIBOLD).child(app.name.clone())).when(is_installed, |d| d.child(installed_badge())))
-                    .child(sans(12.5).text_color(t::fg3()).child(app.tagline.clone())),
+                    .child(sans(13.).text_color(t::fg3()).child(app.tagline.clone())),
             )
             .child(div().flex_1())
             .child(
@@ -1918,9 +1920,9 @@ impl Catalog {
                     .px(px(8.))
                     .py(px(3.))
                     .rounded(px(6.))
-                    .bg(gpui::rgba(0x38bdf814))
+                    .bg(crate::theme::accent_a(0x14))
                     .border_1()
-                    .border_color(gpui::rgba(0x38bdf833))
+                    .border_color(crate::theme::accent_a(0x33))
                     .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child(category_name(&app.category))),
             );
         modal("cat-detail", if is_installed { 640. } else { 900. }, cx, div().flex().flex_col().child(title).child(div().id("cat-detail-body").max_h(px(560.)).overflow_y_scroll().child(cols)).child(footer), |this, cx| {
@@ -1950,10 +1952,10 @@ impl Catalog {
                 .flex_col()
                 .gap(px(4.))
                 .p(px(10.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .border_1()
-                .border_color(if active { gpui::rgba(0x38bdf866) } else { t::border() })
-                .bg(if active { gpui::rgba(0x38bdf814) } else { t::sunken() })
+                .border_color(if active { crate::theme::accent_a(0x66) } else { t::border() })
+                .bg(if active { crate::theme::accent_a(0x14) } else { t::sunken() })
                 .when(enabled, |d| d.cursor_pointer().hover(|s| s.border_color(t::border_strong())))
                 .when(!enabled, |d| d.opacity(0.55))
                 .child(
@@ -1964,7 +1966,7 @@ impl Catalog {
                         .child(mono(12.).font_weight(FontWeight::MEDIUM).flex_1().truncate().child(name))
                         .children(badge.map(|(l, c)| sans(10.).font_weight(FontWeight::SEMIBOLD).text_color(c).child(l))),
                 )
-                .children(detail.map(|(c, m)| div().flex().gap(px(10.)).child(mono(10.5).text_color(t::fg3()).child(c)).child(mono(10.5).text_color(t::fg3()).child(m))))
+                .children(detail.map(|(c, m)| div().flex().gap(px(10.)).child(mono(11.).text_color(t::fg3()).child(c)).child(mono(11.).text_color(t::fg3()).child(m))))
         };
         let mut list = div().flex().flex_col().gap(px(6.)).child(
             row("nf-any".into(), "Any node".into(), Some(("the scheduler decides".into(), String::new())), None, selected.is_none(), true).on_click(cx.listener(|this, _, _, cx| {
@@ -2059,7 +2061,7 @@ impl Catalog {
                     .child(
                         div()
                             .size(px(40.))
-                            .rounded(px(10.))
+                            .rounded(px(10.8))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2068,7 +2070,7 @@ impl Catalog {
                             .border_color(t::border_strong())
                             .child(icon(icon_for(&w.app.icon_system_name), 18., t::fg2())),
                     )
-                    .child(div().flex().flex_col().gap(px(2.)).child(sans(16.).font_weight(FontWeight::SEMIBOLD).child(format!("Install {}", w.app.name))).child(sans(11.5).text_color(t::fg3()).child(step.label()))),
+                    .child(div().flex().flex_col().gap(px(2.)).child(sans(16.).font_weight(FontWeight::SEMIBOLD).child(format!("Install {}", w.app.name))).child(sans(12.).text_color(t::fg3()).child(step.label()))),
             )
             .child(crumbs);
         let body = match step {
@@ -2123,12 +2125,12 @@ impl Catalog {
                 .id(gpui::ElementId::Name(id.into()))
                 .px(px(10.))
                 .py(px(4.))
-                .rounded(px(5.))
+                .rounded(px(4.8))
                 .cursor_pointer()
                 .border_1()
-                .border_color(if active { gpui::rgba(0x38bdf866) } else { t::border_strong() })
-                .bg(if active { gpui::rgba(0x38bdf81a) } else { t::sunken() })
-                .child(mono(11.5).text_color(if active { t::accent() } else { t::fg2() }).child(label))
+                .border_color(if active { crate::theme::accent_a(0x66) } else { t::border_strong() })
+                .bg(if active { crate::theme::accent_a(0x1a) } else { t::sunken() })
+                .child(mono(12.).text_color(if active { t::accent() } else { t::fg2() }).child(label))
         };
         pins = pins.child(pin_chip("pin-any".into(), "Any".into(), pin.is_none()).on_click(cx.listener(|this, _, _, cx| {
             if let Some(w) = this.wizard.as_mut() {
@@ -2201,11 +2203,11 @@ impl Catalog {
                             .items_center()
                             .gap(px(6.))
                             .child(sans(12.).font_weight(FontWeight::MEDIUM).child(s.spec.label.clone()))
-                            .child(mono(10.5).text_color(t::fg3()).child(s.spec.key.clone()))
+                            .child(mono(11.).text_color(t::fg3()).child(s.spec.key.clone()))
                             .when(random, |d| d.child(sans(10.).text_color(t::accent()).child("generated")))
                             .when(!required, |d| d.child(sans(10.).text_color(t::fg3()).child("optional"))),
                     )
-                    .children(s.spec.description.clone().map(|d| sans(11.5).text_color(t::fg3()).line_height(px(17.)).child(d)))
+                    .children(s.spec.description.clone().map(|d| sans(12.).text_color(t::fg3()).line_height(px(17.)).child(d)))
                     .child(controls),
             );
         }
@@ -2236,7 +2238,7 @@ impl Catalog {
             rows.push(("Node", n.clone()));
         }
         rows.push(("Mode", if helm { "helm".into() } else { "manifest".into() }));
-        let mut summary = div().flex().flex_col().gap(px(6.)).p(px(12.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border());
+        let mut summary = div().flex().flex_col().gap(px(6.)).p(px(12.)).rounded(px(8.4)).bg(t::sunken()).border_1().border_color(t::border());
         for (k, v) in rows {
             summary = summary.child(div().flex().gap(px(12.)).child(sans(12.).text_color(t::fg3()).w(px(90.)).child(k)).child(mono(12.).child(v)));
         }
@@ -2246,7 +2248,7 @@ impl Catalog {
             if !res.is_empty() {
                 let mut chips = div().flex().flex_wrap().gap(px(6.));
                 for (k, n) in res {
-                    chips = chips.child(mono(11.).text_color(t::fg2()).px(px(8.)).py(px(3.)).rounded(px(5.)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).child(format!("{k} × {n}")));
+                    chips = chips.child(mono(11.).text_color(t::fg2()).px(px(8.)).py(px(3.)).rounded(px(4.8)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).child(format!("{k} × {n}")));
                 }
                 body = body.child(div().flex().flex_col().gap(px(8.)).child(ui::section_title("Resources")).child(chips));
             }
@@ -2276,12 +2278,12 @@ impl Catalog {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(div().flex().items_center().justify_between().child(ui::section_title(if helm { "values.yaml" } else { "Manifest" })).child(mono(10.5).text_color(t::fg3()).child(format!("{lines} lines"))))
+                .child(div().flex().items_center().justify_between().child(ui::section_title(if helm { "values.yaml" } else { "Manifest" })).child(mono(11.).text_color(t::fg3()).child(format!("{lines} lines"))))
                 .child(div().id("wz-artifact").p(px(12.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border()).max_h(px(260.)).overflow_y_scroll().child(mono(11.).text_color(t::fg2()).child(w.artifact.clone()))),
         );
         let err = w.shape_error();
         if let Some(e) = &err {
-            body = body.child(mono(11.5).text_color(t::bad()).p(px(10.)).rounded(px(6.)).bg(gpui::rgba(0xef44441a)).child(e.clone()));
+            body = body.child(mono(12.).text_color(t::bad()).p(px(10.)).rounded(px(6.)).bg(crate::theme::bad_a(0x1a)).child(e.clone()));
         }
         if w.demo {
             body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));
@@ -2304,7 +2306,7 @@ impl Catalog {
         let (state, ready, total, _) = pod_readiness(store, &w.ns(cx), &w.instance(cx));
         let over_soft = w.verify_start.is_some_and(|s| s.elapsed() >= SOFT_TIMEOUT);
         let line = |ic: AnyElement, label: &'static str, detail: String| {
-            div().flex().items_center().gap(px(8.)).child(ic).child(sans(13.).child(label)).child(div().flex_1()).child(mono(11.5).text_color(t::fg3()).child(detail))
+            div().flex().items_center().gap(px(8.)).child(ic).child(sans(13.).child(label)).child(div().flex_1()).child(mono(12.).text_color(t::fg3()).child(detail))
         };
         let pods = match state {
             Readiness::Failed => line(icon("circle-alert", 15., t::bad()).into_any_element(), "Pods", format!("{ready}/{total} ready")),
@@ -2321,10 +2323,10 @@ impl Catalog {
                     .gap(px(10.))
                     .p(px(12.))
                     .rounded(px(6.))
-                    .bg(gpui::rgba(0xf59e0b1a))
+                    .bg(crate::theme::warn_a(0x1a))
                     .border_1()
-                    .border_color(gpui::rgba(0xf59e0b66))
-                    .child(sans(12.5).flex_1().child("This is taking a while."))
+                    .border_color(crate::theme::warn_a(0x66))
+                    .child(sans(13.).flex_1().child("This is taking a while."))
                     .child(ui::button("wz-handoff", Some("rigel"), "Hand off to chat").on_click(cx.listener(|this, _, _, cx| this.handoff("Taking a while — handed off to chat", cx)))),
             );
         }
@@ -2340,7 +2342,7 @@ impl Catalog {
             rows.push(("Hostname", host));
         }
         for (k, v) in rows {
-            grid = grid.child(div().flex().gap(px(12.)).child(sans(12.5).text_color(t::fg3()).w(px(90.)).child(k)).child(mono(12.5).child(v)));
+            grid = grid.child(div().flex().gap(px(12.)).child(sans(13.).text_color(t::fg3()).w(px(90.)).child(k)).child(mono(13.).child(v)));
         }
         let body = div()
             .flex()
@@ -2365,7 +2367,7 @@ impl Catalog {
             .gap(px(12.))
             .p(px(20.))
             .child(div().flex().items_center().gap(px(8.)).child(icon("circle-alert", 18., t::bad())).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Installation failed")))
-            .child(div().id("wz-fail").max_h(px(240.)).overflow_y_scroll().p(px(10.)).rounded(px(6.)).bg(gpui::rgba(0xef44441a)).child(mono(11.5).text_color(t::bad()).child(msg)));
+            .child(div().id("wz-fail").max_h(px(240.)).overflow_y_scroll().p(px(10.)).rounded(px(6.)).bg(crate::theme::bad_a(0x1a)).child(mono(12.).text_color(t::bad()).child(msg)));
         let footer = wiz_footer()
             .child(ui::button("wz-back", None, "Back").on_click(cx.listener(|this, _, _, cx| this.set_step(Step::Review, cx))))
             .child(div().flex_1())
@@ -2399,15 +2401,15 @@ fn installed_badge() -> gpui::Div {
         .pr(px(7.))
         .py(px(1.))
         .rounded_full()
-        .bg(gpui::rgba(0x10b9811a))
+        .bg(crate::theme::ok_a(0x1a))
         .border_1()
-        .border_color(gpui::rgba(0x10b98140))
+        .border_color(crate::theme::ok_a(0x40))
         .child(div().size(px(6.)).rounded_full().bg(t::ok()))
         .child(sans(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::ok()).child("Installed"))
 }
 
 fn kv(label: &'static str, value: gpui::Div) -> gpui::Div {
-    div().flex().flex_col().gap(px(3.)).min_w(px(0.)).child(sans(10.5).text_color(t::fg3()).child(label)).child(value)
+    div().flex().flex_col().gap(px(3.)).min_w(px(0.)).child(sans(11.).text_color(t::fg3()).child(label)).child(value)
 }
 
 pub(crate) fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
@@ -2458,7 +2460,7 @@ pub(crate) fn modal<V: 'static>(id: &'static str, width: f32, cx: &mut Context<V
         .absolute()
         .inset_0()
         .occlude()
-        .bg(gpui::rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .flex()
         .justify_center()
         .items_start()
@@ -2469,7 +2471,7 @@ pub(crate) fn modal<V: 'static>(id: &'static str, width: f32, cx: &mut Context<V
                 .mt(px(60.))
                 .w(px(width))
                 .max_w(gpui::relative(0.94))
-                .rounded(px(12.))
+                .rounded(px(10.8))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())

@@ -199,9 +199,22 @@ pub(super) fn stream_process(
                     }
                     emit(e);
                 }
+                // The turn is over once it has a result. A CLI that stays up
+                // after that (Claude Code waits on background commands the
+                // model started, then runs another turn by itself) would
+                // otherwise end a later turn early with its own result, so
+                // nothing it does after this point reaches the chat.
+                if ended {
+                    if let Some(c) = turn.child.lock().unwrap().as_mut() {
+                        let _ = c.kill();
+                    }
+                    break;
+                }
             }
             let code = turn.child.lock().unwrap().take().and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
-            (code, err_thread.join().unwrap_or_default())
+            // After an early result its children may still hold stderr open,
+            // and it isn't needed then.
+            (code, if ended { String::new() } else { err_thread.join().unwrap_or_default() })
         }
     };
     if turn.is_stopped() {
@@ -529,6 +542,10 @@ mod tests {
         let e = run_sh("head -c 2000 /dev/zero | tr '\\0' z >&2; exit 1", false);
         assert!(matches!(&e[..], [AgentEvent::Error(m)] if m.chars().count() == 601));
         assert!(matches!(&run_sh(r#"echo '{"end":true}'; echo redundant >&2; exit 7"#, false)[..], [AgentEvent::Done]));
+        // A CLI that lingers after its result is cut off there.
+        let t = std::time::Instant::now();
+        assert!(matches!(&run_sh(r#"echo '{"end":true}'; sleep 20; echo '{"t":"late"}'"#, false)[..], [AgentEvent::Done]));
+        assert!(t.elapsed().as_secs() < 10);
         assert!(matches!(&run_sh("sleep 5", true)[..], [AgentEvent::Done]));
 
         let turn = Turn { child: Arc::default(), stopped: Arc::default() };

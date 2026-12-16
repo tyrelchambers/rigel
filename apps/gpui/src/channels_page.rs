@@ -976,11 +976,11 @@ impl ChannelsPage {
                     .child(
                         button_base("disc-confirm", pend)
                             .h(px(32.))
-                            .bg(rgba(0xef44441a))
-                            .border_color(rgba(0xef444440))
+                            .bg(crate::theme::bad_a(0x1a))
+                            .border_color(crate::theme::bad_a(0x40))
                             .text_color(t::bad())
                             .text_size(px(14.))
-                            .when(!pend, |b| b.hover(|s| s.bg(rgba(0xef444433))).on_click(cx.listener(|this, _, _, cx| this.confirm_disconnect(cx))))
+                            .when(!pend, |b| b.hover(|s| s.bg(crate::theme::bad_a(0x33))).on_click(cx.listener(|this, _, _, cx| this.confirm_disconnect(cx))))
                             .child(icon("unplug", 14., t::bad()))
                             .child(if pend { "Disconnecting…" } else { "Disconnect" }),
                     ),
@@ -1044,7 +1044,7 @@ impl ChannelsPage {
                     .py(px(16.))
                     .border_b_1()
                     .border_color(hairline())
-                    .child(div().flex().items_center().gap(px(12.)).child(div().size(px(32.)).rounded(px(8.)).flex().items_center().justify_center().bg(tbg).child(icon(ic, 17., tfg))).child(titles))
+                    .child(div().flex().items_center().gap(px(12.)).child(div().size(px(32.)).rounded(px(8.4)).flex().items_center().justify_center().bg(tbg).child(icon(ic, 17., tfg))).child(titles))
                     .child(close_x("wiz-close", 32., 18., sub()).on_click(cx.listener(|this, _, _, cx| this.close_wizard(cx)))),
             )
             .child(div().id("wiz-body").flex_1().min_h(px(0.)).overflow_y_scroll().child(body))
@@ -1061,7 +1061,7 @@ impl ChannelsPage {
                     .flex()
                     .items_start()
                     .gap(px(10.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::sunken())
                     .border_1()
                     .border_color(hairline())
@@ -1096,14 +1096,14 @@ impl ChannelsPage {
                 .gap(px(14.))
                 .w_full()
                 .p(px(16.))
-                .rounded(px(14.))
-                .bg(rgb(0x18181b))
+                .rounded(px(13.2))
+                .bg(crate::theme::raised())
                 .border_1()
                 .border_color(if selected { t::accent() } else { t::white_a(0x14) })
                 .when(selected, |d| d.border_2().p(px(15.)))
                 .when(disabled, |d| d.opacity(0.55))
                 .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(rgb(0x1e1e21))))
-                .child(div().size(px(40.)).flex_none().rounded(px(10.)).flex().items_center().justify_center().bg(tint).child(icon(ic, 20., fg)))
+                .child(div().size(px(40.)).flex_none().rounded(px(10.8)).flex().items_center().justify_center().bg(tint).child(icon(ic, 20., fg)))
                 .child(
                     div()
                         .flex()
@@ -1163,7 +1163,7 @@ impl ChannelsPage {
                     .justify_center()
                     .gap(px(6.))
                     .py(px(8.))
-                    .rounded(px(7.))
+                    .rounded(px(6.))
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
                     .bg(if active { t::white_a(0x12) } else { t::transparent() })
@@ -1189,7 +1189,7 @@ impl ChannelsPage {
                             .w_full()
                             .gap(px(4.))
                             .p(px(3.))
-                            .rounded(px(9.))
+                            .rounded(px(8.4))
                             .bg(t::sunken())
                             .border_1()
                             .border_color(hairline())
@@ -1215,10 +1215,10 @@ impl ChannelsPage {
                     .flex()
                     .items_start()
                     .gap(px(11.))
-                    .rounded(px(10.))
-                    .bg(rgba(0xf59e0b14))
+                    .rounded(px(10.8))
+                    .bg(crate::theme::warn_a(0x14))
                     .border_1()
-                    .border_color(rgba(0xf59e0b30))
+                    .border_color(crate::theme::warn_a(0x30))
                     .p(px(13.))
                     .child(icon("shield-alert", 18., t::warn()))
                     .child(
@@ -1267,7 +1267,7 @@ impl ChannelsPage {
             .justify_center()
             .gap(px(8.))
             .py(px(11.))
-            .rounded(px(9.))
+            .rounded(px(8.4))
             .bg(t::white_a(0x08))
             .border_1()
             .border_color(t::white_a(0x1a))
@@ -1297,7 +1297,7 @@ impl ChannelsPage {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .rounded(px(12.))
+            .rounded(px(10.8))
             .bg(rgb(0x17181b))
             .border_1()
             .border_color(hairline())
@@ -1313,7 +1313,7 @@ impl ChannelsPage {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .rounded(px(10.))
+                    .rounded(px(10.8))
                     .bg(t::sunken())
                     .border_1()
                     .border_color(hairline())
@@ -1324,7 +1324,7 @@ impl ChannelsPage {
                         div()
                             .id("wiz-copy")
                             .size(px(30.))
-                            .rounded(px(8.))
+                            .rounded(px(8.4))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1363,7 +1363,7 @@ impl ChannelsPage {
             ("Bot", self.bot_handle()),
             ("Allowed senders", if senders.is_empty() { "@you:example.com".into() } else { senders }),
         ];
-        let mut table = div().flex().flex_col().rounded(px(12.)).bg(rgb(0x17181b)).border_1().border_color(hairline()).px(px(16.)).py(px(4.));
+        let mut table = div().flex().flex_col().rounded(px(10.8)).bg(rgb(0x17181b)).border_1().border_color(hairline()).px(px(16.)).py(px(4.));
         for (i, (k, v)) in rows.into_iter().enumerate() {
             if i > 0 {
                 table = table.child(div().h(px(1.)).bg(t::white_a(0x0d)));
@@ -1409,16 +1409,16 @@ impl Tone {
     fn colors(self) -> (Rgba, Rgba) {
         match self {
             Tone::Neutral => (t::white_a(0x12), t::fg()),
-            Tone::Green => (rgba(0x10b9811f), t::ok()),
-            Tone::Red => (rgba(0xef44441f), t::bad()),
+            Tone::Green => (crate::theme::ok_a(0x1f), t::ok()),
+            Tone::Red => (crate::theme::bad_a(0x1f), t::bad()),
             Tone::Accent => (t::accent_dim(), t::accent()),
-            Tone::Amber => (rgba(0xf59e0b1f), t::warn()),
+            Tone::Amber => (crate::theme::warn_a(0x1f), t::warn()),
         }
     }
 }
 
 fn card() -> gpui::Div {
-    div().flex().flex_col().gap(px(16.)).p(px(18.)).rounded(px(14.)).bg(t::elevated()).border_1().border_color(t::border())
+    div().flex().flex_col().gap(px(16.)).p(px(18.)).rounded(px(13.2)).bg(t::elevated()).border_1().border_color(t::border())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1433,7 +1433,7 @@ fn card_header(tile: impl IntoElement, tile_bg: Rgba, title: &str, dot: Rgba, st
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(div().size(px(36.)).flex_none().rounded(px(8.)).flex().items_center().justify_center().bg(tile_bg).child(tile))
+                .child(div().size(px(36.)).flex_none().rounded(px(8.4)).flex().items_center().justify_center().bg(tile_bg).child(tile))
                 .child(
                     div()
                         .flex()
@@ -1497,7 +1497,7 @@ fn button_base(id: impl Into<gpui::ElementId>, disabled: bool) -> gpui::Stateful
 }
 
 fn btn_primary(id: impl Into<gpui::ElementId>, label: &str, disabled: bool) -> gpui::Stateful<gpui::Div> {
-    button_base(id, disabled).bg(t::accent()).text_color(t::inverse()).when(!disabled, |d| d.hover(|s| s.bg(rgba(0x38bdf8e6)))).child(label.to_string())
+    button_base(id, disabled).bg(t::accent()).text_color(t::inverse()).when(!disabled, |d| d.hover(|s| s.bg(crate::theme::accent_a(0xe6)))).child(label.to_string())
 }
 
 fn btn_outline(id: impl Into<gpui::ElementId>, label: &str, disabled: bool) -> gpui::Stateful<gpui::Div> {
@@ -1520,8 +1520,8 @@ fn error_banner(msg: &str) -> gpui::Div {
         .p(px(8.))
         .rounded(px(4.8))
         .border_1()
-        .border_color(rgba(0xef444466))
-        .bg(rgba(0xef44441a))
+        .border_color(crate::theme::bad_a(0x66))
+        .bg(crate::theme::bad_a(0x1a))
         .child(icon("triangle-alert", 14., t::bad()).mt(px(2.)))
         .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::bad()).child(msg.to_string()))
 }
@@ -1544,7 +1544,7 @@ fn input_box(input: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
 }
 
 fn close_x(id: &'static str, size: f32, icon_size: f32, color: Rgba) -> gpui::Stateful<gpui::Div> {
-    div().id(id).size(px(size)).flex_none().rounded(px(8.)).flex().items_center().justify_center().cursor_pointer().hover(|s| s.bg(t::white_a(0x0d))).child(icon("x", icon_size, color))
+    div().id(id).size(px(size)).flex_none().rounded(px(8.4)).flex().items_center().justify_center().cursor_pointer().hover(|s| s.bg(t::white_a(0x0d))).child(icon("x", icon_size, color))
 }
 
 /// Dialog shell: dimmed backdrop over the page, panel anchored near the top
@@ -1554,7 +1554,7 @@ fn modal_frame(id: &'static str, width: f32, content: gpui::Div, cx: &mut Contex
         .id(SharedString::from(format!("{id}-backdrop")))
         .absolute()
         .inset_0()
-        .bg(rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .flex()
         .justify_center()
         .items_start()
@@ -1577,7 +1577,7 @@ fn modal_frame(id: &'static str, width: f32, content: gpui::Div, cx: &mut Contex
                 .mt(px(64.))
                 .w(px(width))
                 .max_w(gpui::relative(0.94))
-                .rounded(px(16.))
+                .rounded(px(15.6))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::white_a(0x1a))
@@ -1606,7 +1606,7 @@ fn wiz_input(label: &str, input: &Entity<TextInput>, mono_font: bool, trailing: 
         .flex()
         .items_center()
         .gap(px(10.))
-        .rounded(px(8.))
+        .rounded(px(8.4))
         .bg(t::sunken())
         .border_1()
         .border_color(hairline())
@@ -1639,7 +1639,7 @@ fn back_btn(id: &'static str, label: &str, ic: Option<&'static str>, disabled: b
         .gap(px(6.))
         .px(px(12.))
         .py(px(10.))
-        .rounded(px(9.))
+        .rounded(px(8.4))
         .font_weight(FontWeight::MEDIUM)
         .text_color(sub())
         .when(disabled, |d| d.opacity(0.5))
@@ -1658,7 +1658,7 @@ fn primary_btn(id: &'static str, label: &str, ic: &'static str, disabled: bool, 
         .gap(px(8.))
         .px(px(18.))
         .py(px(11.))
-        .rounded(px(9.))
+        .rounded(px(8.4))
         .bg(t::accent())
         .text_color(dark)
         .font_weight(FontWeight::SEMIBOLD)

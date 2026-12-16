@@ -814,7 +814,7 @@ impl RbacPage {
                 .max_h(px(280.))
                 .overflow_y_scroll()
                 .p(px(4.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())
@@ -832,7 +832,7 @@ impl RbacPage {
                         .gap(px(8.))
                         .px(px(10.))
                         .py(px(6.))
-                        .rounded(px(5.))
+                        .rounded(px(4.8))
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover()))
                         .child(sans(12.).flex_1().whitespace_nowrap().text_color(if on { t::fg() } else { t::fg2() }).child(label))
@@ -1039,7 +1039,7 @@ impl RbacPage {
                         .flex_col()
                         .gap(px(10.))
                         .p(px(14.))
-                        .rounded(px(8.))
+                        .rounded(px(8.4))
                         .bg(t::bad().alpha(0.1))
                         .border_1()
                         .border_color(t::bad().alpha(0.25))
@@ -1209,7 +1209,7 @@ impl RbacPage {
                             .gap(px(6.))
                             .px(px(10.))
                             .py(px(5.))
-                            .rounded(px(4.))
+                            .rounded(px(4.8))
                             .border_1()
                             .border_color(t::border_strong())
                             .child(icon(if loading { "loader-circle" } else { "shield-check" }, 13., t::fg()))
@@ -1334,7 +1334,7 @@ impl RbacPage {
             .w(px(452.))
             .flex_none()
             .overflow_hidden()
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border())
@@ -1463,7 +1463,7 @@ impl RbacPage {
         if bound.is_empty() {
             col = col.child(sans(12.).text_color(t::fg3()).child("No subjects are bound to this role."));
         } else {
-            let mut l = div().flex().flex_col().gap(px(3.)).p(px(8.)).rounded(px(8.)).bg(t::elevated()).border_1().border_color(t::border());
+            let mut l = div().flex().flex_col().gap(px(3.)).p(px(8.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border());
             for (i, b) in bound.iter().enumerate() {
                 let ns = match &b.scope {
                     Scope::Namespaced(n) => Some(n.as_str()),
@@ -1578,7 +1578,7 @@ impl RbacPage {
                         })),
                 );
             }
-            body = body.child(div().flex().flex_col().gap(px(8.)).child(mono(10.5).text_color(t::fg3()).child("PRESET")).child(presets));
+            body = body.child(div().flex().flex_col().gap(px(8.)).child(mono(11.).text_color(t::fg3()).child("PRESET")).child(presets));
         }
         body = body.child(section_header("RULES", Some(ed.rules.len())));
         let api = self.api.as_ref().filter(|(c, _)| *c == self.context).map(|(_, a)| a.clone()).unwrap_or_default();
@@ -1598,7 +1598,7 @@ impl RbacPage {
                     .flex_col()
                     .gap(px(14.))
                     .p(px(16.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::sunken())
                     .border_1()
                     .border_color(if dangerous { t::bad().alpha(0.25) } else { t::border() })
@@ -1655,7 +1655,7 @@ impl RbacPage {
                     .gap(px(5.))
                     .px(px(8.))
                     .py(px(3.))
-                    .rounded(px(5.))
+                    .rounded(px(4.8))
                     .bg(if bad { t::bad().alpha(0.1) } else { t::white_a(0x0d) })
                     .child(mono(12.).text_color(if bad { t::bad() } else { rgb_d4() }).child(tok.clone()))
                     .child(
@@ -1687,7 +1687,7 @@ impl RbacPage {
             .gap(px(4.))
             .px(px(8.))
             .py(px(3.))
-            .rounded(px(5.))
+            .rounded(px(4.8))
             .border_1()
             .border_color(if focused { t::accent_line() } else { t::border() })
             .child(icon("plus", 11., t::fg3()))
@@ -1719,7 +1719,7 @@ impl RbacPage {
             .w_full()
             .items_start()
             .gap(px(7.))
-            .child(mono(10.5).w(px(96.)).flex_none().pt(px(5.)).text_color(t::fg3()).child(label))
+            .child(mono(11.).w(px(96.)).flex_none().pt(px(5.)).text_color(t::fg3()).child(label))
             .child(chips.child(add))
     }
 
@@ -1878,7 +1878,7 @@ fn rgb_d4() -> Rgba {
 }
 
 fn chip(text: String, c: Rgba) -> gpui::Div {
-    sans(10.).font_weight(FontWeight::MEDIUM).text_color(c).px(px(6.)).py(px(1.)).rounded(px(3.)).bg(c.alpha(0.1)).border_1().border_color(c.alpha(0.25)).child(text)
+    sans(10.).font_weight(FontWeight::MEDIUM).text_color(c).px(px(6.)).py(px(1.)).rounded(px(3.6)).bg(c.alpha(0.1)).border_1().border_color(c.alpha(0.25)).child(text)
 }
 
 fn section(title: &'static str) -> gpui::Div {
@@ -1892,7 +1892,7 @@ fn section(title: &'static str) -> gpui::Div {
 }
 
 fn list_box() -> gpui::Div {
-    div().flex().flex_col().overflow_hidden().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08))
+    div().flex().flex_col().overflow_hidden().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08))
 }
 
 fn primary(id: impl Into<gpui::ElementId>, ic: Option<&'static str>, label: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -1931,7 +1931,7 @@ fn square_button(id: impl Into<gpui::ElementId>, ic: &'static str, fg: Rgba, bor
 }
 
 fn tab_bar() -> gpui::Div {
-    div().flex().flex_none().items_center().gap(px(2.)).p(px(3.)).rounded(px(7.)).bg(t::sunken()).border_1().border_color(t::border())
+    div().flex().flex_none().items_center().gap(px(2.)).p(px(3.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border())
 }
 
 fn tab_item(id: impl Into<gpui::ElementId>, label: &'static str, active: bool) -> gpui::Stateful<gpui::Div> {
@@ -1941,7 +1941,7 @@ fn tab_item(id: impl Into<gpui::ElementId>, label: &'static str, active: bool) -
         .items_center()
         .h(px(26.))
         .px(px(10.))
-        .rounded(px(5.))
+        .rounded(px(4.8))
         .cursor_pointer()
         .when(active, |d| d.bg(t::elevated()))
         .child(sans(12.).text_color(if active { t::fg() } else { t::fg2() }).child(label))
@@ -2037,7 +2037,7 @@ fn rule_row(rule: &Rule) -> gpui::Div {
             .gap(px(6.))
             .min_w(px(0.))
             .map(|d| if fixed { d.w(px(110.)).flex_none() } else { d.min_w(px(130.)).flex_1() })
-            .child(mono(9.5).text_color(t::fg3()).child(label))
+            .child(mono(10.).text_color(t::fg3()).child(label))
             .child(vals)
     };
     div()
@@ -2063,7 +2063,7 @@ fn dialog(ic: &'static str, title: String, desc: String, body: gpui::Div, footer
         .min_h(px(0.))
         .flex()
         .flex_col()
-        .rounded(px(12.))
+        .rounded(px(10.8))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
@@ -2078,7 +2078,7 @@ fn dialog(ic: &'static str, title: String, desc: String, body: gpui::Div, footer
                 .py(px(18.))
                 .border_b_1()
                 .border_color(t::border())
-                .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(9.)).bg(t::accent().alpha(0.15)).child(icon(ic, 18., t::accent())))
+                .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(8.4)).bg(t::accent().alpha(0.15)).child(icon(ic, 18., t::accent())))
                 .child(div().flex().flex_col().gap(px(3.)).min_w(px(0.)).child(sans(20.).font_weight(FontWeight::BOLD).truncate().child(title)).child(sans(13.).text_color(t::fg3()).child(desc))),
         )
         .child(div().id("rbac-dialog-body").min_h(px(0.)).overflow_y_scroll().child(body))
@@ -2094,7 +2094,7 @@ fn backdrop(id: &'static str, card: gpui::Div, cx: &mut Context<RbacPage>) -> An
         .flex()
         .items_center()
         .justify_center()
-        .bg(gpui::rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .occlude()
         .child(div().id((id, 1usize)).flex().flex_col().max_h(relative(0.86)).occlude().on_click(cx.listener(|_, _, _, cx| cx.stop_propagation())).child(card))
         .into_any_element()

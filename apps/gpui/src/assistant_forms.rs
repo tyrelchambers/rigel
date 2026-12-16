@@ -172,7 +172,7 @@ fn glyph(id: &str, size: f32) -> gpui::Div {
     div()
         .size(px(size))
         .flex_none()
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .bg(t::white_a(0x14))
         .flex()
         .items_center()
@@ -251,7 +251,7 @@ pub(crate) fn segmented(id: &str, items: Vec<(String, bool)>) -> (gpui::Div, Vec
                 .items_center()
                 .h(px(26.))
                 .px(px(10.))
-                .rounded(px(4.))
+                .rounded(px(4.8))
                 .cursor_pointer()
                 .bg(if on { t::white_a(0x14) } else { t::transparent() })
                 .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
@@ -435,7 +435,7 @@ impl AssistantPage {
                         cx.notify();
                     })))
                     .when(conflict, |el| el.child(icon("triangle-alert", 16., t::warn())))
-                    .child(mono(10.).font_weight(FontWeight::MEDIUM).px(px(6.)).py(px(2.)).rounded(px(3.)).bg(if ready { t::ok().alpha(0.15) } else { t::white_a(0x0d) }).text_color(if ready { t::ok() } else { t::fg3() }).child(if ready { "Key ready" } else { "Not set" }))
+                    .child(mono(10.).font_weight(FontWeight::MEDIUM).px(px(6.)).py(px(2.)).rounded(px(3.6)).bg(if ready { t::ok().alpha(0.15) } else { t::white_a(0x0d) }).text_color(if ready { t::ok() } else { t::fg3() }).child(if ready { "Key ready" } else { "Not set" }))
                     .child(ui::button(eid(format!("as-src-{id}")), None, "Source").on_click(cx.listener(move |this, _, window, cx| {
                         this.source = Some(SourceDialog { provider: id, install, existing: false, method: 0, secret: String::new(), key: String::new() });
                         this.cred_value.update(cx, |i, cx| i.set_text("", cx));
@@ -686,7 +686,7 @@ impl AssistantPage {
                     .p(px(8.))
                     .rounded(px(6.))
                     .bg(t::sunken())
-                    .child(mono(10.5).text_color(t::fg2()).child(m::manifest_yaml(&self.install_config(d, cx)))),
+                    .child(mono(11.).text_color(t::fg2()).child(m::manifest_yaml(&self.install_config(d, cx)))),
             );
         }
 
@@ -764,7 +764,7 @@ impl AssistantPage {
                                     .gap(px(4.))
                                     .px(px(6.))
                                     .py(px(2.))
-                                    .rounded(px(4.))
+                                    .rounded(px(4.8))
                                     .bg(t::white_a(0x0d))
                                     .border_1()
                                     .border_color(t::border())
@@ -928,7 +928,7 @@ impl AssistantPage {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(gpui::rgba(0x00000099))
+            .bg(crate::theme::black_a(0x99))
             .flex()
             .justify_center()
             .items_start()
@@ -946,7 +946,7 @@ impl AssistantPage {
                     .w(px(width))
                     .max_h(px(640.))
                     .overflow_y_scroll()
-                    .rounded(px(10.))
+                    .rounded(px(10.8))
                     .bg(t::elevated())
                     .border_1()
                     .border_color(t::border_strong())
@@ -989,7 +989,7 @@ impl AssistantPage {
                 if i == 0
                     && let Some(cmd) = mt.command
                 {
-                    c = c.child(mono(12.).px(px(10.)).py(px(6.)).rounded(px(4.)).bg(t::sunken()).border_1().border_color(t::border()).child(cmd));
+                    c = c.child(mono(12.).px(px(10.)).py(px(6.)).rounded(px(4.8)).bg(t::sunken()).border_1().border_color(t::border()).child(cmd));
                 }
             }
             if let Some((l, url)) = mt.link {

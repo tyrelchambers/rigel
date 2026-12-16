@@ -1174,7 +1174,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
 
     let mut body = div().flex().flex_col().gap(px(14.)).px(px(20.)).pt(px(16.)).pb(px(18.)).child(sans(12.).text_color(t::fg2()).child(description));
     if c.action.apply_source.is_some() && is_apply {
-        body = body.child(sans(11.5).line_height(px(17.)).text_color(t::fg3()).child(format!(
+        body = body.child(sans(12.).line_height(px(17.)).text_color(t::fg3()).child(format!(
             "Rigel also records what this creates in a ConfigMap labelled {}={} (kubectl apply -f -), so Overview can undo it for 14 days.",
             crate::ledger::LABEL_KEY,
             crate::ledger::LABEL_VALUE
@@ -1188,7 +1188,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .gap(px(8.))
                 .px(px(12.))
                 .py(px(8.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(t::warn().alpha(0.1))
                 .border_1()
                 .border_color(t::warn().alpha(0.4))
@@ -1209,8 +1209,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                         .gap(px(6.))
                         .px(px(8.))
                         .py(px(4.))
-                        .rounded(px(8.))
-                        .bg(gpui::rgb(0x08080a))
+                        .rounded(px(8.4))
+                        .bg(crate::theme::deep())
                         .border_1()
                         .border_color(gpui::rgb(0x26272b))
                         .when(!mono_font, |d| d.child(icon("server", 12., t::fg2())))
@@ -1276,14 +1276,14 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         );
     }
     body = body.child(match &argv {
-        Err(_) => div().px(px(12.)).py(px(10.)).rounded(px(8.)).bg(t::bad().alpha(0.1)).child(sans(12.).text_color(t::bad()).child(cmd_text)).into_any_element(),
+        Err(_) => div().px(px(12.)).py(px(10.)).rounded(px(8.4)).bg(t::bad().alpha(0.1)).child(sans(12.).text_color(t::bad()).child(cmd_text)).into_any_element(),
         Ok(_) => {
             let copied = c.copied;
             let copy_text = cmd_text.to_string();
             div()
                 .relative()
-                .rounded(px(12.))
-                .bg(gpui::rgb(0x08080a))
+                .rounded(px(10.8))
+                .bg(crate::theme::deep())
                 .border_1()
                 .border_color(gpui::rgb(0x26272b))
                 .child(
@@ -1296,8 +1296,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                         .pr(px(76.))
                         .max_h(px(160.))
                         .overflow_y_scroll()
-                        .child(mono(12.5).text_color(tone).child("$"))
-                        .child(mono(12.5).flex_1().min_w(px(0.)).text_color(t::fg()).child(cmd_text)),
+                        .child(mono(13.).text_color(tone).child("$"))
+                        .child(mono(13.).flex_1().min_w(px(0.)).text_color(t::fg()).child(cmd_text)),
                 )
                 .child(
                     div()
@@ -1433,7 +1433,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         .absolute()
         .inset_0()
         .occlude()
-        .bg(gpui::rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .flex()
         .justify_center()
         .items_start()
@@ -1450,7 +1450,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .id("confirm")
                 .mt(px(120.))
                 .w(px(620.))
-                .rounded(px(10.))
+                .rounded(px(10.8))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(tone.alpha(0.25))
@@ -1486,7 +1486,7 @@ pub fn sheet_header(icon_name: &'static str, title: String, risk: &'static str, 
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(tone.alpha(0.13))
                 .border_1()
                 .border_color(tone.alpha(0.27))
@@ -1626,7 +1626,7 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
             div()
                 .flex()
                 .flex_col()
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .border_1()
                 .border_color(t::border())
                 .bg(t::sunken())
@@ -1641,18 +1641,18 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
                         .border_b_1()
                         .border_color(t::border())
                         .child(icon("terminal", 12., t::fg3()))
-                        .child(sans(11.5).font_weight(FontWeight::SEMIBOLD).flex_1().truncate().child(a.title()))
+                        .child(sans(12.).font_weight(FontWeight::SEMIBOLD).flex_1().truncate().child(a.title()))
                         .when(a.destructive(), |d| d.child(sans(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::bad()).child("DESTRUCTIVE")))
-                        .children(status.map(|(c, s)| sans(10.5).font_weight(FontWeight::SEMIBOLD).text_color(c).child(s))),
+                        .children(status.map(|(c, s)| sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(c).child(s))),
                 )
                 .child(match argv {
-                    Ok(v) => mono(11.5).px(px(12.)).py(px(8.)).child(format!("$ {}", shell_quote(v))),
-                    Err(e) => sans(11.5).px(px(12.)).py(px(8.)).text_color(t::bad()).child(e.clone()),
+                    Ok(v) => mono(12.).px(px(12.)).py(px(8.)).child(format!("$ {}", shell_quote(v))),
+                    Err(e) => sans(12.).px(px(12.)).py(px(8.)).text_color(t::bad()).child(e.clone()),
                 })
                 .children(
                     result
                         .filter(|r| !r.2.is_empty())
-                        .map(|r| mono(10.5).px(px(12.)).pb(px(8.)).text_color(if r.1 { t::fg2() } else { t::bad() }).child(r.2.clone())),
+                        .map(|r| mono(11.).px(px(12.)).pb(px(8.)).text_color(if r.1 { t::fg2() } else { t::bad() }).child(r.2.clone())),
                 ),
         );
     }
@@ -1665,7 +1665,7 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         .child(sans(12.).text_color(t::fg2()).child("Review each command before it runs. They run in order and stop at the first failure. This cannot be undone."))
         .child(list);
     if !b.skipped.is_empty() {
-        body = body.child(sans(11.5).text_color(t::fg3()).child(format!("Not in this batch (each needs its own sheet): {}", b.skipped.join(", "))));
+        body = body.child(sans(12.).text_color(t::fg3()).child(format!("Not in this batch (each needs its own sheet): {}", b.skipped.join(", "))));
     }
     if b.demo {
         body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));
@@ -1702,7 +1702,7 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         .absolute()
         .inset_0()
         .occlude()
-        .bg(gpui::rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .flex()
         .justify_center()
         .items_start()
@@ -1712,7 +1712,7 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
                 .id("batch")
                 .mt(px(100.))
                 .w(px(660.))
-                .rounded(px(10.))
+                .rounded(px(10.8))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(if destructive { t::bad() } else { t::border_strong() })
