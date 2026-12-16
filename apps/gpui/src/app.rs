@@ -24,6 +24,9 @@ use crate::store::Store;
 use crate::theme::{self as t};
 use crate::ui::{self, ago, dot, icon, icon_button, mono, ns_pill, sans};
 
+#[path = "databases_page.rs"]
+mod databases_page;
+
 const ITEM_H: f32 = 46.0;
 const MAX_LOG_LINES: usize = 100_000;
 const DRAWER_W: f32 = 480.0;
@@ -79,6 +82,7 @@ pub struct RigelApp {
     settings: Entity<crate::settings_page::Settings>,
     apply: Entity<crate::apply_page::ApplyYaml>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
+    databases: crate::databases::State,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -307,6 +311,7 @@ impl RigelApp {
             settings,
             apply,
             rightsizing,
+            databases: Default::default(),
             forwards,
             terminal: None,
             terminal_open: false,
@@ -778,6 +783,9 @@ impl Render for RigelApp {
             self.after_navigate(window, cx);
         }
         self.refresh_items();
+        if self.panel == Panel::Databases {
+            self.databases_poll(cx);
+        }
         let fps = self.fps();
         let page = match self.panel {
             Panel::Overview => self.render_overview(cx),
@@ -1629,7 +1637,9 @@ impl RigelApp {
             }
         }
 
-        let body: AnyElement = if self.items.is_empty() {
+        let body: AnyElement = if self.items.is_empty() && self.panel == Panel::Databases && status.is_none() {
+            self.databases_empty()
+        } else if self.items.is_empty() {
             div()
                 .p(px(20.))
                 .child(sans(12.).text_color(t::fg2()).child(status.unwrap_or_else(|| {
@@ -1702,7 +1712,7 @@ impl RigelApp {
             Item::Row(r, last) => {
                 let id = self.rows[r].1.clone();
                 let view = match self.panel {
-                    Panel::Databases => panels::database_row(&self.store, &id),
+                    Panel::Databases => self.database_row(&id),
                     Panel::Issues => panels::issue_row(&self.store, &id),
                     _ => panels::row(&self.store, &id),
                 };
@@ -2041,6 +2051,9 @@ impl RigelApp {
                 }))
         };
 
+        if self.panel == Panel::Databases && matches!(*kind, crate::backups::CLUSTERS | "deployments" | "statefulsets") {
+            return self.render_database_drawer(&id, cx);
+        }
         match *kind {
             panels::HELM_KIND => return self.render_helm_drawer(key, cx),
             "pods" => {
@@ -3080,6 +3093,15 @@ fn render_cell(cell: Cell) -> AnyElement {
             .child(text)
             .into_any_element(),
         Cell::Spark(samples) => ui::sparkline(&samples, 96.).into_any_element(),
+        Cell::Meter { fraction, text, w } => div()
+            .w(px(w))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .children(fraction.map(|f| databases_page::meter(f, Some(48.), 6.)))
+            .child(if fraction.is_some() { mono(10.5) } else { sans(12.) }.text_color(t::fg2()).truncate().child(text))
+            .into_any_element(),
         Cell::Restarts(n) => div()
             .w(px(44.))
             .flex_none()

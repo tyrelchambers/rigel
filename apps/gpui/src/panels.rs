@@ -139,7 +139,7 @@ impl Panel {
             Panel::Connectivity => &["services", "ingresses"],
             Panel::Orders => &["orders", "challenges", "certificaterequests"],
             Panel::Challenges => &["challenges"],
-            Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
+            Panel::Databases => crate::databases::KINDS,
             Panel::Backups => &[crate::backups::CLUSTERS, crate::backups::BACKUPS, crate::backups::SCHEDULED, crate::backups::SNAPSHOTS],
             Panel::Helm => &["secrets"],
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
@@ -154,6 +154,7 @@ impl Panel {
             Panel::Nodes => &["Name", "Age", "CPU"],
             Panel::Events => &["Newest", "Count"],
             Panel::Helm => &["Name", "Recently changed", "Namespace"],
+            Panel::Databases => crate::databases::SORTS,
             _ => &["Name", "Age"],
         }
     }
@@ -175,7 +176,7 @@ impl Panel {
             Panel::Certificates => &["Needs attention", "Renewing", "Valid"],
             Panel::Orders | Panel::Challenges => &["Failed", "In progress", "Valid"],
             Panel::Connectivity => &crate::connectivity::GROUPS,
-            Panel::Databases => &["Needs attention", "Changing", "Healthy", "Stopped"],
+            Panel::Databases => crate::databases::GROUPS,
             Panel::Backups => crate::backups::GROUPS,
             Panel::Issues => &["Critical", "Warning", "Info"],
             Panel::Helm => &crate::helm::GROUPS,
@@ -209,6 +210,8 @@ pub enum Cell {
     Ready(SharedString),
     Spark(Vec<f32>),
     Restarts(i64),
+    /// A fill meter and its caption ("4.2 of 20 GiB"); no meter when `fraction` is None.
+    Meter { fraction: Option<f32>, text: SharedString, w: f32 },
 }
 
 impl Cell {
@@ -469,19 +472,6 @@ fn pvc_state(v: &Value, used: usize) -> (usize, String, Rgba) {
         _ if used > 0 => (1, String::new(), t::ok()),
         _ => (2, String::new(), t::fg3()),
     }
-}
-
-fn engine(image: &str) -> Option<&'static str> {
-    let repo = split_image(image).0.rsplit('/').next().unwrap_or_default();
-    Some(match repo {
-        r if r.starts_with("postgres") => "PostgreSQL",
-        r if r.starts_with("redis") || r.starts_with("valkey") => "Redis",
-        r if r.starts_with("mysql") => "MySQL",
-        r if r.starts_with("mariadb") => "MariaDB",
-        r if r.starts_with("mongo") => "MongoDB",
-        r if r.starts_with("clickhouse") => "ClickHouse",
-        _ => return None,
-    })
 }
 
 /// Access level of a role name: 0 anything, 1 some things, 2 read only.
@@ -773,37 +763,15 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Databases => {
-            for (k, v) in store.of("clusters.postgresql.cnpg.io") {
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, "postgresql"]) {
-                    push(cnpg_state(v).0, ("clusters.postgresql.cnpg.io", k.clone()), created(v), 0.0);
-                }
-            }
-            for (k, v) in store.of("statefulsets") {
-                if v["metadata"]["ownerReferences"][0]["kind"] == "Cluster" {
-                    continue; // already listed as a CNPG cluster
-                }
-                if let Some(e) = engine(&first_image(v, true)) {
-                    if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, e]) {
-                        let g = match workload_state("statefulsets", v).0 {
-                            4 => 3,
-                            1 => 1,
-                            _ => 2,
-                        };
-                        push(g, ("statefulsets", k.clone()), created(v), 0.0);
-                    }
-                }
-            }
-            for (k, d) in &store.deployments {
-                if let Some(e) = d.images.first().and_then(|i| engine(i)) {
-                    if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, e]) {
-                        let g = match store.health(d).0 {
-                            Health::Attention => 0,
-                            Health::Rolling => 1,
-                            Health::Held => 3,
-                            Health::Healthy => 2,
-                        };
-                        push(g, ("deployments", k.clone()), d.created, 0.0);
-                    }
+            use crate::databases as db;
+            let all = db::instances(store);
+            let mut engines: Vec<&str> = all.iter().map(|i| i.engine.id()).collect();
+            engines.sort();
+            engines.dedup();
+            for i in &all {
+                if f.ns_ok(&i.namespace) && db::matches(i, f.query) {
+                    let rank = engines.iter().position(|e| *e == i.engine.id()).unwrap_or(0);
+                    push(db::summary_of(store, i).group, i.id(), i.created, -(rank as f64));
                 }
             }
         }
@@ -831,6 +799,8 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
         (Panel::Events, 0) => rows.sort_by(by_time),
         (Panel::Events, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric)),
         (_, 0) => rows.sort_by(|a, b| a.id.1.1.cmp(&b.id.1.1).then(a.id.1.0.cmp(&b.id.1.0))),
+        (Panel::Databases, 1) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
+        (Panel::Databases, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric).then(a.id.1.1.cmp(&b.id.1.1))),
         (_, 1) => rows.sort_by(by_time),
         (Panel::Helm, _) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
         _ => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric)),
@@ -1272,30 +1242,6 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
         }
         _ => rv(t::fg3(), &key.1, None, vec![]),
     })
-}
-
-/// Rows on the Databases page that are plain StatefulSets/Deployments.
-pub fn database_row(store: &Store, id: &RowId) -> Option<RowView> {
-    let image = match id.0 {
-        "statefulsets" => first_image(store.of("statefulsets").get(&id.1)?, true),
-        "deployments" => store.deployments.get(&id.1)?.images.first()?.clone(),
-        _ => return row(store, id),
-    };
-    let mut r = row(store, id)?;
-    let (_, tag) = split_image(&image);
-    let label = format!("{} {}", engine(&image).unwrap_or("Database"), tag.split('-').next().unwrap_or_default());
-    let ready = match id.0 {
-        "statefulsets" => {
-            let v = store.of("statefulsets").get(&id.1)?;
-            format!("{} of {} ready", ji(v, &["status", "readyReplicas"]), v["spec"]["replicas"].as_i64().unwrap_or(1))
-        }
-        _ => {
-            let d = store.deployments.get(&id.1)?;
-            format!("{} of {} ready", d.ready, d.desired)
-        }
-    };
-    r.cells = vec![Cell::text(label, 130.), Cell::text(ready, 110.), Cell::Ns(id.1.0.clone().into())];
-    Some(r)
 }
 
 /// Rows on the Issues page.

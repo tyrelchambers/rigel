@@ -24,6 +24,7 @@ mod repo_fix;
 mod settings_page;
 mod apply_page;
 mod backups;
+mod databases;
 mod connectivity;
 mod manifest_edit;
 mod metrics_install;
