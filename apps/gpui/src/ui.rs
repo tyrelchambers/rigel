@@ -139,6 +139,7 @@ fn icon_path(name: &'static str) -> &'static str {
         "flask-conical" => "icons/flask-conical.svg",
         "share-2" => "icons/share-2.svg",
         "upload" => "icons/upload.svg",
+        "arrow-up-right" => "icons/arrow-up-right.svg",
         _ => "icons/x.svg",
     }
 }

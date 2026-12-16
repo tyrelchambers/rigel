@@ -129,6 +129,7 @@ fn icon(name: &str) -> Option<&'static [u8]> {
         "flask-conical" => include_bytes!("../assets/icons/flask-conical.svg"),
         "share-2" => include_bytes!("../assets/icons/share-2.svg"),
         "upload" => include_bytes!("../assets/icons/upload.svg"),
+        "arrow-up-right" => include_bytes!("../assets/icons/arrow-up-right.svg"),
         _ => return None,
     })
 }
