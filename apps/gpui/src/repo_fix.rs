@@ -191,10 +191,16 @@ fn write_file(dir: &Path, rel: &str, content: &str) -> Result<(), String> {
     std::fs::write(&abs, content).map_err(|e| e.to_string())
 }
 
+pub enum Change {
+    /// The chat shape: the complete new file.
+    File { file: String, content: String },
+    /// The intent shape: find the workload's manifest and apply a typed edit.
+    Edit { kind: String, name: String, namespace: String, edit: Value },
+}
+
 pub struct Fix {
     pub source: String,
-    pub file: String,
-    pub content: String,
+    pub change: Change,
     pub title: String,
     pub body: String,
 }
@@ -203,26 +209,52 @@ impl Fix {
     pub fn from_action(a: &Action) -> Result<Fix, String> {
         let source = a.source.clone().filter(|s| !s.is_empty()).ok_or("missing source")?;
         let title = a.title.clone().filter(|s| !s.is_empty()).ok_or("missing title")?;
-        if a.edit.is_some() && a.file_path.is_none() {
-            return Err("Typed manifest edits aren't in the GPUI build yet; ask for the complete new file instead.".into());
-        }
-        let (Some(file), Some(content)) = (a.file_path.clone(), a.content.clone()) else {
-            return Err("a fix carries exactly one of: filePath with content, name with edit, or adopt with name".into());
+        let body = a.body.clone().unwrap_or_default();
+        let change = match (&a.file_path, &a.content, &a.name, &a.edit) {
+            (Some(file), Some(content), _, None) => Change::File { file: safe_file_path(file)?, content: content.clone() },
+            (None, _, Some(name), Some(edit)) if !name.is_empty() && edit.is_object() => Change::Edit {
+                kind: a.resource_kind.clone().filter(|k| !k.is_empty()).unwrap_or_else(|| "Deployment".into()),
+                name: name.clone(),
+                namespace: a.namespace.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "default".into()),
+                edit: edit.clone(),
+            },
+            _ => return Err("a fix carries exactly one of: filePath with content, or name with edit".into()),
         };
-        Ok(Fix { source, file: safe_file_path(&file)?, content, title, body: a.body.clone().unwrap_or_default() })
+        Ok(Fix { source, change, title, body })
+    }
+
+    /// What the intro names before the diff is known.
+    pub fn describe(&self) -> String {
+        match &self.change {
+            Change::File { file, .. } => file.clone(),
+            Change::Edit { kind, name, .. } => format!("the {} {name} manifest", kind.to_lowercase()),
+        }
+    }
+
+    /// The file to write and its new content, planned against a checkout.
+    fn plan(&self, dir: &Path, target: &Target) -> Result<(String, String), String> {
+        match &self.change {
+            Change::File { file, content } => Ok((file.clone(), content.clone())),
+            Change::Edit { kind, name, namespace, edit } => {
+                let files = crate::manifest_edit::read_tree(dir, &target.path);
+                let t = crate::manifest_edit::Target { kind, name, namespace, dir: &target.path };
+                crate::manifest_edit::plan(&files, &t, edit)
+            }
+        }
     }
 }
 
-/// Blocking: the git diff the PR would make.
-pub fn preview(context: &str, fix: &Fix) -> Result<String, String> {
+/// Blocking: the file the PR changes and the git diff it would make.
+pub fn preview(context: &str, fix: &Fix) -> Result<(String, String), String> {
     let (_, target) = find_target(&load_sources(context), &fix.source).ok_or("unknown source")?;
     let token = load_token(context);
     let dir = checkout(&target, token.as_deref(), true)?;
     let d = dir.to_string_lossy().to_string();
-    write_file(&dir, &fix.file, &fix.content)?;
-    git(&["-C", &d, "add", "--intent-to-add", &fix.file]);
-    let diff = git(&["-C", &d, "diff", "--", &fix.file]);
-    Ok(if diff.output.is_empty() { "(new file — no prior version)".into() } else { diff.output })
+    let (file, content) = fix.plan(&dir, &target)?;
+    write_file(&dir, &file, &content)?;
+    git(&["-C", &d, "add", "--intent-to-add", &file]);
+    let diff = git(&["-C", &d, "diff", "--", &file]);
+    Ok((file, if diff.output.is_empty() { "(new file — no prior version)".into() } else { diff.output }))
 }
 
 pub struct Opened {
@@ -266,8 +298,9 @@ pub fn propose(context: &str, fix: &Fix) -> Result<Opened, String> {
     if !r.ok {
         return Err(if r.output.is_empty() { "failed to create branch".into() } else { r.output });
     }
-    write_file(&dir, &fix.file, &fix.content)?;
-    git(&["-C", &d, "add", &fix.file]);
+    let (file, content) = fix.plan(&dir, &target)?;
+    write_file(&dir, &file, &content)?;
+    git(&["-C", &d, "add", &file]);
     let c = git(&["-C", &d, "-c", "user.email=rigel@users.noreply.github.com", "-c", "user.name=Rigel", "commit", "-m", &fix.title]);
     if !c.ok {
         return Err(if c.output.is_empty() { "nothing to commit (file unchanged?)".into() } else { c.output });
@@ -302,7 +335,7 @@ pub fn propose(context: &str, fix: &Fix) -> Result<Opened, String> {
         "source": fix.source,
         "title": fix.title,
         "branch": branch,
-        "filePath": fix.file,
+        "filePath": file,
         "createdAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         "origin": "chat",
     }));
@@ -369,13 +402,15 @@ pub struct FixSheet {
     pub context: String,
     pub demo: bool,
     pub phase: Phase,
+    /// The file the PR changes, once the preview has located it.
+    pub file: Option<String>,
 }
 
 pub fn open(app: &mut RigelApp, action: Action, window: &mut Window, cx: &mut Context<RigelApp>) {
     let context = app.kube_context();
     let demo = app.is_demo();
     let fix = Fix::from_action(&action);
-    app.fix = Some(FixSheet { action, context: context.clone(), demo, phase: Phase::Diffing });
+    app.fix = Some(FixSheet { action, context: context.clone(), demo, phase: Phase::Diffing, file: None });
     window.focus(&app.focus_handle(), cx);
     let fix = match fix {
         Ok(f) if !demo => f,
@@ -396,7 +431,10 @@ pub fn open(app: &mut RigelApp, action: Action, window: &mut Window, cx: &mut Co
         let _ = this.update(cx, |app, cx| {
             if let Some(f) = app.fix.as_mut() {
                 f.phase = match res {
-                    Ok(diff) => Phase::Preview(diff),
+                    Ok((file, diff)) => {
+                        f.file = Some(file);
+                        Phase::Preview(diff)
+                    }
                     Err(e) => Phase::Invalid(e),
                 };
             }
@@ -480,7 +518,7 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         .child(sans(12.).text_color(t::fg2()).child(format!(
             "Opens a pull request on {} changing {}. Nothing is applied to the cluster; merge it and re-sync.",
             a.source.clone().unwrap_or_default(),
-            a.file_path.clone().unwrap_or_default()
+            f.file.clone().or_else(|| Fix::from_action(a).ok().map(|x| x.describe())).or_else(|| a.file_path.clone()).unwrap_or_else(|| "its manifest".into())
         )));
     let mut can_open = false;
     match &f.phase {
