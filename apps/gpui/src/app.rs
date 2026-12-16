@@ -12,6 +12,8 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+mod list_drawers;
+
 use crate::actions::{self, Action};
 use crate::chat::{ChatPane, ChatPaneEvent, MentionCandidate, MentionKind};
 use crate::input::{InputEvent, TextInput};
@@ -79,6 +81,7 @@ pub struct RigelApp {
     settings: Entity<crate::settings_page::Settings>,
     apply: Entity<crate::apply_page::ApplyYaml>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
+    issues_page: Entity<crate::issues_page::IssuesPage>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -240,6 +243,17 @@ impl RigelApp {
                 cx.notify();
             }
         }));
+        let issues_page = cx.new(crate::issues_page::IssuesPage::new);
+        subs.push(cx.observe(&issues_page, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&issues_page, window, |this, _, ev: &crate::issues_page::IssuesEvent, window, cx| match ev {
+            crate::issues_page::IssuesEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
+            crate::issues_page::IssuesEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::issues_page::IssuesEvent::Open(p, id) => {
+                this.navigate(*p);
+                this.select(Some(id.clone()));
+                cx.notify();
+            }
+        }));
         let apply = cx.new(crate::apply_page::ApplyYaml::new);
         subs.push(cx.observe(&apply, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&apply, window, |this, _, ev: &crate::apply_page::ApplyEvent, window, cx| {
@@ -307,6 +321,7 @@ impl RigelApp {
             settings,
             apply,
             rightsizing,
+            issues_page,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -813,6 +828,12 @@ impl Render for RigelApp {
                 let store = &self.store;
                 self.rightsizing.update(cx, |r, cx| r.render_page(store, ns, ctx, demo, header, cx))
             }
+            Panel::Issues => {
+                let header = self.page_title("Issues", None);
+                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
+                let store = &self.store;
+                self.issues_page.update(cx, |p, cx| p.render_page(store, ns, ctx, demo, header, cx))
+            }
             Panel::Apply => {
                 let header = self.page_header("Apply YAML", None);
                 let (ctx, demo) = (self.kube_context(), self.is_demo());
@@ -1266,6 +1287,10 @@ impl RigelApp {
 
     /// An action run from the confirm sheet finished; if the chat proposed it, tell the chat.
     pub(crate) fn action_finished(&mut self, command: &str, ok: bool, output: &str, cx: &mut Context<Self>) {
+        // Issue mutes live in the user-config Secret: read them again after a write.
+        if command.contains(crate::assistant::agents::USER_CONFIG_SECRET) {
+            self.issues_page.update(cx, |p, cx| p.reload_mutes(cx));
+        }
         if let Some(label) = self.chat_action.take() {
             let (stdout, stderr) = if ok { (output, "") } else { ("", output) };
             self.chat.update(cx, |c, cx| c.report_action_result(&label, command, if ok { 0 } else { 1 }, stdout, stderr, cx));
@@ -1556,6 +1581,11 @@ impl RigelApp {
                         cx.notify();
                     })),
             )
+            .when(self.panel == Panel::Namespaces, |d| {
+                d.child(ui::button("ns-new", Some("plus"), "New").on_click(cx.listener(|this, _, window, cx| {
+                    actions::open_confirm(this, Action::new("ui:newNamespace"), window, cx);
+                })))
+            })
             .children(helm_tabs);
 
         // Filter tabs.
@@ -2041,6 +2071,9 @@ impl RigelApp {
                 }))
         };
 
+        if let Some(d) = self.render_list_drawer(&id, cx) {
+            return d;
+        }
         match *kind {
             panels::HELM_KIND => return self.render_helm_drawer(key, cx),
             "pods" => {

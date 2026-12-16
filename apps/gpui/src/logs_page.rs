@@ -627,6 +627,14 @@ fn dot_live(live: bool) -> gpui::Div {
 /// The app owns the store, so a click only records the pick; the app resolves
 /// it against the pods it has and calls back.
 impl LogsPage {
+    /// Open on one workload's pods (goToLogs from another page's drawer).
+    pub fn open(&mut self, kind: &str, namespace: &str, name: &str, selector: Vec<(String, String)>) {
+        let k = KINDS.iter().position(|(n, _)| *n == kind).unwrap_or(3);
+        self.kind = k;
+        self.items_key = None;
+        self.pending = Some(Src { kind: k, namespace: namespace.into(), name: name.into(), status: String::new(), health: 0, selector });
+    }
+
     pub fn take_pending(&mut self, store: &Store) {
         if let Some(src) = self.pending.take() {
             let pods: Vec<Pod> = store.pods.values().filter(|p| src.matches(p) && !p.containers.is_empty()).cloned().collect();

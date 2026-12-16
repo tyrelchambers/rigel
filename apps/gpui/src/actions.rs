@@ -77,6 +77,9 @@ pub struct Action {
     /// never by chat blocks.
     #[serde(skip)]
     pub notice: Option<String>,
+    /// ui:expandClaim: the claim's current size in bytes (it can only grow).
+    #[serde(skip)]
+    pub current_bytes: Option<i64>,
 }
 
 const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall"];
@@ -127,6 +130,8 @@ impl Action {
             "deleteResource" => format!("Delete {} {t}", self.resource_kind.as_deref().unwrap_or("")),
             "ui:helmRollback" => format!("Roll back {t} to revision {}?", self.revision.unwrap_or(0)),
             "ui:helmUninstall" => format!("Uninstall {t}?"),
+            "ui:expandClaim" => format!("Expand {t}"),
+            "ui:newNamespace" => "New namespace".into(),
             k => k.to_string(),
         }
     }
@@ -269,6 +274,25 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
             vec![s("create"), s("job"), job, format!("--from=cronjob/{t}")]
         }
         "createNamespace" => return Ok(vec![s("create"), s("namespace"), tgt()?]),
+        // NamespacesPanel's New dialog: the name comes from the sheet's field.
+        "ui:newNamespace" => {
+            let name = tgt()?;
+            if !crate::list_parity::valid_namespace_name(&name) {
+                return Err("Names use lowercase letters, digits, and hyphens (DNS-1123).".into());
+            }
+            return Ok(vec![s("create"), s("namespace"), name]);
+        }
+        // StoragePanel's ExpandDialog: a bigger size in whole GiB.
+        "ui:expandClaim" => {
+            let gib = a.replicas.filter(|g| *g > 0).ok_or("enter a size in whole GiB")?;
+            let current = a.current_bytes.unwrap_or(0);
+            if gib.saturating_mul(1 << 30) <= current {
+                return Err(format!("It must be bigger than {}; claims can't shrink", crate::list_parity::fmt_bytes(current as f64)));
+            }
+            let patch = json!({"spec": {"resources": {"requests": {"storage": format!("{gib}Gi")}}}}).to_string();
+            let ns = a.namespace.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "default".into());
+            return Ok(vec![s("patch"), s("pvc"), tgt()?, s("-n"), ns, s("--type"), s("merge"), s("-p"), patch]);
+        }
         "deleteNamespace" => return Ok(vec![s("delete"), s("namespace"), tgt()?]),
         "deleteResource" => {
             let rk = a.resource_kind.as_deref().unwrap_or("").to_lowercase();
@@ -748,7 +772,12 @@ impl Confirm {
     fn resolved(&self, cx: &gpui::App) -> Action {
         let mut a = self.action.clone();
         if let Some(r) = &self.replicas {
-            a.replicas = r.read(cx).text().trim().parse().ok();
+            let text = r.read(cx).text().trim().to_string();
+            if a.kind == "ui:newNamespace" {
+                a.name = Some(text);
+            } else {
+                a.replicas = text.parse().ok();
+            }
         }
         a
     }
@@ -770,10 +799,11 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         return;
     }
     let mut subs = Vec::new();
-    let replicas = (action.kind == "scale").then(|| {
+    let replicas = matches!(action.kind.as_str(), "scale" | "ui:expandClaim" | "ui:newNamespace").then(|| {
         let input = cx.new(|cx| {
-            let mut i = TextInput::new("replicas", cx);
-            i.set_text(&action.replicas.map(|r| r.to_string()).unwrap_or_default(), cx);
+            let new_ns = action.kind == "ui:newNamespace";
+            let mut i = TextInput::new(if new_ns { "namespace name" } else { "replicas" }, cx);
+            i.set_text(&if new_ns { action.name.clone().unwrap_or_default() } else { action.replicas.map(|r| r.to_string()).unwrap_or_default() }, cx);
             i
         });
         subs.push(cx.subscribe_in(&input, window, |this: &mut RigelApp, _, ev: &InputEvent, window, cx| {
@@ -969,10 +999,14 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(sans(12.).text_color(t::fg2()).w(px(70.)).child("Replicas"))
+                .child(sans(12.).text_color(t::fg2()).w(px(70.)).child(match c.action.kind.as_str() {
+                    "ui:expandClaim" => "New size",
+                    "ui:newNamespace" => "Name",
+                    _ => "Replicas",
+                }))
                 .child(
                     div()
-                        .w(px(100.))
+                        .w(px(if c.action.kind == "ui:newNamespace" { 240. } else { 100. }))
                         .h(px(30.))
                         .px(px(8.))
                         .flex()
@@ -985,7 +1019,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .child(r.clone()),
-                ),
+                )
+                .when(c.action.kind == "ui:expandClaim", |d| d.child(sans(12.).text_color(t::fg2()).child("GiB"))),
         );
     }
 
@@ -1489,6 +1524,19 @@ mod tests {
         assert!(build_args(&a(json!({"kind":"bogus"}))).is_err());
         assert!(a(json!({"kind":"deletePod","destructive":false})).destructive());
         assert!(!a(json!({"kind":"restart"})).destructive());
+    }
+
+    #[test]
+    fn page_dialog_kinds() {
+        let ns = |n: &str| Action { name: Some(n.into()), ..Action::new("ui:newNamespace") };
+        assert_eq!(build_args(&ns("team-a")).unwrap(), vec!["create", "namespace", "team-a"]);
+        assert!(build_args(&ns("Team A")).is_err());
+        let grow = |gib: i64| Action { replicas: Some(gib), current_bytes: Some(10 << 30), ..Action::named("ui:expandClaim", "db", "data") };
+        assert_eq!(
+            shell_quote(&build_args(&grow(15)).unwrap()),
+            r#"patch pvc data -n db --type merge -p '{"spec":{"resources":{"requests":{"storage":"15Gi"}}}}'"#
+        );
+        assert!(build_args(&grow(10)).is_err());
     }
 
     #[test]

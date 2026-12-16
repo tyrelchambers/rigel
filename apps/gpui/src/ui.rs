@@ -129,6 +129,10 @@ fn icon_path(name: &'static str) -> &'static str {
         "user-lock" => "icons/user-lock.svg",
         "users" => "icons/users.svg",
         "workflow" => "icons/workflow.svg",
+        "pause" => "icons/pause.svg",
+        "funnel" => "icons/funnel.svg",
+        "maximize-2" => "icons/maximize-2.svg",
+        "bell-off" => "icons/bell-off.svg",
         _ => "icons/x.svg",
     }
 }

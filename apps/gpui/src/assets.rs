@@ -118,6 +118,10 @@ fn icon(name: &str) -> Option<&'static [u8]> {
         "user-lock" => include_bytes!("../assets/icons/user-lock.svg"),
         "users" => include_bytes!("../assets/icons/users.svg"),
         "workflow" => include_bytes!("../assets/icons/workflow.svg"),
+        "pause" => include_bytes!("../assets/icons/pause.svg"),
+        "funnel" => include_bytes!("../assets/icons/funnel.svg"),
+        "maximize-2" => include_bytes!("../assets/icons/maximize-2.svg"),
+        "bell-off" => include_bytes!("../assets/icons/bell-off.svg"),
         "x" => include_bytes!("../assets/icons/x.svg"),
         _ => return None,
     })

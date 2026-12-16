@@ -2,6 +2,8 @@
 //! same `kubectl get -o json` output the Electron app's server consumes.
 
 use chrono::{DateTime, Utc};
+use std::sync::Arc;
+
 use serde_json::Value;
 
 pub type Key = (String, String); // (namespace, name); namespace is "" for cluster-scoped
@@ -27,6 +29,15 @@ fn ts(v: &Value, path: &[&str]) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(&raw)
         .ok()
         .map(|d| d.with_timezone(&Utc))
+}
+
+/// The watched object without its managedFields (large, and nothing reads them).
+fn raw_of(v: &Value) -> Arc<Value> {
+    let mut v = v.clone();
+    if let Some(m) = v.get_mut("metadata").and_then(|m| m.as_object_mut()) {
+        m.remove("managedFields");
+    }
+    Arc::new(v)
 }
 
 pub fn key_of(v: &Value) -> Key {
@@ -78,6 +89,9 @@ pub struct Pod {
     pub owner_kind: String,
     /// Summed container requests: (millicores, MiB). Used by the catalog's node fit.
     pub requests: (f32, f32),
+    /// The object as watched (managedFields dropped), for rules that read
+    /// fields the typed view doesn't keep (issues, workload and storage health).
+    pub raw: Arc<Value>,
 }
 
 impl Pod {
@@ -225,6 +239,7 @@ impl Pod {
             containers,
             cpu: Vec::new(),
             mem_mi: 0.0,
+            raw: raw_of(v),
         }
     }
 
@@ -299,6 +314,8 @@ pub struct Deployment {
     /// Pod template containers as JSON (right-sizing reads their resources).
     pub containers: Value,
     pub annotations: Value,
+    /// The object as watched (managedFields dropped).
+    pub raw: Arc<Value>,
 }
 
 impl Deployment {
@@ -344,6 +361,7 @@ impl Deployment {
             catalog_app: s(v, &["metadata", "annotations", "rigel.dev/catalog-app"]),
             containers: v["spec"]["template"]["spec"]["containers"].clone(),
             annotations: v["metadata"]["annotations"].clone(),
+            raw: raw_of(v),
         }
     }
 }
@@ -365,6 +383,8 @@ pub struct Node {
     pub tainted: bool,
     /// Allocatable ephemeral storage.
     pub disk: String,
+    /// The object as watched (managedFields dropped).
+    pub raw: Arc<Value>,
 }
 
 impl Node {
@@ -411,6 +431,7 @@ impl Node {
             unschedulable: v["spec"]["unschedulable"].as_bool().unwrap_or(false),
             tainted: v["spec"]["taints"].as_array().into_iter().flatten().any(|t| t["effect"] == "NoSchedule" || t["effect"] == "NoExecute"),
             disk: s(v, &["status", "allocatable", "ephemeral-storage"]),
+            raw: raw_of(v),
         }
     }
 }

@@ -169,7 +169,7 @@ pub fn agent_models(id: &str) -> AgentModels {
 
 // ── per-cluster config (agentConfig.ts) ────────────────────────────────────
 
-const USER_CONFIG_SECRET: &str = "rigel-user-config";
+pub const USER_CONFIG_SECRET: &str = "rigel-user-config";
 const AGENTS_CONFIG_KEY: &str = "agents.json";
 const CLAUDE_TOKEN_KEY: &str = "claude-oauth-token";
 
@@ -192,27 +192,28 @@ impl UserConfig {
 
 /// Read `rigel-user-config` through the kubeconfig `context` (`readUserConfig`).
 pub fn read_user_config(context: Option<&str>) -> UserConfig {
+    UserConfig { data: read_user_config_secret(context).ok().flatten().unwrap_or_default() }
+}
+
+/// The Secret's data: Ok(None) when the cluster answered and it doesn't exist
+/// yet, Err when nothing could be read.
+pub fn read_user_config_secret(context: Option<&str>) -> Result<Option<HashMap<String, String>>, String> {
     use k8s_openapi::api::core::v1::Secret;
     use kube::config::KubeConfigOptions;
-    let ns = std::env::var("HELMSMAN_NAMESPACE").unwrap_or_else(|_| "default".into());
-    let read = || -> Option<HashMap<String, String>> {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        rt.block_on(async {
-            let opts = KubeConfigOptions { context: context.map(String::from), ..Default::default() };
-            let config = kube::Config::from_kubeconfig(&opts).await.ok()?;
-            let client = kube::Client::try_from(config).ok()?;
-            let secret = kube::Api::<Secret>::namespaced(client, &ns).get_opt(USER_CONFIG_SECRET).await.ok()??;
-            Some(
-                secret
-                    .data
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(k, v)| (k, String::from_utf8_lossy(&v.0).into_owned()))
-                    .collect(),
-            )
-        })
-    };
-    UserConfig { data: read().unwrap_or_default() }
+    let ns = user_config_namespace();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let opts = KubeConfigOptions { context: context.map(String::from), ..Default::default() };
+        let config = kube::Config::from_kubeconfig(&opts).await.map_err(|e| e.to_string())?;
+        let client = kube::Client::try_from(config).map_err(|e| e.to_string())?;
+        let secret = kube::Api::<Secret>::namespaced(client, &ns).get_opt(USER_CONFIG_SECRET).await.map_err(|e| e.to_string())?;
+        Ok(secret.map(|s| s.data.unwrap_or_default().into_iter().map(|(k, v)| (k, String::from_utf8_lossy(&v.0).into_owned())).collect()))
+    })
+}
+
+/// Where the Secret lives (the server's STATE_NAMESPACE).
+pub fn user_config_namespace() -> String {
+    std::env::var("HELMSMAN_NAMESPACE").unwrap_or_else(|_| "default".into())
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

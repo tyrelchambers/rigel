@@ -1,0 +1,686 @@
+//! The Issues page (IssuesPanel.tsx + IssueRow.tsx): live problems detected
+//! from the watched objects, rolled up by rule and cause, with severity chips,
+//! search and category filters, an expandable explanation per issue, and a
+//! Muted section. Mutes live in the cluster's rigel-user-config Secret
+//! (issues.json); every change to them goes through the confirm sheet.
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, Utc};
+use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, div, prelude::*, px};
+
+use crate::actions::Action;
+use crate::input::{InputEvent, TextInput};
+use crate::issues::{self, Group, Issue, Mutes};
+use crate::list_parity::panel_for;
+use crate::panels::{Panel, RowId};
+use crate::store::Store;
+use crate::theme as t;
+use crate::ui::{self, icon, mono, sans};
+
+pub enum IssuesEvent {
+    Confirm(Action),
+    AskRigel(String),
+    Open(Panel, RowId),
+}
+
+pub struct IssuesPage {
+    search: Entity<TextInput>,
+    severity: Option<usize>,
+    category: Option<&'static str>,
+    expanded: HashSet<String>,
+    menu: Option<String>,
+    muted_open: bool,
+    /// Detected issues for (store generation, namespace filter).
+    cache: Option<(u64, Option<String>, Vec<Issue>)>,
+    updated_at: DateTime<Utc>,
+    mutes: Mutes,
+    /// The context the mutes were read for, and whether its Secret exists
+    /// (None: the read failed).
+    mutes_for: Option<String>,
+    secret_exists: Option<bool>,
+    loading: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<IssuesEvent> for IssuesPage {}
+
+impl IssuesPage {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextInput::new("Search issues", cx));
+        let subs = vec![cx.subscribe(&search, |_: &mut Self, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Changed) {
+                cx.notify();
+            }
+        })];
+        IssuesPage {
+            search,
+            severity: None,
+            category: None,
+            expanded: HashSet::new(),
+            menu: None,
+            muted_open: false,
+            cache: None,
+            updated_at: Utc::now(),
+            mutes: Mutes::new(),
+            mutes_for: None,
+            secret_exists: None,
+            loading: false,
+            _subs: subs,
+        }
+    }
+
+    /// Read the mutes again (after a write to the Secret).
+    pub fn reload_mutes(&mut self, cx: &mut Context<Self>) {
+        self.mutes_for = None;
+        cx.notify();
+    }
+
+    fn ensure_mutes(&mut self, context: &str, demo: bool, cx: &mut Context<Self>) {
+        if demo || self.loading || self.mutes_for.as_deref() == Some(context) {
+            return;
+        }
+        self.loading = true;
+        let ctx = context.to_string();
+        cx.spawn(async move |this, cx| {
+            let c2 = ctx.clone();
+            let read = cx
+                .background_spawn(async move { crate::assistant::agents::read_user_config_secret((!c2.is_empty()).then_some(c2.as_str())) })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                p.loading = false;
+                p.mutes_for = Some(ctx);
+                match read {
+                    Ok(data) => {
+                        p.secret_exists = Some(data.is_some());
+                        p.mutes = issues::parse_mutes(data.as_ref().and_then(|d| d.get(issues::MUTES_KEY)).map(String::as_str));
+                    }
+                    Err(_) => {
+                        p.secret_exists = None;
+                        p.mutes = Mutes::new();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn detected(&mut self, store: &Store, ns: Option<&String>) -> Vec<Issue> {
+        if let Some((g, n, v)) = &self.cache {
+            if *g == store.generation && n.as_ref() == ns {
+                return v.clone();
+            }
+        }
+        let input = issues::Input::from_store(store);
+        let found = issues::merge_agent(issues::detect(&input, Utc::now()), issues::agent_state(store).as_ref());
+        let scoped: Vec<Issue> = found.into_iter().filter(|i| ns.is_none_or(|n| i.subject.namespace.is_empty() || &i.subject.namespace == n)).collect();
+        if self.cache.as_ref().is_none_or(|c| c.2 != scoped) {
+            self.updated_at = Utc::now();
+        }
+        self.cache = Some((store.generation, ns.cloned(), scoped.clone()));
+        scoped
+    }
+
+    /// The whole map goes back on every edit, so a clear can't be resurrected.
+    fn write_mutes(&self, next: &Mutes, label: String, cx: &mut Context<Self>) {
+        let ns = crate::assistant::agents::user_config_namespace();
+        let secret = crate::assistant::agents::USER_CONFIG_SECRET;
+        let value = issues::serialize_mutes(next);
+        let notice = Some(format!("Mutes are stored in the {secret} Secret in {ns}, so they follow this cluster."));
+        let action = if self.secret_exists == Some(false) {
+            let manifest = serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": { "name": secret, "namespace": ns, "labels": { "app.kubernetes.io/managed-by": "rigel" } },
+                "type": "Opaque",
+                "stringData": { issues::MUTES_KEY: value },
+            });
+            Action { label: Some(label), manifest: Some(crate::ui::to_yaml(&manifest)), notice, ..Action::new("applyManifest") }
+        } else {
+            let patch = serde_json::json!({ "stringData": { issues::MUTES_KEY: value } }).to_string();
+            Action {
+                label: Some(label),
+                args: Some(vec!["patch".into(), "secret".into(), secret.into(), "-n".into(), ns, "--type".into(), "merge".into(), "-p".into(), patch]),
+                destructive: Some(false),
+                notice,
+                ..Action::new("command")
+            }
+        };
+        cx.emit(IssuesEvent::Confirm(action));
+    }
+
+    fn open_subject(&self, s: &issues::Subject, cx: &mut Context<Self>) {
+        let Some(kind) = issues::store_kind(&s.kind) else { return };
+        let Some(panel) = panel_for(kind) else { return };
+        cx.emit(IssuesEvent::Open(panel, (kind, (s.namespace.clone(), s.name.clone()))));
+    }
+
+    pub fn render_page(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        self.ensure_mutes(&context, demo, cx);
+        let now = Utc::now();
+        let scoped = self.detected(store, ns.as_ref());
+        let (live, muted): (Vec<Issue>, Vec<Issue>) = scoped.into_iter().partition(|i| !issues::is_muted(&self.mutes, &i.fingerprint, now));
+        let groups = issues::roll_up(&live);
+        let q = self.search.read(cx).text().trim().to_lowercase();
+        let matches = |i: &Issue| {
+            q.is_empty()
+                || i.title.to_lowercase().contains(&q)
+                || i.cause.to_lowercase().contains(&q)
+                || i.subject.name.to_lowercase().contains(&q)
+                || i.subject.namespace.to_lowercase().contains(&q)
+        };
+        let visible: Vec<&Group> = groups
+            .iter()
+            .filter(|g| self.severity.is_none_or(|s| g.lead().severity == s) && self.category.is_none_or(|c| g.lead().category == c) && g.members.iter().any(matches))
+            .collect();
+        let mut counts = [0usize; 3];
+        for i in &live {
+            counts[i.severity] += 1;
+        }
+
+        let search = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .w(px(224.))
+            .h(px(36.))
+            .px(px(12.))
+            .rounded(px(6.))
+            .bg(t::sunken())
+            .border_1()
+            .border_color(t::border())
+            .child(icon("search", 16., t::fg2()))
+            .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_size(px(12.)).child(self.search.clone()));
+        let header = header
+            .child(ui::count_pill(live.len()))
+            .child(div().flex_1())
+            .child(search)
+            .child(
+                ui::select("iss-sev", self.severity.map_or("All severities", |s| issues::SEVERITY_LABELS[s]), 150., 36.).on_click(cx.listener(|this, _, _, cx| {
+                    this.severity = match this.severity {
+                        None => Some(0),
+                        Some(2) => None,
+                        Some(s) => Some(s + 1),
+                    };
+                    cx.notify();
+                })),
+            )
+            .child(
+                ui::select("iss-cat", self.category.map_or("All categories", issues::category_label), 160., 36.).on_click(cx.listener(|this, _, _, cx| {
+                    let ids: Vec<&'static str> = issues::CATEGORIES.iter().map(|c| c.0).collect();
+                    this.category = match this.category.and_then(|c| ids.iter().position(|x| *x == c)) {
+                        None => Some(ids[0]),
+                        Some(i) if i + 1 == ids.len() => None,
+                        Some(i) => Some(ids[i + 1]),
+                    };
+                    cx.notify();
+                })),
+            );
+
+        let mut chips = div().flex().flex_none().items_center().gap(px(8.)).px(px(20.)).py(px(10.)).border_b_1().border_color(t::border());
+        for sev in 0..3 {
+            let active = self.severity == Some(sev);
+            chips = chips.child(
+                div()
+                    .id(("iss-chip", sev))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if active { t::border_strong() } else { t::border() })
+                    .bg(if active { t::elevated() } else { t::sunken() })
+                    .cursor_pointer()
+                    .child(glyph(sev, false))
+                    .child(sans(11.5).font_weight(FontWeight::BOLD).text_color(if active { t::fg() } else { t::fg2() }).child(issues::SEVERITY_LABELS[sev]))
+                    .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(if active { t::fg() } else { t::fg3() }).child(counts[sev].to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.severity = if this.severity == Some(sev) { None } else { Some(sev) };
+                        cx.notify();
+                    })),
+            );
+        }
+        chips = chips
+            .child(div().flex_1())
+            .child(div().size(px(6.)).rounded_full().bg(t::ok()))
+            .child(sans(11.).text_color(t::fg3()).child(format!("Auto-updating, updated {} ago", crate::model::age(Some(self.updated_at)))));
+
+        let filtered = !q.is_empty() || self.severity.is_some() || self.category.is_some();
+        let mut list = div().flex().flex_col().gap(px(8.)).px(px(20.)).pt(px(14.)).pb(px(20.));
+        if visible.is_empty() {
+            let (title, body) = if filtered {
+                ("No matching issues".to_string(), format!("None of the {} live issues match the current filters.", live.len()))
+            } else {
+                let mut namespaces = HashSet::new();
+                let mut objects = 0;
+                for k in issues::KINDS {
+                    match *k {
+                        "pods" => {
+                            objects += store.pods.len();
+                            namespaces.extend(store.pods.keys().map(|k| k.0.as_str()));
+                        }
+                        "deployments" => {
+                            objects += store.deployments.len();
+                            namespaces.extend(store.deployments.keys().map(|k| k.0.as_str()));
+                        }
+                        "nodes" => objects += store.nodes.len(),
+                        "events" => {
+                            objects += store.events.len();
+                            namespaces.extend(store.events.keys().map(|k| k.0.as_str()));
+                        }
+                        other => {
+                            objects += store.of(other).len();
+                            namespaces.extend(store.of(other).keys().map(|k| k.0.as_str()).filter(|n| !n.is_empty()));
+                        }
+                    }
+                }
+                namespaces.remove("");
+                (
+                    "No issues right now".to_string(),
+                    format!("Rigel is watching {objects} resources across {} namespaces. Anything that breaks lands here.", namespaces.len()),
+                )
+            };
+            let mut empty = div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.))
+                .py(px(64.))
+                .px(px(24.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(t::border())
+                .bg(t::elevated())
+                .child(icon("circle-check", 20., t::ok()))
+                .child(sans(14.).font_weight(FontWeight::BOLD).child(title))
+                .child(sans(12.).text_color(t::fg3()).child(body));
+            if !muted.is_empty() {
+                let n = muted.len();
+                empty = empty.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .pt(px(6.))
+                        .child(icon("bell-off", 12., t::fg3()))
+                        .child(sans(11.).text_color(t::fg3()).child(format!("{n} muted {} hidden", if n == 1 { "issue is" } else { "issues are" })))
+                        .child(sans(11.).id("iss-show-muted").font_weight(FontWeight::BOLD).text_color(t::accent()).cursor_pointer().child("Show").on_click(cx.listener(|this, _, _, cx| {
+                            this.muted_open = true;
+                            cx.notify();
+                        }))),
+                );
+            }
+            list = list.child(empty);
+        }
+        for g in visible {
+            list = list.child(self.render_group(g, now, cx));
+        }
+
+        let mut page = div().flex().flex_col().child(list);
+        if !muted.is_empty() {
+            let open = self.muted_open;
+            let mut sec = div().flex().flex_col().gap(px(14.)).px(px(20.)).pb(px(20.)).child(
+                div()
+                    .id("iss-muted")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t::fg3()))
+                    .child(sans(12.).font_weight(FontWeight::BOLD).child("Muted"))
+                    .child(
+                        mono(11.)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t::fg3())
+                            .px(px(6.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(t::border())
+                            .bg(t::white_a(0x0d))
+                            .child(muted.len().to_string()),
+                    )
+                    .child(div().h(px(1.)).flex_1().bg(t::border()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.muted_open = !this.muted_open;
+                        cx.notify();
+                    })),
+            );
+            if open {
+                let mut rows = div().flex().flex_col().gap(px(8.));
+                for (i, issue) in muted.iter().enumerate() {
+                    rows = rows.child(self.render_muted(i, issue, now, cx));
+                }
+                sec = sec.child(rows);
+            }
+            page = page.child(sec);
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(chips)
+            .child(div().id("iss-scroll").flex_1().overflow_y_scroll().child(page))
+            .into_any_element()
+    }
+
+    fn render_group(&self, g: &Group, now: DateTime<Utc>, cx: &mut Context<Self>) -> AnyElement {
+        let lead = g.lead().clone();
+        let key = g.key.clone();
+        let open = self.expanded.contains(&key);
+        let rolled = g.members.len() > 1;
+        let toggle_key = key.clone();
+        let diag = issues::diagnose_prompt(&lead);
+        let menu_key = key.clone();
+        let row = div()
+            .id(SharedString::from(format!("iss-row-{key}")))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(12.))
+            .py(px(10.))
+            .cursor_pointer()
+            .child(glyph(lead.severity, false))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .min_w(px(0.))
+                            .child(sans(14.).font_weight(FontWeight::SEMIBOLD).flex_none().child(lead.title.clone()))
+                            .child(category_pill(lead.category, false))
+                            .child(sans(12.).text_color(t::fg3()).truncate().child(lead.cause.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .min_w(px(0.))
+                            .child(kind_badge(&lead.subject.kind, false))
+                            .child(if rolled {
+                                sans(11.5).font_weight(FontWeight::BOLD).text_color(t::fg2()).child(format!("{} affected", g.members.len()))
+                            } else {
+                                mono(11.5).text_color(t::fg2()).truncate().child(lead.subject.label())
+                            }),
+                    ),
+            )
+            .child(mono(11.).text_color(t::fg3()).flex_none().child(lead.onset_time().map(|o| crate::model::age(Some(o.min(now)))).unwrap_or_default()))
+            .child(action_btn("iss-diag-row", &key, "Diagnose", false).on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(IssuesEvent::AskRigel(diag.clone()));
+            })))
+            .child(
+                ui::icon_button(SharedString::from(format!("iss-more-{key}")), "ellipsis", 26., t::fg2()).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.menu = if this.menu.as_ref() == Some(&menu_key) { None } else { Some(menu_key.clone()) };
+                    cx.notify();
+                })),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.expanded.remove(&toggle_key) {
+                    this.expanded.insert(toggle_key.clone());
+                }
+                cx.notify();
+            }));
+
+        let mut card = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border()).bg(t::elevated()).overflow_hidden().child(row);
+        if self.menu.as_ref() == Some(&key) {
+            card = card.child(self.render_menu(&lead, &key, cx));
+        }
+        if open {
+            card = card.child(self.render_expanded(g, &lead, &key, cx));
+        }
+        card.into_any_element()
+    }
+
+    /// The row's context menu: Open, Diagnose, then snooze or mute.
+    fn render_menu(&self, lead: &Issue, key: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let mut m = div().flex().flex_wrap().gap(px(6.)).px(px(12.)).pb(px(10.));
+        let subject = lead.subject.clone();
+        m = m.child(action_btn("iss-m-open", key, "Open", false).on_click(cx.listener(move |this, _, _, cx| {
+            this.menu = None;
+            this.open_subject(&subject, cx);
+        })));
+        let diag = issues::diagnose_prompt(lead);
+        m = m.child(action_btn("iss-m-diag", key, "Diagnose", false).on_click(cx.listener(move |this, _, _, cx| {
+            this.menu = None;
+            cx.emit(IssuesEvent::AskRigel(diag.clone()));
+        })));
+        for (i, (label, hours)) in [("Snooze 1 hour", Some(1)), ("Snooze 24 hours", Some(24)), ("Snooze 7 days", Some(24 * 7)), ("Mute indefinitely", None)].into_iter().enumerate() {
+            let (fp, title) = (lead.fingerprint.clone(), lead.title.clone());
+            m = m.child(action_btn(&format!("iss-m-mute{i}"), key, label, false).on_click(cx.listener(move |this, _, _, cx| {
+                this.menu = None;
+                let next = issues::set_mute(&this.mutes, &fp, hours, Utc::now());
+                this.write_mutes(&next, format!("{label}: {title}"), cx);
+            })));
+        }
+        m
+    }
+
+    fn render_expanded(&self, g: &Group, lead: &Issue, key: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let explain = |label: &'static str, body: AnyElement| div().flex().flex_col().gap(px(8.)).flex_1().min_w(px(0.)).child(ui::section_title(label)).child(body);
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .px(px(14.))
+            .pt(px(4.))
+            .pb(px(14.))
+            .border_t_1()
+            .border_color(t::border())
+            .child(
+                div()
+                    .flex()
+                    .gap(px(32.))
+                    .pt(px(12.))
+                    .child(explain("What's wrong", sans(12.).text_color(t::fg2()).child(lead.whats_wrong.clone()).into_any_element()))
+                    .child(explain("Next step", sans(12.).text_color(t::fg2()).child(lead.next_step.clone()).into_any_element())),
+            );
+        if let Some(e) = &lead.evidence {
+            body = body.child(explain(
+                "Evidence",
+                mono(11.)
+                    .text_color(t::fg2())
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t::border())
+                    .bg(t::sunken())
+                    .child(e.clone())
+                    .into_any_element(),
+            ));
+        }
+        if !lead.related.is_empty() {
+            let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
+            for (i, r) in lead.related.iter().enumerate() {
+                let subject = r.clone();
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!("iss-rel-{key}-{i}")))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(t::border())
+                        .bg(t::elevated())
+                        .cursor_pointer()
+                        .hover(|d| d.border_color(t::border_strong()))
+                        .child(sans(11.).font_weight(FontWeight::BOLD).text_color(t::fg3()).child(r.kind.clone()))
+                        .child(mono(11.).text_color(t::fg2()).child(r.label()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_subject(&subject, cx))),
+                );
+            }
+            body = body.child(explain("Related", row.into_any_element()));
+        }
+        if g.members.len() > 1 {
+            let mut list = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border()).bg(t::sunken());
+            for (i, m) in g.members.iter().enumerate() {
+                let subject = m.subject.clone();
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(12.))
+                        .py(px(9.))
+                        .when(i > 0, |d| d.border_t_1().border_color(t::border()))
+                        .child(kind_badge(&m.subject.kind, false))
+                        .child(mono(11.).truncate().child(m.subject.name.clone()))
+                        .children(m.related.first().map(|r| sans(11.).text_color(t::fg3()).truncate().child(format!("needs {}", r.label()))))
+                        .child(div().flex_1())
+                        .child(action_btn(&format!("iss-aff-{i}"), key, "Open", false).on_click(cx.listener(move |this, _, _, cx| this.open_subject(&subject, cx)))),
+                );
+            }
+            body = body.child(explain("Affected", list.into_any_element()));
+        }
+        let subject = lead.subject.clone();
+        let diag = issues::diagnose_prompt(lead);
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .pt(px(4.))
+            .child(action_btn("iss-open", key, "Open", false).on_click(cx.listener(move |this, _, _, cx| this.open_subject(&subject, cx))))
+            .child(action_btn("iss-diag", key, "Diagnose", false).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::AskRigel(diag.clone())))));
+        if let Some(fix) = &lead.fix {
+            let action = Action {
+                label: Some(fix.label.clone()),
+                args: Some(fix.command.clone()),
+                destructive: Some(fix.destructive),
+                namespace: (!lead.subject.namespace.is_empty()).then(|| lead.subject.namespace.clone()),
+                ..Action::new("command")
+            };
+            actions = actions.child(action_btn("iss-fix", key, &fix.label, true).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::Confirm(action.clone())))));
+        }
+        body.child(actions)
+    }
+
+    fn render_muted(&self, i: usize, issue: &Issue, now: DateTime<Utc>, cx: &mut Context<Self>) -> AnyElement {
+        let (fp, title) = (issue.fingerprint.clone(), issue.title.clone());
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(t::border())
+            .bg(t::surface())
+            .child(glyph(issue.severity, true))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(sans(14.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).flex_none().child(issue.title.clone()))
+                            .child(category_pill(issue.category, true))
+                            .child(sans(12.).text_color(t::fg3()).truncate().child(issue.cause.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(kind_badge(&issue.subject.kind, true))
+                            .child(mono(11.5).text_color(t::fg3()).truncate().child(issue.subject.label())),
+                    ),
+            )
+            .child(mono(11.).text_color(t::fg3()).child(issue.onset_time().map(|o| crate::model::age(Some(o.min(now)))).unwrap_or_default()))
+            .child(
+                sans(11.5)
+                    .id(("iss-unmute", i))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t::accent())
+                    .cursor_pointer()
+                    .child("Unmute")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let next = issues::clear_mute(&this.mutes, &fp);
+                        this.write_mutes(&next, format!("Unmute: {title}"), cx);
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+/// SeverityGlyph: a red dot, an amber triangle, or a blue ring.
+fn glyph(sev: usize, dimmed: bool) -> AnyElement {
+    match sev {
+        issues::WARNING => icon("triangle-alert", 11., if dimmed { t::fg3() } else { t::warn() }).into_any_element(),
+        issues::INFO => div().size(px(10.)).flex_none().rounded_full().border_2().border_color(if dimmed { t::fg3() } else { t::accent() }).into_any_element(),
+        _ => div().size(px(10.)).flex_none().rounded_full().bg(if dimmed { t::fg3() } else { t::bad() }).into_any_element(),
+    }
+}
+
+fn kind_badge(kind: &str, dimmed: bool) -> gpui::Div {
+    mono(9.5)
+        .flex_none()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t::fg3())
+        .px(px(6.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(t::border())
+        .bg(if dimmed { t::surface() } else { t::elevated() })
+        .child(kind.to_uppercase())
+}
+
+fn category_pill(category: &str, dimmed: bool) -> gpui::Div {
+    sans(10.)
+        .flex_none()
+        .font_weight(FontWeight::BOLD)
+        .text_color(t::fg2())
+        .px(px(6.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(t::border())
+        .when(!dimmed, |d| d.bg(t::white_a(0x0d)))
+        .child(issues::category_label(category))
+}
+
+fn action_btn(id: &str, key: &str, label: &str, accent: bool) -> gpui::Stateful<gpui::Div> {
+    sans(11.5)
+        .id(SharedString::from(format!("{id}-{key}")))
+        .flex_none()
+        .px(px(12.))
+        .py(px(6.))
+        .rounded(px(6.))
+        .border_1()
+        .font_weight(FontWeight::BOLD)
+        .cursor_pointer()
+        .map(|d| {
+            if accent {
+                d.border_color(t::accent()).bg(t::accent_dim()).text_color(t::accent())
+            } else {
+                d.border_color(t::border_strong()).bg(t::elevated()).text_color(t::fg2()).hover(|s| s.text_color(t::fg()))
+            }
+        })
+        .child(label.to_string())
+}

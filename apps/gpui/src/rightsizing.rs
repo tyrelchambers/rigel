@@ -553,7 +553,7 @@ pub fn rows_from_fixture(text: &str) -> Vec<UsageRow> {
     merge_usage(&[get("memPeak"), get("memTypical"), get("cpuPeak"), get("cpuTypical"), get("count")])
 }
 
-fn kubectl(context: &str, args: &[&str]) -> actions::RunResult {
+pub(crate) fn kubectl(context: &str, args: &[&str]) -> actions::RunResult {
     let mut argv = vec!["kubectl".to_string()];
     if !context.is_empty() {
         argv.extend(["--context".to_string(), context.to_string()]);
