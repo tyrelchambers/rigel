@@ -227,5 +227,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
+          # Electron's update check reads /releases/latest; keep that on the Electron line.
+          make_latest: false
           name: Rigel native ${{ github.ref_name }}
           files: packages/*

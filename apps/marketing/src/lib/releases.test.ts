@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   mapAssets,
+  pickDownloadRelease,
   bodyToNotes,
   mapReleases,
   releaseApiUrl,
@@ -152,5 +153,33 @@ describe("mapReleases", () => {
     expect(out[0]!.date).toBe("");
     expect(out[0]!.url).toBe(RELEASES_URL);
     expect(out[0]!.notes).toEqual([]);
+  });
+});
+
+describe("native releases", () => {
+  it("strips the native- prefix and finds the zipped Windows build", () => {
+    const r = mapAssets({
+      tag_name: "native-v0.1.0",
+      assets: [
+        { name: "Rigel-native-0.1.0-arm64.dmg", browser_download_url: "mac" },
+        { name: "rigel-gpui-0.1.0-windows-x64.zip", browser_download_url: "win" },
+        { name: "Rigel-native-0.1.0-x86_64.AppImage", browser_download_url: "linux" },
+        { name: "SHA256SUMS", browser_download_url: "sums" },
+      ],
+    });
+    expect(r.version).toBe("0.1.0");
+    expect(r.assets.macArm).toBe("mac");
+    expect(r.assets.win).toBe("win");
+    expect(r.assets.linuxAppImage).toBe("linux");
+  });
+
+  it("offers the newest published native release over Electron", () => {
+    const picked = pickDownloadRelease([
+      { tag_name: "v0.17.0", draft: false },
+      { tag_name: "native-v0.2.0", draft: true },
+      { tag_name: "native-v0.1.0", draft: false },
+    ]);
+    expect(picked?.tag_name).toBe("native-v0.1.0");
+    expect(pickDownloadRelease([{ tag_name: "v0.17.0", draft: false }])).toBeUndefined();
   });
 });

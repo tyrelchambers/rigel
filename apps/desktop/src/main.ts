@@ -23,6 +23,7 @@ import { createBillingClient, type EntitlementPayload } from "./billingClient";
 import { createEntitlementProvider, type EntitlementProvider } from "./entitlementProvider";
 import { decideRestart } from "./restartPolicy";
 import { decidePermission } from "./permission";
+import { loadNativeMove, saveNativeMove, shouldShowNativeMove, snooze } from "./nativeMove";
 import {
   initAutoUpdater,
   getUpdateState,
@@ -691,12 +692,37 @@ async function boot(): Promise<void> {
   console.log(`[rigel] server healthy on :${serverPort}`);
 
   mainWindow = createWindow(serverPort);
+  if (!SMOKE) showNativeMove(mainWindow);
 
   if (SMOKE) {
     mainWindow.webContents.once("did-finish-load", () => {
       void runSmoke(serverPort).finally(() => app.quit());
     });
   }
+}
+
+// ── Native app notice ────────────────────────────────────────────────────
+// Rigel is now a native app; this Electron build is the last one. Point users
+// to the download page once the window is up. Either button snoozes it for a few days.
+function showNativeMove(win: BrowserWindow): void {
+  const dir = app.getPath("userData");
+  if (!shouldShowNativeMove(loadNativeMove(dir), Date.now())) return;
+  win.webContents.once("did-finish-load", () => {
+    void dialog
+      .showMessageBox(win, {
+        type: "info",
+        buttons: ["Download", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+        message: "Rigel is now a native app",
+        detail:
+          "The new Rigel is faster and lighter, and it keeps your settings. This version won't get more updates. Download the native app to keep up to date.",
+      })
+      .then(({ response }) => {
+        saveNativeMove(dir, snooze(Date.now()));
+        if (response === 0) void shell.openExternal(DOWNLOAD_URL);
+      });
+  });
 }
 
 // ── Headless smoke self-test ──────────────────────────────────────────────
