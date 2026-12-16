@@ -133,6 +133,10 @@ fn icon_path(name: &'static str) -> &'static str {
         "user-lock" => "icons/user-lock.svg",
         "users" => "icons/users.svg",
         "workflow" => "icons/workflow.svg",
+        "file-code" => "icons/file-code.svg",
+        "flask-conical" => "icons/flask-conical.svg",
+        "share-2" => "icons/share-2.svg",
+        "upload" => "icons/upload.svg",
         _ => "icons/x.svg",
     }
 }

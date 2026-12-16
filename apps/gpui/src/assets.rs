@@ -123,6 +123,10 @@ fn icon(name: &str) -> Option<&'static [u8]> {
         "users" => include_bytes!("../assets/icons/users.svg"),
         "workflow" => include_bytes!("../assets/icons/workflow.svg"),
         "x" => include_bytes!("../assets/icons/x.svg"),
+        "file-code" => include_bytes!("../assets/icons/file-code.svg"),
+        "flask-conical" => include_bytes!("../assets/icons/flask-conical.svg"),
+        "share-2" => include_bytes!("../assets/icons/share-2.svg"),
+        "upload" => include_bytes!("../assets/icons/upload.svg"),
         _ => return None,
     })
 }

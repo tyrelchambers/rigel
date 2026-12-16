@@ -42,6 +42,7 @@ pub enum Panel {
     Helm,
     Plugins,
     Apply,
+    Compose,
     Logs,
     Settings,
 }
@@ -54,7 +55,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 27] = [
+    pub const ALL: [Panel; 28] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -80,6 +81,7 @@ impl Panel {
         Panel::Helm,
         Panel::Plugins,
         Panel::Apply,
+        Panel::Compose,
         Panel::Logs,
         Panel::Settings,
     ];
@@ -112,6 +114,7 @@ impl Panel {
             Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
             Panel::Plugins => i("Plugins", "puzzle", "Tools", ""),
             Panel::Apply => i("Apply YAML", "file-plus", "Tools", ""),
+            Panel::Compose => i("Migrate from Compose", "file-input", "Tools", ""),
             Panel::Logs => i("Logs", "scroll-text", "Tools", ""),
             Panel::Settings => i("Settings", "settings", "Tools", ""),
         }
@@ -122,7 +125,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::RightSizing | Panel::Logs | Panel::Settings)
+        !matches!(self, Panel::Overview | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::Compose | Panel::RightSizing | Panel::Logs | Panel::Settings)
     }
 
     /// Kinds this page needs watched.

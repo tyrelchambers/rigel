@@ -25,6 +25,8 @@ mod purge;
 mod repo_fix;
 mod settings_page;
 mod apply_page;
+mod compose;
+mod compose_page;
 mod backups;
 mod connectivity;
 mod manifest_edit;
