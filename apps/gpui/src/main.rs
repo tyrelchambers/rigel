@@ -21,6 +21,8 @@ mod assistant_reports;
 mod assistant_rules;
 mod assistant_tabs;
 mod catalog_page;
+mod channels;
+mod channels_page;
 mod chat;
 mod code_editor;
 mod kinds;

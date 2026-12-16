@@ -73,12 +73,16 @@ pub(crate) struct Pages {
 impl Pages {
     pub(super) fn new(source: &Source, subs: &mut Vec<Subscription>, window: &mut Window, cx: &mut Context<RigelApp>) -> Self {
         let logs_page = page(cx.new(|cx| LogsPage::new(source.clone(), window, cx)), subs, window, cx);
+        let settings = observe(cx.new(Settings::new), subs, cx);
+        // Settings → Channels asks for the bridge-deploy confirm sheet.
+        let channels = settings.read(cx).channels.clone();
+        subs.push(cx.subscribe_in(&channels, window, |this, _, ev: &PageEvent, window, cx| this.on_page_event(ev, window, cx)));
         Pages {
             logs_page,
             helm_tools: page(cx.new(|cx| HelmTools::new(window, cx)), subs, window, cx),
             catalog: page(cx.new(Catalog::new), subs, window, cx),
             plugins: page(cx.new(Plugins::new), subs, window, cx),
-            settings: observe(cx.new(Settings::new), subs, cx),
+            settings,
             assistant: page(cx.new(AssistantPage::new), subs, window, cx),
             rightsizing: page(cx.new(RightSizing::new), subs, window, cx),
             gitops: page(cx.new(|cx| GitOps::new(window, cx)), subs, window, cx),

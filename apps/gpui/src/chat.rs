@@ -293,6 +293,10 @@ pub struct ChatPane {
     open_thinking: HashSet<String>,
     /// Per assistant message: action indexes unticked from the batch.
     deselected: HashMap<String, HashSet<usize>>,
+    /// SuggestedAlertList: per (message, alert index) the save outcome; and
+    /// whether a save is in flight (all buttons wait on it, as in Electron).
+    alert_saves: HashMap<(String, usize), Result<(), String>>,
+    alert_pending: bool,
     history: Option<Vec<ChatHistoryEntry>>,
     suggestions: Vec<SuggestedPrompt>,
     mentions: Vec<MentionCandidate>,
@@ -373,6 +377,8 @@ impl ChatPane {
             open_tools: HashSet::new(),
             open_thinking: HashSet::new(),
             deselected: HashMap::new(),
+            alert_saves: HashMap::new(),
+            alert_pending: false,
             history: None,
             suggestions: Vec::new(),
             mentions: Vec::new(),
@@ -1092,10 +1098,66 @@ impl ChatPane {
         for (qi, q) in parsed.questions.iter().enumerate() {
             col = col.child(self.question_card(mi, qi, q, streaming, cx));
         }
-        for a in &parsed.alerts {
-            col = col.child(alert_card(&a.label));
+        if !parsed.alerts.is_empty() {
+            col = col.child(self.alert_list(&m.id, &parsed.alerts, cx));
         }
         col.into_any_element()
+    }
+
+    /// `SuggestedAlertList`: one "Create alert" button per ```alert block; a
+    /// click saves the rule into the agent's `alertRules` (saveAlert).
+    fn alert_list(&self, msg_id: &str, alerts: &[blocks::SuggestedAlert], cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().flex().flex_col().gap(px(4.)).mt(px(4.));
+        for (i, a) in alerts.iter().enumerate() {
+            let key = (msg_id.to_string(), i);
+            let state = self.alert_saves.get(&key);
+            let saved = matches!(state, Some(Ok(())));
+            let (color, bg, border) = if saved { (gpui::rgb(0x22c55e), gpui::rgba(0x22c55e26), gpui::rgba(0x22c55e66)) } else { (gpui::rgb(0x38bdf8), t::accent_dim(), gpui::rgba(0x38bdf866)) };
+            let pending = self.alert_pending;
+            let raw = a.raw.clone();
+            let mut btn = sans(12.)
+                .id(SharedString::from(format!("alert-{msg_id}-{i}")))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .w_full()
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(border)
+                .bg(bg)
+                .text_color(color)
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(pending && !saved, |d| d.opacity(0.6))
+                .child(icon(if saved { "check" } else { "bell" }, 11., color))
+                .child(div().flex_1().child(if saved { format!("Saved: {}", a.label) } else { a.label.clone() }));
+            if !saved && !pending {
+                btn = btn.cursor_pointer().hover(|s| s.bg(gpui::rgba(0x38bdf838))).on_click(cx.listener(move |this, _, _, cx| {
+                    if this.alert_pending {
+                        return;
+                    }
+                    this.alert_pending = true;
+                    this.alert_saves.remove(&key);
+                    let (ctx, raw, key) = (this.context.clone().unwrap_or_default(), raw.clone(), key.clone());
+                    cx.spawn(async move |this, cx| {
+                        let r = cx.background_spawn(async move { crate::channels::save_alert(&ctx, &crate::channels::assistant_namespace(&ctx), &raw) }).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.alert_pending = false;
+                            this.alert_saves.insert(key, r);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    cx.notify();
+                }));
+            }
+            list = list.child(btn);
+            if let Some(Err(e)) = state {
+                list = list.child(sans(11.).pl(px(4.)).mt(px(-2.)).text_color(t::bad()).child(e.clone()));
+            }
+        }
+        list.into_any_element()
     }
 
     /// `SuggestedActionList`: the buttons, plus batch checkboxes and
@@ -1823,25 +1885,6 @@ fn system_line(text: &str) -> AnyElement {
     div().w_full().min_w(px(0.)).px(px(10.)).py(px(6.)).rounded(px(6.)).border_1().border_color(t::border()).bg(t::white_a(0x06)).child(body).into_any_element()
 }
 
-fn alert_card(label: &str) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .p(px(10.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(t::border_strong())
-        .child(icon("bell", 14., t::warn()))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(label.to_string()))
-                .child(sans(11.).text_color(t::fg3()).child("Alert rules are created from the Electron app for now.")),
-        )
-        .into_any_element()
-}
 
 // ── markdown ───────────────────────────────────────────────────────────────
 
