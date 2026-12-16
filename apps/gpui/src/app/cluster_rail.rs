@@ -34,6 +34,12 @@ pub(crate) struct Clusters {
     pub onboarding: Option<super::onboarding::Onboarding>,
     /// Onboarding was closed or left this session; don't auto-open it again.
     pub onboarding_handled: bool,
+    /// ConnectWizard for the picked provider (None: the provider grid).
+    pub connect: Option<super::cluster_wizards::ConnectFlow>,
+    /// CreateClusterBody.
+    pub create: super::cluster_wizards::CreateFlow,
+    /// The command a wizard's Copy just copied ("Copied" for 1.5s).
+    pub copied: Option<String>,
     /// The subscriptions of the pages built at the last switch.
     pub page_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
@@ -48,6 +54,8 @@ pub(crate) enum Dialog {
     Connect,
     /// ConnectClusterModal with "Import a kubeconfig" picked.
     Import,
+    /// CreateClusterModal.
+    Create,
 }
 
 pub(crate) struct Remove {
@@ -85,7 +93,8 @@ impl Clusters {
             i
         });
         // The picker's grid and the Import button follow what's typed.
-        let _subs = vec![cx.observe(&icon_search, |_, _, cx| cx.notify()), cx.observe(&import_text, |_, _, cx| cx.notify())];
+        let create = super::cluster_wizards::CreateFlow::new(cx);
+        let _subs = vec![cx.observe(&icon_search, |_, _, cx| cx.notify()), cx.observe(&import_text, |_, _, cx| cx.notify()), cx.observe(&create.name, |_, _, cx| cx.notify())];
         Clusters {
             _subs,
             list: Vec::new(),
@@ -101,6 +110,9 @@ impl Clusters {
             import: Import::Edit,
             onboarding: None,
             onboarding_handled: false,
+            connect: None,
+            create,
+            copied: None,
             page_subs: Vec::new(),
         }
     }
@@ -510,8 +522,13 @@ impl RigelApp {
         cx.notify();
     }
 
-    fn close_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Closing CreateClusterModal mid-create stops the create.
+        if self.clusters.dialog == Some(Dialog::Create) {
+            self.stop_create();
+        }
         let c = &mut self.clusters;
+        c.connect = None;
         c.picker = None;
         c.dialog = None;
         c.tools_open = false;
@@ -527,6 +544,10 @@ impl RigelApp {
 
     /// Escape and the other keys while a rail overlay is open. True when handled.
     pub(super) fn cluster_keys(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // The confirm sheet a wizard opened sits on top and takes the keys.
+        if self.confirm.is_some() {
+            return false;
+        }
         if self.clusters.onboarding.is_some() {
             if key == "enter" && self.focus.is_focused(window) {
                 self.onboarding_next(cx);
@@ -765,14 +786,28 @@ impl RigelApp {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(row("add-create", "boxes", "Create a local cluster", "Spin up kind or k3d on this machine", false))
+                    .child(row("add-create", "boxes", "Create a local cluster", "Spin up kind or k3d on this machine", true).on_click(cx.listener(|this, _, _, cx| {
+                        this.clusters.dialog = Some(Dialog::Create);
+                        this.open_create(cx);
+                    })))
                     .child(row("add-connect", "cloud", "Connect to an existing cluster", "DigitalOcean, or import a kubeconfig", true).on_click(cx.listener(|this, _, _, cx| {
                         this.clusters.dialog = Some(Dialog::Connect);
+                        this.clusters.connect = None;
                         cx.notify();
                     })));
                 dialog_frame("add-cluster", "circle-plus", "Add a cluster".into(), 448., body, close, cx)
             }
-            Dialog::Connect => dialog_frame("connect-cluster", "cloud", "Connect a cluster".into(), 448., self.render_provider_grid(cx), close, cx),
+            Dialog::Connect => {
+                let title = match &self.clusters.connect {
+                    Some(f) => format!("Connect to {}", crate::cloud_connect::PROVIDERS[f.provider].display_name),
+                    None => "Connect a cluster".into(),
+                };
+                dialog_frame("connect-cluster", "cloud", title, 448., self.render_connect_body(cx), close, cx)
+            }
+            Dialog::Create => {
+                let (body, _) = self.render_create(super::cluster_wizards::Host::Dialog, cx);
+                dialog_frame("create-cluster", "boxes", "Create cluster".into(), 448., body, close, cx)
+            }
             Dialog::Import => {
                 let (body, action) = self.render_import(cx);
                 let body = div().flex().flex_col().gap(px(10.)).child(body).child(div().flex().justify_end().children(action));
@@ -781,10 +816,11 @@ impl RigelApp {
         }
     }
 
-    /// ConnectClusterBody's grid: the cloud providers (not ported: Coming soon)
-    /// and Import a kubeconfig.
+    /// ConnectClusterBody's grid: the cloud providers and Import a kubeconfig.
+    /// The native build has no account session, and every paid feature is
+    /// unlocked until it does (assistant_rules::entitlement), so no tile is locked.
     pub(super) fn render_provider_grid(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let tile = |id: &'static str, ic: &'static str, label: &'static str, enabled: bool| {
+        let tile = |id: gpui::ElementId, ic: &'static str, label: &'static str| {
             div()
                 .id(id)
                 .flex()
@@ -797,21 +833,16 @@ impl RigelApp {
                 .bg(t::surface())
                 .border_1()
                 .border_color(t::border_strong())
-                .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(t::white_a(0x0a))))
-                .when(!enabled, |d| d.opacity(0.5))
+                .cursor_pointer()
+                .hover(|s| s.bg(t::white_a(0x0a)))
                 .child(icon(ic, 26., t::fg()))
-                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(label))
-                .when(!enabled, |d| d.child(sans(10.).text_color(t::fg3()).child("Coming soon")))
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_center().child(label))
         };
-        div()
-            .grid()
-            .grid_cols(3)
-            .gap(px(10.))
-            .child(tile("cp-do", "brand-digitalocean", "DigitalOcean", false))
-            .child(tile("cp-aws", "brand-aws", "Amazon EKS", false))
-            .child(tile("cp-gcp", "brand-gcp", "Google GKE", false))
-            .child(tile("cp-azure", "brand-azure", "Azure AKS", false))
-            .child(tile("cp-import", "upload", "Import a kubeconfig", true).on_click(cx.listener(|this, _, window, cx| this.open_import(window, cx))))
+        let mut grid = div().grid().grid_cols(3).gap(px(10.));
+        for (i, d) in crate::cloud_connect::PROVIDERS.iter().enumerate() {
+            grid = grid.child(tile(eid("cp", d.binary), d.icon, d.display_name).on_click(cx.listener(move |this, _, _, cx| this.open_provider(i, cx))));
+        }
+        grid.child(tile("cp-import".into(), "upload", "Import a kubeconfig").on_click(cx.listener(|this, _, window, cx| this.open_import(window, cx))))
     }
 
     pub(super) fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {

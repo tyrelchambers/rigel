@@ -194,6 +194,9 @@ icons![
     "circle-question-mark",
     // Cluster tiles and their icon picker.
     "brand-aws",
+    "brand-apple",
+    "brand-linux",
+    "brand-windows",
     "brand-azure",
     "brand-gcp",
     "brand-digitalocean",

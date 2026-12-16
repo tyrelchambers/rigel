@@ -13,6 +13,7 @@ use gpui::{
 };
 
 pub(crate) mod cluster_rail;
+mod cluster_wizards;
 mod deployment_drawer;
 mod drawers;
 mod events_page;
@@ -886,7 +887,10 @@ impl Render for RigelApp {
         if let Some(o) = self.render_forward_dialog(window, cx) {
             root = root.child(o);
         }
-        if let Some(c) = &self.confirm {
+        // A sheet a cluster wizard opened (connect, create) goes over the
+        // wizard, after the rail's overlays below.
+        let wizard_sheet = self.confirm.as_ref().is_some_and(|c| c.action.kind.starts_with("ui:cluster"));
+        if let Some(c) = self.confirm.as_ref().filter(|_| !wizard_sheet) {
             root = root.child(actions::render_sheet(c, cx));
         }
         if let Some(b) = &self.batch {
@@ -899,7 +903,8 @@ impl Render for RigelApp {
             root = root.child(crate::repo_fix::render(f, cx));
         }
         let clusters = self.cluster_overlays(window, cx);
-        root.children(self.page_overlays(cx)).children(clusters).child(self.toasts.clone()).into_any_element()
+        let sheet = self.confirm.as_ref().filter(|_| wizard_sheet).map(|c| actions::render_sheet(c, cx));
+        root.children(self.page_overlays(cx)).children(clusters).children(sheet).child(self.toasts.clone()).into_any_element()
     }
 }
 

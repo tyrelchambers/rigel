@@ -33,6 +33,8 @@ struct Toast {
     status: Status,
     expanded: bool,
     scroll: ScrollHandle,
+    /// A finished plain toast's description in place of "Done.".
+    desc: Option<String>,
 }
 
 #[derive(Default)]
@@ -51,9 +53,18 @@ impl ActionToasts {
     /// Show a running toast; returns its id for `line` and `finish`.
     pub fn start(&mut self, label: String, streamed: bool, cx: &mut Context<Self>) -> u64 {
         self.next += 1;
-        self.items.push(Toast { id: self.next, label, streamed, lines: Vec::new(), status: Status::Running, expanded: true, scroll: ScrollHandle::new() });
+        self.items.push(Toast { id: self.next, label, streamed, lines: Vec::new(), status: Status::Running, expanded: true, scroll: ScrollHandle::new(), desc: None });
         cx.notify();
         self.next
+    }
+
+    /// sonner's `toast.success(label, { description })`: already done.
+    pub fn success(&mut self, label: String, description: Option<String>, cx: &mut Context<Self>) {
+        let id = self.start(label, false, cx);
+        if let Some(t) = self.items.iter_mut().find(|t| t.id == id) {
+            t.desc = description;
+        }
+        self.finish(id, None, cx);
     }
 
     /// One more line of output (action.progress).
@@ -162,7 +173,7 @@ impl ActionToasts {
         let id = t.id;
         let (glyph, title, desc) = match &t.status {
             Status::Running => (spinner(SharedString::from(format!("toast-spin-{id}")), 14., t::fg2()), format!("Running: {}", t.label), None),
-            Status::Done => (icon("circle-check", 14., t::ok()).into_any_element(), t.label.clone(), Some("Done.".to_string())),
+            Status::Done => (icon("circle-check", 14., t::ok()).into_any_element(), t.label.clone(), Some(t.desc.clone().unwrap_or_else(|| "Done.".to_string()))),
             Status::Error(e) => (icon("circle-alert", 14., t::bad()).into_any_element(), t.label.clone(), Some(if e.is_empty() { "Command failed.".into() } else { e.clone() })),
         };
         card(id)

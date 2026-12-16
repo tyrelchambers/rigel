@@ -36,6 +36,7 @@ mod action_toast;
 mod adopt;
 mod rich_text;
 mod clusters;
+mod cloud_connect;
 mod code_editor;
 mod kinds;
 mod logs_page;
