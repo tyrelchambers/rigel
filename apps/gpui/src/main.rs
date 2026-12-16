@@ -126,7 +126,10 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Rigel (GPUI prototype)".into()),
-                    ..Default::default()
+                    // Like Electron's hiddenInset: no title bar, the traffic lights sit
+                    // inside the app's own top bar.
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(px(16.), px(15.))),
                 }),
                 focus: true,
                 ..Default::default()

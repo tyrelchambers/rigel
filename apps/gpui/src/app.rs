@@ -960,11 +960,13 @@ impl RigelApp {
             .flex_none()
             .items_center()
             .h(px(42.))
-            .px(px(12.))
+            .pr(px(12.))
             .gap(px(4.))
             .bg(t::surface())
             .border_b_1()
             .border_color(t::border())
+            // Room for the window's traffic lights, which sit in this bar.
+            .child(drag_area("topbar-lights").w(px(76.)))
             .child(
                 icon_button("back", "arrow-left", 28., if self.back.is_empty() { t::fg3() } else { t::fg() })
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1001,7 +1003,7 @@ impl RigelApp {
                         })),
                 ),
             )
-            .child(div().flex_1())
+            .child(drag_area("topbar-drag").flex_1())
             .child(self.update_chip.clone())
             .when(alarm, |d| {
                 d.child(
@@ -2287,4 +2289,16 @@ pub(crate) fn kv(label: &'static str, value: AnyElement) -> gpui::Div {
 
 pub(crate) fn kv_text(label: &'static str, value: &str) -> gpui::Div {
     kv(label, mono(12.).flex_1().text_color(t::fg()).child(value.to_string()).into_any_element())
+}
+
+/// An empty stretch of the top bar that moves the window (double-click zooms),
+/// since the app draws its own title bar.
+fn drag_area(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    div().id(id).h_full().window_control_area(gpui::WindowControlArea::Drag).on_mouse_down(gpui::MouseButton::Left, |ev, window, _| {
+        if ev.click_count == 2 {
+            window.titlebar_double_click();
+        } else {
+            window.start_window_move();
+        }
+    })
 }
