@@ -86,6 +86,7 @@ pub struct RigelApp {
     databases: crate::databases::State,
     gitops: Entity<crate::gitops_page::GitOps>,
     rbac: Entity<crate::rbac_page::RbacPage>,
+    config_editors: Entity<crate::config_editors::ConfigEditors>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -285,6 +286,17 @@ impl RigelApp {
                 cx.notify();
             }
         }));
+        let config_editors = cx.new(crate::config_editors::ConfigEditors::new);
+        subs.push(cx.observe(&config_editors, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&config_editors, window, |this, _, ev: &crate::config_editors::ConfigEvent, window, cx| match ev {
+            crate::config_editors::ConfigEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
+            crate::config_editors::ConfigEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::config_editors::ConfigEvent::Open(p, id) => {
+                this.navigate(*p);
+                this.select(Some(id.clone()));
+                cx.notify();
+            }
+        }));
         let apply = cx.new(crate::apply_page::ApplyYaml::new);
         subs.push(cx.observe(&apply, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&apply, window, |this, _, ev: &crate::apply_page::ApplyEvent, window, cx| {
@@ -356,6 +368,7 @@ impl RigelApp {
             databases: Default::default(),
             gitops,
             rbac,
+            config_editors,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -670,6 +683,12 @@ impl RigelApp {
             }
             return;
         }
+        if self.purge.is_none() && self.confirm.is_none() && self.config_editors.read(cx).has_overlay() {
+            if key == "escape" {
+                self.config_editors.update(cx, |e, cx| e.escape(cx));
+            }
+            return;
+        }
         if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::RightSizing && key == "escape" {
             let r = self.rightsizing.read(cx);
             if r.has_overlay() || r.selected.is_some() {
@@ -969,6 +988,11 @@ impl Render for RigelApp {
         }
         if let Some(sheet) = self.helm_tools.update(cx, |h, cx| h.render_sheet(cx)) {
             root = root.child(sheet);
+        }
+        if self.purge.is_none() && self.confirm.is_none() {
+            if let Some(o) = self.config_editors.update(cx, |e, cx| e.render_overlay(cx)) {
+                root = root.child(o);
+            }
         }
         if self.purge.is_none() && self.confirm.is_none() {
             let (ctx, demo) = (self.kube_context(), self.is_demo());
@@ -1347,6 +1371,7 @@ impl RigelApp {
 
     /// An action run from the confirm sheet finished; if the chat proposed it, tell the chat.
     pub(crate) fn action_finished(&mut self, command: &str, ok: bool, output: &str, cx: &mut Context<Self>) {
+        self.config_editors.update(cx, |e, cx| e.finished(ok, cx));
         if let Some(label) = self.chat_action.take() {
             let (stdout, stderr) = if ok { (output, "") } else { ("", output) };
             self.chat.update(cx, |c, cx| c.report_action_result(&label, command, if ok { 0 } else { 1 }, stdout, stderr, cx));
@@ -1637,6 +1662,31 @@ impl RigelApp {
                         cx.notify();
                     })),
             )
+            .when(matches!(self.panel, Panel::ConfigMaps | Panel::Secrets), |d| {
+                d.child(
+                    div()
+                        .id("list-new")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(36.))
+                        .px(px(12.))
+                        .rounded(px(6.))
+                        .bg(t::accent())
+                        .text_color(t::inverse())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(12.8))
+                        .cursor_pointer()
+                        .child(icon("plus", 13., t::inverse()))
+                        .child("New")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let ns = this.ns.clone();
+                            let cm = this.panel == Panel::ConfigMaps;
+                            this.config_editors.update(cx, |e, cx| if cm { e.edit_configmap(None, None, ns, cx) } else { e.edit_secret(None, None, cx) });
+                        })),
+                )
+            })
             .children(helm_tabs);
 
         // Filter tabs.
@@ -2100,6 +2150,7 @@ impl RigelApp {
         let mut buttons = div().flex().gap(px(8.));
         let mut raw: Option<&serde_json::Value> = None;
         let mut labels: Vec<(String, String)> = Vec::new();
+        let mut spec = true;
 
         let link = |cx: &mut Context<Self>, i: &'static str, label: String, to: Panel, target: RowId| {
             div()
@@ -2299,28 +2350,23 @@ impl RigelApp {
                 ));
             }
             crate::connectivity::KIND => return self.render_flow_drawer(key, cx),
-            "secrets-missing" | "configmaps-missing" => {
-                dot_color = t::bad();
-                sub = "Referenced but doesn't exist".into();
+            k if crate::config_editors::KINDS.contains(&k) => {
+                let ns = self.ns.clone();
+                let Some(p) = self.config_editors.update(cx, |e, cx| e.drawer(s, &id, ns, cx)) else { return self.drawer_gone(cx) };
+                dot_color = p.color;
+                sub = p.sub;
+                buttons = p.buttons;
+                body = body.child(p.body);
+                raw = s.of(k).get(key);
+                // Electron's Secret drawer has no spec section.
+                spec = k != "secrets";
             }
             other => {
                 let Some(v) = s.of(other).get(key) else { return self.drawer_gone(cx) };
                 raw = Some(v);
                 dot_color = t::ok();
                 sub = format!("Created {}", ago(panels::created(v)));
-                labels = v["metadata"]["labels"]
-                    .as_object()
-                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
-                    .unwrap_or_default();
                 let mut details = kv_list().child(kv_text("Kind", crate::kinds::spec(other).map_or(other, |k| k.kind)));
-                if other == "secrets" {
-                    details = details.child(kv_text("Type", js(v, &["type"])));
-                    let keys: Vec<&String> = v["data"].as_object().map(|m| m.keys().collect()).unwrap_or_default();
-                    details = details.child(kv_text("Keys", &keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")));
-                } else if other == "configmaps" {
-                    let keys: Vec<&String> = v["data"].as_object().map(|m| m.keys().collect()).unwrap_or_default();
-                    details = details.child(kv_text("Keys", &keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")));
-                }
                 if other == "orders" || other == "challenges" {
                     let state = panels::js(v, &["status", "state"]);
                     dot_color = panels::acme_color(panels::acme_group(state));
@@ -2550,6 +2596,9 @@ impl RigelApp {
                 }
             }
         }
+        if let Some(m) = raw.and_then(|v| v["metadata"]["labels"].as_object()).filter(|_| labels.is_empty()) {
+            labels = m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
+        }
         if !labels.is_empty() {
             let open = self.open_sections.contains("labels");
             let mut l = div().flex().flex_wrap().gap(px(6.));
@@ -2573,26 +2622,21 @@ impl RigelApp {
                 }
                 body = body.child(collapsible("annotations", "Annotations", Some(ann), open, l, cx));
             }
-            let open = self.open_sections.contains("raw");
-            let mut l = div().flex().flex_col();
-            if open {
-                let mut v = v.clone();
-                if *kind == "secrets" {
-                    if let Some(d) = v.get_mut("data").and_then(|d| d.as_object_mut()) {
-                        for val in d.values_mut() {
-                            *val = serde_json::Value::String("••••••".into());
-                        }
+            if spec {
+                let open = self.open_sections.contains("raw");
+                let mut l = div().flex().flex_col();
+                if open {
+                    let mut v = v.clone();
+                    if let Some(m) = v.get_mut("metadata").and_then(|m| m.as_object_mut()) {
+                        m.remove("managedFields");
+                    }
+                    let text = crate::ui::to_yaml(&v);
+                    for line in text.lines().take(400) {
+                        l = l.child(mono(11.).text_color(t::fg2()).child(line.to_string()));
                     }
                 }
-                if let Some(m) = v.get_mut("metadata").and_then(|m| m.as_object_mut()) {
-                    m.remove("managedFields");
-                }
-                let text = crate::ui::to_yaml(&v);
-                for line in text.lines().take(400) {
-                    l = l.child(mono(11.).text_color(t::fg2()).child(line.to_string()));
-                }
+                body = body.child(collapsible("raw", "Raw spec", None, open, l, cx));
             }
-            body = body.child(collapsible("raw", "Raw spec", None, open, l, cx));
         }
         let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body.flex_none()).into_any_element();
         self.drawer_frame(dot_color, key, sub, buttons, content, cx)
@@ -3228,7 +3272,12 @@ fn card(ic: &'static str, title: &'static str, chip: Option<&'static str>, body:
         .child(body)
 }
 
-fn section(title: &'static str, body: impl IntoElement) -> gpui::Div {
+pub(crate) fn section(title: &'static str, body: impl IntoElement) -> gpui::Div {
+    section_aside(title, None, body)
+}
+
+/// A drawer section with a note on the right of its title ("3 keys").
+pub(crate) fn section_aside(title: &'static str, aside: Option<String>, body: impl IntoElement) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -3237,7 +3286,14 @@ fn section(title: &'static str, body: impl IntoElement) -> gpui::Div {
         .py(px(16.))
         .border_b_1()
         .border_color(t::border())
-        .child(ui::section_title(title))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(ui::section_title(title))
+                .children(aside.map(|a| sans(11.).text_color(t::fg3()).child(a))),
+        )
         .child(body)
 }
 
@@ -3271,11 +3327,11 @@ fn collapsible(id: &'static str, title: &'static str, count: Option<usize>, open
         .into_any_element()
 }
 
-fn kv_list() -> gpui::Div {
+pub(crate) fn kv_list() -> gpui::Div {
     div().flex().flex_col().gap(px(10.))
 }
 
-fn kv(label: &'static str, value: AnyElement) -> gpui::Div {
+pub(crate) fn kv(label: &'static str, value: AnyElement) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -3284,6 +3340,6 @@ fn kv(label: &'static str, value: AnyElement) -> gpui::Div {
         .child(value)
 }
 
-fn kv_text(label: &'static str, value: &str) -> gpui::Div {
+pub(crate) fn kv_text(label: &'static str, value: &str) -> gpui::Div {
     kv(label, mono(12.).flex_1().text_color(t::fg()).child(value.to_string()).into_any_element())
 }

@@ -93,6 +93,9 @@ fn icon_path(name: &'static str) -> &'static str {
         "eye-off" => "icons/eye-off.svg",
         "moon" => "icons/moon.svg",
         "plug" => "icons/plug.svg",
+        "download" => "icons/download.svg",
+        "grip-vertical" => "icons/grip-vertical.svg",
+        "minus" => "icons/minus.svg",
         "file-input" => "icons/file-input.svg",
         "file-plus" => "icons/file-plus.svg",
         "file-text" => "icons/file-text.svg",
@@ -315,9 +318,11 @@ pub fn ago(t: Option<chrono::DateTime<chrono::Utc>>) -> String {
     }
 }
 
-/// date-fns formatDistanceStrict(.., { addSuffix: true }): "5 minutes ago".
+/// date-fns formatDistanceStrict(.., { addSuffix: true }): "5 minutes ago",
+/// or "in 5 minutes" for a time still to come.
 pub fn ago_words(t: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
-    let s = (now - t).num_seconds().max(0);
+    let future = t > now;
+    let s = (now - t).num_seconds().abs();
     let (n, unit) = match s {
         0..60 => (s, "second"),
         60..3600 => ((s as f64 / 60.).round() as i64, "minute"),
@@ -326,7 +331,8 @@ pub fn ago_words(t: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono:
         2_592_000..31_536_000 => ((s as f64 / 2_592_000.).round() as i64, "month"),
         _ => ((s as f64 / 31_536_000.).round() as i64, "year"),
     };
-    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+    let words = format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    if future { format!("in {words}") } else { format!("{words} ago") }
 }
 
 /// JSON as block-style YAML, for Raw spec views.

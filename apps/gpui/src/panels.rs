@@ -2,7 +2,7 @@
 //! each row shows. Building a list only collects (group, id) pairs; the row
 //! contents are made on demand for the rows that are actually on screen.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use gpui::{Rgba, SharedString};
@@ -12,6 +12,8 @@ use crate::model::{Health, Key, Pod, PodState, split_image};
 use crate::source::Kind;
 use crate::store::Store;
 use crate::theme as t;
+use crate::config_logic as cl;
+use crate::config_usage as cu;
 use crate::ui::ago;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -135,9 +137,9 @@ impl Panel {
             Panel::Issues => &["persistentvolumeclaims", "ingresses", "secrets"],
             Panel::Workloads => &["statefulsets", "daemonsets", "jobs", "cronjobs"],
             Panel::Services => &["services", "endpoints"],
-            Panel::Ingresses => &["ingresses", "secrets"],
-            Panel::ConfigMaps => &["configmaps"],
-            Panel::Secrets => &["secrets", "ingresses"],
+            Panel::Ingresses => &["ingresses", "secrets", "services", "certificates"],
+            Panel::ConfigMaps => &["configmaps", "statefulsets", "daemonsets", "jobs", "cronjobs"],
+            Panel::Secrets => &["secrets", "ingresses", "statefulsets", "daemonsets", "jobs", "cronjobs"],
             Panel::Storage => &["persistentvolumeclaims", "persistentvolumes", "storageclasses"],
             Panel::Namespaces => &["namespaces"],
             Panel::Access => &["roles", "rolebindings", "clusterroles", "clusterrolebindings"],
@@ -163,6 +165,9 @@ impl Panel {
             Panel::Events => &["Newest", "Count"],
             Panel::Helm => &["Name", "Recently changed", "Namespace"],
             Panel::Databases => crate::databases::SORTS,
+            Panel::ConfigMaps => &["Name", "Namespace", "Largest", "Most keys"],
+            Panel::Secrets => &["Name", "Namespace", "Expires soonest"],
+            Panel::Ingresses => &["Name", "Namespace", "Host", "Age"],
             _ => &["Name", "Age"],
         }
     }
@@ -426,19 +431,6 @@ fn service_state(store: &Store, v: &Value, key: &Key) -> (usize, String, Rgba, (
     }
 }
 
-/// Secret names ingresses need, by (namespace, name).
-fn tls_needs(store: &Store) -> HashMap<Key, Vec<String>> {
-    let mut m: HashMap<Key, Vec<String>> = HashMap::new();
-    for ((ns, name), v) in store.of("ingresses") {
-        for tls in v["spec"]["tls"].as_array().into_iter().flatten() {
-            if let Some(s) = tls["secretName"].as_str() {
-                m.entry((ns.clone(), s.to_string())).or_default().push(name.clone());
-            }
-        }
-    }
-    m
-}
-
 fn ingress_state(store: &Store, v: &Value, ns: &str) -> (usize, String, Rgba) {
     for tls in v["spec"]["tls"].as_array().into_iter().flatten() {
         if let Some(s) = tls["secretName"].as_str() {
@@ -455,20 +447,6 @@ fn ingress_state(store: &Store, v: &Value, ns: &str) -> (usize, String, Rgba) {
         }
     }
     (2, String::new(), t::ok())
-}
-
-fn secret_type(ty: &str) -> &'static str {
-    match ty {
-        "Opaque" | "" => "Values",
-        "kubernetes.io/dockerconfigjson" | "kubernetes.io/dockercfg" => "Registry login",
-        "kubernetes.io/tls" => "TLS certificate",
-        "kubernetes.io/service-account-token" => "Service account token",
-        "kubernetes.io/basic-auth" => "Username and password",
-        "kubernetes.io/ssh-auth" => "SSH key",
-        "helm.sh/release.v1" => "Helm release",
-        "bootstrap.kubernetes.io/token" => "Bootstrap token",
-        _ => "Other",
-    }
 }
 
 fn pvc_state(v: &Value, used: usize) -> (usize, String, Rgba) {
@@ -585,48 +563,54 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Ingresses => {
+            let now = Utc::now();
             for (k, v) in store.of("ingresses") {
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, js(&v["spec"]["rules"][0], &["host"])]) {
-                    push(ingress_state(store, v, &k.0).0, ("ingresses", k.clone()), created(v), 0.0);
+                let routes = crate::connectivity::routes(v);
+                let mut fields: Vec<&str> = vec![&k.1, &k.0, js(v, &["spec", "ingressClassName"])];
+                fields.extend(routes.iter().flat_map(|r| [r.host.as_str(), r.service.as_str()]));
+                if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                    push(cu::ingress_summary(store, k, v, now).base.group, ("ingresses", k.clone()), created(v), 0.0);
                 }
             }
         }
         Panel::ConfigMaps => {
-            let used = refs_index(store);
             for (k, v) in store.of("configmaps") {
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0]) {
-                    let n = used.get(&(k.0.clone(), format!("cm/{}", k.1))).copied().unwrap_or(0);
-                    let g = if k.1 == "kube-root-ca.crt" || system_ns(&k.0) { 3 } else if n > 0 { 1 } else { 2 };
-                    push(g, ("configmaps", k.clone()), created(v), 0.0);
+                let keys = cl::configmap_keys(v);
+                let mut fields: Vec<&str> = vec![&k.1, &k.0];
+                fields.extend(keys.iter().map(String::as_str));
+                if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                    let metric = match f.sort {
+                        2 => cl::configmap_total_bytes(v) as f64,
+                        3 => keys.len() as f64,
+                        _ => 0.0,
+                    };
+                    push(cu::configmap_summary(store, "configmaps", k).group, ("configmaps", k.clone()), created(v), metric);
                 }
             }
-            let have: HashSet<&Key> = store.of("configmaps").keys().collect();
-            for ((ns, r), _) in &used {
-                if let Some(name) = r.strip_prefix("cm/") {
-                    let k = (ns.clone(), name.to_string());
-                    if !have.contains(&k) && f.ns_ok(ns) && f.text_ok(&[name]) && store.status.get("configmaps").is_some_and(|s| s == "live") {
-                        push(0, ("configmaps-missing", k), None, 0.0);
+            if store.status.get("configmaps").is_some_and(|s| s == "live") {
+                for k in cu::usage(store).missing("configmaps", store) {
+                    if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0]) {
+                        push(0, ("configmaps-missing", k.clone()), None, -1.0);
                     }
                 }
             }
         }
         Panel::Secrets => {
-            let used = refs_index(store);
-            let tls = tls_needs(store);
+            let now = Utc::now();
             for (k, v) in store.of("secrets") {
                 let ty = js(v, &["type"]);
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, secret_type(ty)]) {
-                    let n = used.get(&(k.0.clone(), format!("secret/{}", k.1))).copied().unwrap_or(0)
-                        + tls.get(k).map_or(0, |v| v.len());
-                    let system = system_ns(&k.0)
-                        || matches!(ty, "kubernetes.io/service-account-token" | "helm.sh/release.v1" | "bootstrap.kubernetes.io/token");
-                    push(if system { 3 } else if n > 0 { 1 } else { 2 }, ("secrets", k.clone()), created(v), 0.0);
+                let name = cl::secret_type_name(ty);
+                let mut fields: Vec<&str> = vec![&k.1, &k.0, ty, &name];
+                fields.extend(v["data"].as_object().into_iter().flat_map(|m| m.keys().map(String::as_str)));
+                if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                    let metric = if f.sort == 2 { cl::secret_cert(v).map_or(f64::NEG_INFINITY, |c| -(c.not_after.timestamp() as f64)) } else { 0.0 };
+                    push(cu::secret_summary(store, "secrets", k, now).group, ("secrets", k.clone()), created(v), metric);
                 }
             }
             if store.status.get("secrets").is_some_and(|s| s == "live") {
-                for k in tls.keys() {
-                    if !store.of("secrets").contains_key(k) && f.ns_ok(&k.0) && f.text_ok(&[&k.1]) {
-                        push(0, ("secrets-missing", k.clone()), None, 0.0);
+                for k in cu::usage(store).missing("secrets", store) {
+                    if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0]) {
+                        push(0, ("secrets-missing", k.clone()), None, f64::NEG_INFINITY);
                     }
                 }
             }
@@ -755,6 +739,12 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
         (_, 0) => rows.sort_by(|a, b| a.id.1.1.cmp(&b.id.1.1).then(a.id.1.0.cmp(&b.id.1.0))),
         (Panel::Databases, 1) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
         (Panel::Databases, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric).then(a.id.1.1.cmp(&b.id.1.1))),
+        (Panel::ConfigMaps | Panel::Secrets | Panel::Ingresses, 1) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
+        (Panel::Ingresses, 2) => rows.sort_by_cached_key(|e| {
+            let host = store.of("ingresses").get(&e.id.1).and_then(|v| cu::ingress_hosts(v).into_iter().next()).unwrap_or_default();
+            (host, e.id.1.1.clone())
+        }),
+        (Panel::Ingresses, 3) => rows.sort_by(|a, b| a.created.cmp(&b.created).then(a.id.1.1.cmp(&b.id.1.1))),
         (_, 1) => rows.sort_by(by_time),
         (Panel::Helm, _) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
         _ => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric)),
@@ -973,76 +963,72 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
         }
         "ingresses" => {
             let v = store.of("ingresses").get(key)?;
-            let (_, sub, c) = ingress_state(store, v, &key.0);
-            let rule = &v["spec"]["rules"][0];
-            let path = &rule["http"]["paths"][0]["backend"]["service"];
-            let more = v["spec"]["rules"].as_array().map_or(0, |a| a.len()).saturating_sub(1);
-            let tls = v["spec"]["tls"].as_array().is_some_and(|a| !a.is_empty());
-            rv(c, &key.1, Some((sub.clone(), c)), vec![
-                Cell::mono(js(rule, &["host"]).to_string(), 180.),
-                Cell::mono(
-                    format!(
-                        "→ {}:{}{}",
-                        js(path, &["name"]),
-                        path["port"]["number"].as_i64().map(|n| n.to_string()).unwrap_or_else(|| js(path, &["port", "name"]).to_string()),
-                        if more > 0 { format!(" +{more}") } else { String::new() }
-                    ),
-                    170.,
-                ),
-                if !tls {
-                    Cell::colored("No HTTPS", 90., t::fg2())
-                } else if sub.is_empty() {
-                    Cell::colored("HTTPS", 90., t::ok())
-                } else {
-                    Cell::colored("Missing", 90., t::bad())
+            let sm = cu::ingress_summary(store, key, v, Utc::now());
+            let routes = crate::connectivity::routes(v);
+            let mut hosts: Vec<String> = Vec::new();
+            let mut services: Vec<&str> = Vec::new();
+            for r in &routes {
+                let h = if r.host == "*" { "Any host".to_string() } else { r.host.clone() };
+                if !hosts.contains(&h) {
+                    hosts.push(h);
+                }
+                if !services.contains(&r.service.as_str()) {
+                    services.push(&r.service);
+                }
+            }
+            let more = |n: usize| if n > 1 { format!(" +{}", n - 1) } else { String::new() };
+            let target = routes.first().map_or(String::new(), |p| {
+                format!("→ {}{}{}", p.service, if p.port.is_empty() { String::new() } else { format!(":{}", p.port) }, more(services.len()))
+            });
+            let cert = cu::most_urgent(&sm.certificates);
+            let tone = sm.base.tone;
+            rv(tone.color(), &key.1, sm.base.reason.map(|r| (r, tone.text())), vec![
+                Cell::mono(format!("{}{}", hosts.first().map_or("No routes", String::as_str), more(hosts.len())), 192.),
+                Cell::mono(target, 208.),
+                match cert {
+                    Some(c) => Cell::colored(c.label.clone(), 96., if c.tone == cu::Tone::Ok { t::fg2() } else { c.tone.color() }),
+                    None => Cell::colored("No HTTPS", 96., t::fg2()),
                 },
                 Cell::Ns(key.0.clone().into()),
             ])
         }
-        "configmaps" => {
-            let v = store.of("configmaps").get(key)?;
-            let keys = v["data"].as_object().map_or(0, |m| m.len()) + v["binaryData"].as_object().map_or(0, |m| m.len());
-            let bytes: usize = v["data"].as_object().map_or(0, |m| m.values().map(|x| x.as_str().map_or(0, str::len)).sum());
-            let used = store.pods.values().filter(|p| p.namespace == key.0 && p.refs.iter().any(|r| r.strip_prefix("cm/") == Some(&key.1))).count();
-            let mut r = rv(t::ok(), &key.1, None, vec![
-                Cell::text(plural(keys, "key"), 70.),
-                Cell::text(if used > 0 { format!("Used by {}", plural(used, "pod")) } else { "Not used".into() }, 120.),
-                Cell::mono(human_bytes(bytes), 70.),
+        "configmaps" | "configmaps-missing" => {
+            let v = store.of("configmaps").get(key).filter(|_| *kind == "configmaps");
+            if *kind == "configmaps" && v.is_none() {
+                return None;
+            }
+            let sm = cu::configmap_summary(store, kind, key);
+            let consumers = cu::consumers_for(store, kind, key);
+            let mut r = rv(sm.tone.color(), &key.1, sm.reason.map(|s| (s, sm.tone.text())), vec![
+                Cell::text(v.map_or("—".into(), |v| plural(cl::configmap_key_count(v), "key")), 80.),
+                Cell::text(cu::used_by_text(&consumers, if v.is_some() { "Used" } else { "Needed" }), 176.),
+                Cell::mono(v.map_or(String::new(), |v| human_bytes(cl::configmap_total_bytes(v))), 64.),
                 Cell::Ns(key.0.clone().into()),
             ]);
-            r.hollow = used == 0;
+            r.hollow = sm.tone == cu::Tone::Inactive;
             r
         }
-        "configmaps-missing" => rv(t::bad(), &key.1, Some(("A pod needs it, but it doesn't exist".into(), t::bad())), vec![Cell::Ns(key.0.clone().into())]),
-        "secrets" => {
-            let v = store.of("secrets").get(key)?;
-            let keys = v["data"].as_object().map_or(0, |m| m.len());
-            let pods = store.pods.values().filter(|p| p.namespace == key.0 && p.refs.iter().any(|r| r.strip_prefix("secret/") == Some(&key.1))).count();
-            let ing = tls_needs(store).remove(key).unwrap_or_default();
-            let used = if !ing.is_empty() {
-                format!("Needed by {}", ing.join(", "))
-            } else if pods > 0 {
-                format!("Used by {}", plural(pods, "pod"))
-            } else {
-                "Not used".into()
-            };
-            let mut r = rv(t::ok(), &key.1, None, vec![
-                Cell::text(secret_type(js(v, &["type"])), 150.),
-                Cell::text(plural(keys, "key"), 70.),
-                Cell::text(used.clone(), 150.),
+        "secrets" | "secrets-missing" => {
+            let now = Utc::now();
+            let v = store.of("secrets").get(key).filter(|_| *kind == "secrets");
+            if *kind == "secrets" && v.is_none() {
+                return None;
+            }
+            let sm = cu::secret_summary(store, kind, key, now);
+            let consumers = cu::consumers_for(store, kind, key);
+            let detail = v.map(|v| cu::secret_detail(v, now));
+            let mut r = rv(sm.tone.color(), &key.1, sm.reason.map(|s| (s, sm.tone.text())), vec![
+                Cell::text(v.map_or("—".into(), |v| cl::secret_type_name(js(v, &["type"]))), 128.),
+                match detail {
+                    Some((text, true)) => Cell::mono(text, 208.),
+                    Some((text, false)) => Cell::text(text, 208.),
+                    None => Cell::text("", 208.),
+                },
+                Cell::text(cu::used_by_text(&consumers, if v.is_some() { "Used" } else { "Needed" }), 144.),
                 Cell::Ns(key.0.clone().into()),
             ]);
-            r.hollow = used == "Not used";
+            r.hollow = sm.tone == cu::Tone::Inactive;
             r
-        }
-        "secrets-missing" => {
-            let ing = tls_needs(store).remove(key).unwrap_or_default();
-            rv(t::bad(), &key.1, Some((format!("{} expects it, but it doesn't exist", ing.join(", ")), t::bad())), vec![
-                Cell::text("—", 150.),
-                Cell::text("", 70.),
-                Cell::text(format!("Needed by {}", ing.join(", ")), 150.),
-                Cell::Ns(key.0.clone().into()),
-            ])
         }
         "persistentvolumeclaims" => {
             let v = store.of(kind).get(key)?;
@@ -1196,12 +1182,20 @@ pub fn issue_row(store: &Store, id: &RowId) -> Option<RowView> {
     Some(RowView { dot: c, hollow: false, name: title.into(), sub: Some((detail.into(), t::fg2())), cells })
 }
 
+/// "566 B", "1.5 KB", "2 MB": whole values drop the decimal, 10 or more rounds.
 pub fn human_bytes(n: usize) -> String {
-    match n {
-        0..1024 => format!("{n} B"),
-        1024..1048576 => format!("{:.1} KB", n as f64 / 1024.),
-        _ => format!("{:.1} MB", n as f64 / 1048576.),
+    if n < 1024 {
+        return format!("{n} B");
     }
+    let units = ["KB", "MB", "GB", "TB"];
+    let mut v = n as f64 / 1024.;
+    let mut i = 0;
+    while v >= 1024. && i < units.len() - 1 {
+        v /= 1024.;
+        i += 1;
+    }
+    let r = if v >= 10. { v.round() } else { (v * 10.).round() / 10. };
+    format!("{r} {}", units[i])
 }
 
 // ── ACME orders and challenges (acmeChain.ts) ───────────────────────────────
