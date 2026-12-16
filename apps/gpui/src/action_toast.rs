@@ -105,8 +105,8 @@ impl ActionToasts {
     fn render_streamed(&self, t: &Toast, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (chip_bg, chip) = match &t.status {
             Status::Running => (t::accent_dim(), spinner(SharedString::from(format!("toast-spin-{}", t.id)), 15., t::accent())),
-            Status::Done => (gpui::rgba(0x10b98121), icon("circle-check", 15., t::ok()).into_any_element()),
-            Status::Error(_) => (gpui::rgba(0xef444421), icon("circle-alert", 15., t::bad()).into_any_element()),
+            Status::Done => (crate::theme::ok_a(0x21), icon("circle-check", 15., t::ok()).into_any_element()),
+            Status::Error(_) => (crate::theme::bad_a(0x21), icon("circle-alert", 15., t::bad()).into_any_element()),
         };
         let has_output = t.status == Status::Running || !t.lines.is_empty();
         let n = t.lines.len();
@@ -121,7 +121,7 @@ impl ActionToasts {
                 .flex()
                 .items_start()
                 .gap(px(10.))
-                .child(div().mt(px(2.)).size(px(26.)).flex_none().flex().items_center().justify_center().rounded(px(7.)).bg(chip_bg).child(chip))
+                .child(div().mt(px(2.)).size(px(26.)).flex_none().flex().items_center().justify_center().rounded(px(6.)).bg(chip_bg).child(chip))
                 .child(div().flex().flex_col().gap(px(2.)).flex_1().min_w(px(0.)).child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).line_height(px(17.)).child(t.label.clone())).child(sub))
                 .child(
                     div()
@@ -156,7 +156,7 @@ impl ActionToasts {
                     .max_h(px(192.))
                     .overflow_y_scroll()
                     .track_scroll(&t.scroll)
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .border_1()
                     .border_color(t::border())
                     .bg(t::sunken())
@@ -183,7 +183,7 @@ impl ActionToasts {
                     .items_start()
                     .gap(px(8.))
                     .child(div().mt(px(2.)).flex_none().child(glyph))
-                    .child(div().flex().flex_col().gap(px(2.)).flex_1().min_w(px(0.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(title)).children(desc.map(|d| sans(11.5).text_color(t::fg2()).line_height(px(16.)).child(d))))
+                    .child(div().flex().flex_col().gap(px(2.)).flex_1().min_w(px(0.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(title)).children(desc.map(|d| sans(12.).text_color(t::fg2()).line_height(px(16.)).child(d))))
                     .when(t.status != Status::Running, |d| d.child(toast_button(("toast-dismiss", id as usize), "x").on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))))),
             )
             .into_any_element()
@@ -196,7 +196,7 @@ fn card(id: u64) -> gpui::Stateful<gpui::Div> {
         .occlude()
         .w(px(340.))
         .p(px(14.))
-        .rounded(px(12.))
+        .rounded(px(10.8))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border())

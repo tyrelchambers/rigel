@@ -266,7 +266,7 @@ pub fn distance_to_now(t: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<c
 fn source_meta(source: &str) -> (String, &'static str, Rgba) {
     match source {
         "compose-migration" => ("Compose migration".into(), "boxes", t::accent()),
-        "catalog-install" => ("Catalog install".into(), "package", gpui::rgb(0xa855f7)),
+        "catalog-install" => ("Catalog install".into(), "package", crate::theme::violet()),
         "apply-yaml" => ("Apply YAML".into(), "file-code", gpui::rgb(0x2dd4bf)),
         other => (other.to_string(), "layers", t::fg2()),
     }
@@ -369,11 +369,11 @@ impl RecentDeploys {
                     .flex()
                     .items_center()
                     .gap(px(11.))
-                    .child(div().flex().items_center().justify_center().size(px(30.)).rounded(px(9.)).bg(t::white_a(0x14)).child(icon("layers", 16., t::fg())))
+                    .child(div().flex().items_center().justify_center().size(px(30.)).rounded(px(8.4)).bg(t::white_a(0x14)).child(icon("layers", 16., t::fg())))
                     .child(sans(14.).font_weight(FontWeight::BOLD).child("Recent deployments")),
             )
-            .child(mono(10.5).text_color(t::fg3()).child(format!("{n} in the last 14 days")));
-        let mut card = div().flex().flex_col().rounded(px(8.)).bg(t::elevated()).border_1().border_color(border).overflow_hidden().child(header);
+            .child(mono(11.).text_color(t::fg3()).child(format!("{n} in the last 14 days")));
+        let mut card = div().flex().flex_col().rounded(px(8.4)).bg(t::elevated()).border_1().border_color(border).overflow_hidden().child(header);
         if self.batches.is_empty() {
             card = card.child(
                 div()
@@ -382,17 +382,17 @@ impl RecentDeploys {
                     .items_center()
                     .gap(px(10.))
                     .p(px(34.))
-                    .child(div().flex().items_center().justify_center().size(px(46.)).rounded_full().bg(gpui::rgba(0x38bdf826)).child(icon("history", 22., t::accent())))
+                    .child(div().flex().items_center().justify_center().size(px(46.)).rounded_full().bg(crate::theme::accent_a(0x26)).child(icon("history", 22., t::accent())))
                     .child(sans(15.).font_weight(FontWeight::SEMIBOLD).child("Nothing applied recently"))
                     .child(
-                        sans(12.5)
+                        sans(13.)
                             .max_w(px(320.))
                             .text_center()
                             .line_height(px(18.))
                             .text_color(t::fg2())
                             .child("Migrations, catalog installs, and Apply YAML you run through Rigel show up here, ready to undo."),
                     )
-                    .child(mono(10.5).text_color(t::fg3()).child("Undo stays available for 14 days")),
+                    .child(mono(11.).text_color(t::fg3()).child("Undo stays available for 14 days")),
             );
             return card.into_any_element();
         }
@@ -422,8 +422,8 @@ impl RecentDeploys {
                                     .flex_col()
                                     .gap(px(3.))
                                     .min_w(px(0.))
-                                    .child(sans(13.5).font_weight(FontWeight::SEMIBOLD).child(label))
-                                    .child(mono(10.5).text_color(t::fg3()).truncate().child(sub)),
+                                    .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(label))
+                                    .child(mono(11.).text_color(t::fg3()).truncate().child(sub)),
                             ),
                     )
                     .child(
@@ -481,7 +481,7 @@ impl RecentDeploys {
             .flex_col()
             .gap(px(16.))
             .p(px(22.))
-            .rounded(px(12.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(t::bad().alpha(0.25))
@@ -514,7 +514,7 @@ impl RecentDeploys {
                             .flex_1()
                             .min_w(px(0.))
                             .child(sans(16.).font_weight(FontWeight::BOLD).child("Undo this deployment?"))
-                            .child(mono(10.5).text_color(t::fg3()).child(format!("{label} · {age}"))),
+                            .child(mono(11.).text_color(t::fg3()).child(format!("{label} · {age}"))),
                     ),
             )
             .child(sans(12.).line_height(px(19.)).text_color(t::fg2()).child(format!(
@@ -551,7 +551,7 @@ impl RecentDeploys {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(gpui::rgba(0x00000099))
+                .bg(crate::theme::black_a(0x99))
                 .occlude()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.undo = None;

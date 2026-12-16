@@ -491,7 +491,7 @@ impl ComposeMigrate {
                         bar("layers", "Generated manifests").justify_between().child(
                             mono(11.)
                                 .ml_auto()
-                                .rounded(px(4.))
+                                .rounded(px(4.8))
                                 .border_1()
                                 .border_color(t::border())
                                 .bg(t::white_a(0x0d))
@@ -585,7 +585,7 @@ impl ComposeMigrate {
                 .flex_none()
                 .items_center()
                 .gap(px(4.))
-                .rounded(px(3.))
+                .rounded(px(3.6))
                 .border_1()
                 .border_color(t::border_strong())
                 .px(px(6.))
@@ -713,7 +713,7 @@ impl ComposeMigrate {
 
     fn render_expose_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let item = |id: &'static str, label: &'static str| {
-            sans(12.).id(id).px(px(8.)).py(px(6.)).rounded(px(4.)).text_color(t::fg()).cursor_pointer().hover(|s| s.bg(t::hover())).child(label)
+            sans(12.).id(id).px(px(8.)).py(px(6.)).rounded(px(4.8)).text_color(t::fg()).cursor_pointer().hover(|s| s.bg(t::hover())).child(label)
         };
         div()
             .id("compose-expose-menu")
@@ -765,7 +765,7 @@ impl ComposeMigrate {
                 .min_w(px(0.))
                 .max_h(px(160.))
                 .overflow_y_scroll()
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(t::bad().alpha(0.1))
                 .px(px(12.))
                 .py(px(10.))
@@ -798,7 +798,7 @@ impl ComposeMigrate {
                                 .id("compose-dry-list")
                                 .max_h(px(128.))
                                 .overflow_y_scroll()
-                                .rounded(px(8.))
+                                .rounded(px(8.4))
                                 .border_1()
                                 .border_color(t::border())
                                 .bg(t::sunken())
@@ -859,7 +859,7 @@ impl ComposeMigrate {
                         .id("compose-skipped")
                         .max_h(px(96.))
                         .overflow_y_scroll()
-                        .rounded(px(8.))
+                        .rounded(px(8.4))
                         .border_1()
                         .border_color(t::border())
                         .bg(t::sunken())

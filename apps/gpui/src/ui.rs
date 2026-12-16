@@ -55,7 +55,7 @@ pub fn count_pill(n: usize) -> Div {
         .text_color(t::fg2())
         .px(px(8.))
         .py(px(2.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .bg(t::white_a(0x0d))
         .border_1()
         .border_color(t::border())
@@ -63,15 +63,18 @@ pub fn count_pill(n: usize) -> Div {
 }
 
 pub fn kbd(text: impl Into<SharedString>) -> Div {
+    // Geist draws a backtick as a speck; a wider grave accent keeps Ctrl+` legible.
+    let text: SharedString = text.into();
+    let text: SharedString = if text.ends_with('`') { format!("{}ˋ", &text[..text.len() - 1]).into() } else { text };
     mono(10.)
         .text_color(t::fg3())
         .px(px(4.))
         .py(px(1.))
-        .rounded(px(3.))
+        .rounded(px(3.6))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
-        .child(text.into())
+        .child(text)
 }
 
 /// Secondary button: white 5% fill, strong border.
@@ -329,12 +332,12 @@ pub fn slide_drawer(id: impl Into<gpui::ElementId>, content: gpui::AnyElement) -
 /// A status chip beside a drawer's name (DetailDrawer's TONE_CHIP): a tinted
 /// border and fill in the tone's colour, or neutral for inactive tones.
 pub fn status_chip(text: impl Into<SharedString>, color: Rgba, inactive: bool) -> Div {
-    sans(10.5)
+    sans(11.)
         .flex_none()
         .font_weight(FontWeight::MEDIUM)
         .px(px(6.))
         .py(px(1.))
-        .rounded(px(3.))
+        .rounded(px(3.6))
         .border_1()
         .border_color(if inactive { t::border_strong() } else { color.alpha(0.25) })
         .bg(if inactive { t::white_a(0x0a) } else { color.alpha(0.1) })
@@ -352,7 +355,7 @@ pub fn menu_box(id: impl Into<gpui::ElementId>, min_w: f32) -> Stateful<Div> {
         .max_h(px(320.))
         .overflow_y_scroll()
         .p(px(4.))
-        .rounded(px(8.))
+        .rounded(px(8.4))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
@@ -370,7 +373,7 @@ pub fn menu_item(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>
         .gap(px(8.))
         .px(px(8.))
         .py(px(6.))
-        .rounded(px(5.))
+        .rounded(px(4.8))
         .cursor_pointer()
         .hover(|s| s.bg(t::hover()))
         .children(icon_name.map(|n| icon(n, 13., if destructive { t::bad() } else { t::fg2() })))

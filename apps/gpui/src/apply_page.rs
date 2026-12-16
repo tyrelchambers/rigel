@@ -222,14 +222,14 @@ impl ApplyYaml {
                             )),
                     )
                     .children(self.file_name.clone().map(|n| {
-                        div().flex().items_center().gap(px(6.)).child(icon("file-text", 13., t::fg3())).child(mono(11.5).text_color(t::fg2()).child(n))
+                        div().flex().items_center().gap(px(6.)).child(icon("file-text", 13., t::fg3())).child(mono(12.).text_color(t::fg2()).child(n))
                     }))
                     .child(
                         div()
                             .id("apply-editor")
                             .flex_1()
                             .min_h(px(160.))
-                            .rounded(px(8.))
+                            .rounded(px(8.4))
                             .border_1()
                             .border_color(t::border())
                             .overflow_hidden()
@@ -259,10 +259,10 @@ impl ApplyYaml {
                 .items_start()
                 .gap(px(8.))
                 .child(
-                    mono(11.5)
+                    mono(12.)
                         .flex_1()
                         .min_w(px(0.))
-                        .rounded(px(8.))
+                        .rounded(px(8.4))
                         .bg(t::bad().alpha(0.1))
                         .text_color(t::bad())
                         .px(px(12.))
@@ -307,7 +307,7 @@ impl ApplyYaml {
                                 .when(n > 0, |d| {
                                     d.child(
                                         div()
-                                            .rounded(px(8.))
+                                            .rounded(px(8.4))
                                             .border_1()
                                             .border_color(t::border())
                                             .bg(t::sunken())
@@ -315,7 +315,7 @@ impl ApplyYaml {
                                             .flex()
                                             .flex_col()
                                             .children(res.into_iter().map(|r| {
-                                                mono(11.5)
+                                                mono(12.)
                                                     .flex()
                                                     .items_center()
                                                     .gap(px(8.))
@@ -324,7 +324,7 @@ impl ApplyYaml {
                                                     .child(icon("layers", 12., t::accent()))
                                                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child(r.kind))
                                                     .child(div().truncate().text_color(t::fg()).child(if r.name.is_empty() { "—".to_string() } else { r.name }))
-                                                    .when(!r.namespace.is_empty(), |d| d.child(sans(10.5).ml_auto().text_color(t::fg3()).child(r.namespace)))
+                                                    .when(!r.namespace.is_empty(), |d| d.child(sans(11.).ml_auto().text_color(t::fg3()).child(r.namespace)))
                                             })),
                                     )
                                 }),

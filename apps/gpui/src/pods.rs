@@ -200,12 +200,16 @@ pub fn line_sparkline(values: &[f32], color: Rgba, w: Option<f32>, h: f32) -> im
             }
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let max = values.iter().copied().fold(1e-9f32, f32::max);
+            let min = values.iter().copied().fold(f32::MAX, f32::min);
+            // A flat series (memory usually is) drawn against its max fills the
+            // whole box and reads as a solid block: draw it as a mid-height line.
+            let flat = max - min <= max * 0.02;
             let pts: Vec<_> = values
                 .iter()
                 .enumerate()
                 .map(|(i, v)| {
                     let x = i as f32 / (values.len() - 1) as f32 * w;
-                    let y = h - v / max * (h - 2.) - 1.;
+                    let y = if flat { h / 2. } else { h - v / max * (h - 2.) - 1. };
                     point(bounds.origin.x + px(x), bounds.origin.y + px(y))
                 })
                 .collect();

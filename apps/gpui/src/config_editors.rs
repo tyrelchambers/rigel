@@ -455,7 +455,7 @@ impl ConfigEditors {
                 .m(px(18.))
                 .mb(px(2.))
                 .p(px(12.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(rgba_alpha(c, 0.08))
                 .border_1()
                 .border_color(rgba_alpha(c, 0.3))
@@ -481,8 +481,8 @@ impl ConfigEditors {
                     .cursor_pointer()
                     .hover(|d| d.bg(t::white_a(0x0f)))
                     .child(dot(tone.color(), false).size(px(6.)))
-                    .child(mono(11.5).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(c.name.clone()))
-                    .child(sans(11.5).flex_1().min_w(px(0.)).text_color(t::fg2()).flex().justify_end().truncate().child(cu::consumer_how(c)))
+                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(c.name.clone()))
+                    .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).flex().justify_end().truncate().child(cu::consumer_how(c)))
                     .child(icon("arrow-right", 12., t::fg3()))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::Open(panel, target.clone())))),
             );
@@ -757,7 +757,7 @@ impl ConfigEditors {
         }
         let mut routes = div().flex().flex_col().gap(px(10.));
         if route_hosts.is_empty() {
-            routes = routes.child(sans(11.5).text_color(t::fg2()).child("No routes yet"));
+            routes = routes.child(sans(12.).text_color(t::fg2()).child("No routes yet"));
         }
         for (hi, host) in route_hosts.iter().enumerate() {
             let label = if *host == "*" { "Any host".to_string() } else { host.to_string() };
@@ -803,7 +803,7 @@ impl ConfigEditors {
         // HTTPS facts per TLS block.
         let mut https = div().flex().flex_col().gap(px(16.));
         if sm.certificates.is_empty() {
-            https = https.child(sans(11.5).text_color(t::fg2()).child("Not set up here"));
+            https = https.child(sans(12.).text_color(t::fg2()).child("Not set up here"));
         }
         let many = sm.certificates.len() > 1;
         for (ci, c) in sm.certificates.iter().enumerate() {
@@ -1007,7 +1007,7 @@ impl ConfigEditors {
                             .child(icon("grip-vertical", 14., t::fg3()))
                             .child(div().w(px(180.)).flex_none().child(input_box(&r.key, true)))
                             .child(kind_badge(Some(kind)))
-                            .child(mono(10.5).px(px(7.)).py(px(2.)).rounded(px(3.)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(bytes.clone()))
+                            .child(mono(11.).px(px(7.)).py(px(2.)).rounded(px(3.6)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(bytes.clone()))
                             .child(div().flex_1())
                             .child(ui::icon_button(SharedString::from(format!("cm-copy-{i}")), if done { "check" } else { "copy" }, 24., if done { t::ok() } else { t::fg3() }).on_click(cx.listener(move |this, _, _, cx| this.copy(format!("edit-{i}"), v2.clone(), cx))))
                             .when(n > 1, |d| {
@@ -1079,7 +1079,7 @@ impl ConfigEditors {
                     .child(icon("lock", 13., t::fg3()))
                     .child(mono(11.).text_color(t::fg3()).child(format!("<binary, {bytes} bytes>")))
                     .child(div().flex_1())
-                    .child(sans(9.5).text_color(t::fg3()).child("READ-ONLY")),
+                    .child(sans(10.).text_color(t::fg3()).child("READ-ONLY")),
                 None => input_box(&r.value, true),
             };
             out = out.child(
@@ -1119,8 +1119,8 @@ impl ConfigEditors {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(sans(11.5).font_weight(FontWeight::MEDIUM).text_color(t::accent()).px(px(8.)).py(px(2.)).rounded_full().bg(t::accent_dim()).child(cl::secret_type_display(e.ty)))
-                    .child(sans(11.5).text_color(t::fg3()).child("(type can't be changed after creation)")),
+                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).px(px(8.)).py(px(2.)).rounded_full().bg(t::accent_dim()).child(cl::secret_type_display(e.ty)))
+                    .child(sans(12.).text_color(t::fg3()).child("(type can't be changed after creation)")),
             );
         } else {
             let mut chips = div().flex().flex_wrap().gap(px(6.));
@@ -1220,7 +1220,7 @@ impl ConfigEditors {
                         .min_w(px(0.))
                         .items_center()
                         .gap(px(10.))
-                        .child(mono(9.5).text_color(t::fg3()).px(px(7.)).py(px(2.)).rounded(px(3.)).bg(t::white_a(0x0a)).child("HOST"))
+                        .child(mono(10.).text_color(t::fg3()).px(px(7.)).py(px(2.)).rounded(px(3.6)).bg(t::white_a(0x0a)).child("HOST"))
                         .child(div().flex_1().min_w(px(0.)).child(input_box(&r.host, true))),
                 )
                 .when(n_rules > 1, |d| {
@@ -1278,7 +1278,7 @@ impl ConfigEditors {
                     }
                 })
             }))));
-            rules = rules.child(div().flex().flex_col().gap(px(12.)).p(px(14.)).rounded(px(8.)).border_1().border_color(t::border()).bg(t::sunken()).child(host_row).child(paths));
+            rules = rules.child(div().flex().flex_col().gap(px(12.)).p(px(14.)).rounded(px(8.4)).border_1().border_color(t::border()).bg(t::sunken()).child(host_row).child(paths));
         }
         rules = rules.child(add_wide("ing-rule-add", "Add rule").on_click(cx.listener(|this, _, _, cx| {
             this.with_form(cx, |this, f, cx| {
@@ -1384,7 +1384,7 @@ fn managed_by(s: &Value) -> Option<(String, Option<String>)> {
 // ── small pieces ───────────────────────────────────────────────────────────
 
 fn list_box() -> gpui::Div {
-    div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden()
+    div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden()
 }
 
 fn list_row(id: SharedString, i: usize) -> gpui::Stateful<gpui::Div> {
@@ -1401,7 +1401,7 @@ fn pill(id: impl Into<gpui::ElementId>, ic: &'static str, label: impl Into<Share
         .gap(px(5.))
         .h(px(24.))
         .px(px(8.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .bg(t::white_a(0x0d))
         .border_1()
         .border_color(t::border_strong())
@@ -1419,7 +1419,7 @@ fn yaml_frame(yaml: &CodeEditor, readonly: bool) -> gpui::Div {
 }
 
 fn value_block(id: SharedString, value: &str, max_h: f32) -> gpui::Stateful<gpui::Div> {
-    let mut b = div().id(id).mt(px(8.)).max_h(px(max_h)).overflow_y_scroll().p(px(10.)).rounded(px(6.)).bg(gpui::rgba(0x00000033)).flex().flex_col();
+    let mut b = div().id(id).mt(px(8.)).max_h(px(max_h)).overflow_y_scroll().p(px(10.)).rounded(px(6.)).bg(crate::theme::black_a(0x33)).flex().flex_col();
     for line in value.lines().take(2000) {
         b = b.child(mono(11.).text_color(t::fg2()).line_height(px(17.)).child(if line.is_empty() { " ".to_string() } else { line.to_string() }));
     }
@@ -1440,7 +1440,7 @@ fn kind_badge(kind: Option<ValueKind>) -> gpui::Div {
         .gap(px(5.))
         .px(px(8.))
         .py(px(2.))
-        .rounded(px(3.))
+        .rounded(px(3.6))
         .bg(bg)
         .text_color(fg)
         .when(kind == Some(ValueKind::Certificate), |d| d.child(icon("shield-check", 11., fg)))
@@ -1458,7 +1458,7 @@ fn locked_value(text: String) -> gpui::Div {
         .bg(t::sunken())
         .border_1()
         .border_color(t::border())
-        .child(mono(12.5).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).flex_1().min_w(px(0.)).truncate().child(text))
+        .child(mono(13.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).flex_1().min_w(px(0.)).truncate().child(text))
         .child(icon("lock", 13., t::fg3()))
 }
 
@@ -1476,7 +1476,7 @@ fn editor_header(ic: &'static str, title: String, mono_name: Option<String>, chi
                 .gap(px(6.))
                 .px(px(8.))
                 .py(px(2.))
-                .rounded(px(4.))
+                .rounded(px(4.8))
                 .bg(t::accent_dim())
                 .min_w(px(0.))
                 .child(icon("globe", 12., t::accent()))
@@ -1496,7 +1496,7 @@ fn editor_header(ic: &'static str, title: String, mono_name: Option<String>, chi
         .pb(px(14.))
         .border_b_1()
         .border_color(t::border())
-        .child(div().size(px(36.)).rounded(px(9.)).flex().flex_none().items_center().justify_center().bg(t::accent_dim()).child(icon(ic, 17., t::accent())))
+        .child(div().size(px(36.)).rounded(px(8.4)).flex().flex_none().items_center().justify_center().bg(t::accent_dim()).child(icon(ic, 17., t::accent())))
         .child(col)
 }
 
@@ -1505,7 +1505,7 @@ fn seg(id: &'static str, label: &'static str, on: bool) -> gpui::Stateful<gpui::
         .id(id)
         .px(px(18.))
         .py(px(6.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .cursor_pointer()
         .map(|d| if on { d.bg(t::accent()).text_color(t::inverse()).font_weight(FontWeight::SEMIBOLD) } else { d.text_color(t::fg2()).font_weight(FontWeight::MEDIUM).hover(|d| d.text_color(t::fg())) })
         .child(label)

@@ -262,7 +262,7 @@ impl RigelApp {
             }
             Panel::Settings => {
                 let header = self.page_header("Settings", None).child(
-                    ui::button("settings-setup", Some("sparkles"), "Setup guide").on_click(cx.listener(|this, _, _, cx| this.open_onboarding(cx))),
+                    ui::button("settings-setup", Some("book-open"), "Setup guide").mr(px(4.)).on_click(cx.listener(|this, _, _, cx| this.open_onboarding(cx))),
                 );
                 let ctx = self.kube_context();
                 pages.settings.update(cx, |s, cx| s.render_page(&ctx, header, cx))

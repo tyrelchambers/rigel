@@ -563,7 +563,7 @@ impl RightSizing {
                     .mt(px(12.))
                     .px(px(16.))
                     .py(px(12.))
-                    .rounded(px(10.))
+                    .rounded(px(10.8))
                     .bg(t::accent_dim())
                     .border_1()
                     .border_color(t::accent_line())
@@ -670,8 +670,8 @@ impl RightSizing {
                 .gap(px(6.))
                 .w(px(if cpu { 150. } else { 190. }))
                 .child(sans(11.).text_color(t::fg3()).child(label))
-                .child(mono(11.5).text_color(if next.is_some() { t::fg2() } else { t::fg() }).child(now))
-                .children(next.map(|n| div().flex().items_center().gap(px(6.)).child(icon("arrow-right", 10., t::fg3())).child(mono(11.5).font_weight(FontWeight::SEMIBOLD).child(n))))
+                .child(mono(12.).text_color(if next.is_some() { t::fg2() } else { t::fg() }).child(now))
+                .children(next.map(|n| div().flex().items_center().gap(px(6.)).child(icon("arrow-right", 10., t::fg3())).child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(n))))
         };
         let free = rs::free_text(w.reclaim_mem, w.reclaim_cpu);
         let sub = reason.or(status);
@@ -791,7 +791,7 @@ impl RightSizing {
                     .m(px(20.))
                     .mb(px(0.))
                     .p(px(12.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(color.alpha(0.08))
                     .border_1()
                     .border_color(color.alpha(0.3))
@@ -971,7 +971,7 @@ impl RightSizing {
         let mut table = div()
             .flex()
             .flex_col()
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .border_1()
             .border_color(t::border_strong())
             .bg(t::white_a(0x08))
@@ -1230,7 +1230,7 @@ impl RightSizing {
         // Deleting the Namespace cascades to everything in it, kept or not.
         let ns_doc = d.docs.iter().find(|r| r.kind == "Namespace");
         let cascade = ns_doc.is_some_and(|nd| is_on(nd) && d.docs.iter().any(|r| r.namespace == nd.name && !is_on(r)));
-        let mut list = div().id("rs-rm-list").flex().flex_col().gap(px(2.)).max_h(px(256.)).overflow_y_scroll().p(px(6.)).rounded(px(8.)).bg(gpui::rgb(0x08080a)).border_1().border_color(t::border());
+        let mut list = div().id("rs-rm-list").flex().flex_col().gap(px(2.)).max_h(px(256.)).overflow_y_scroll().p(px(6.)).rounded(px(8.4)).bg(crate::theme::deep()).border_1().border_color(t::border());
         for (i, r) in d.docs.iter().enumerate() {
             let on = is_on(r);
             let key = r.key();
@@ -1297,7 +1297,7 @@ impl RightSizing {
                     .child(list),
             )
             .when(cascade, |c| {
-                c.child(div().px(px(12.)).py(px(8.)).rounded(px(8.)).bg(t::warn().alpha(0.1)).child(sans(12.).text_color(t::warn()).child("Deleting the namespace also removes everything inside it, including the resources you turned off.")))
+                c.child(div().px(px(12.)).py(px(8.)).rounded(px(8.4)).bg(t::warn().alpha(0.1)).child(sans(12.).text_color(t::warn()).child("Deleting the namespace also removes everything inside it, including the resources you turned off.")))
             })
             .child(
                 modal_footer()
@@ -1359,7 +1359,7 @@ impl RightSizing {
             .right(px(330.))
             .w(px(320.))
             .p(px(6.))
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -1375,11 +1375,11 @@ impl RightSizing {
                 .gap(px(8.))
                 .px(px(10.))
                 .py(px(7.))
-                .rounded(px(5.))
+                .rounded(px(4.8))
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover()))
                 .child(icon(ic, 13., if on { t::accent() } else { t::fg2() }))
-                .child(div().flex().flex_col().flex_1().min_w(px(0.)).child(sans(12.).font_weight(FontWeight::MEDIUM).child(label)).children(sub.map(|s| mono(10.5).text_color(t::fg3()).truncate().child(s))))
+                .child(div().flex().flex_col().flex_1().min_w(px(0.)).child(sans(12.).font_weight(FontWeight::MEDIUM).child(label)).children(sub.map(|s| mono(11.).text_color(t::fg3()).truncate().child(s))))
                 .when(on, |d| d.child(icon("check", 13., t::accent())))
         };
         let ctx = context.to_string();
@@ -1417,7 +1417,7 @@ impl RightSizing {
                     .gap(px(8.))
                     .px(px(10.))
                     .py(px(7.))
-                    .rounded(px(5.))
+                    .rounded(px(4.8))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::bad().alpha(0.1)))
                     .child(icon("trash-2", 13., t::bad()))
@@ -1487,7 +1487,7 @@ pub fn verdict_color(v: Verdict) -> Rgba {
 }
 
 fn chip(text: String, c: Rgba) -> gpui::Div {
-    sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(c).px(px(8.)).py(px(2.)).rounded(px(10.)).bg(c.alpha(0.12)).child(text)
+    sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(c).px(px(8.)).py(px(2.)).rounded(px(10.8)).bg(c.alpha(0.12)).child(text)
 }
 
 fn section(title: String) -> gpui::Div {
@@ -1512,7 +1512,7 @@ fn pill(id: impl Into<gpui::ElementId>, ic: &'static str, label: &'static str) -
         .gap(px(6.))
         .h(px(26.))
         .px(px(8.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .bg(t::white_a(0x0d))
         .border_1()
         .border_color(t::border_strong())
@@ -1538,7 +1538,7 @@ fn usage_bar(label: &'static str, typical: f64, peak: f64, reserved: Option<f64>
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let reserved_c = if over { t::warn().alpha(0.4) } else { t::fg3() };
     let peak_c = if near { t::bad() } else { t::accent().alpha(0.55) };
-    let layer = |v: f64, c: Rgba| div().absolute().top_0().bottom_0().left_0().rounded(px(4.)).bg(c).w(relative((v / scale).clamp(0.0, 1.0) as f32));
+    let layer = |v: f64, c: Rgba| div().absolute().top_0().bottom_0().left_0().rounded(px(4.8)).bg(c).w(relative((v / scale).clamp(0.0, 1.0) as f32));
     let legend = [("Typical", Some(typical), t::accent()), ("Peak", Some(peak), peak_c), ("Reserved", reserved, reserved_c), ("Limit", limit, t::border_strong())];
     div()
         .flex()
@@ -1549,7 +1549,7 @@ fn usage_bar(label: &'static str, typical: f64, peak: f64, reserved: Option<f64>
             div()
                 .relative()
                 .h(px(8.))
-                .rounded(px(4.))
+                .rounded(px(4.8))
                 .overflow_hidden()
                 .bg(t::border_strong())
                 .child(layer(reserved.unwrap_or(0.0), reserved_c))
@@ -1561,7 +1561,7 @@ fn usage_bar(label: &'static str, typical: f64, peak: f64, reserved: Option<f64>
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().size(px(6.)).rounded(px(3.)).bg(c))
+                .child(div().size(px(6.)).rounded(px(3.6)).bg(c))
                 .child(sans(11.).text_color(t::fg2()).child(n))
                 .child(mono(11.).font_weight(FontWeight::MEDIUM).child(v.map_or("none".to_string(), fmt)))
         })))
@@ -1575,7 +1575,7 @@ fn modal_card(title: &'static str) -> gpui::Div {
         .flex_col()
         .gap(px(14.))
         .p(px(22.))
-        .rounded(px(12.))
+        .rounded(px(10.8))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
@@ -1588,7 +1588,7 @@ fn modal_footer() -> gpui::Div {
 }
 
 fn card_box() -> gpui::Div {
-    div().flex_1().flex().flex_col().gap(px(10.)).p(px(14.)).rounded(px(8.)).bg(t::surface()).border_1().border_color(t::border())
+    div().flex_1().flex().flex_col().gap(px(10.)).p(px(14.)).rounded(px(8.4)).bg(t::surface()).border_1().border_color(t::border())
 }
 
 fn field_box(input: Entity<TextInput>, ok: bool) -> gpui::Div {
@@ -1614,7 +1614,7 @@ fn toggle(on: bool) -> gpui::Div {
     div()
         .w(px(28.))
         .h(px(16.))
-        .rounded(px(8.))
+        .rounded(px(8.4))
         .p(px(2.))
         .flex()
         .when(on, |d| d.justify_end())
@@ -1630,7 +1630,7 @@ fn backdrop(card: gpui::Div, cx: &mut Context<RightSizing>) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(gpui::rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .occlude()
         .child(div().id("rs-card").occlude().on_click(cx.listener(|_, _, _, cx| cx.stop_propagation())).child(card))
         .into_any_element()

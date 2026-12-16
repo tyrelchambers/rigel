@@ -35,7 +35,7 @@ pub(crate) struct TextTip(pub SharedString);
 
 impl Render for TextTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().px(px(8.)).py(px(4.)).rounded(px(6.)).bg(t::elevated()).border_1().border_color(t::border_strong()).shadow_md().child(sans(11.).child(self.0.clone()))
+        div().px(px(8.)).py(px(4.)).rounded(px(6.)).bg(t::elevated()).border_1().border_color(t::border_strong()).shadow_md().child(sans(11.).text_color(t::fg()).child(self.0.clone()))
     }
 }
 
@@ -51,7 +51,7 @@ fn ghost_btn(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div>
         .items_center()
         .px(px(12.))
         .py(px(5.))
-        .rounded(px(7.))
+        .rounded(px(6.))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
@@ -68,7 +68,7 @@ fn primary_btn(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Di
         .items_center()
         .px(px(16.))
         .py(px(7.))
-        .rounded(px(8.))
+        .rounded(px(8.4))
         .bg(t::accent())
         .text_color(t::inverse())
         .font_weight(FontWeight::MEDIUM)
@@ -191,7 +191,7 @@ impl RigelApp {
                 .px(px(26.))
                 .pt(px(18.))
                 .pb(px(4.))
-                .child(div().flex().items_center().justify_between().gap(px(12.)).child(sans(17.).font_weight(FontWeight::BOLD).child(title)).when(step == 1 && agent_ok, |d| d.child(ok_pill("Provider connected".into()))))
+                .child(div().flex().items_center().justify_between().gap(px(12.)).child(sans(18.).font_weight(FontWeight::BOLD).child(title)).when(step == 1 && agent_ok, |d| d.child(ok_pill("Provider connected".into()))))
                 .child(sans(14.).text_color(t::fg2()).line_height(px(20.)).child(desc))
         });
         let right: AnyElement = if let Some(a) = hoisted {
@@ -225,7 +225,7 @@ impl RigelApp {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .rounded(px(16.))
+            .rounded(px(15.6))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -261,7 +261,7 @@ impl RigelApp {
             .id("onboarding")
             .absolute()
             .inset_0()
-            .bg(gpui::rgba(0x00000099))
+            .bg(crate::theme::black_a(0x99))
             .flex()
             .items_center()
             .justify_center()
@@ -309,7 +309,7 @@ impl RigelApp {
                             cx.notify();
                         })),
                 )
-                .child(div().flex().flex_col().gap(px(6.)).child(sans(17.).font_weight(FontWeight::BOLD).child(title)).child(sans(14.).text_color(t::fg2()).line_height(px(22.)).child(desc)));
+                .child(div().flex().flex_col().gap(px(6.)).child(sans(18.).font_weight(FontWeight::BOLD).child(title)).child(sans(14.).text_color(t::fg2()).line_height(px(22.)).child(desc)));
             return (div().flex().flex_col().gap(px(20.)).child(head).child(body), action);
         }
         let connected = self.clusters.list.iter().find(|c| c.active).or_else(|| self.clusters.list.first()).map(|c| c.name.clone());
@@ -332,7 +332,7 @@ impl RigelApp {
                 .items_center()
                 .gap(px(16.))
                 .p(px(16.))
-                .rounded(px(12.))
+                .rounded(px(10.8))
                 .border_1()
                 .border_color(if hero { t::accent().alpha(0.35) } else { t::border() })
                 .bg(if hero { t::accent_dim() } else { t::elevated() })
@@ -345,7 +345,7 @@ impl RigelApp {
                         .items_center()
                         .justify_center()
                         .size(px(44.))
-                        .rounded(px(8.))
+                        .rounded(px(8.4))
                         .bg(if hero { t::accent_dim() } else { t::white_a(0x0f) })
                         .child(icon(ic, 20., if hero { t::accent() } else { t::fg2() })),
                 )
@@ -406,12 +406,12 @@ impl RigelApp {
                         .min_w(px(0.))
                         .items_center()
                         .gap(px(12.))
-                        .child(div().flex().flex_none().items_center().justify_center().size(px(34.)).rounded(px(8.)).bg(t::white_a(0x0d)).child(icon(ic, 16., t::fg2())))
+                        .child(div().flex().flex_none().items_center().justify_center().size(px(34.)).rounded(px(8.4)).bg(t::white_a(0x0d)).child(icon(ic, 16., t::fg2())))
                         .child(div().flex().flex_col().gap(px(2.)).min_w(px(0.)).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(title)).child(sans(12.).text_color(t::fg2()).child(desc))),
                 )
                 .child(install)
         };
-        let mut installs = div().flex().flex_col().px(px(16.)).rounded(px(10.)).bg(t::sunken()).border_1().border_color(t::border()).child(
+        let mut installs = div().flex().flex_col().px(px(16.)).rounded(px(10.8)).bg(t::sunken()).border_1().border_color(t::border()).child(
             row("bot", "Assistant agent", "An in-cluster agent that watches for problems and proposes remediations.", ghost_btn("ob-assistant", "Install").on_click(cx.listener(|this, _, window, cx| this.leave_onboarding_to(Panel::Assistant, window, cx)))),
         );
         if show_metrics {

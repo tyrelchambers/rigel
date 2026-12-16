@@ -30,7 +30,7 @@ impl Render for Tip {
             .border_1()
             .border_color(t::border_strong())
             .shadow_md()
-            .child(sans(11.).font_weight(FontWeight::SEMIBOLD).child(self.title.clone()))
+            .child(sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(self.title.clone()))
             .child(sans(11.).text_color(t::fg2()).child(self.body.clone()))
     }
 }
@@ -68,9 +68,9 @@ pub(in crate::app) fn usage_cell(label: &'static str, fraction: Option<f64>, det
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(sans(9.5).w(px(28.)).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(short))
+        .child(sans(10.).w(px(28.)).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(short))
         .map(|d| match (fraction, pct) {
-            (Some(f), Some(p)) => d.child(bar(f, Some(48.), 6.)).child(mono(10.5).text_color(t::fg2()).child(format!("{p}%"))),
+            (Some(f), Some(p)) => d.child(bar(f, Some(48.), 6.)).child(mono(11.).text_color(t::fg2()).child(format!("{p}%"))),
             _ => d.child(sans(11.).text_color(t::fg2()).child("No data")),
         })
         .tooltip(move |_, cx| cx.new(|_| Tip { title: label.into(), body: tip_body.clone() }).into())
@@ -94,7 +94,7 @@ fn meter_row(label: &'static str, value: String, fraction: Option<f64>) -> gpui:
         )
         .child(match fraction {
             Some(f) => bar(f, None, 8.),
-            None => div().w_full().h(px(8.)).rounded(px(8.)).bg(t::border()),
+            None => div().w_full().h(px(8.)).rounded(px(8.4)).bg(t::border()),
         })
 }
 
@@ -183,7 +183,7 @@ impl RigelApp {
 
         let conds = nd::condition_rows(v);
         if !conds.is_empty() {
-            let mut list = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden();
+            let mut list = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden();
             for (i, (healthy, label, text, message)) in conds.into_iter().enumerate() {
                 let tip_title: SharedString = label.clone().into();
                 list = list.child(

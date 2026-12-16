@@ -282,11 +282,11 @@ impl Plugins {
                 .gap(px(6.))
                 .h(px(28.))
                 .px(px(12.))
-                .rounded(px(4.))
+                .rounded(px(4.8))
                 .cursor_pointer()
                 .bg(if on { t::white_a(0x14) } else { t::transparent() })
-                .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
-                .children(badge.map(|n| mono(10.).text_color(t::fg2()).px(px(5.)).rounded(px(3.)).bg(t::white_a(0x0d)).child(n.to_string())))
+                .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
+                .children(badge.map(|n| mono(10.).text_color(t::fg2()).px(px(5.)).rounded(px(3.6)).bg(t::white_a(0x0d)).child(n.to_string())))
         };
         let scope = div()
             .flex()
@@ -314,7 +314,7 @@ impl Plugins {
                 .rounded_full()
                 .border_1()
                 .cursor_pointer()
-                .border_color(if active { gpui::rgba(0x38bdf859) } else { t::transparent() })
+                .border_color(if active { crate::theme::accent_a(0x59) } else { t::transparent() })
                 .bg(if active { t::accent_faint() } else { t::elevated() })
                 .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if active { t::accent() } else { t::fg3() }).child(label))
         };
@@ -338,7 +338,7 @@ impl Plugins {
                 .gap(px(6.))
                 .pt(px(80.))
                 .child(sans(14.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child("No add-ons match"))
-                .child(sans(12.5).text_color(t::fg3()).child("Try a different search or filter."))
+                .child(sans(13.).text_color(t::fg3()).child("Try a different search or filter."))
                 .into_any_element()
         } else {
             let mut grid = div().grid().grid_cols(cols).gap(px(GAP));
@@ -386,9 +386,9 @@ impl Plugins {
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(6.))
-                .bg(gpui::rgba(0x38bdf814))
+                .bg(crate::theme::accent_a(0x14))
                 .border_1()
-                .border_color(gpui::rgba(0x38bdf833))
+                .border_color(crate::theme::accent_a(0x33))
                 .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child(a.group)),
         );
         if installed {
@@ -409,16 +409,16 @@ impl Plugins {
             .items_center()
             .justify_center()
             .h(px(32.))
-            .rounded(px(7.))
+            .rounded(px(6.))
             .border_1()
             .cursor_pointer()
             .map(|d| {
                 if installed {
                     d.border_color(t::border_strong()).hover(|s| s.bg(t::white_a(0x0a))).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Uninstall"))
                 } else {
-                    d.bg(gpui::rgba(0x38bdf81a))
-                        .border_color(gpui::rgba(0x38bdf866))
-                        .hover(|s| s.bg(gpui::rgba(0x38bdf82e)))
+                    d.bg(crate::theme::accent_a(0x1a))
+                        .border_color(crate::theme::accent_a(0x66))
+                        .hover(|s| s.bg(crate::theme::accent_a(0x2e)))
                         .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child("Install"))
                 }
             })
@@ -438,7 +438,7 @@ impl Plugins {
             .gap(px(12.))
             .min_w(px(0.))
             .p(px(16.))
-            .rounded(px(12.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -452,7 +452,7 @@ impl Plugins {
                         div()
                             .size(px(48.))
                             .flex_none()
-                            .rounded(px(12.))
+                            .rounded(px(10.8))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -508,13 +508,13 @@ impl Plugins {
                 div()
                     .size(px(34.))
                     .flex_none()
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .flex()
                     .items_center()
                     .justify_center()
                     .bg(t::accent_dim())
                     .border_1()
-                    .border_color(gpui::rgba(0x38bdf866))
+                    .border_color(crate::theme::accent_a(0x66))
                     .child(icon(p::icon_for(a), 18., t::accent())),
             )
             .child(
@@ -524,7 +524,7 @@ impl Plugins {
                     .gap(px(2.))
                     .min_w(px(0.))
                     .child(sans(15.).font_weight(FontWeight::SEMIBOLD).child(format!("Install {}", a.name)))
-                    .child(mono(10.5).text_color(t::fg3()).child(format!("{} \u{b7} cluster add-on", a.group))),
+                    .child(mono(11.).text_color(t::fg3()).child(format!("{} \u{b7} cluster add-on", a.group))),
             );
 
         let mut body = div().id("pl-sheet-body").flex().flex_col().gap(px(18.)).px(px(20.)).py(px(16.)).max_h(px(560.)).overflow_y_scroll();
@@ -535,7 +535,7 @@ impl Plugins {
             body = body.child(self.field(s, f, &v, cx));
         }
         if no_trigger {
-            body = body.child(sans(11.5).text_color(t::warn()).child("Pick at least one trigger to install."));
+            body = body.child(sans(12.).text_color(t::warn()).child("Pick at least one trigger to install."));
         }
 
         // The repo rule: show the exact commands before anything runs.
@@ -543,7 +543,7 @@ impl Plugins {
         let mut cmd_box = div().flex().flex_col().gap(px(6.)).p(px(12.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
         for c in &cmds {
             let line = format!("$ {}{}", shell_quote(&c.argv), if c.stdin.is_some() { "  < node-watcher manifest" } else { "" });
-            cmd_box = cmd_box.child(mono(11.5).text_color(if c.best_effort { t::fg2() } else { t::fg() }).child(line));
+            cmd_box = cmd_box.child(mono(12.).text_color(if c.best_effort { t::fg2() } else { t::fg() }).child(line));
         }
         let ctx_line = if s.context.is_empty() { "the current kubeconfig context".to_string() } else { format!("context {}", s.context) };
         let helm = matches!(a.install, Install::Helm(_));
@@ -552,7 +552,7 @@ impl Plugins {
         } else {
             format!("Runs against {ctx_line}. These exact commands run, in order; the patch is best-effort.")
         };
-        let mut commands = div().flex().flex_col().gap(px(8.)).child(ui::section_title("Commands")).child(sans(11.5).text_color(t::fg3()).child(note)).child(cmd_box);
+        let mut commands = div().flex().flex_col().gap(px(8.)).child(ui::section_title("Commands")).child(sans(12.).text_color(t::fg3()).child(note)).child(cmd_box);
         if helm {
             commands = commands.child(
                 div()
@@ -564,7 +564,7 @@ impl Plugins {
                     .border_color(t::border())
                     .max_h(px(140.))
                     .overflow_y_scroll()
-                    .child(mono(10.5).text_color(t::fg2()).child(p::build_helm_values(a, &v))),
+                    .child(mono(11.).text_color(t::fg2()).child(p::build_helm_values(a, &v))),
             );
         }
         body = body.child(commands);
@@ -574,7 +574,7 @@ impl Plugins {
                     .id("pl-error")
                     .p(px(10.))
                     .rounded(px(6.))
-                    .bg(gpui::rgba(0xef44441a))
+                    .bg(crate::theme::bad_a(0x1a))
                     .max_h(px(200.))
                     .overflow_y_scroll()
                     .child(mono(11.).text_color(t::bad()).child(out.clone())),
@@ -619,7 +619,7 @@ impl Plugins {
                 .id("pl-sheet-backdrop")
                 .absolute()
                 .inset_0()
-                .bg(gpui::rgba(0x00000099))
+                .bg(crate::theme::black_a(0x99))
                 .flex()
                 .justify_center()
                 .items_start()
@@ -630,7 +630,7 @@ impl Plugins {
                         .mt(px(60.))
                         .w(px(520.))
                         .max_w(gpui::relative(0.94))
-                        .rounded(px(12.))
+                        .rounded(px(10.8))
                         .bg(t::elevated())
                         .border_1()
                         .border_color(t::border_strong())
@@ -663,7 +663,7 @@ impl Plugins {
                             .flex_col()
                             .gap(px(2.))
                             .min_w(px(0.))
-                            .child(sans(12.5).font_weight(FontWeight::MEDIUM).child(f.label))
+                            .child(sans(13.).font_weight(FontWeight::MEDIUM).child(f.label))
                             .children(f.help.map(|h| sans(11.).text_color(t::fg3()).line_height(px(15.)).child(h))),
                     )
                     .child(switch(format!("pl-f-{key}"), on).on_click(cx.listener(move |this, _, _, cx| this.set(key, Val::Bool(!on), cx))))
@@ -689,7 +689,7 @@ impl Plugins {
                             .justify_center()
                             .h(px(26.))
                             .items_center()
-                            .rounded(px(4.))
+                            .rounded(px(4.8))
                             .cursor_pointer()
                             .bg(if on { t::white_a(0x14) } else { t::transparent() })
                             .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(o))
@@ -723,9 +723,9 @@ impl Plugins {
         let find = |k: &str| a.fields.iter().find(|f| f.key == k);
         let sched_on = v.get("scheduleEnabled").is_some_and(Val::is_true);
         let node_on = v.get("nodeWatcher").is_some_and(Val::is_true);
-        let card = || div().flex().flex_col().p(px(14.)).rounded(px(8.)).border_1().border_color(t::border());
+        let card = || div().flex().flex_col().p(px(14.)).rounded(px(8.4)).border_1().border_color(t::border());
         let title_row = |label: &'static str, sw: gpui::Stateful<gpui::Div>| {
-            div().flex().items_center().justify_between().gap(px(12.)).child(sans(12.5).font_weight(FontWeight::SEMIBOLD).child(label)).child(sw)
+            div().flex().items_center().justify_between().gap(px(12.)).child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(label)).child(sw)
         };
         let mut sched = card().child(title_row(
             find("scheduleEnabled").map_or("On a schedule", |f| f.label),
@@ -813,10 +813,10 @@ impl Plugins {
                     .flex()
                     .items_center()
                     .px(px(10.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .cursor_pointer()
                     .bg(if on { t::white_a(0x14) } else { t::transparent() })
-                    .child(sans(12.5).text_color(if on { t::fg() } else { t::fg2() }).child(u.word()))
+                    .child(sans(13.).text_color(if on { t::fg() } else { t::fg2() }).child(u.word()))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_cron(key, p::interval_to_cron(amount, u), cx))),
             );
         }
@@ -828,7 +828,7 @@ impl Plugins {
                     .id(gpui::ElementId::Name(format!("pl-preset-{label}").into()))
                     .px(px(12.))
                     .py(px(5.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .border_1()
                     .cursor_pointer()
                     .border_color(if active { t::accent() } else { t::border() })
@@ -856,12 +856,12 @@ impl Plugins {
                     .gap(px(6.))
                     .px(px(8.))
                     .py(px(2.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .bg(t::white_a(0x08))
                     .border_1()
                     .border_color(t::border())
                     .child(icon("code", 11., t::fg3()))
-                    .child(mono(10.5).text_color(t::fg3()).child(cron.clone())),
+                    .child(mono(11.).text_color(t::fg3()).child(cron.clone())),
             );
         div()
             .flex()
@@ -883,9 +883,9 @@ fn installed_badge() -> gpui::Div {
         .pr(px(7.))
         .py(px(1.))
         .rounded_full()
-        .bg(gpui::rgba(0x10b9811a))
+        .bg(crate::theme::ok_a(0x1a))
         .border_1()
-        .border_color(gpui::rgba(0x10b98140))
+        .border_color(crate::theme::ok_a(0x40))
         .child(div().size(px(6.)).rounded_full().bg(t::ok()))
         .child(sans(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::ok()).child("Installed"))
 }
