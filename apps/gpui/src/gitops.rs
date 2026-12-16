@@ -648,6 +648,96 @@ pub fn sync_apply(context: &str, repo: &str, dep: &str) -> SyncResult {
     res
 }
 
+// ── "Link to repo" (git.ts planRepoLink / provenanceId, gitSources.ts resolveRepoLink) ─
+
+/// The workload's provenance id: `<ns>-<deployment>` slug plus the first 7 hex
+/// of sha256("<ns>/<deployment>"), so dash-ambiguous pairs never collide. It is
+/// the GitDeployment name and the rigel.dev/source-repo value. <= 63 chars.
+pub fn provenance_id(namespace: &str, deployment: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let (ns, dep) = (namespace.trim(), deployment.trim());
+    let hash: String = Sha256::digest(format!("{ns}/{dep}").as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect::<String>()[..7].to_string();
+    let s = slug(&format!("{ns}-{dep}"));
+    let prefix: String = s.chars().take(63 - hash.len() - 1).collect::<String>().trim_end_matches('-').to_string();
+    if prefix.is_empty() { hash } else { format!("{prefix}-{hash}") }
+}
+
+fn same_repo_url(a: &str, b: &str) -> bool {
+    let norm = |u: &str| u.trim().trim_end_matches(".git").trim_end_matches('/').to_string();
+    norm(a) == norm(b)
+}
+
+/// What linking writes: the new source list and the folder whose provenance
+/// annotations get stamped on the Deployment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepoLinkPlan {
+    pub sources: Vec<GitSource>,
+    pub dep: GitDeployment,
+    /// "owner/name".
+    pub repo: String,
+}
+
+/// `planRepoLink`: create or extend the repo's source with this workload's folder.
+pub fn plan_repo_link(sources: &[GitSource], namespace: &str, deployment: &str, repo_url: &str, branch: &str, path: &str) -> Result<RepoLinkPlan, String> {
+    let repo_url = repo_url.trim();
+    if repo_url.is_empty() {
+        return Err("repoURL is required".into());
+    }
+    let (ns, dep) = (namespace.trim(), deployment.trim());
+    if ns.is_empty() || dep.is_empty() {
+        return Err("namespace and deployment are required".into());
+    }
+    let (owner, repo) = repo_fix::parse_repo_slug(repo_url).ok_or_else(|| format!("could not parse owner/repo from repoURL: {repo_url}"))?;
+    let repo_name = slug(&format!("{owner}-{repo}"));
+    if repo_name.is_empty() {
+        return Err("could not derive a source slug from the repo URL".into());
+    }
+    let source = provenance_id(ns, dep);
+    let path = normalize_manifest_path(path)?;
+    if let Some((o, _)) = find_by_deployment(sources, &source).filter(|(o, _)| o.name != repo_name) {
+        return Err(format!("deployment id \"{source}\" is already linked to repo \"{}\"", o.name));
+    }
+    let existing = sources.iter().find(|s| s.name == repo_name);
+    if let Some(e) = existing.filter(|e| !same_repo_url(&e.repo_url, repo_url)) {
+        return Err(format!("source slug \"{repo_name}\" is already used by {}; cannot link a different repo ({repo_url}) under the same slug", e.repo_url));
+    }
+    let branch = Some(branch.trim()).filter(|b| !b.is_empty()).map(String::from).or_else(|| existing.map(|e| e.branch.clone())).unwrap_or_else(|| "main".into());
+    let deployments = upsert_deployment(existing.map(|e| e.deployments.as_slice()).unwrap_or(&[]), &source, &path);
+    let dep_entry = deployments.iter().find(|d| d.name == source).cloned().unwrap_or_default();
+    let next = GitSource { name: repo_name.clone(), repo_url: repo_url.into(), branch, deployments };
+    let merged = if existing.is_some() { sources.iter().map(|s| if s.name == repo_name { next.clone() } else { s.clone() }).collect() } else { sources.iter().cloned().chain([next]).collect() };
+    Ok(RepoLinkPlan { sources: merged, dep: dep_entry, repo: format!("{owner}/{repo}") })
+}
+
+/// A workload's resolved link: (repo label "owner/name" or the URL, branch, path).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepoLink {
+    pub source: String,
+    pub repo_url: String,
+    pub repo: Option<String>,
+    pub branch: String,
+    pub path: String,
+}
+
+/// `resolveRepoLink`: the source-repo annotation names a folder in a source;
+/// a stamped source-path overrides the configured one. None when unstamped or
+/// the source is gone.
+pub fn resolve_repo_link(sources: &[GitSource], annotations: &Value) -> Option<RepoLink> {
+    let source = linked_source(annotations)?.trim();
+    if source.is_empty() {
+        return None;
+    }
+    let stamped = annotations[SOURCE_PATH_ANNOTATION].as_str().unwrap_or("").trim();
+    let (repo, dep) = find_by_deployment(sources, source)?;
+    Some(RepoLink {
+        source: source.into(),
+        repo_url: repo.repo_url.clone(),
+        repo: repo_fix::parse_repo_slug(&repo.repo_url).map(|(o, r)| format!("{o}/{r}")),
+        branch: repo.branch.clone(),
+        path: if stamped.is_empty() { dep.path.clone() } else { stamped.into() },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -784,5 +874,51 @@ mod tests {
         assert!(cmds[1].contains(&"rigel.dev/source-path=apps/web".to_string()));
         let a = link_action("prod", "api", &dep("web", "apps/web"));
         assert_eq!(crate::actions::build_args(&a).unwrap(), ["annotate", "deployment/api", "rigel.dev/source-repo=web", "rigel.dev/source-path=apps/web", "-n", "prod", "--overwrite"]);
+    }
+    #[test]
+    fn provenance_id_is_collision_resistant_and_bounded() {
+        assert_eq!(provenance_id("default", "web"), "default-web-82b3ade");
+        let (a, b) = (provenance_id("prod", "web-api"), provenance_id("prod-web", "api"));
+        assert!(a.starts_with("prod-web-api-") && b.starts_with("prod-web-api-"));
+        assert_ne!(a, b);
+        let long = provenance_id(&"a".repeat(80), &"b".repeat(80));
+        assert!(long.len() <= 63 && !long.contains("--"));
+    }
+
+    #[test]
+    fn plan_repo_link_creates_extends_and_rejects() {
+        let id = provenance_id("default", "web");
+        let p = plan_repo_link(&[], "default", "web", "https://github.com/me/my-app.git", "main", "k8s/prod").unwrap();
+        assert_eq!(p.repo, "me/my-app");
+        assert_eq!(p.sources.len(), 1);
+        assert_eq!(p.sources[0].name, "me-my-app");
+        assert_eq!(p.dep, dep(&id, "k8s/prod"));
+
+        let existing = vec![GitSource { name: "me-my-app".into(), repo_url: "https://github.com/me/my-app".into(), branch: "develop".into(), deployments: vec![dep("default-api-legacy", "k8s/api")] }];
+        let p = plan_repo_link(&existing, "default", "web", "https://github.com/me/my-app", "", "k8s/web").unwrap();
+        assert_eq!(p.sources[0].branch, "develop");
+        assert_eq!(p.sources[0].deployments.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["default-api-legacy", id.as_str()]);
+        let p = plan_repo_link(&existing, "default", "web", "https://github.com/me/my-app.git", "", "").unwrap();
+        assert_eq!(p.dep.path, ".");
+
+        let other = vec![GitSource { name: "me-other".into(), repo_url: "https://github.com/me/other".into(), branch: "main".into(), deployments: vec![dep(&id, ".")] }];
+        assert!(plan_repo_link(&other, "default", "web", "https://github.com/me/my-app", "", "").unwrap_err().contains("already linked to repo \"me-other\""));
+        let clash = vec![GitSource { name: "me-my-app".into(), repo_url: "https://github.com/me/my_app".into(), branch: "main".into(), deployments: vec![] }];
+        assert!(plan_repo_link(&clash, "default", "web", "https://github.com/me/my-app", "", "").unwrap_err().contains("already used by https://github.com/me/my_app"));
+        assert!(plan_repo_link(&[], "n", "d", "", "", "").unwrap_err().contains("repoURL is required"));
+        assert!(plan_repo_link(&[], "", "d", "https://github.com/me/r", "", "").unwrap_err().contains("namespace and deployment"));
+        assert!(plan_repo_link(&[], "n", "d", "not a url", "", "").unwrap_err().contains("owner/repo"));
+        assert!(plan_repo_link(&[], "n", "d", "https://github.com/me/r", "", "../escape").unwrap_err().contains(".."));
+    }
+
+    #[test]
+    fn resolve_repo_link_reads_annotations() {
+        let sources = vec![GitSource { name: "me-r".into(), repo_url: "https://github.com/me/r".into(), branch: "main".into(), deployments: vec![dep("ns-app-1234567", "k8s")] }];
+        assert_eq!(resolve_repo_link(&sources, &json!({})), None);
+        assert_eq!(resolve_repo_link(&sources, &json!({SOURCE_REPO_ANNOTATION: "gone"})), None);
+        let l = resolve_repo_link(&sources, &json!({SOURCE_REPO_ANNOTATION: "ns-app-1234567"})).unwrap();
+        assert_eq!((l.repo.as_deref(), l.path.as_str()), (Some("me/r"), "k8s"));
+        let l = resolve_repo_link(&sources, &json!({SOURCE_REPO_ANNOTATION: "ns-app-1234567", SOURCE_PATH_ANNOTATION: "over"})).unwrap();
+        assert_eq!(l.path, "over");
     }
 }

@@ -180,7 +180,7 @@ fn glyph(id: &str, size: f32) -> gpui::Div {
         .child(sans(size * 0.6).font_weight(FontWeight::BOLD).text_color(t::fg2()).child(id[..1].to_uppercase()))
 }
 
-fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
+pub(crate) fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
     div()
         .flex()
         .flex_1()
@@ -204,7 +204,7 @@ fn field(label: &'static str, label_w: f32, body: impl IntoElement) -> gpui::Div
     div().flex().items_center().gap(px(8.)).child(sans(13.).w(px(label_w)).flex_none().text_color(t::fg3()).child(label)).child(body)
 }
 
-fn trigger(id: gpui::ElementId, text: String, mono_font: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn trigger(id: gpui::ElementId, text: String, mono_font: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex()
@@ -224,7 +224,7 @@ fn trigger(id: gpui::ElementId, text: String, mono_font: bool, enabled: bool) ->
         .child(icon("chevron-down", 16., t::accent()))
 }
 
-fn menu_item(id: gpui::ElementId, label: String, checked: Option<bool>, mono_font: bool) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn menu_item(id: gpui::ElementId, label: String, checked: Option<bool>, mono_font: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex()
@@ -239,7 +239,7 @@ fn menu_item(id: gpui::ElementId, label: String, checked: Option<bool>, mono_fon
 }
 
 /// The segmented rail (components/ui/Tabs).
-fn segmented(id: &str, items: Vec<(String, bool)>) -> (gpui::Div, Vec<gpui::Stateful<gpui::Div>>) {
+pub(crate) fn segmented(id: &str, items: Vec<(String, bool)>) -> (gpui::Div, Vec<gpui::Stateful<gpui::Div>>) {
     let rail = div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
     let tabs = items
         .into_iter()
@@ -787,7 +787,14 @@ impl AssistantPage {
                         chips
                     })
                     .child(icon("chevron-down", 16., t::fg3()))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::LimitsNs, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_menu(Menu::LimitsNs, cx);
+                        if this.menu == Some(Menu::LimitsNs) {
+                            let e = this.tabs.ns_filter.clone();
+                            e.update(cx, |i, cx| i.set_text("", cx));
+                            window.focus(&e.read(cx).focus_handle(cx), cx);
+                        }
+                    })),
             )
             .when(self.menu == Some(Menu::LimitsNs), |el| {
                 let mut options: Vec<String> = d.namespaces.clone();
@@ -797,12 +804,30 @@ impl AssistantPage {
                     }
                 }
                 options.sort();
-                let mut items = vec![menu_item("as-lns-all".into(), "All namespaces".into(), Some(ns_sel.is_empty()), false)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.limits_ns = Some(Vec::new());
-                        cx.notify();
-                    }))
-                    .into_any_element()];
+                let q = self.tabs.ns_filter.read(cx).text().to_lowercase();
+                options.retain(|n| q.is_empty() || n.to_lowercase().contains(&q));
+                let filter = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(t::border())
+                    .child(icon("search", 14., t::fg3()))
+                    .child(div().flex_1().min_w(px(0.)).text_size(px(13.)).child(self.tabs.ns_filter.clone()));
+                let mut items = vec![
+                    filter.into_any_element(),
+                    menu_item("as-lns-all".into(), "All namespaces".into(), Some(ns_sel.is_empty()), false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.limits_ns = Some(Vec::new());
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ];
+                if options.is_empty() {
+                    items.push(sans(12.).italic().px(px(12.)).py(px(8.)).text_color(t::fg3()).child("No matches").into_any_element());
+                }
                 for n in options {
                     let n2 = n.clone();
                     items.push(
@@ -894,10 +919,10 @@ impl AssistantPage {
         if self.source.is_some() {
             return Some(self.source_dialog(d, cx));
         }
-        None
+        self.render_tab_dialogs(d, cx)
     }
 
-    fn modal(&self, id: &'static str, title: gpui::Div, body: gpui::Div, footer: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn modal(&self, id: &'static str, width: f32, title: gpui::Div, body: gpui::Div, footer: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id(id)
             .absolute()
@@ -909,6 +934,7 @@ impl AssistantPage {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.help = None;
                 this.source = None;
+                this.close_tab_dialogs();
                 this.menu = None;
                 cx.notify();
             }))
@@ -916,7 +942,7 @@ impl AssistantPage {
                 div()
                     .id("as-modal")
                     .mt(px(80.))
-                    .w(px(520.))
+                    .w(px(width))
                     .max_h(px(640.))
                     .overflow_y_scroll()
                     .rounded(px(10.))
@@ -988,7 +1014,7 @@ impl AssistantPage {
             this.help = None;
             cx.notify();
         })));
-        self.modal("as-help", title, body, footer, cx)
+        self.modal("as-help", 520., title, body, footer, cx)
     }
 
     fn source_dialog(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
@@ -1168,7 +1194,7 @@ impl AssistantPage {
                 }
                 cx.notify();
             })));
-        self.modal("as-source", title, body, footer, cx)
+        self.modal("as-source", 520., title, body, footer, cx)
     }
 }
 

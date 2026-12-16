@@ -282,6 +282,11 @@ impl RigelApp {
                 cx.notify();
             }
             crate::assistant_page::AssistantEvent::GrantRole(ns) => this.rbac.update(cx, |r, cx| r.open_grant(ns, cx)),
+            crate::assistant_page::AssistantEvent::Ask(prompt, display) => {
+                this.chat_open = true;
+                this.chat.update(cx, |c, cx| c.submit(prompt.clone(), display.clone(), true, false, cx));
+                cx.notify();
+            }
         }));
         let rightsizing = cx.new(crate::rightsizing_page::RightSizing::new);
         subs.push(cx.observe(&rightsizing, |_, _, cx| cx.notify()));

@@ -162,6 +162,15 @@ fn icon_path(name: &'static str) -> &'static str {
         "shield-half" => "icons/shield-half.svg",
         "circle-arrow-up" => "icons/circle-arrow-up.svg",
         "cloud-off" => "icons/cloud-off.svg",
+        "flame" => "icons/flame.svg",
+        "repeat" => "icons/repeat.svg",
+        "circle-x" => "icons/circle-x.svg",
+        "hand" => "icons/hand.svg",
+        "heart-pulse" => "icons/heart-pulse.svg",
+        "hash" => "icons/hash.svg",
+        "webhook" => "icons/webhook.svg",
+        "ban" => "icons/ban.svg",
+        "bot" => "icons/bot.svg",
         _ => "icons/x.svg",
     }
 }

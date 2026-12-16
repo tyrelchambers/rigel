@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::actions::Action;
 use crate::assistant_model::{self as m, ClusterState, Config, Role, TokenLevel};
-use crate::input::{InputEvent, TextInput};
+use crate::input::TextInput;
 use crate::panels::{Panel, RowId};
 use crate::store::Store;
 use crate::theme as t;
@@ -31,6 +31,8 @@ pub enum AssistantEvent {
     Open(Panel, Option<String>, Option<RowId>),
     /// Bind the assistant's ServiceAccount (in this namespace) to a role.
     GrantRole(String),
+    /// Hand a prompt (and the text to show for it) to a new chat thread.
+    Ask(String, Option<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,6 +88,8 @@ pub enum Menu {
     LimitsNs,
     SourceSecret,
     SourceKey,
+    /// A select in the Alerts / Auto Fix / Reports tabs, by key.
+    Pick(&'static str),
 }
 
 /// The credential source dialog (CredentialSourceDialog.tsx).
@@ -131,6 +135,8 @@ pub struct Derived {
     /// missing (the kind loaded without it), None still loading.
     pub present: HashMap<(&'static str, crate::model::Key), Option<bool>>,
     pub extra: crate::assistant_permissions::Extra,
+    /// What the Alerts / Auto Fix / Reports tabs read beyond the above.
+    pub tabs: crate::assistant_tabs::TabsData,
 }
 
 impl Derived {
@@ -245,6 +251,7 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
     }
     let foreign_deployment = store.deployments.get(&(hint.to_string(), m::DEPLOYMENT_NAME.to_string())).is_some_and(|d| !m::is_managed(&d.labels));
     let extra = crate::assistant_permissions::extra(store, &state_ns);
+    let tabs = crate::assistant_tabs::derive_tabs(store, &state_ns);
     Derived {
         deployments_ready: !store.deployments.is_empty(),
         pods_ready: !store.pods.is_empty(),
@@ -265,6 +272,7 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         foreign_deployment,
         present,
         extra,
+        tabs,
     }
 }
 
@@ -274,7 +282,7 @@ pub struct AssistantPage {
     pub menu: Option<Menu>,
     menu_closed: Option<(Menu, Instant)>,
     no_agent_since: Option<Instant>,
-    cache: Option<(u64, String, Rc<Derived>)>,
+    pub(crate) cache: Option<(u64, String, Rc<Derived>)>,
     pub context: String,
     pub demo: bool,
 
@@ -312,6 +320,8 @@ pub struct AssistantPage {
     activity_page: usize,
     clear_armed: Option<Instant>,
     pub perms: crate::assistant_permissions::PermsState,
+    /// Alerts / Auto Fix / Reports dialogs and fields.
+    pub tabs: crate::assistant_tabs::TabsState,
     _subs: Vec<Subscription>,
 }
 
@@ -320,21 +330,7 @@ impl EventEmitter<AssistantEvent> for AssistantPage {}
 impl AssistantPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
-        let mut input = |cx: &mut Context<Self>, ph: &str, text: &str| {
-            let e = cx.new(|cx| {
-                let mut i = TextInput::new(ph.to_string(), cx);
-                if !text.is_empty() {
-                    i.set_text(text.to_string(), cx);
-                }
-                i
-            });
-            subs.push(cx.subscribe(&e, |_: &mut Self, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Changed) {
-                    cx.notify();
-                }
-            }));
-            e
-        };
+        let mut input = |cx: &mut Context<Self>, ph: &str, text: &str| crate::assistant_tabs::text_input(cx, &mut subs, ph, text);
         let install_token = input(cx, "CLAUDE_CODE_OAUTH_TOKEN", "");
         install_token.update(cx, |i, _| i.set_masked(true));
         let install_image = input(cx, "", &m::InstallConfig::default().image);
@@ -344,6 +340,7 @@ impl AssistantPage {
         let cred_blob = input(cx, "", "");
         cred_blob.update(cx, |i, _| i.set_multiline(5, 10));
         let limit_inputs = m::LIMIT_FIELDS.iter().map(|_| input(cx, "", "")).collect();
+        let tabs = crate::assistant_tabs::TabsState::new(cx, &mut subs);
         AssistantPage {
             tab: Tab::Overview,
             error: None,
@@ -381,6 +378,7 @@ impl AssistantPage {
             activity_page: 0,
             clear_armed: None,
             perms: Default::default(),
+            tabs,
             _subs: subs,
         }
     }
@@ -453,6 +451,7 @@ impl AssistantPage {
             .border_1()
             .border_color(t::border_strong())
             .shadow_lg()
+            .occlude()
             .children(items)
             .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
                 if this.menu == Some(which) {
@@ -682,7 +681,10 @@ impl AssistantPage {
                     Tab::Agents => self.render_agents(d, cx),
                     Tab::Settings => self.render_settings(d, cx),
                     Tab::Permissions => self.render_permissions(d, cx),
-                    other => not_ported(TABS.iter().find(|(t, _)| *t == other).map_or("", |(_, l)| l)),
+                    Tab::Alerts => self.render_alerts(d, cx),
+                    Tab::AutoFix => self.render_autofix(d, cx),
+                    Tab::Reports => self.render_reports(d, cx),
+                    Tab::Audits => self.render_audits(cx),
                 }
             }
         }
@@ -1370,7 +1372,7 @@ pub fn command(args: Vec<String>) -> Action {
     Action { kind: "command".into(), args: Some(args), ..Default::default() }
 }
 
-fn uuid() -> String {
+pub fn uuid() -> String {
     let n: u128 = rand::random();
     let h = format!("{n:032x}");
     format!("{}-{}-4{}-{}-{}", &h[0..8], &h[8..12], &h[13..16], &h[16..20], &h[20..32])
@@ -1527,19 +1529,3 @@ fn report_target(kind: &str) -> (&'static str, &'static str, Panel) {
     }
 }
 
-fn not_ported(label: &str) -> AnyElement {
-    div()
-        .px(px(24.))
-        .py(px(32.))
-        .rounded(px(8.))
-        .bg(t::elevated())
-        .border_1()
-        .border_color(t::border())
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(6.))
-        .child(sans(13.).font_weight(FontWeight::MEDIUM).child(format!("{label} isn't in the native build yet")))
-        .child(sans(12.).text_color(t::fg3()).child("Use the desktop app's Assistant page for this tab for now."))
-        .into_any_element()
-}
