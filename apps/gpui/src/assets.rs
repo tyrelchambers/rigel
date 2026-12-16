@@ -188,6 +188,8 @@ icons![
     "brand-matrix",
     "brand-discord",
     "brand-slack",
+    "brand-github",
+    "corner-down-left",
     "text-wrap",
     "circle-question-mark",
     // The code editor's search bar (gpui-component asks for these paths).

@@ -69,6 +69,8 @@ pub struct Action {
     pub content: Option<String>,
     /// proposeRepoFix: a typed manifest edit instead of a whole file.
     pub edit: Option<Value>,
+    /// mergePullRequest: the pull request to merge.
+    pub pr_url: Option<String>,
     pub image_pull_secrets: Option<Vec<String>>,
     pub env_refs: Option<Vec<EnvRef>>,
     pub annotations: Option<BTreeMap<String, Option<String>>>,
@@ -160,6 +162,7 @@ impl Action {
     pub fn program(&self) -> &'static str {
         match self.kind.as_str() {
             "sshCommand" => "ssh",
+            "mergePullRequest" => "curl",
             "ui:helmRollback" | "ui:helmUninstall" | "ui:helmUpgrade" => "helm",
             _ => "kubectl",
         }
@@ -453,8 +456,12 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
             return Ok(ssh::argv(&host, &command, sudo));
         }
         "purge" => return Err("purge opens its own sheet".into()),
-        "proposeRepoFix" => return Err("a repo fix opens its own sheet".into()),
-        "mergePullRequest" | "adoptWorkload" => return Err(format!("{} isn't in the GPUI build yet", a.kind)),
+        "proposeRepoFix" | "adoptWorkload" => return Err("a repo fix opens its own sheet".into()),
+        // A squash merge through the GitHub API; the token goes in on stdin.
+        "mergePullRequest" => {
+            let (path, body) = crate::repo_fix::merge_request(&need(a.pr_url.as_deref(), "prUrl")?)?;
+            return Ok(crate::repo_fix::github_argv("PUT", &path, Some(&body))[1..].to_vec());
+        }
         k => return Err(format!("unsupported action kind: {k}")),
     };
     v.extend(ns);
@@ -479,6 +486,11 @@ pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
     let args = build_args(a)?;
     if a.kind == "sshCommand" {
         return Ok(args);
+    }
+    if a.kind == "mergePullRequest" {
+        let mut v = vec!["curl".to_string()];
+        v.extend(args);
+        return Ok(v);
     }
     let mut v = vec![a.program().to_string()];
     let ctx = (a.program() == "kubectl" && !context.is_empty()).then(|| ["--context".to_string(), context.to_string()]);
@@ -631,7 +643,13 @@ pub fn execute_sudo(argv: &[String], password: &str) -> RunResult {
 
 /// Blocking: call from a background task.
 pub fn execute(argv: &[String], stdin: Option<&str>) -> RunResult {
-    use std::io::Write;
+    execute_lines(argv, stdin, |_| {})
+}
+
+/// `execute`, handing each output line (stdout and stderr) to `on_line` as it
+/// arrives: what a progress toast streams (action.progress).
+pub fn execute_lines(argv: &[String], stdin: Option<&str>, on_line: impl Fn(&str) + Send + Sync) -> RunResult {
+    use std::io::{BufRead, BufReader, Write};
     let mut cmd = command(&argv[0]);
     cmd.args(&argv[1..]).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
     let mut child = match cmd.spawn() {
@@ -641,17 +659,34 @@ pub fn execute(argv: &[String], stdin: Option<&str>) -> RunResult {
     if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
         let _ = pipe.write_all(input.as_bytes());
     }
-    match child.wait_with_output() {
-        Ok(o) => {
-            let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
-            let err = String::from_utf8_lossy(&o.stderr);
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let read = |r: Option<Box<dyn std::io::Read + Send>>| {
+        let mut text = String::new();
+        if let Some(r) = r {
+            for line in BufReader::new(r).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line).trim_end_matches('\r').to_string();
+                on_line(&line);
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+        text
+    };
+    let (text, err) = std::thread::scope(|s| {
+        let o = s.spawn(|| read(out.map(|o| Box::new(o) as Box<dyn std::io::Read + Send>)));
+        let e = read(err.map(|e| Box::new(e) as Box<dyn std::io::Read + Send>));
+        (o.join().unwrap_or_default(), e)
+    });
+    match child.wait() {
+        Ok(status) => {
+            let mut text = text;
             if !err.trim().is_empty() {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }
                 text.push_str(&err);
             }
-            RunResult { ok: o.status.success(), output: text.trim_end().to_string() }
+            RunResult { ok: status.success(), output: text.trim_end().to_string() }
         }
         Err(e) => RunResult { ok: false, output: e.to_string() },
     }
@@ -821,8 +856,10 @@ pub fn shown_manifest(m: &str) -> String {
 
 /// Kinds that can't run in a batch: they have their own flows. Same set as
 /// isBatchable in apps/web/src/panels/chat/chatLogic.ts.
+/// adoptWorkload and mergePullRequest also run their own flows (a PR sheet,
+/// a GitHub call with the token), so they stay out of a batch too.
 pub fn is_batchable(a: &Action) -> bool {
-    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix") && !(a.kind == "sshCommand" && a.sudo == Some(true))
+    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix" | "adoptWorkload" | "mergePullRequest") && !(a.kind == "sshCommand" && a.sudo == Some(true))
 }
 
 // ── confirm sheet ──────────────────────────────────────────────────────────
@@ -873,8 +910,8 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         crate::purge::open(app, &action, window, cx);
         return;
     }
-    // A repo fix shows a git diff, then opens a PR (ConfirmSheet's fix flow).
-    if action.kind == "proposeRepoFix" {
+    // A repo fix (or an adoption) shows a git diff, then opens a PR (ConfirmSheet's fix flow).
+    if action.kind == "proposeRepoFix" || action.kind == "adoptWorkload" {
         crate::repo_fix::open(app, action, window, cx);
         return;
     }
@@ -949,33 +986,85 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     let a = c.resolved(cx);
     let Ok(argv) = full_argv(&a, &c.context) else { return };
     let argv_shown = argv.clone();
-    c.state = RunState::Running;
     let stdin = if matches!(a.kind.as_str(), "applyManifest" | "ui:deleteManifest") { a.manifest.clone() } else { None };
     let ledger = a.apply_source.clone().filter(|_| a.kind == "applyManifest").map(|src| (c.context.clone(), src));
     let password = c.password.as_ref().map(|p| p.read(cx).text().to_string());
     if let Some(p) = &c.password {
         p.update(cx, |i, cx| i.set_text("", cx));
     }
+    let context = c.context.clone();
+    let merge_url = a.pr_url.clone().filter(|_| a.kind == "mergePullRequest");
+    // A chained follow-up (`then`) is offered by the sheet once this succeeds,
+    // so that run stays in the sheet. Everything else runs in the background
+    // with a progress toast, as runActionInBackground does: the sheet closes now.
+    let in_sheet = a.then.is_some();
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<String>();
     let task = cx.background_spawn(async move {
-        match password {
-            Some(pw) => execute_sudo(&argv, &pw),
-            None => {
-                let r = execute(&argv, stdin.as_deref());
-                if let (true, Some((ctx, src)), Some(m)) = (r.ok, &ledger, &stdin) {
-                    crate::ledger::record(ctx, src, m, &r.output);
+        if let Some(url) = merge_url {
+            return match crate::repo_fix::merge(&context, &url) {
+                Ok(m) => RunResult { ok: true, output: m },
+                Err(e) => RunResult { ok: false, output: e },
+            };
+        }
+        let r = match password {
+            Some(pw) => {
+                let r = execute_sudo(&argv, &pw);
+                for l in r.output.lines() {
+                    let _ = tx.unbounded_send(l.to_string());
                 }
                 r
             }
+            None => execute_lines(&argv, stdin.as_deref(), |l| {
+                let _ = tx.unbounded_send(l.to_string());
+            }),
+        };
+        if let (true, Some((ctx, src)), Some(m)) = (r.ok, &ledger, &stdin) {
+            crate::ledger::record(ctx, src, m, &r.output);
         }
+        r
     });
+    let toast = if in_sheet {
+        c.state = RunState::Running;
+        None
+    } else {
+        // Electron's REST kinds get the plain loading toast; the rest stream.
+        let streamed = !matches!(a.kind.as_str(), "applyManifest" | "mergePullRequest");
+        let label = a.title();
+        let id = app.toasts.update(cx, |t, cx| t.start(label, streamed, cx));
+        app.confirm = None;
+        Some((id, streamed, app.chat_action.take()))
+    };
+    if let Some((id, true, _)) = toast {
+        let toasts = app.toasts.clone();
+        cx.spawn(async move |_, cx| {
+            use futures::StreamExt;
+            while let Some(l) = rx.next().await {
+                toasts.update(cx, |t, cx| t.line(id, l, cx));
+            }
+        })
+        .detach();
+    }
     cx.spawn(async move |this, cx| {
         let res = task.await;
         let _ = this.update(cx, |app, cx| {
-            app.action_finished(&shell_quote(&argv_shown), res.ok, &res.output, cx);
-            app.recent.update(cx, |r, cx| r.mark_stale(cx));
-            if let Some(c) = app.confirm.as_mut() {
-                c.state = RunState::Done(res);
+            match toast {
+                Some((id, streamed, chat_label)) => {
+                    // This run's chat label, not whatever sheet is open now.
+                    let open = std::mem::replace(&mut app.chat_action, chat_label);
+                    app.action_finished(&shell_quote(&argv_shown), res.ok, &res.output, cx);
+                    app.chat_action = open;
+                    // A streamed run's output is in the toast already; the plain toast describes it.
+                    let error = (!res.ok).then(|| if streamed { "Command failed".to_string() } else { crate::action_toast::trim_err(&res.output) });
+                    app.toasts.update(cx, |t, cx| t.finish(id, error, cx));
+                }
+                None => {
+                    app.action_finished(&shell_quote(&argv_shown), res.ok, &res.output, cx);
+                    if let Some(c) = app.confirm.as_mut() {
+                        c.state = RunState::Done(res);
+                    }
+                }
             }
+            app.recent.update(cx, |r, cx| r.mark_stale(cx));
             cx.notify();
         });
     })
@@ -1028,7 +1117,10 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         Some(h) if !is_apply => format!("Run on {h}"),
         _ => c.action.title(),
     };
-    let description = if is_apply {
+    let is_merge = c.action.kind == "mergePullRequest";
+    let description = if is_merge {
+        "This is the exact request that will squash-merge the pull request on GitHub. Your GitHub token goes in on stdin.".to_string()
+    } else if is_apply {
         "Review the resources below, then apply them to the cluster.".to_string()
     } else if let Some(h) = &ssh_host {
         format!("This is the exact command that will run on {h}.")
@@ -1036,6 +1128,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         "This is the exact command that will run against your cluster.".to_string()
     };
     let runs_on: Option<(String, bool)> = match &ssh_host {
+        None if is_merge => Some(("GitHub".into(), false)),
         None => Some((if c.context.is_empty() { "current context".into() } else { c.context.clone() }, false)),
         Some(h) if sudo => Some((h.clone(), true)),
         Some(_) => None,
@@ -1648,6 +1741,29 @@ mod tests {
             r#"patch pvc data -n db --type merge -p '{"spec":{"resources":{"requests":{"storage":"15Gi"}}}}'"#
         );
         assert!(build_args(&grow(10)).is_err());
+    }
+
+    #[test]
+    fn merge_and_adopt_kinds() {
+        let m = a(json!({"kind":"mergePullRequest","label":"Merge","prUrl":"https://github.com/o/r/pull/7"}));
+        assert_eq!(
+            shell_quote(&full_argv(&m, "prod").unwrap()),
+            r#"curl -sS -X PUT -H @- -w '\n%{http_code}' --data-binary '{"merge_method":"squash"}' https://api.github.com/repos/o/r/pulls/7/merge"#
+        );
+        assert!(build_args(&a(json!({"kind":"mergePullRequest","prUrl":"not a url"}))).is_err());
+        assert!(!is_batchable(&m));
+        assert!(!is_batchable(&a(json!({"kind":"adoptWorkload","name":"api"}))));
+    }
+
+    #[test]
+    fn streams_lines_and_keeps_the_output() {
+        let seen = std::sync::Mutex::new(Vec::new());
+        let r = execute_lines(&["sh".into(), "-c".into(), "echo one; echo two >&2; echo three".into()], None, |l| seen.lock().unwrap().push(l.to_string()));
+        assert!(r.ok);
+        let mut got = seen.into_inner().unwrap();
+        got.sort();
+        assert_eq!(got, ["one", "three", "two"]);
+        assert_eq!(r.output, "one\nthree\ntwo");
     }
 
     #[test]

@@ -183,6 +183,8 @@ pub enum Change {
     File { file: String, content: String },
     /// The intent shape: find the workload's manifest and apply a typed edit.
     Edit { kind: String, name: String, namespace: String, edit: Value },
+    /// adoptWorkload: export the live workload and what it uses (crate::adopt).
+    Adopt { kind: String, name: String, namespace: String },
 }
 
 pub struct Fix {
@@ -197,6 +199,18 @@ impl Fix {
         let source = a.source.clone().filter(|s| !s.is_empty()).ok_or("missing source")?;
         let title = a.title.clone().filter(|s| !s.is_empty()).ok_or("missing title")?;
         let body = a.body.clone().unwrap_or_default();
+        let workload = |name: &String| {
+            (
+                a.resource_kind.clone().filter(|k| !k.is_empty()).unwrap_or_else(|| "deployment".into()),
+                name.clone(),
+                a.namespace.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "default".into()),
+            )
+        };
+        if a.kind == "adoptWorkload" {
+            let name = a.name.clone().filter(|n| !n.is_empty()).ok_or("missing name")?;
+            let (kind, name, namespace) = workload(&name);
+            return Ok(Fix { source, change: Change::Adopt { kind, name, namespace }, title, body });
+        }
         let change = match (&a.file_path, &a.content, &a.name, &a.edit) {
             (Some(file), Some(content), _, None) => Change::File { file: safe_file_path(file)?, content: content.clone() },
             (None, _, Some(name), Some(edit)) if !name.is_empty() && edit.is_object() => Change::Edit {
@@ -215,18 +229,21 @@ impl Fix {
         match &self.change {
             Change::File { file, .. } => file.clone(),
             Change::Edit { kind, name, .. } => format!("the {} {name} manifest", kind.to_lowercase()),
+            Change::Adopt { kind, name, .. } => format!("{} {name} and what it uses, exported from the cluster", kind.to_lowercase()),
         }
     }
 
-    /// The file to write and its new content, planned against a checkout.
-    fn plan(&self, dir: &Path, target: &Target) -> Result<(String, String), String> {
+    /// The files to write and their content, planned against a checkout (an
+    /// adoption reads the cluster for them instead).
+    fn plan(&self, context: &str, dir: &Path, target: &Target) -> Result<Vec<(String, String)>, String> {
         match &self.change {
-            Change::File { file, content } => Ok((file.clone(), content.clone())),
+            Change::File { file, content } => Ok(vec![(file.clone(), content.clone())]),
             Change::Edit { kind, name, namespace, edit } => {
                 let files = crate::manifest_edit::read_tree(dir, &target.path);
                 let t = crate::manifest_edit::Target { kind, name, namespace, dir: &target.path };
-                crate::manifest_edit::plan(&files, &t, edit)
+                crate::manifest_edit::plan(&files, &t, edit).map(|f| vec![f])
             }
+            Change::Adopt { kind, name, namespace } => crate::adopt::plan(context, kind, name, namespace, &crate::gitops::normalize_manifest_path(&target.path)?),
         }
     }
 }
@@ -237,11 +254,17 @@ pub fn preview(context: &str, fix: &Fix) -> Result<(String, String), String> {
     let token = load_token(context);
     let dir = checkout(&target, token.as_deref(), true)?;
     let d = dir.to_string_lossy().to_string();
-    let (file, content) = fix.plan(&dir, &target)?;
-    write_file(&dir, &file, &content)?;
-    git(&["-C", &d, "add", "--intent-to-add", &file]);
-    let diff = git(&["-C", &d, "diff", "--", &file]);
-    Ok((file, if diff.output.is_empty() { "(new file — no prior version)".into() } else { diff.output }))
+    let files = fix.plan(context, &dir, &target)?;
+    let mut paths = Vec::new();
+    for (file, content) in &files {
+        write_file(&dir, file, content)?;
+        git(&["-C", &d, "add", "--intent-to-add", file]);
+        paths.push(file.as_str());
+    }
+    let mut args = vec!["-C", d.as_str(), "diff", "--"];
+    args.extend(paths.iter().copied());
+    let diff = git(&args);
+    Ok((paths.join(", "), if diff.output.is_empty() { "(new file — no prior version)".into() } else { diff.output }))
 }
 
 pub struct Opened {
@@ -250,17 +273,22 @@ pub struct Opened {
     pub branch: String,
 }
 
+/// The curl argv for one GitHub API call. The token and headers go in on
+/// stdin (`-H @-`), never argv, so this is also what a confirm sheet shows.
+pub fn github_argv(method: &str, path: &str, body: Option<&Value>) -> Vec<String> {
+    let mut v: Vec<String> = ["curl", "-sS", "-X", method, "-H", "@-", "-w", "\\n%{http_code}"].iter().map(|s| s.to_string()).collect();
+    if let Some(b) = body {
+        v.extend(["--data-binary".into(), b.to_string()]);
+    }
+    v.push(format!("https://api.github.com{path}"));
+    v
+}
+
 /// Call the GitHub API with curl. The token goes in on stdin, never argv.
 pub fn github(token: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
-    let url = format!("https://api.github.com{path}");
-    let body = body.map(|b| b.to_string());
-    let mut args = vec!["-sS", "-X", method, "-H", "@-", "-w", "\n%{http_code}"];
-    if let Some(b) = &body {
-        args.extend(["--data-binary", b.as_str()]);
-    }
-    args.push(&url);
+    let argv = github_argv(method, path, body);
     let mut child = Command::new(find_program("curl"))
-        .args(&args)
+        .args(&argv[1..])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -280,6 +308,47 @@ pub fn github(token: &str, method: &str, path: &str, body: Option<&Value>) -> Re
     }
 }
 
+/// `owner`, `repo` and number of a GitHub pull-request URL (`PR_URL_RE`).
+pub fn pr_parts(url: &str) -> Option<(String, String, u64)> {
+    let re = regex::Regex::new(r"github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)").ok()?;
+    let c = re.captures(url)?;
+    Some((c[1].to_string(), c[2].to_string(), c[3].parse().ok()?))
+}
+
+/// `derivePrState`: merged wins over closed.
+pub fn pr_state(pr: &Value) -> &'static str {
+    if pr["merged_at"].as_str().is_some_and(|s| !s.is_empty()) {
+        "merged"
+    } else if pr["state"] == "closed" {
+        "closed"
+    } else {
+        "open"
+    }
+}
+
+/// Blocking: one PR's number and state (`githubPrStatus`), or None.
+pub fn pr_status(context: &str, url: &str) -> Option<(u64, &'static str)> {
+    let (owner, repo, n) = pr_parts(url)?;
+    let token = load_token(context)?;
+    let pr = github(&token, "GET", &format!("/repos/{owner}/{repo}/pulls/{n}"), None).ok()?;
+    Some((n, pr_state(&pr)))
+}
+
+/// The merge request `mergePullRequest` makes: a squash merge.
+pub fn merge_request(url: &str) -> Result<(String, Value), String> {
+    let (owner, repo, n) = pr_parts(url).ok_or_else(|| format!("not a pull request URL: {url}"))?;
+    Ok((format!("/repos/{owner}/{repo}/pulls/{n}/merge"), json!({"merge_method": "squash"})))
+}
+
+/// Blocking: merge one pull request (`mergePullRequest` in apps/server/src/git.ts).
+/// GitHub's own refusal (failing check, required review, conflict) is passed through.
+pub fn merge(context: &str, url: &str) -> Result<String, String> {
+    let (path, body) = merge_request(url)?;
+    let token = load_token(context).ok_or("GitHub is not connected in Rigel")?;
+    let v = github(&token, "PUT", &path, Some(&body))?;
+    Ok(v["message"].as_str().unwrap_or("merged").to_string())
+}
+
 /// Blocking: branch, commit, push, open the PR, label it, record it.
 pub fn propose(context: &str, fix: &Fix) -> Result<Opened, String> {
     let (repo_name, target) = find_target(&load_sources(context), &fix.source).ok_or("unknown source")?;
@@ -292,9 +361,12 @@ pub fn propose(context: &str, fix: &Fix) -> Result<Opened, String> {
     if !r.ok {
         return Err(if r.output.is_empty() { "failed to create branch".into() } else { r.output });
     }
-    let (file, content) = fix.plan(&dir, &target)?;
-    write_file(&dir, &file, &content)?;
-    git(&["-C", &d, "add", &file]);
+    let files = fix.plan(context, &dir, &target)?;
+    for (file, content) in &files {
+        write_file(&dir, file, content)?;
+        git(&["-C", &d, "add", file]);
+    }
+    let file = files.iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>().join(", ");
     let c = git(&["-C", &d, "-c", "user.email=rigel@users.noreply.github.com", "-c", "user.name=Rigel", "commit", "-m", &fix.title]);
     if !c.ok {
         return Err(if c.output.is_empty() { "nothing to commit (file unchanged?)".into() } else { c.output });

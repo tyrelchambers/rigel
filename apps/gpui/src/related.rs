@@ -189,8 +189,9 @@ fn owned_by(child: &Value, uid: &Value) -> bool {
     uid.as_str().is_some_and(|u| !u.is_empty()) && arr(&child["metadata"]["ownerReferences"]).iter().any(|r| r["uid"] == *uid)
 }
 
-fn ingress_uses(ing: &Value, svc: &str) -> bool {
-    arr(&ing["spec"]["rules"]).iter().flat_map(|r| arr(&r["http"]["paths"])).any(|p| s(p, &["backend", "service", "name"]) == svc)
+/// Whether an Ingress routes to `svc` (`backendServices`, both API shapes).
+pub(crate) fn ingress_uses(ing: &Value, svc: &str) -> bool {
+    arr(&ing["spec"]["rules"]).iter().flat_map(|r| arr(&r["http"]["paths"])).any(|p| s(p, &["backend", "service", "name"]) == svc || s(p, &["backend", "serviceName"]) == svc)
         || s(ing, &["spec", "defaultBackend", "service", "name"]) == svc
 }
 

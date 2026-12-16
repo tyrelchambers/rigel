@@ -93,6 +93,8 @@ pub struct RigelApp {
     chat: Entity<ChatPane>,
     /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
     pub(crate) chat_action: Option<String>,
+    /// Progress toasts for confirmed actions running in the background.
+    pub(crate) toasts: Entity<crate::action_toast::ActionToasts>,
     pub(crate) confirm: Option<actions::Confirm>,
     pub(crate) batch: Option<actions::BatchConfirm>,
     pub(crate) purge: Option<crate::purge::PurgeSheet>,
@@ -241,10 +243,17 @@ impl RigelApp {
         }));
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
+        let toasts = cx.new(|_| crate::action_toast::ActionToasts::default());
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
         cx.subscribe_in(&chat, window, |this, _chat, ev: &ChatPaneEvent, window, cx| {
             match ev {
                 ChatPaneEvent::Close => this.chat_open = false,
+                ChatPaneEvent::OpenSettings(agents) => {
+                    this.navigate(Panel::Settings);
+                    if *agents {
+                        this.pages.settings.update(cx, |s, _| s.tab = crate::settings_page::Tab::Agents);
+                    }
+                }
                 ChatPaneEvent::WantMentions => {
                     let mut m: Vec<MentionCandidate> = Vec::new();
                     m.extend(this.store.deployments.values().map(|d| MentionCandidate { kind: MentionKind::Deployment, name: d.name.clone(), namespace: Some(d.namespace.clone()) }));
@@ -310,6 +319,7 @@ impl RigelApp {
             chat_resizing: false,
             chat,
             chat_action: None,
+            toasts,
             query: String::new(),
             search_active: false,
             search_input,
@@ -879,7 +889,7 @@ impl Render for RigelApp {
         if let Some(f) = &self.fix {
             root = root.child(crate::repo_fix::render(f, cx));
         }
-        root.children(self.page_overlays(cx)).into_any_element()
+        root.children(self.page_overlays(cx)).child(self.toasts.clone()).into_any_element()
     }
 }
 
