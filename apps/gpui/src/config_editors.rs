@@ -9,12 +9,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use chrono::Utc;
-use gpui::{AnyElement, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Rgba, SharedString, Subscription, div, prelude::*, px};
+use gpui::{AnyElement, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px};
 use serde_json::Value;
 
 use crate::actions::Action;
 use crate::app::{kv, kv_list, kv_text, section, section_aside};
 use crate::catalog_page::{input_box, modal, primary, wiz_footer};
+use crate::code_editor::CodeEditor;
 use crate::config_logic::{self as cl, DockerCreds, KvRow, ValueKind};
 use crate::config_usage::{self as cu, Consumer, Tone};
 use crate::input::{InputEvent, TextInput};
@@ -90,8 +91,6 @@ struct IngEditor {
     rules: Vec<RuleEdit>,
     tls: Vec<TlsEdit>,
     annotations: Vec<KvEdit>,
-    /// The raw manifest in YAML mode, rebuilt from the form on entering it.
-    yaml: Entity<TextInput>,
 }
 
 enum Form {
@@ -115,9 +114,13 @@ pub struct ConfigEditors {
     /// The copy pill that just copied, for its "Copied" state.
     copied: Option<String>,
     editor: Option<Editor>,
+    /// YAML mode's manifest: the Ingress YAML to edit, or the ConfigMap /
+    /// Secret preview (read-only). Rebuilt from the form on entering YAML mode.
+    yaml: CodeEditor,
     /// Set while the editor's manifest waits in the confirm sheet.
     pending: bool,
     subs: Vec<Subscription>,
+    _yaml_sub: Subscription,
 }
 
 impl EventEmitter<ConfigEvent> for ConfigEditors {}
@@ -140,8 +143,12 @@ fn rgba_alpha(c: Rgba, a: f32) -> Rgba {
 }
 
 impl ConfigEditors {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
-        ConfigEditors { drawer_for: None, shown: false, open_keys: HashSet::new(), copied: None, editor: None, pending: false, subs: Vec::new() }
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let yaml = CodeEditor::yaml("", window, cx);
+        // Save is enabled by the text. Escape passes through the editor to
+        // the app, which closes the editor.
+        let _yaml_sub = yaml.on_change(cx, |_, cx| cx.notify());
+        ConfigEditors { drawer_for: None, shown: false, open_keys: HashSet::new(), copied: None, editor: None, yaml, pending: false, subs: Vec::new(), _yaml_sub }
     }
 
     pub fn has_overlay(&self) -> bool {
@@ -273,11 +280,6 @@ impl ConfigEditors {
         let annotations = ann.iter().map(|r| self.kv_edit(r, Some((1, 4)), false, "key (e.g. cert-manager.io/cluster-issuer)", cx)).collect();
         let form = IngEditor {
             class: self.input("nginx", &i.class, None, false, cx),
-            yaml: {
-                let y = self.input("", "", Some((18, 34)), false, cx);
-                y.update(cx, |i, _| i.set_highlighter(crate::yaml_sheet::highlight));
-                y
-            },
             name: i.name,
             namespace: i.namespace,
             labels: i.labels,
@@ -355,7 +357,7 @@ impl ConfigEditors {
             Form::Ingress(e) => {
                 let label = format!("Update ingress {}", e.name);
                 if ed.yaml_mode {
-                    let y = txt(&e.yaml);
+                    let y = self.yaml.text(cx);
                     let ok = !y.trim().is_empty();
                     (y, ok, label)
                 } else {
@@ -378,8 +380,8 @@ impl ConfigEditors {
     fn set_mode(&mut self, yaml: bool, cx: &mut Context<Self>) {
         let built = self.manifest(cx).map(|m| m.0);
         let Some(ed) = self.editor.as_mut() else { return };
-        if let (true, false, Form::Ingress(e), Some(y)) = (yaml, ed.yaml_mode, &ed.form, built) {
-            e.yaml.update(cx, |i, cx| i.set_text(y, cx));
+        if let (true, false, Some(y)) = (yaml, ed.yaml_mode, built) {
+            self.yaml.set_text(y, cx);
         }
         ed.yaml_mode = yaml;
         cx.notify();
@@ -863,7 +865,7 @@ impl ConfigEditors {
     pub fn render_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ed = self.editor.as_ref()?;
         let yaml_mode = ed.yaml_mode;
-        let (manifest, valid, _) = self.manifest(cx)?;
+        let (_, valid, _) = self.manifest(cx)?;
         let (width, header, description, submit) = match &ed.form {
             Form::ConfigMap(e) => {
                 let name = e.name.read(cx).text().to_string();
@@ -904,12 +906,12 @@ impl ConfigEditors {
             .child(seg("cfg-mode-yaml", "YAML", yaml_mode).on_click(cx.listener(|this, _, _, cx| this.set_mode(true, cx))));
         let content: AnyElement = if yaml_mode {
             match &ed.form {
-                Form::Ingress(e) => div()
+                Form::Ingress(_) => div()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
                     .child(sans(12.).text_color(t::fg3()).child("Edit the manifest directly. Switching back to Form rebuilds this from the fields (raw edits are discarded)."))
-                    .child(input_box(&e.yaml, true))
+                    .child(yaml_frame(&self.yaml, false))
                     .into_any_element(),
                 _ => div()
                     .flex()
@@ -920,7 +922,7 @@ impl ConfigEditors {
                     } else {
                         "Live preview of the manifest applied with kubectl apply -f -."
                     }))
-                    .child(value_block("cfg-yaml-preview".into(), &manifest, 440.))
+                    .child(yaml_frame(&self.yaml, true))
                     .into_any_element(),
             }
         } else {
@@ -1411,6 +1413,11 @@ fn pill(id: impl Into<gpui::ElementId>, ic: &'static str, label: impl Into<Share
 }
 
 /// A value shown as preformatted lines, scrolling past `max_h`.
+/// YAML mode's editor, in a frame like Electron's.
+fn yaml_frame(yaml: &CodeEditor, readonly: bool) -> gpui::Div {
+    div().h(px(440.)).rounded(px(6.)).border_1().border_color(t::border()).overflow_hidden().child(yaml.view().readonly(readonly).h_full())
+}
+
 fn value_block(id: SharedString, value: &str, max_h: f32) -> gpui::Stateful<gpui::Div> {
     let mut b = div().id(id).mt(px(8.)).max_h(px(max_h)).overflow_y_scroll().p(px(10.)).rounded(px(6.)).bg(gpui::rgba(0x00000033)).flex().flex_col();
     for line in value.lines().take(2000) {

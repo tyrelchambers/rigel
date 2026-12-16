@@ -2,11 +2,11 @@
 //! Validate (`kubectl apply --dry-run=server`) and "Apply…", which opens the
 //! confirm sheet with an applyManifest action so the exact command shows first.
 
-use gpui::{AnyElement, Context, Entity, ExternalPaths, FontWeight, PathPromptOptions, Subscription, div, prelude::*, px};
+use gpui::{AnyElement, Context, ExternalPaths, FontWeight, PathPromptOptions, Subscription, Window, div, prelude::*, px};
 
 use crate::{
     actions::{self, Action, RunResult},
-    input::{InputEvent, TextInput},
+    code_editor::CodeEditor,
     theme as t,
     ui::{self, icon, mono, sans},
 };
@@ -35,7 +35,7 @@ enum Validation {
 }
 
 pub struct ApplyYaml {
-    pub editor: Entity<TextInput>,
+    pub editor: CodeEditor,
     validation: Validation,
     file_name: Option<String>,
     _subs: Vec<Subscription>,
@@ -100,18 +100,11 @@ pub fn apply_action(yaml: &str) -> Action {
 }
 
 impl ApplyYaml {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let editor = cx.new(|cx| {
-            let mut i = TextInput::new("# Paste a manifest", cx);
-            i.set_multiline(18, 40);
-            i.set_enter_newline(true);
-            i.set_highlighter(crate::yaml_sheet::highlight);
-            i.set_text(DEFAULT_MANIFEST, cx);
-            i
-        });
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = CodeEditor::yaml(DEFAULT_MANIFEST, window, cx);
         // Editing invalidates the last result, as in Electron.
-        let subs = vec![cx.subscribe(&editor, |this: &mut Self, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Changed) && !matches!(this.validation, Validation::Pending) {
+        let subs = vec![editor.on_change(cx, |this: &mut Self, cx| {
+            if !matches!(this.validation, Validation::Pending) {
                 this.validation = Validation::None;
                 cx.notify();
             }
@@ -120,7 +113,7 @@ impl ApplyYaml {
     }
 
     fn yaml(&self, cx: &Context<Self>) -> String {
-        self.editor.read(cx).text().to_string()
+        self.editor.text(cx)
     }
 
     fn validate(&mut self, context: String, demo: bool, cx: &mut Context<Self>) {
@@ -151,7 +144,7 @@ impl ApplyYaml {
     fn load_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                self.editor.update(cx, |i, cx| i.set_text(text, cx));
+                self.editor.set_text(text, cx);
                 self.file_name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 self.validation = Validation::None;
             }
@@ -217,7 +210,6 @@ impl ApplyYaml {
                     .id("apply-body")
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scroll()
                     .p(px(20.))
                     .flex()
                     .flex_col()
@@ -235,21 +227,21 @@ impl ApplyYaml {
                     .child(
                         div()
                             .id("apply-editor")
+                            .flex_1()
+                            .min_h(px(160.))
                             .rounded(px(8.))
                             .border_1()
                             .border_color(t::border())
-                            .bg(t::sunken())
-                            .p(px(10.))
-                            .font_family(t::MONO)
+                            .overflow_hidden()
                             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(t::accent()))
                             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                                 if let Some(p) = paths.paths().first() {
                                     this.load_file(&p.clone(), cx);
                                 }
                             }))
-                            .child(self.editor.clone()),
+                            .child(self.editor.view().h_full()),
                     )
-                    .children(result),
+                    .children(result.map(|r| div().id("apply-result").flex_none().max_h(px(280.)).overflow_y_scroll().child(r))),
             )
             .into_any_element()
     }

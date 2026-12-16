@@ -1,0 +1,163 @@
+//! The code editor every YAML surface shares (Apply YAML, Edit YAML, Helm
+//! values, GitOps files, Compose, Ingress YAML): gpui-component's Editor, with
+//! tree-sitter YAML highlighting, line numbers, folding, find and undo. Themed
+//! like the Electron app's Monaco editor ("rigel-dark" in
+//! components/monaco/setup.ts).
+//!
+//! Escape is not handled here: the editor lets it through, so the app's key
+//! handler closes whatever sheet or dialog the editor sits in.
+
+use std::sync::Arc;
+
+use gpui::{AnyWindowHandle, App, AppContext as _, Context, Entity, Hsla, SharedString, Subscription, Window, px, rgb, rgba};
+use gpui_component::highlighter::HighlightTheme;
+use gpui_component::input::{Editor, EditorState, GutterStyle, InputEvent};
+use gpui_component::{Theme, ThemeMode};
+use serde_json::json;
+
+// ── rigel-dark (setup.ts) ───────────────────────────────────────────────────
+
+const BACKGROUND: &str = "#0b0c0e";
+const FOREGROUND: u32 = 0xe6e7eb;
+const LINE_NUMBER: u32 = 0x3a3b42;
+const ACTIVE_LINE: &str = "#15161a";
+const SELECTION: u32 = 0x38bdf833;
+const INDENT_GUIDE: &str = "#1e1f24";
+/// Monaco's fontSize in YamlEditor.tsx.
+const FONT_SIZE: f32 = 13.;
+
+/// Token colours: (tree-sitter capture, colour). Keys, scalars, numbers,
+/// true/false/null, delimiters; comments are italic (below).
+const SYNTAX: &[(&str, &str)] = &[
+    ("property", "#7dd3fc"),
+    ("string", "#bee7a5"),
+    ("number", "#f0a479"),
+    ("boolean", "#c792ea"),
+    ("constant", "#c792ea"),
+    ("keyword", "#c792ea"),
+    ("punctuation", "#6b6b73"),
+    ("punctuation.delimiter", "#6b6b73"),
+    ("punctuation.bracket", "#6b6b73"),
+    ("punctuation.special", "#6b6b73"),
+];
+const COMMENT: &str = "#5c5f6a";
+
+/// gpui-component's setup, in dark mode with Rigel's editor colours and font.
+pub fn init(cx: &mut App) {
+    gpui_component::init(cx);
+    Theme::change(ThemeMode::Dark, None, cx);
+    let highlight = rigel_highlight(&Theme::global(cx).highlight_theme);
+    Theme::update(cx, |t| {
+        t.mono_font_family = crate::theme::MONO.into();
+        t.mono_font_size = px(FONT_SIZE);
+        t.foreground = rgb(FOREGROUND).into();
+        t.muted_foreground = rgb(LINE_NUMBER).into();
+        t.selection = rgba(SELECTION).into();
+        t.caret = crate::theme::accent().into();
+        t.highlight_theme = highlight;
+    });
+}
+
+/// The dark highlight theme with rigel-dark's editor and token colours.
+fn rigel_highlight(base: &HighlightTheme) -> Arc<HighlightTheme> {
+    let mut v = serde_json::to_value(base).expect("highlight theme serializes");
+    let style = &mut v["style"];
+    for (k, c) in [
+        ("editor.background", BACKGROUND),
+        ("editor.gutter.background", BACKGROUND),
+        ("editor.foreground", "#e6e7eb"),
+        ("editor.active_line.background", ACTIVE_LINE),
+        ("editor.line_number", "#3a3b42"),
+        ("editor.active_line_number", "#38bdf8"),
+        ("editor.invisible", INDENT_GUIDE),
+    ] {
+        style[k] = json!(c);
+    }
+    if !style["syntax"].is_object() {
+        style["syntax"] = json!({});
+    }
+    let syntax = &mut style["syntax"];
+    for (k, c) in SYNTAX {
+        syntax[*k] = json!({ "color": c });
+    }
+    syntax["comment"] = json!({ "color": COMMENT, "font_style": "italic" });
+    Arc::new(serde_json::from_value::<HighlightTheme>(v).expect("rigel highlight theme"))
+}
+
+/// A YAML editor: its state, and the window it lives in (setting text needs it).
+#[derive(Clone)]
+pub struct CodeEditor {
+    state: Entity<EditorState>,
+    window: AnyWindowHandle,
+}
+
+impl CodeEditor {
+    pub fn yaml(text: &str, window: &mut Window, cx: &mut App) -> Self {
+        let text = SharedString::from(text.to_string());
+        let state = cx.new(|cx| EditorState::new(window, cx).language("yaml").default_value(text));
+        CodeEditor { state, window: window.window_handle() }
+    }
+
+    pub fn text(&self, cx: &App) -> String {
+        self.state.read(cx).value().to_string()
+    }
+
+    /// Replace the text, as a load or a reset does. It lands once the current
+    /// update finishes (the editor needs its window) and then emits a change,
+    /// like an edit.
+    pub fn set_text(&self, text: impl Into<SharedString>, cx: &mut App) {
+        let (state, window, text) = (self.state.clone(), self.window, text.into());
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                state.update(cx, |s, cx| {
+                    s.set_value(text, window, cx);
+                    cx.emit(InputEvent::Change);
+                })
+            });
+        });
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Call `f` on every edit (and every `set_text`).
+    pub fn on_change<T: 'static>(&self, cx: &mut Context<T>, f: impl Fn(&mut T, &mut Context<T>) + 'static) -> Subscription {
+        cx.subscribe(&self.state, move |this, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                f(this, cx)
+            }
+        })
+    }
+
+    /// The editor element; size it with `.h(…)` or `.h_full()`.
+    pub fn view(&self) -> Editor {
+        let accent: Hsla = crate::theme::accent().into();
+        Editor::new(&self.state)
+            .bordered(false)
+            .gutter_style(GutterStyle::default().with_line_number_color(rgb(LINE_NUMBER).into()).with_active_line_number_color(accent))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rigel_colours() {
+        let h = rigel_highlight(&HighlightTheme::default_dark());
+        let c = |name: &str| h.style.syntax.style(name).and_then(|s| s.color);
+        let hex = |v: u32| Some(Hsla::from(rgb(v)));
+        assert_eq!(c("property"), hex(0x7dd3fc));
+        assert_eq!(c("string"), hex(0xbee7a5));
+        assert_eq!(c("number"), hex(0xf0a479));
+        assert_eq!(c("boolean"), hex(0xc792ea));
+        // null is constant.builtin, which falls back to constant.
+        assert_eq!(c("constant.builtin"), hex(0xc792ea));
+        assert_eq!(c("punctuation.delimiter"), hex(0x6b6b73));
+        assert_eq!(c("comment"), hex(0x5c5f6a));
+        assert_eq!(h.style.syntax.style("comment").and_then(|s| s.font_style), Some(gpui::FontStyle::Italic));
+        assert_eq!(h.style.editor_background, hex(0x0b0c0e));
+        assert_eq!(h.style.editor_active_line, hex(0x15161a));
+    }
+}

@@ -170,6 +170,11 @@ icons![
     "upload",
     "unlink",
     "log-out",
+    // The code editor's search bar (gpui-component asks for these paths).
+    "case-sensitive",
+    "close",
+    "replace",
+    "whole-word",
 ];
 
 fn icon(name: &str) -> Option<&'static [u8]> {

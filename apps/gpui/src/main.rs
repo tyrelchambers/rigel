@@ -22,6 +22,7 @@ mod assistant_rules;
 mod assistant_tabs;
 mod catalog_page;
 mod chat;
+mod code_editor;
 mod kinds;
 mod logs_page;
 mod helm;
@@ -102,6 +103,7 @@ fn main() {
             .add_fonts(theme::FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect())
             .expect("bundled fonts");
         input::bind_keys(cx);
+        code_editor::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),

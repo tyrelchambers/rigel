@@ -7,10 +7,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, MouseButton, Rgba, SharedString, Subscription, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, MouseButton, Rgba, SharedString, Subscription, Window, div, prelude::*, px};
 
 use crate::{
     actions::shell_quote,
+    code_editor::CodeEditor,
     gitops::{self as g, GitDeployment, GitSource, GithubRepo, Item, RepoEntry, SyncResult, Tone},
     input::{InputEvent, TextInput},
     model::Key,
@@ -77,7 +78,6 @@ struct EditFiles {
     folder: String,
     file: Option<String>,
     file_state: Option<Load<()>>,
-    editor: Entity<TextInput>,
 }
 
 enum Dialog {
@@ -102,6 +102,8 @@ enum Act {
 
 pub struct GitOps {
     search: Entity<TextInput>,
+    /// The Edit files dialog's editor (one, reused for every file).
+    editor: CodeEditor,
     sort_synced: bool,
     slide: crate::ui::DrawerSlide,
     desc: bool,
@@ -166,15 +168,22 @@ fn tone_color(tone: Tone) -> Rgba {
 }
 
 impl GitOps {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextInput::new("Search repo or app", cx));
-        let subs = vec![cx.subscribe(&search, |_: &mut Self, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Changed) {
-                cx.notify();
-            }
-        })];
+        let editor = CodeEditor::yaml("", window, cx);
+        let subs = vec![
+            cx.subscribe(&search, |_: &mut Self, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Changed) {
+                    cx.notify();
+                }
+            }),
+            // "Open PR…" is enabled by the text. Escape passes through the
+            // editor to the app, which closes the dialog.
+            editor.on_change(cx, |_, cx| cx.notify()),
+        ];
         GitOps {
             search,
+            editor,
             sort_synced: false,
             slide: Default::default(),
             desc: false,
@@ -276,21 +285,9 @@ impl GitOps {
 
     fn open_edit(&mut self, repo: GitSource, dep: GitDeployment, cx: &mut Context<Self>) {
         self.dialog_subs.clear();
-        let editor = cx.new(|cx| {
-            let mut i = TextInput::new("", cx);
-            i.set_multiline(22, 30);
-            i.set_enter_newline(true);
-            i.set_highlighter(crate::yaml_sheet::highlight);
-            i
-        });
-        self.dialog_subs.push(cx.subscribe(&editor, |this: &mut Self, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Cancel) {
-                this.close_dialog();
-            }
-            cx.notify();
-        }));
+        self.editor.set_text("", cx);
         let folder = if dep.path.is_empty() { ".".into() } else { dep.path.clone() };
-        self.open(Dialog::Edit(EditFiles { repo, dep, folder, file: None, file_state: None, editor }), cx);
+        self.open(Dialog::Edit(EditFiles { repo, dep, folder, file: None, file_state: None }), cx);
     }
 
     fn open_sync(&mut self, repo: GitSource, dep: GitDeployment, cx: &mut Context<Self>) {
@@ -454,7 +451,7 @@ impl GitOps {
         let Some(Dialog::Edit(e)) = self.dialog.as_mut() else { return };
         e.file = Some(path.clone());
         e.file_state = Some(Load::Loading);
-        e.editor.update(cx, |i, cx| i.set_text("", cx));
+        self.editor.set_text("", cx);
         let (context, repo, branch) = (self.context.clone(), g::repo_full_name(&e.repo.repo_url), e.repo.branch.clone());
         let task = cx.background_spawn(async move {
             let token = crate::repo_fix::load_token(&context).ok_or("GitHub not connected")?;
@@ -466,7 +463,7 @@ impl GitOps {
                 if let Some(Dialog::Edit(e)) = this.dialog.as_mut() {
                     match r {
                         Ok(text) => {
-                            e.editor.update(cx, |i, cx| i.set_text(text, cx));
+                            this.editor.set_text(text, cx);
                             e.file_state = Some(Load::Ready(()));
                         }
                         Err(err) => e.file_state = Some(Load::Failed(err)),
@@ -1617,7 +1614,7 @@ impl GitOps {
             }
             Some(file) => {
                 let loading = matches!(e.file_state, Some(Load::Loading));
-                let can = !loading && !e.editor.read(cx).text().is_empty() && !matches!(e.file_state, Some(Load::Failed(_)));
+                let can = !loading && !self.editor.text(cx).is_empty() && !matches!(e.file_state, Some(Load::Failed(_)));
                 let (dep, file_c) = (e.dep.clone(), file.clone());
                 body = body.child(
                     div()
@@ -1633,14 +1630,14 @@ impl GitOps {
                                     if let Some(Dialog::Edit(e)) = this.dialog.as_mut() {
                                         e.file = None;
                                         e.file_state = None;
-                                        e.editor.update(cx, |i, cx| i.set_text("", cx));
+                                        this.editor.set_text("", cx);
                                     }
                                     cx.notify();
                                 })))
                                 .child(primary("gitops-propose", None, "Open PR…", can).when(can, |d| {
                                     d.on_click(cx.listener(move |this, _, _, cx| {
-                                        let Some(Dialog::Edit(e)) = this.dialog.as_ref() else { return };
-                                        let content = e.editor.read(cx).text().to_string();
+                                        let Some(Dialog::Edit(_)) = this.dialog.as_ref() else { return };
+                                        let content = this.editor.text(cx);
                                         cx.emit(GitOpsEvent::Confirm(g::propose_action(&dep, &file_c, content)));
                                     }))
                                 })),
@@ -1649,7 +1646,7 @@ impl GitOps {
                 body = body.child(match &e.file_state {
                     Some(Load::Loading) => div().py(px(40.)).flex().justify_center().child(sans(13.).text_color(t::fg2()).child("Loading file…")),
                     Some(Load::Failed(err)) => error_box(err.clone()),
-                    _ => div().rounded(px(8.)).overflow_hidden().border_1().border_color(t::border()).bg(t::sunken()).p(px(10.)).font_family(t::MONO).text_size(px(12.)).child(e.editor.clone()),
+                    _ => div().h(px(520.)).rounded(px(8.)).overflow_hidden().border_1().border_color(t::border()).child(self.editor.view().h_full()),
                 });
             }
         }

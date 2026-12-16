@@ -5,12 +5,13 @@
 //! so a migration never overwrites anything. Conversion lives in compose.rs.
 
 use gpui::{
-    Anchor, AnyElement, Context, Entity, ExternalPaths, FontWeight, PathPromptOptions, Subscription, anchored, deferred, div,
+    Anchor, AnyElement, Context, Entity, ExternalPaths, FontWeight, PathPromptOptions, Subscription, Window, anchored, deferred, div,
     prelude::*, px,
 };
 
 use crate::{
     actions::{self, Action, RunResult},
+    code_editor::CodeEditor,
     compose::{
         self, ConversionResult, ConvertFixes, Expose, FixOption, ResourceRef, Severity, Warning, combine_manifests, explain_conversion,
         explain_label,
@@ -40,8 +41,8 @@ enum DryRun {
 }
 
 pub struct ComposeMigrate {
-    compose: Entity<TextInput>,
-    manifest: Entity<TextInput>,
+    compose: CodeEditor,
+    manifest: CodeEditor,
     namespace: Entity<TextInput>,
     host: Entity<TextInput>,
     fixes: ConvertFixes,
@@ -81,19 +82,9 @@ pub fn is_yaml_filename(name: &str) -> bool {
 }
 
 impl ComposeMigrate {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let editor = |cx: &mut Context<Self>, text: &str| {
-            cx.new(|cx| {
-                let mut i = TextInput::new("", cx);
-                i.set_multiline(24, 100_000);
-                i.set_enter_newline(true);
-                i.set_highlighter(crate::yaml_sheet::highlight);
-                i.set_text(text.to_string(), cx);
-                i
-            })
-        };
-        let compose = editor(cx, PLACEHOLDER);
-        let manifest = editor(cx, "");
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let compose = CodeEditor::yaml(PLACEHOLDER, window, cx);
+        let manifest = CodeEditor::yaml("", window, cx);
         let namespace = cx.new(|cx| {
             let mut i = TextInput::new("default", cx);
             i.set_text("default", cx);
@@ -106,11 +97,9 @@ impl ComposeMigrate {
         });
         let changed = |ev: &InputEvent| matches!(ev, InputEvent::Changed);
         let subs = vec![
-            cx.subscribe(&compose, move |this: &mut Self, _, ev: &InputEvent, cx| {
-                if changed(ev) {
-                    this.file_error = None;
-                    this.recompute(cx);
-                }
+            compose.on_change(cx, |this: &mut Self, cx| {
+                this.file_error = None;
+                this.recompute(cx);
             }),
             cx.subscribe(&namespace, move |this: &mut Self, _, ev: &InputEvent, cx| {
                 if changed(ev) {
@@ -122,11 +111,7 @@ impl ComposeMigrate {
                     this.recompute(cx);
                 }
             }),
-            cx.subscribe(&manifest, move |this: &mut Self, _, ev: &InputEvent, cx| {
-                if changed(ev) {
-                    this.manifest_changed(cx);
-                }
-            }),
+            manifest.on_change(cx, |this: &mut Self, cx| this.manifest_changed(cx)),
         ];
         let mut page = ComposeMigrate {
             compose,
@@ -152,13 +137,13 @@ impl ComposeMigrate {
     }
 
     fn effective_manifest(&self, cx: &Context<Self>) -> String {
-        self.manifest.read(cx).text().to_string()
+        self.manifest.text(cx)
     }
 
     /// Re-run the conversion; when its YAML changes, the editor's edits are
     /// replaced by the new output.
     fn recompute(&mut self, cx: &mut Context<Self>) {
-        let text = self.compose.read(cx).text().to_string();
+        let text = self.compose.text(cx);
         let ns = self.namespace.read(cx).text().to_string();
         self.fixes.ingress_host = self.host.read(cx).text().to_string();
         (self.result, self.convert_error) = if text.trim().is_empty() {
@@ -172,7 +157,7 @@ impl ComposeMigrate {
         let generated = self.result.as_ref().map(|r| combine_manifests(&r.manifests)).unwrap_or_default();
         if generated != self.generated {
             self.generated = generated.clone();
-            self.manifest.update(cx, |m, cx| m.set_text(generated, cx));
+            self.manifest.set_text(generated, cx);
         }
         cx.notify();
     }
@@ -280,7 +265,7 @@ impl ComposeMigrate {
             return;
         }
         match std::fs::read_to_string(path) {
-            Ok(text) => self.compose.update(cx, |i, cx| i.set_text(text, cx)),
+            Ok(text) => self.compose.set_text(text, cx),
             Err(e) => self.file_error = Some(format!("Couldn't read {name}: {e}")),
         }
         cx.notify();
@@ -471,18 +456,7 @@ impl ComposeMigrate {
                 .child(icon(icon_name, 14., t::fg3()))
                 .child(mono(11.).text_color(t::fg3()).child(label))
         };
-        let body = |id: &'static str, editor: &Entity<TextInput>| {
-            div()
-                .id(id)
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_y_scroll()
-                .px(px(14.))
-                .py(px(10.))
-                .font_family(t::MONO)
-                .text_size(px(12.))
-                .child(editor.clone())
-        };
+        let body = |id: &'static str, editor: &CodeEditor| div().id(id).flex_1().min_h(px(0.)).child(editor.view().h_full());
         div()
             .flex()
             .flex_1()

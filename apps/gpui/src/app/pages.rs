@@ -76,19 +76,19 @@ impl Pages {
         subs.push(cx.observe(&logs_page, |_, _, cx| cx.notify()));
         Pages {
             logs_page,
-            helm_tools: page(cx.new(HelmTools::new), subs, window, cx),
+            helm_tools: page(cx.new(|cx| HelmTools::new(window, cx)), subs, window, cx),
             catalog: page(cx.new(Catalog::new), subs, window, cx),
             plugins: page(cx.new(Plugins::new), subs, window, cx),
             settings: observe(cx.new(Settings::new), subs, cx),
             assistant: page(cx.new(AssistantPage::new), subs, window, cx),
             rightsizing: page(cx.new(RightSizing::new), subs, window, cx),
-            gitops: page(cx.new(GitOps::new), subs, window, cx),
-            yaml: page(cx.new(YamlSheet::new), subs, window, cx),
+            gitops: page(cx.new(|cx| GitOps::new(window, cx)), subs, window, cx),
+            yaml: page(cx.new(|cx| YamlSheet::new(window, cx)), subs, window, cx),
             rbac: page(cx.new(RbacPage::new), subs, window, cx),
-            config_editors: page(cx.new(ConfigEditors::new), subs, window, cx),
+            config_editors: page(cx.new(|cx| ConfigEditors::new(window, cx)), subs, window, cx),
             issues_page: page(cx.new(IssuesPage::new), subs, window, cx),
-            apply: page(cx.new(ApplyYaml::new), subs, window, cx),
-            compose: page(cx.new(ComposeMigrate::new), subs, window, cx),
+            apply: page(cx.new(|cx| ApplyYaml::new(window, cx)), subs, window, cx),
+            compose: page(cx.new(|cx| ComposeMigrate::new(window, cx)), subs, window, cx),
             accounts: page(cx.new(Accounts::new), subs, window, cx),
         }
     }

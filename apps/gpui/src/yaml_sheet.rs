@@ -3,54 +3,19 @@
 //! `kubectl get <kind> <name> -o yaml`; "Edit YAML…" fetches the cleaned
 //! manifest (managed fields hidden, top-level status dropped, as
 //! /api/resource?clean=1 does), edits it, and Apply… hands the exact text to
-//! the confirm sheet as an applyManifest action. Also home to the YAML helpers
-//! the drawers share: the status strip, the Raw spec lines and the syntax
-//! colours (the Monaco theme in components/monaco/setup.ts), which the
-//! multi-line TextInput uses through `set_highlighter`.
+//! the confirm sheet as an applyManifest action. Both show the text in the
+//! shared code editor (read-only for View). Also home to the YAML helpers the
+//! drawers share: the status strip and the Raw spec lines.
 
-use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, EventEmitter, Focusable, FontWeight, HighlightStyle, Rgba, SharedString, StyledText, Subscription,
-    UniformListScrollHandle, div, prelude::*, px, relative, rgb, uniform_list,
-};
+use gpui::{AnyElement, ClipboardItem, Context, EventEmitter, FontWeight, Subscription, Window, div, prelude::*, px, relative};
 use serde_json::Value;
 
 use crate::actions::Action;
-use crate::input::{InputEvent, TextInput};
+use crate::code_editor::CodeEditor;
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
-
-// ── colours (HELMSMAN_THEME) ────────────────────────────────────────────────
-
-pub fn fg() -> Rgba {
-    rgb(0xe6e7eb)
-}
-pub fn bg() -> Rgba {
-    rgb(0x0b0c0e)
-}
-fn gutter() -> Rgba {
-    rgb(0x3a3b42)
-}
-fn key_color() -> Rgba {
-    rgb(0x7dd3fc)
-}
-fn string_color() -> Rgba {
-    rgb(0xbee7a5)
-}
-fn number_color() -> Rgba {
-    rgb(0xf0a479)
-}
-fn keyword_color() -> Rgba {
-    rgb(0xc792ea)
-}
-fn delimiter_color() -> Rgba {
-    rgb(0x6b6b73)
-}
-fn comment_color() -> Rgba {
-    rgb(0x5c5f6a)
-}
 
 // ── text helpers ────────────────────────────────────────────────────────────
 
@@ -96,155 +61,6 @@ pub fn spec_lines(yaml: &str) -> Vec<String> {
         body.pop();
     }
     body.into_iter().map(|l| l.strip_prefix("  ").unwrap_or(l).to_string()).collect()
-}
-
-// ── syntax colours ──────────────────────────────────────────────────────────
-
-/// Coloured byte ranges of `text` read as YAML: keys, strings, numbers,
-/// true/false/null, delimiters and comments. Uncovered bytes use `fg()`.
-pub fn highlight(text: &str) -> Vec<(Range<usize>, Rgba)> {
-    let mut out = Vec::new();
-    let mut block: Option<usize> = None;
-    let mut base = 0;
-    for line in text.split('\n') {
-        line_spans(line, base, &mut block, &mut out);
-        base += line.len() + 1;
-    }
-    out
-}
-
-fn indent_of(line: &str) -> usize {
-    line.len() - line.trim_start_matches(' ').len()
-}
-
-fn line_spans(line: &str, base: usize, block: &mut Option<usize>, out: &mut Vec<(Range<usize>, Rgba)>) {
-    let len = line.len();
-    let indent = indent_of(line);
-    let mut push = |r: Range<usize>, c: Rgba| {
-        if r.start < r.end {
-            out.push((base + r.start..base + r.end, c));
-        }
-    };
-    // Lines inside a `|` or `>` block are all string.
-    if let Some(owner) = *block {
-        if line.trim().is_empty() || indent > owner {
-            push(indent..len, string_color());
-            return;
-        }
-        *block = None;
-    }
-    let rest = &line[indent..];
-    if rest.starts_with('#') {
-        push(indent..len, comment_color());
-        return;
-    }
-    if matches!(rest.trim_end(), "---" | "...") {
-        push(indent..len, delimiter_color());
-        return;
-    }
-    let bytes = line.as_bytes();
-    let mut i = indent;
-    let mut owner = indent;
-    while line[i..].starts_with("- ") || &line[i..] == "-" {
-        push(i..i + 1, delimiter_color());
-        i += 1;
-        while i < len && bytes[i] == b' ' {
-            i += 1;
-        }
-    }
-    if let Some(colon) = key_end(&line[i..]) {
-        owner = i;
-        push(i..i + colon, key_color());
-        push(i + colon..i + colon + 1, delimiter_color());
-        i += colon + 1;
-        while i < len && bytes[i] == b' ' {
-            i += 1;
-        }
-    }
-    let s = &line[i..];
-    if s.is_empty() {
-        return;
-    }
-    if s.starts_with('#') {
-        push(i..len, comment_color());
-        return;
-    }
-    let comment = comment_start(s);
-    let v = s[..comment.unwrap_or(s.len())].trim_end();
-    let color = if (v.starts_with('|') || v.starts_with('>')) && v[1..].chars().all(|c| matches!(c, '+' | '-' | '0'..='9')) {
-        *block = Some(owner);
-        delimiter_color()
-    } else {
-        scalar_color(v)
-    };
-    push(i..i + v.len(), color);
-    if let Some(c) = comment {
-        push(i + c..len, comment_color());
-    }
-}
-
-/// Where a `key:` ends (the colon's index), for plain or quoted keys.
-fn key_end(s: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    let first = *b.first()?;
-    let colon_ok = |j: usize| b.get(j) == Some(&b':') && matches!(b.get(j + 1), None | Some(b' ' | b'\t'));
-    if first == b'"' || first == b'\'' {
-        let close = s[1..].find(first as char)? + 1;
-        return colon_ok(close + 1).then_some(close + 1);
-    }
-    if matches!(first, b'{' | b'[' | b'|' | b'>') {
-        return None;
-    }
-    let mut prev_space = false;
-    for j in 0..b.len() {
-        if b[j] == b'#' && prev_space {
-            return None;
-        }
-        if colon_ok(j) {
-            return (j > 0).then_some(j);
-        }
-        prev_space = b[j] == b' ';
-    }
-    None
-}
-
-/// Index of a ` #` comment outside quotes.
-fn comment_start(s: &str) -> Option<usize> {
-    let mut quote: Option<char> = None;
-    let mut prev = ' ';
-    for (j, c) in s.char_indices() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None if (c == '"' || c == '\'') && prev == ' ' || (c == '"' || c == '\'') && j == 0 => quote = Some(c),
-            None if c == '#' && prev == ' ' => return Some(j),
-            None => {}
-        }
-        prev = c;
-    }
-    None
-}
-
-fn scalar_color(v: &str) -> Rgba {
-    match v {
-        "true" | "false" | "True" | "False" | "TRUE" | "FALSE" | "null" | "Null" | "NULL" | "~" => keyword_color(),
-        "{}" | "[]" => delimiter_color(),
-        _ if is_number(v) => number_color(),
-        _ => string_color(),
-    }
-}
-
-fn is_number(v: &str) -> bool {
-    if let Some(h) = v.strip_prefix("0x") {
-        return !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit());
-    }
-    v.bytes().any(|b| b.is_ascii_digit()) && !v.bytes().any(|b| b.is_ascii_alphabetic() && b != b'e' && b != b'E') && v.parse::<f64>().is_ok()
-}
-
-/// One line of YAML with its colours, for read-only views.
-pub fn styled_line(line: &str) -> StyledText {
-    let spans = highlight(line);
-    StyledText::new(SharedString::from(line.to_string())).with_highlights(spans.into_iter().map(|(r, c)| (r, HighlightStyle { color: Some(c.into()), ..Default::default() })))
 }
 
 // ── the sheet ───────────────────────────────────────────────────────────────
@@ -323,42 +139,23 @@ pub type YamlEvent = crate::app::PageEvent;
 pub struct YamlSheet {
     target: Option<YamlTarget>,
     state: State,
-    lines: Vec<SharedString>,
     editing: bool,
-    editor: Entity<TextInput>,
+    /// Read-only while viewing; Edit makes it editable.
+    editor: CodeEditor,
     copied: bool,
     seq: u64,
-    scroll: UniformListScrollHandle,
     _subs: Vec<Subscription>,
 }
 
 impl EventEmitter<YamlEvent> for YamlSheet {}
 
 impl YamlSheet {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let editor = cx.new(|cx| {
-            let mut i = TextInput::new("", cx);
-            i.set_multiline(29, 29);
-            i.set_enter_newline(true);
-            i.set_highlighter(highlight);
-            i
-        });
-        // The editor swallows Escape (it emits Cancel), so close the sheet from here.
-        let subs = vec![cx.subscribe(&editor, |this: &mut Self, _, ev: &InputEvent, cx| match ev {
-            InputEvent::Cancel => this.close(cx),
-            _ => cx.notify(),
-        })];
-        YamlSheet {
-            target: None,
-            state: State::Loading,
-            lines: Vec::new(),
-            editing: false,
-            editor,
-            copied: false,
-            seq: 0,
-            scroll: UniformListScrollHandle::new(),
-            _subs: subs,
-        }
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = CodeEditor::yaml("", window, cx);
+        // Apply… is enabled by the text. Escape passes through the editor to
+        // the app, which closes the sheet.
+        let subs = vec![editor.on_change(cx, |_, cx| cx.notify())];
+        YamlSheet { target: None, state: State::Loading, editing: false, editor, copied: false, seq: 0, _subs: subs }
     }
 
     pub fn is_open(&self) -> bool {
@@ -376,10 +173,8 @@ impl YamlSheet {
         self.seq += 1;
         let seq = self.seq;
         self.state = State::Loading;
-        self.lines.clear();
         self.editing = false;
         self.copied = false;
-        self.scroll = UniformListScrollHandle::new();
         self.target = Some(target.clone());
         let task = cx.background_spawn(async move { fetch(&context, &target) });
         cx.spawn(async move |this, cx| {
@@ -390,7 +185,7 @@ impl YamlSheet {
                 }
                 match r {
                     Ok(text) => {
-                        this.lines = text.trim_end_matches('\n').split('\n').map(|l| SharedString::from(l.to_string())).collect();
+                        this.editor.set_text(text.clone(), cx);
                         this.state = State::Ready(text);
                     }
                     Err(e) => this.state = State::Failed(e),
@@ -432,20 +227,20 @@ impl YamlSheet {
         let mut actions = div().flex().items_center().gap(px(8.));
         if target.editable && !self.editing && ready {
             actions = actions.child(ui::button("yaml-edit", Some("pencil"), "Edit").on_click(cx.listener(|this, _, window, cx| {
-                let State::Ready(text) = &this.state else { return };
-                let text = text.clone();
+                if !matches!(this.state, State::Ready(_)) {
+                    return;
+                }
                 this.editing = true;
-                this.editor.update(cx, |i, cx| i.set_text(text, cx));
-                window.focus(&this.editor.focus_handle(cx), cx);
+                this.editor.focus(window, cx);
                 cx.notify();
             })));
         }
         if self.editing {
-            let empty = self.editor.read(cx).text().trim().is_empty();
+            let empty = self.editor.text(cx).trim().is_empty();
             let label = format!("Apply {title}");
             actions = actions.child(primary("yaml-apply", "play", "Apply…").when(empty, |d| d.opacity(0.5)).when(!empty, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
-                    let manifest = this.editor.read(cx).text().to_string();
+                    let manifest = this.editor.text(cx);
                     cx.emit(YamlEvent::Confirm(Action { label: Some(label.clone()), manifest: Some(manifest), ..Action::new("applyManifest") }));
                 }))
             }));
@@ -459,7 +254,7 @@ impl YamlSheet {
         }
         actions = actions.child(ui::icon_button("yaml-close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| this.close(cx))));
 
-        let frame = || div().h(px(560.)).rounded(px(8.)).border_1().border_color(t::border()).bg(bg()).overflow_hidden();
+        let frame = || div().h(px(560.)).rounded(px(8.)).border_1().border_color(t::border()).overflow_hidden();
         let content: AnyElement = match (&self.state, self.editing) {
             (State::Loading, _) => div().py(px(40.)).flex().justify_center().child(sans(13.).text_color(t::fg2()).child("Loading…")).into_any_element(),
             (State::Failed(e), _) => div()
@@ -471,40 +266,8 @@ impl YamlSheet {
                 .bg(t::bad().alpha(0.1))
                 .child(mono(11.).text_color(t::bad()).child(e.clone()))
                 .into_any_element(),
-            (State::Ready(_), true) => frame()
-                .id("yaml-editor")
-                .p(px(12.))
-                .font_family(t::MONO)
-                .text_size(px(12.))
-                .text_color(fg())
-                .child(self.editor.clone())
-                .into_any_element(),
-            (State::Ready(_), false) => {
-                let n = self.lines.len();
-                let digits = n.to_string().len().max(2);
-                let list = uniform_list(
-                    "yaml-lines",
-                    n,
-                    cx.processor(move |this, range: Range<usize>, _w, _cx| {
-                        range
-                            .filter_map(|ix| {
-                                let line = this.lines.get(ix)?;
-                                Some(
-                                    div()
-                                        .flex()
-                                        .h(px(18.))
-                                        .whitespace_nowrap()
-                                        .child(mono(12.).flex_none().w(px(digits as f32 * 8. + 18.)).pr(px(14.)).text_right().text_color(gutter()).child((ix + 1).to_string()))
-                                        .child(mono(12.).text_color(fg()).child(styled_line(line))),
-                                )
-                            })
-                            .collect()
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .size_full();
-                frame().py(px(8.)).child(list).into_any_element()
-            }
+            // View is the same editor, read-only: line numbers, folding, find.
+            (State::Ready(_), editing) => frame().id("yaml-editor").child(self.editor.view().readonly(!editing).h_full()).into_any_element(),
         };
         let card = div()
             .w(px(896.))
@@ -569,10 +332,6 @@ fn primary(id: &'static str, ic: &'static str, label: &'static str) -> gpui::Sta
 mod tests {
     use super::*;
 
-    fn spans(text: &str) -> Vec<(&str, Rgba)> {
-        highlight(text).into_iter().map(|(r, c)| (&text[r], c)).collect()
-    }
-
     #[test]
     fn strips_status() {
         assert_eq!(strip_status_block("kind: Role\nstatus:\n  a: 1\n\nmetadata:\n  name: x\n"), "kind: Role\nmetadata:\n  name: x\n");
@@ -591,33 +350,6 @@ mod tests {
     fn object_yaml_drops_managed_fields() {
         let v = serde_json::json!({"metadata": {"name": "a", "managedFields": [{"x": 1}]}});
         assert_eq!(object_yaml(&v), "metadata:\n  name: a\n");
-    }
-
-    #[test]
-    fn colours_keys_and_scalars() {
-        let s = spans("replicas: 3\nname: web # the app\npaused: false\nlabels: {}\nport: \"80\"");
-        assert_eq!(s[0], ("replicas", key_color()));
-        assert_eq!(s[1], (":", delimiter_color()));
-        assert_eq!(s[2], ("3", number_color()));
-        assert_eq!(s[5], ("web", string_color()));
-        assert_eq!(s[6], ("# the app", comment_color()));
-        assert_eq!(s[9], ("false", keyword_color()));
-        assert_eq!(s[12], ("{}", delimiter_color()));
-        assert_eq!(s[15], ("\"80\"", string_color()));
-    }
-
-    #[test]
-    fn lists_urls_and_blocks() {
-        let s = spans("- name: web\n  image: http://x:1/y\n- --port\nscript: |\n  a: b\n  c\nnext: 1");
-        assert_eq!(s[0], ("-", delimiter_color()));
-        assert_eq!(s[1], ("name", key_color()));
-        assert_eq!(s[6], ("http://x:1/y", string_color()));
-        assert_eq!(s[7], ("-", delimiter_color()));
-        assert_eq!(s[8], ("--port", string_color()));
-        assert_eq!(s[11], ("|", delimiter_color()));
-        assert_eq!(s[12], ("a: b", string_color()));
-        assert_eq!(s[13], ("c", string_color()));
-        assert_eq!(s[14], ("next", key_color()));
     }
 
     #[test]

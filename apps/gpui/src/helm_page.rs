@@ -6,12 +6,13 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, MouseButton, Subscription, div, prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, MouseButton, Subscription, Window, div, prelude::*, px,
 };
 use serde_json::Value;
 
 use crate::{
     actions::{self, RunResult, shell_quote},
+    code_editor::CodeEditor,
     helm::{Release, dns1123},
     input::{InputEvent, TextInput},
     theme as t,
@@ -321,7 +322,7 @@ pub struct HelmTools {
     local_path: Entity<TextInput>,
     release: Entity<TextInput>,
     namespace: Entity<TextInput>,
-    values: Entity<TextInput>,
+    values: CodeEditor,
     defaults_note: Option<String>,
     /// The Artifact Hub package (package id, name, version) the form was filled from, for its values endpoint.
     hub_pick: Option<(String, String, String)>,
@@ -333,17 +334,10 @@ pub struct HelmTools {
 impl EventEmitter<HelmEvent> for HelmTools {}
 
 impl HelmTools {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = |cx: &mut Context<Self>, ph: &str| cx.new(|cx| TextInput::new(ph.to_string(), cx));
         let query = field(cx, "Search charts…");
-        let values = cx.new(|cx| {
-            let mut i = TextInput::new("# values", cx);
-            i.set_multiline(14, 22);
-            i.set_enter_newline(true);
-            i.set_highlighter(crate::yaml_sheet::highlight);
-            i.set_text("# values\n", cx);
-            i
-        });
+        let values = CodeEditor::yaml("# values\n", window, cx);
         let namespace = field(cx, "default");
         namespace.update(cx, |i, cx| i.set_text("default", cx));
         let subs = vec![cx.subscribe(&query, |this: &mut Self, _, ev: &InputEvent, cx| {
@@ -557,8 +551,7 @@ impl HelmTools {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if r.ok {
-                    let v = this.values.clone();
-                    Self::set(&v, &r.output, cx);
+                    this.values.set_text(r.output, cx);
                     this.defaults_note = None;
                 } else {
                     this.defaults_note = Some(format!("Couldn't load defaults: {}", r.output.lines().last().unwrap_or("")));
@@ -585,7 +578,7 @@ impl HelmTools {
             release,
             namespace,
             source,
-            values: self.values.read(cx).text().to_string(),
+            values: self.values.text(cx),
             values_file,
             context,
             demo,
@@ -886,7 +879,15 @@ impl HelmTools {
                             .flex_col()
                             .gap(px(6.))
                             .child(values_head)
-                            .child(Self::input_box(&self.values, true).items_start().py(px(8.)))
+                            .child(
+                                div()
+                                    .h(px(340.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(t::border_strong())
+                                    .overflow_hidden()
+                                    .child(self.values.view().h_full()),
+                            )
                             .children(self.defaults_note.clone().map(|n| sans(11.).text_color(t::fg2()).child(n))),
                     )
                     .children(self.form_error.clone().map(|e| sans(12.).text_color(t::bad()).child(e)))
