@@ -1,15 +1,17 @@
-//! Row quick actions and right-click menus for the shared list pages
-//! (ResourceRow.tsx with workloadMenu, serviceMenu, ingressMenu,
-//! configMapMenu and secretMenu), and the action builders the drawers share
-//! with them so a row and its drawer always confirm the same command.
+//! Row quick actions, right-click menus and drawer "…" menus for the list
+//! pages (ResourceRow.tsx and DetailDrawer.tsx with deploymentMenu, podMenu,
+//! nodeMenu, namespaceMenu, storageMenu, workloadMenu, serviceMenu,
+//! ingressMenu, configMapMenu and secretMenu), and the action builders the
+//! drawers share with them so a row and its drawer confirm the same command.
 
 use chrono::{DateTime, Utc};
+use gpui::SharedString;
 use serde_json::Value;
 
 use crate::actions::Action;
 use crate::config_usage as cu;
 use crate::list_parity as lp;
-use crate::model::Key;
+use crate::model::{Deployment, Key};
 use crate::panels::RowId;
 use crate::store::Store;
 
@@ -20,25 +22,29 @@ pub enum Act {
     Confirm(Action),
     /// Hands this prompt to the assistant.
     Ask(String),
-    /// Opens the Logs page on a StatefulSet or DaemonSet.
+    /// Opens the Logs page on this pod, Deployment, StatefulSet or DaemonSet.
     Logs,
-    /// Starts a port-forward to this service port.
+    /// Opens the port-forward dialog for this service or pod port.
     Forward(u16),
     OpenSite(String),
     /// Opens the editor: edit the object, or create a missing one.
     Edit,
+    /// The shared YAML sheet: read-only (viewYaml) or with Apply (editYaml).
+    Yaml { editable: bool },
+    /// Narrows the app to this namespace ("Show only this namespace").
+    ShowNamespace,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub icon: &'static str,
-    pub label: &'static str,
+    pub label: SharedString,
     pub act: Act,
     pub destructive: bool,
 }
 
-fn e(icon: &'static str, label: &'static str, act: Act) -> Entry {
-    Entry { icon, label, act, destructive: false }
+fn e(icon: &'static str, label: impl Into<SharedString>, act: Act) -> Entry {
+    Entry { icon, label: label.into(), act, destructive: false }
 }
 
 /// Hover buttons and the grouped context menu for one row.
@@ -109,16 +115,185 @@ pub fn forward_port(svc: &Value) -> Option<u16> {
 }
 
 fn delete_entry(action: Action) -> Vec<Entry> {
-    vec![Entry { icon: "trash-2", label: "Delete…", act: Act::Confirm(action), destructive: true }]
+    vec![Entry { icon: "trash-2", label: "Delete…".into(), act: Act::Confirm(action), destructive: true }]
 }
 
-/// Quick actions and menu for a row, or None for kinds without one. YAML
-/// viewing and editing are left out: the app has no YAML viewer yet.
-pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>) -> Option<RowMenu> {
+/// The actions a Deployment offers (actionsFor in DeploymentsPanel.tsx).
+pub struct DeploymentActions {
+    pub restart: Action,
+    pub scale: Action,
+    pub rollback: Action,
+    pub toggle: Action,
+    pub paused: bool,
+    /// The GitOps source it is linked to, and the unlink action.
+    pub unlink: Option<(String, Action)>,
+    pub delete: Action,
+}
+
+pub fn deployment_actions(d: &Deployment) -> DeploymentActions {
+    let (ns, name) = (d.namespace.as_str(), d.name.as_str());
+    DeploymentActions {
+        restart: Action { label: Some(format!("Rollout deployment {name}")), ..Action::named("restart", ns, name) },
+        scale: Action { replicas: Some(d.desired), ..Action::named("scale", ns, name) },
+        rollback: Action { label: Some(format!("Rollback {name} to previous version")), ..Action::named("rollback", ns, name) },
+        toggle: Action {
+            label: Some(if d.paused { format!("Resume rollout of {name}") } else { format!("Pause rollout of {name}") }),
+            ..Action::named(if d.paused { "resume" } else { "pause" }, ns, name)
+        },
+        paused: d.paused,
+        unlink: crate::gitops::linked_source(&d.annotations).map(|s| (s.to_string(), crate::gitops::unlink_action(ns, name))),
+        delete: Action { resource_kind: Some("deployment".into()), destructive: Some(true), label: Some(format!("Delete deployment {name}")), ..Action::named("deleteWorkload", ns, name) },
+    }
+}
+
+pub fn delete_pod(ns: &str, pod: &str) -> Action {
+    Action { pod: Some(pod.into()), name: None, destructive: Some(true), label: Some(format!("Delete pod {pod}")), ..Action::named("deletePod", ns, "") }
+}
+
+/// Cordon or uncordon (by the node's current state), and drain.
+pub fn node_actions(name: &str, cordoned: bool) -> (Action, Action) {
+    let toggle = Action { node: Some(name.into()), label: Some(format!("{} node {name}", if cordoned { "Uncordon" } else { "Cordon" })), ..Action::new(if cordoned { "uncordon" } else { "cordon" }) };
+    let drain = Action { node: Some(name.into()), destructive: Some(true), label: Some(format!("Drain node {name}")), ..Action::new("drain") };
+    (toggle, drain)
+}
+
+pub fn delete_namespace(name: &str) -> Action {
+    Action { destructive: Some(true), label: Some(format!("Delete namespace {name}")), ..Action::named("deleteNamespace", "", name) }
+}
+
+/// Grow a bound claim whose class allows it (ExpandDialog.tsx), else None.
+pub fn expand_claim(store: &Store, kind: &str, key: &Key, v: &Value) -> Option<Action> {
+    (kind == "persistentvolumeclaims" && lp::can_expand(store, v)).then(|| {
+        let size = lp::claim_size(v);
+        Action {
+            replicas: Some(lp::suggested_size(size)),
+            current_bytes: Some(size as i64),
+            notice: Some(format!("It's {} now. Claims can grow but never shrink, and some storage drivers only resize once the pod restarts.", lp::fmt_bytes(size))),
+            ..Action::named("ui:expandClaim", &key.0, &key.1)
+        }
+    })
+}
+
+/// The first TCP port a pod's containers declare.
+pub fn pod_forward_port(pod: &Value) -> Option<u16> {
+    pod["spec"]["containers"]
+        .as_array()?
+        .iter()
+        .flat_map(|c| c["ports"].as_array().into_iter().flatten())
+        .find(|p| p["protocol"].as_str().unwrap_or("TCP") == "TCP")
+        .and_then(|p| p["containerPort"].as_u64())
+        .map(|p| p as u16)
+}
+
+fn view_yaml() -> Entry {
+    e("eye", "View YAML…", Act::Yaml { editable: false })
+}
+
+fn edit_yaml() -> Entry {
+    e("file-code", "Edit YAML…", Act::Yaml { editable: true })
+}
+
+/// Quick actions and menu for a row, or None for kinds without one. `drawer`
+/// builds the drawer's "…" menu instead: the toolbar entries the drawer
+/// already shows as buttons are left out (omitToolbar).
+pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> Option<RowMenu> {
     let (kind, key) = id;
     let (ns, name) = (key.0.as_str(), key.1.as_str());
     let mut m = RowMenu::default();
     match *kind {
+        "deployments" => {
+            let d = store.deployments.get(key)?;
+            let failing = store.health(d).0 as usize == 0;
+            let a = deployment_actions(d);
+            m.quick.push(e("rotate-cw", "Restart", Act::Confirm(a.restart.clone())));
+            m.quick.push(e("sliders-horizontal", "Scale", Act::Confirm(a.scale.clone())));
+            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("deployment", name, Some(ns), failing)))]);
+            if !drawer {
+                m.menu.push(vec![
+                    e("scroll-text", "View logs", Act::Logs),
+                    e("rotate-cw", "Restart…", Act::Confirm(a.restart)),
+                    e("sliders-horizontal", "Scale…", Act::Confirm(a.scale)),
+                    e("history", "Roll back…", Act::Confirm(a.rollback)),
+                ]);
+            }
+            let toggle = if a.paused { e("play", "Resume rollout…", Act::Confirm(a.toggle)) } else { e("pause", "Pause rollout…", Act::Confirm(a.toggle)) };
+            m.menu.push(vec![toggle, edit_yaml(), view_yaml()]);
+            if let Some((source, unlink)) = a.unlink {
+                m.menu.push(vec![e("unlink", format!("Unlink from {source}"), Act::Confirm(unlink))]);
+            }
+            m.menu.push(delete_entry(a.delete));
+        }
+        "pods" => {
+            let p = store.pods.get(key)?;
+            let failing = crate::panels::pod_group(p) == 0;
+            let del = delete_pod(ns, name);
+            m.quick.push(e("scroll-text", "View logs", Act::Logs));
+            m.quick.push(Entry { icon: "trash-2", label: "Delete".into(), act: Act::Confirm(del.clone()), destructive: false });
+            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("pod", name, Some(ns), failing)))]);
+            let mut group = Vec::new();
+            if !drawer {
+                group.push(e("scroll-text", "View logs", Act::Logs));
+            }
+            group.extend(pod_forward_port(&p.raw).map(|port| e("arrow-right-left", "Forward port…", Act::Forward(port))));
+            group.extend([view_yaml(), edit_yaml()]);
+            m.menu.push(group);
+            m.menu.push(delete_entry(del));
+        }
+        "nodes" => {
+            let n = store.nodes.get(key)?;
+            let (toggle, drain) = node_actions(name, n.unschedulable);
+            let toggle_entry = |dots: bool| {
+                let label = match (n.unschedulable, dots) {
+                    (true, true) => "Uncordon…",
+                    (true, false) => "Uncordon",
+                    (false, true) => "Cordon…",
+                    (false, false) => "Cordon",
+                };
+                e(if n.unschedulable { "play" } else { "ban" }, label, Act::Confirm(toggle.clone()))
+            };
+            m.quick.push(toggle_entry(false));
+            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("node", name, None, crate::panels::node_group(n) == 0)))]);
+            let mut group = Vec::new();
+            if !drawer {
+                group.push(toggle_entry(true));
+            }
+            group.extend([view_yaml(), edit_yaml()]);
+            m.menu.push(group);
+            m.menu.push(vec![Entry { icon: "log-out", label: "Drain…".into(), act: Act::Confirm(drain), destructive: true }]);
+        }
+        "namespaces" => {
+            let v = store.of(kind).get(key)?;
+            let healthy = lp::namespace(store, v, now).0.group == 2;
+            m.quick.push(e("funnel", "Show only", Act::ShowNamespace));
+            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("namespace", name, None, !healthy)))]);
+            let mut group = Vec::new();
+            if !drawer {
+                group.push(e("funnel", "Show only this namespace", Act::ShowNamespace));
+            }
+            group.extend([view_yaml(), edit_yaml()]);
+            m.menu.push(group);
+            m.menu.push(delete_entry(delete_namespace(name)));
+        }
+        "persistentvolumeclaims" | "persistentvolumes" | "storageclasses" => {
+            let v = store.of(kind).get(key)?;
+            let ctx = lp::StorageCtx::new(store);
+            let failing = lp::storage(store, &ctx, kind, key, v, now).group == 0;
+            let what = match *kind {
+                "persistentvolumeclaims" => "persistentvolumeclaim",
+                "persistentvolumes" => "persistentvolume",
+                _ => "storageclass",
+            };
+            let expand = expand_claim(store, kind, key, v);
+            m.quick.extend(expand.clone().map(|a| e("maximize-2", "Expand", Act::Confirm(a))));
+            let claim_ns = (*kind == "persistentvolumeclaims").then_some(ns);
+            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt(what, name, claim_ns, failing)))]);
+            let mut group = Vec::new();
+            if !drawer {
+                group.extend(expand.map(|a| e("maximize-2", "Expand…", Act::Confirm(a))));
+            }
+            group.extend([view_yaml(), edit_yaml()]);
+            m.menu.push(group);
+        }
         "statefulsets" | "daemonsets" | "jobs" | "cronjobs" => {
             let v = store.of(kind).get(key)?;
             let failing = lp::workload(store, kind, key, v, now).summary.group == 0;
@@ -134,9 +309,10 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>) -> Option<RowMenu>
                 toolbar.push(e("scroll-text", "View logs", Act::Logs));
             }
             m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt(lp::resource_kind(kind), name, Some(ns), failing)))]);
-            if !toolbar.is_empty() {
+            if !drawer && !toolbar.is_empty() {
                 m.menu.push(toolbar);
             }
+            m.menu.push(vec![view_yaml(), edit_yaml()]);
             m.menu.push(delete_entry(a.delete));
         }
         "services" => {
@@ -145,8 +321,11 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>) -> Option<RowMenu>
             m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("service", name, Some(ns), failing)))]);
             if let Some(port) = forward_port(v) {
                 m.quick.push(e("arrow-right-left", "Forward port", Act::Forward(port)));
-                m.menu.push(vec![e("arrow-right-left", "Forward port…", Act::Forward(port))]);
+                if !drawer {
+                    m.menu.push(vec![e("arrow-right-left", "Forward port…", Act::Forward(port))]);
+                }
             }
+            m.menu.push(vec![edit_yaml(), view_yaml()]);
             m.menu.push(delete_entry(delete_action(store, kind, key)));
         }
         "ingresses" => {
@@ -156,7 +335,9 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>) -> Option<RowMenu>
             m.quick.extend(site.clone());
             m.quick.push(e("pencil", "Edit", Act::Edit));
             m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(cu::ask_prompt("ingress", name, ns, failing)))]);
-            m.menu.push(site.into_iter().chain([e("pencil", "Edit…", Act::Edit)]).collect());
+            let mut group: Vec<Entry> = if drawer { Vec::new() } else { site.into_iter().chain([e("pencil", "Edit…", Act::Edit)]).collect() };
+            group.extend([edit_yaml(), view_yaml()]);
+            m.menu.push(group);
             m.menu.push(delete_entry(delete_action(store, kind, key)));
         }
         "configmaps" | "secrets" => {
@@ -165,7 +346,9 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>) -> Option<RowMenu>
             let failing = *kind == "secrets" && cu::secret_summary(store, kind, key, now).group == 0;
             m.quick.push(e("pencil", "Edit", Act::Edit));
             m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(cu::ask_prompt(what, name, ns, failing)))]);
-            m.menu.push(vec![e("pencil", "Edit…", Act::Edit)]);
+            let mut group = if drawer { Vec::new() } else { vec![e("pencil", "Edit…", Act::Edit)] };
+            group.extend([view_yaml(), edit_yaml()]);
+            m.menu.push(group);
             m.menu.push(delete_entry(delete_action(store, kind, key)));
         }
         "configmaps-missing" | "secrets-missing" => {
@@ -208,6 +391,64 @@ mod tests {
         assert_eq!(forward_port(&json!({"spec": {"ports": [{"port": 53, "protocol": "UDP"}, {"port": 80}]}})), Some(80));
         assert_eq!(forward_port(&json!({"spec": {"type": "ExternalName", "ports": [{"port": 80}]}})), None);
         assert_eq!(forward_port(&json!({"spec": {}})), None);
+    }
+
+    fn labels(m: &[Vec<Entry>]) -> Vec<Vec<String>> {
+        m.iter().map(|g| g.iter().map(|e| e.label.to_string()).collect()).collect()
+    }
+
+    #[test]
+    fn deployment_menu_matches_electron() {
+        let mut store = Store::default();
+        let d = crate::model::Deployment::from_json(&json!({
+            "metadata": {"name": "web", "namespace": "apps", "annotations": {"rigel.dev/source-repo": "site"}},
+            "spec": {"replicas": 2, "paused": true}
+        }));
+        store.deployments.insert(key("web"), d);
+        let id: RowId = ("deployments", key("web"));
+        let m = for_row(&store, &id, Utc::now(), false).unwrap();
+        assert_eq!(
+            labels(&m.menu),
+            vec![
+                vec!["Ask Rigel"],
+                vec!["View logs", "Restart…", "Scale…", "Roll back…"],
+                vec!["Resume rollout…", "Edit YAML…", "View YAML…"],
+                vec!["Unlink from site"],
+                vec!["Delete…"],
+            ]
+        );
+        assert_eq!(m.quick.iter().map(|e| e.label.to_string()).collect::<Vec<_>>(), ["Restart", "Scale"]);
+        // The drawer's "…" menu leaves out what its toolbar shows.
+        let m = for_row(&store, &id, Utc::now(), true).unwrap();
+        assert_eq!(labels(&m.menu)[1], ["Resume rollout…", "Edit YAML…", "View YAML…"]);
+        let a = deployment_actions(store.deployments.get(&key("web")).unwrap());
+        assert_eq!(a.toggle.kind, "resume");
+        assert_eq!(a.delete.label.as_deref(), Some("Delete deployment web"));
+    }
+
+    #[test]
+    fn node_namespace_and_pod_actions() {
+        let (toggle, drain) = node_actions("n1", true);
+        assert_eq!((toggle.kind.as_str(), toggle.label.as_deref()), ("uncordon", Some("Uncordon node n1")));
+        assert!(drain.destructive());
+        assert_eq!(delete_namespace("shop").label.as_deref(), Some("Delete namespace shop"));
+        let p = delete_pod("shop", "web-1");
+        assert_eq!((p.pod.as_deref(), p.name.as_deref()), (Some("web-1"), None));
+        let pod = json!({"spec": {"containers": [{"ports": [{"containerPort": 53, "protocol": "UDP"}]}, {"ports": [{"containerPort": 8080}]}]}});
+        assert_eq!(pod_forward_port(&pod), Some(8080));
+        assert_eq!(pod_forward_port(&json!({"spec": {"containers": [{}]}})), None);
+    }
+
+    #[test]
+    fn namespace_menu() {
+        let mut store = Store::default();
+        store.raw.entry("namespaces").or_default().insert((String::new(), "shop".into()), json!({"metadata": {"name": "shop"}, "status": {"phase": "Active"}}));
+        let id: RowId = ("namespaces", (String::new(), "shop".into()));
+        let m = for_row(&store, &id, Utc::now(), false).unwrap();
+        assert_eq!(labels(&m.menu)[1], ["Show only this namespace", "View YAML…", "Edit YAML…"]);
+        assert_eq!(m.quick[0].act, Act::ShowNamespace);
+        let m = for_row(&store, &id, Utc::now(), true).unwrap();
+        assert_eq!(labels(&m.menu)[1], ["View YAML…", "Edit YAML…"]);
     }
 
     #[test]

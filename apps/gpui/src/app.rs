@@ -12,6 +12,7 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+mod forward_dialog;
 mod list_controls;
 mod list_drawers;
 
@@ -844,6 +845,12 @@ impl RigelApp {
             self.accounts.update(cx, |a, cx| a.escape(cx));
             return;
         }
+        if self.confirm.is_none() && self.forwards.read(cx).dialog.is_some() {
+            if key == "escape" {
+                self.close_forward_dialog(window, cx);
+            }
+            return;
+        }
         if self.helm_tools.read(cx).sheet.is_some() {
             if key == "escape" {
                 self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
@@ -1145,6 +1152,9 @@ impl Render for RigelApp {
             root = root.child(self.render_palette(cx));
         }
         if let Some(o) = self.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
+            root = root.child(o);
+        }
+        if let Some(o) = self.render_forward_dialog(cx) {
             root = root.child(o);
         }
         if let Some(c) = &self.confirm {
@@ -1455,16 +1465,10 @@ impl RigelApp {
                         )));
                 }
                 None => {
-                    let (ns, name, ctx) = (key.0.clone(), key.1.clone(), self.kube_context());
-                    let demo = self.source.demo;
+                    let target = crate::forwards::Target { namespace: key.0.clone(), kind: "svc", name: key.1.clone(), remote: port };
                     row = row.child(
                         ui::button(SharedString::from(format!("fwd-{i}")), Some("arrow-right-left"), "Forward")
-                            .when(demo, |d| d.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !demo {
-                                    this.forwards.update(cx, |f, cx| f.start(&ctx, &ns, "svc", &name, port, cx));
-                                }
-                            })),
+                            .on_click(cx.listener(move |this, _, window, cx| this.open_forward_dialog(target.clone(), window, cx))),
                     );
                 }
             }
@@ -3308,7 +3312,7 @@ impl RigelApp {
                             }))),
                     )
                     .child(sans(12.).text_color(t::fg2()).child(sub))
-                    .child(buttons),
+                    .child(buttons.items_center().children(self.drawer_more(cx))),
             )
             .child(content)
             .into_any_element()

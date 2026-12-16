@@ -170,6 +170,8 @@ fn icon_path(name: &'static str) -> &'static str {
         "hash" => "icons/hash.svg",
         "webhook" => "icons/webhook.svg",
         "ban" => "icons/ban.svg",
+        "unlink" => "icons/unlink.svg",
+        "log-out" => "icons/log-out.svg",
         "bot" => "icons/bot.svg",
         _ => "icons/x.svg",
     }

@@ -427,6 +427,11 @@ impl RigelApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ask2 = ask.clone();
+        // The "…" menu carries Ask Rigel where the kind has one (DetailDrawer).
+        let more = self.drawer_more(cx);
+        let ask_button = more.is_none().then(|| {
+            ui::button("lp-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask.clone(), cx))).into_any_element()
+        });
         let header = div()
             .flex()
             .flex_col()
@@ -451,9 +456,7 @@ impl RigelApp {
             )
             .when(!subtitle.is_empty(), |d| d.child(sans(12.).text_color(t::fg2()).child(subtitle)))
             .child(
-                toolbar.flex_wrap().child(div().flex_1()).child(
-                    ui::button("lp-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask.clone(), cx))),
-                ),
+                toolbar.flex_wrap().child(div().flex_1()).children(ask_button).children(more),
             );
         let mut content = div().flex().flex_col().flex_none();
         if let Some((headline, detail)) = &sm.problem {
@@ -707,7 +710,7 @@ impl RigelApp {
                 "ns-delete",
                 "trash-2",
                 "Delete",
-                Action { destructive: Some(true), label: Some(format!("Delete namespace {name}")), ..Action::named("deleteNamespace", "", &name) },
+                crate::row_menu::delete_namespace(&name),
                 cx,
             ));
 
@@ -775,18 +778,7 @@ impl RigelApp {
         let ctx = lp::StorageCtx::new(s);
         let sm = lp::storage(s, &ctx, kind, key, v, now);
         let name = key.1.clone();
-        let expand = (kind == "persistentvolumeclaims" && lp::can_expand(s, v)).then(|| {
-            let size = lp::claim_size(v);
-            Action {
-                replicas: Some(lp::suggested_size(size)),
-                current_bytes: Some(size as i64),
-                notice: Some(format!(
-                    "It's {} now. Claims can grow but never shrink, and some storage drivers only resize once the pod restarts.",
-                    lp::fmt_bytes(size)
-                )),
-                ..Action::named("ui:expandClaim", &key.0, &name)
-            }
-        });
+        let expand = crate::row_menu::expand_claim(s, kind, key, v);
         let mut toolbar = div().flex().items_center().gap(px(8.));
         if let Some(a) = expand.clone() {
             toolbar = toolbar.child(self.confirm_button("st-expand", "maximize-2", "Expand", a, cx));
@@ -921,6 +913,10 @@ impl RigelApp {
             .flex()
             .items_center()
             .gap(px(8.))
+            .children(crate::row_menu::forward_port(v).map(|port| {
+                let target = crate::forwards::Target { namespace: key.0.clone(), kind: "svc", name: key.1.clone(), remote: port };
+                ui::button("svc-forward", Some("arrow-right-left"), "Forward port").on_click(cx.listener(move |this, _, window, cx| this.open_forward_dialog(target.clone(), window, cx)))
+            }))
             .child(self.view_yaml_button("services", key, cx))
             .child(self.confirm_button("svc-delete", "trash-2", "Delete", delete, cx));
 
