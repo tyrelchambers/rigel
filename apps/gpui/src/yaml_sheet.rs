@@ -343,7 +343,11 @@ impl YamlSheet {
             i.set_highlighter(highlight);
             i
         });
-        let subs = vec![cx.subscribe(&editor, |_: &mut Self, _, _: &InputEvent, cx| cx.notify())];
+        // The editor swallows Escape (it emits Cancel), so close the sheet from here.
+        let subs = vec![cx.subscribe(&editor, |this: &mut Self, _, ev: &InputEvent, cx| match ev {
+            InputEvent::Cancel => this.close(cx),
+            _ => cx.notify(),
+        })];
         YamlSheet {
             target: None,
             state: State::Loading,
