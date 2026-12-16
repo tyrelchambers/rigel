@@ -66,6 +66,7 @@ fn icon_path(name: &'static str) -> &'static str {
         "puzzle" => "icons/puzzle.svg",
         "receipt" => "icons/receipt.svg",
         "refresh-cw" => "icons/refresh-cw.svg",
+        "rotate-ccw" => "icons/rotate-ccw.svg",
         "rotate-cw" => "icons/rotate-cw.svg",
         "scroll-text" => "icons/scroll-text.svg",
         "search" => "icons/search.svg",
@@ -252,4 +253,18 @@ pub fn ago(t: Option<chrono::DateTime<chrono::Utc>>) -> String {
         None => "—".into(),
         Some(_) => format!("{} ago", crate::model::age(t)),
     }
+}
+
+/// date-fns formatDistanceStrict(.., { addSuffix: true }): "5 minutes ago".
+pub fn ago_words(t: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
+    let s = (now - t).num_seconds().max(0);
+    let (n, unit) = match s {
+        0..60 => (s, "second"),
+        60..3600 => ((s as f64 / 60.).round() as i64, "minute"),
+        3600..86400 => ((s as f64 / 3600.).round() as i64, "hour"),
+        86400..2_592_000 => ((s as f64 / 86400.).round() as i64, "day"),
+        2_592_000..31_536_000 => ((s as f64 / 2_592_000.).round() as i64, "month"),
+        _ => ((s as f64 / 31_536_000.).round() as i64, "year"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }

@@ -90,7 +90,7 @@ impl Panel {
             Panel::Certificates => i("Certificates", "shield-check", "Network", "Search name or domain"),
             Panel::Databases => i("Databases", "database", "Workloads", "Search name or engine"),
             Panel::Apps => i("Apps", "package", "Tools", ""),
-            Panel::Helm => i("Helm", "app-window", "Tools", ""),
+            Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
             Panel::Logs => i("Logs", "scroll-text", "Tools", ""),
             Panel::Settings => i("Settings", "settings", "Tools", ""),
         }
@@ -101,7 +101,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Helm | Panel::Logs | Panel::Settings)
+        !matches!(self, Panel::Overview | Panel::Apps | Panel::Logs | Panel::Settings)
     }
 
     /// Kinds this page needs watched.
@@ -119,6 +119,7 @@ impl Panel {
             Panel::Access => &["rolebindings", "clusterrolebindings"],
             Panel::Certificates => &["certificates"],
             Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
+            Panel::Helm => &["secrets"],
             _ => &[],
         }
     }
@@ -128,6 +129,7 @@ impl Panel {
             Panel::Pods => &["Name", "Age", "Restarts", "CPU"],
             Panel::Nodes => &["Name", "Age", "CPU"],
             Panel::Events => &["Newest", "Count"],
+            Panel::Helm => &["Name", "Recently changed", "Namespace"],
             _ => &["Name", "Age"],
         }
     }
@@ -149,6 +151,7 @@ impl Panel {
             Panel::Certificates => &["Needs attention", "Renewing", "Valid"],
             Panel::Databases => &["Needs attention", "Changing", "Healthy", "Stopped"],
             Panel::Issues => &["Critical", "Warning", "Info"],
+            Panel::Helm => &crate::helm::GROUPS,
             _ => &[],
         }
     }
@@ -162,6 +165,9 @@ impl Panel {
         }
     }
 }
+
+/// Row kind for a Helm release (not a Kubernetes kind: releases are derived from Secrets).
+pub const HELM_KIND: &str = "helmreleases";
 
 /// Which object a row is: its kind and (namespace, name).
 pub type RowId = (Kind, Key);
@@ -734,6 +740,15 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
                 }
             }
         }
+        Panel::Helm => {
+            let now = Utc::now();
+            for r in crate::helm::releases(store) {
+                let fields = [r.name.as_str(), r.namespace.as_str(), r.chart_name.as_str(), r.chart_version.as_str(), r.app_version.as_str()];
+                if f.ns_ok(&r.namespace) && f.text_ok(&fields) {
+                    push(r.summary(now).group, (HELM_KIND, (r.namespace.clone(), r.name.clone())), r.updated, 0.0);
+                }
+            }
+        }
         Panel::Issues => {
             for (sev, title, cat, detail, id) in issues(store) {
                 if f.ns_ok(&id.1.0) && f.text_ok(&[&title, cat, &detail, &id.1.1]) {
@@ -750,6 +765,7 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
         (Panel::Events, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric)),
         (_, 0) => rows.sort_by(|a, b| a.id.1.1.cmp(&b.id.1.1).then(a.id.1.0.cmp(&b.id.1.0))),
         (_, 1) => rows.sort_by(by_time),
+        (Panel::Helm, _) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
         _ => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric)),
     }
     if f.desc {
@@ -806,6 +822,28 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
         cells,
     };
     Some(match *kind {
+        HELM_KIND => {
+            let r = crate::helm::find(store, key)?;
+            let s = r.summary(Utc::now());
+            let c = match s.group {
+                0 => t::bad(),
+                1 => t::accent(),
+                _ => t::ok(),
+            };
+            let sub = s.reason.map(|why| (why, c));
+            rv(
+                c,
+                &r.name,
+                sub,
+                vec![
+                    Cell::mono(format!("{} {}", r.chart_name, r.chart_version), 240.),
+                    Cell::text(if r.app_version.is_empty() { String::new() } else { format!("app {}", r.app_version) }, 110.),
+                    Cell::text(format!("rev {}", r.current), 60.),
+                    Cell::text(ago(r.updated), 76.),
+                    Cell::Ns(r.namespace.clone().into()),
+                ],
+            )
+        }
         "deployments" => {
             let d = store.deployments.get(key)?;
             let (h, why) = store.health(d);

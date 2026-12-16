@@ -13,6 +13,7 @@ mod assistant;
 mod chat;
 mod kinds;
 mod logs_page;
+mod helm;
 mod input;
 mod model;
 mod panels;

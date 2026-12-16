@@ -43,6 +43,9 @@ pub struct Action {
     pub node: Option<String>,
     pub namespace: Option<String>,
     pub replicas: Option<i64>,
+    /// Helm revision, for the Helm page's own rollback (not a chat field).
+    #[serde(skip)]
+    pub revision: Option<i64>,
     pub env: Option<BTreeMap<String, String>>,
     pub unset_env: Option<Vec<String>>,
     pub container: Option<String>,
@@ -72,7 +75,7 @@ pub struct Action {
     pub labels: Option<BTreeMap<String, Option<String>>>,
 }
 
-const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge"];
+const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall"];
 
 impl Action {
     pub fn new(kind: &str) -> Self {
@@ -118,13 +121,19 @@ impl Action {
             "deleteNamespace" => format!("Delete namespace {t}"),
             "createNamespace" => format!("Create namespace {t}"),
             "deleteResource" => format!("Delete {} {t}", self.resource_kind.as_deref().unwrap_or("")),
+            "ui:helmRollback" => format!("Roll back {t} to revision {}?", self.revision.unwrap_or(0)),
+            "ui:helmUninstall" => format!("Uninstall {t}?"),
             k => k.to_string(),
         }
     }
     /// What the run reaches: kubectl (most kinds), kubectl apply with a manifest
     /// on stdin, or ssh.
     pub fn program(&self) -> &'static str {
-        if self.kind == "sshCommand" { "ssh" } else { "kubectl" }
+        match self.kind.as_str() {
+            "sshCommand" => "ssh",
+            "ui:helmRollback" | "ui:helmUninstall" => "helm",
+            _ => "kubectl",
+        }
     }
 }
 
@@ -148,6 +157,10 @@ pub fn extract_blocks(markdown: &str) -> Vec<Action> {
         rest = &body[end + 4..];
         let Ok(v) = serde_json::from_str::<Value>(json.trim()) else { continue };
         if !v["label"].is_string() || !v["kind"].is_string() {
+            continue;
+        }
+        // "ui:" kinds are the app's own buttons (Helm page), never chat blocks.
+        if v["kind"].as_str().is_some_and(|k| k.starts_with("ui:")) {
             continue;
         }
         let Ok(mut a) = serde_json::from_value::<Action>(v) else { continue };
@@ -385,6 +398,14 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
 
 /// The full argv that runs, program first.
 pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
+    match a.kind.as_str() {
+        "ui:helmRollback" => {
+            let rev = a.revision.ok_or("missing revision")?;
+            return crate::helm::rollback_argv(a.target(), rev, a.namespace.as_deref().unwrap_or(""), context);
+        }
+        "ui:helmUninstall" => return crate::helm::uninstall_argv(a.target(), a.namespace.as_deref().unwrap_or(""), context),
+        _ => {}
+    }
     let args = build_args(a)?;
     if a.kind == "sshCommand" {
         return Ok(args);

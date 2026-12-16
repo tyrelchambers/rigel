@@ -85,7 +85,12 @@ struct Session {
 
 impl Session {
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        let _ = self.tx.send(Msg::Input(bytes.into()));
+        let bytes = bytes.into();
+        // alacritty's event loop spins on a zero-length write and stops taking input.
+        if bytes.is_empty() {
+            return;
+        }
+        let _ = self.tx.send(Msg::Input(bytes));
     }
 }
 
@@ -267,6 +272,9 @@ impl Terminal {
     }
 
     fn input(&mut self, bytes: Vec<u8>) {
+        if bytes.is_empty() {
+            return;
+        }
         if let Some(s) = &self.session {
             {
                 let mut term = s.term.lock();
@@ -278,7 +286,7 @@ impl Terminal {
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| !t.is_empty()) else { return };
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         let bytes = if self.mode().contains(TermMode::BRACKETED_PASTE) {
             format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))

@@ -55,6 +55,7 @@ fn icon(name: &str) -> Option<&'static [u8]> {
         "puzzle" => include_bytes!("../assets/icons/puzzle.svg"),
         "receipt" => include_bytes!("../assets/icons/receipt.svg"),
         "refresh-cw" => include_bytes!("../assets/icons/refresh-cw.svg"),
+        "rotate-ccw" => include_bytes!("../assets/icons/rotate-ccw.svg"),
         "rotate-cw" => include_bytes!("../assets/icons/rotate-cw.svg"),
         "scroll-text" => include_bytes!("../assets/icons/scroll-text.svg"),
         "search" => include_bytes!("../assets/icons/search.svg"),
