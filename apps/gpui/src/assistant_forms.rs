@@ -537,7 +537,7 @@ impl AssistantPage {
             kind: "applyManifest".into(),
             label: Some("Install the assistant".into()),
             manifest: Some(m::install_stream(&config, &creds, &issued, false)),
-            shown_manifest: Some(m::install_stream(&config, &creds, &issued, true)),
+            manifest_preview: Some(m::install_stream(&config, &creds, &issued, true)),
             notice: Some(notice),
             ..Default::default()
         };
@@ -1159,7 +1159,7 @@ impl AssistantPage {
                         kind: "applyManifest".into(),
                         label: Some("Save credential and restart the agent?".into()),
                         manifest: Some(m::credentials_stream(&creds, &ns, &issued, false)),
-                        shown_manifest: Some(m::credentials_stream(&creds, &ns, &issued, true)),
+                        manifest_preview: Some(m::credentials_stream(&creds, &ns, &issued, true)),
                         notice: Some("Saving this key updates the cluster Secret and rolls the agent pod so it picks up the new credential. In-flight work is interrupted.".into()),
                         then: Some(Box::new(restart)),
                         ..Default::default()

@@ -77,10 +77,10 @@ pub struct Action {
     /// never by chat blocks.
     #[serde(skip)]
     pub notice: Option<String>,
-    /// What the sheet shows in place of `manifest` (Secret values hidden).
-    /// The real manifest is still what goes to stdin.
+    /// applyManifest only: what the sheet shows instead of `manifest`, when the
+    /// manifest carries a credential (set by pages, never by chat blocks).
     #[serde(skip)]
-    pub shown_manifest: Option<String>,
+    pub manifest_preview: Option<String>,
     /// A follow-up the sheet offers once this one succeeds (e.g. restart the
     /// agent after its credentials Secret changes). It opens its own sheet.
     #[serde(skip)]
@@ -1132,7 +1132,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         }
     });
 
-    if let Some(m) = c.action.shown_manifest.as_ref().or(c.action.manifest.as_ref()).filter(|_| c.action.kind == "applyManifest") {
+    if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| c.action.kind == "applyManifest") {
         body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
             div()
                 .id("confirm-manifest")

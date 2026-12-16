@@ -79,14 +79,17 @@ pub struct RigelApp {
     logs_page: Entity<LogsPage>,
     helm_tools: Entity<crate::helm_page::HelmTools>,
     catalog: Entity<crate::catalog_page::Catalog>,
+    plugins: Entity<crate::plugins_page::Plugins>,
     settings: Entity<crate::settings_page::Settings>,
     assistant: Entity<crate::assistant_page::AssistantPage>,
     apply: Entity<crate::apply_page::ApplyYaml>,
+    compose: Entity<crate::compose_page::ComposeMigrate>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
     databases: crate::databases::State,
     gitops: Entity<crate::gitops_page::GitOps>,
     rbac: Entity<crate::rbac_page::RbacPage>,
     config_editors: Entity<crate::config_editors::ConfigEditors>,
+    accounts: Entity<crate::accounts_page::Accounts>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -109,6 +112,8 @@ pub struct RigelApp {
     cursor: Option<usize>,
 
     selected: Option<RowId>,
+    /// Bumped each time the drawer opens from closed, to replay its slide-in.
+    drawer_seq: u64,
     drawer_tab: DrawerTab,
     open_sections: HashSet<&'static str>,
     logs: VecDeque<SharedString>,
@@ -235,6 +240,15 @@ impl RigelApp {
                 actions::open_confirm(this, crate::catalog_page::purge_action(ns, name), window, cx);
             }
         }));
+        let plugins = cx.new(crate::plugins_page::Plugins::new);
+        subs.push(cx.observe(&plugins, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&plugins, window, |this, _, ev: &crate::plugins_page::PluginsEvent, window, cx| match ev {
+            crate::plugins_page::PluginsEvent::Finished(cmd, ok, out) => this.action_finished(cmd, *ok, out, cx),
+            crate::plugins_page::PluginsEvent::Uninstall(list) => match list.as_slice() {
+                [one] => actions::open_confirm(this, one.clone(), window, cx),
+                many => actions::open_batch_confirm(this, many.to_vec(), window, cx, |_, _, _, _| {}),
+            },
+        }));
         let settings = cx.new(crate::settings_page::Settings::new);
         subs.push(cx.observe(&settings, |_, _, cx| cx.notify()));
         let assistant = cx.new(crate::assistant_page::AssistantPage::new);
@@ -303,6 +317,18 @@ impl RigelApp {
             let crate::apply_page::ApplyEvent::Confirm(action) = ev;
             actions::open_confirm(this, action.clone(), window, cx);
         }));
+        let compose = cx.new(crate::compose_page::ComposeMigrate::new);
+        subs.push(cx.observe(&compose, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&compose, window, |this, _, ev: &crate::compose_page::ComposeEvent, window, cx| {
+            let crate::compose_page::ComposeEvent::Confirm(action) = ev;
+            actions::open_confirm(this, action.clone(), window, cx);
+        }));
+        let accounts = cx.new(crate::accounts_page::Accounts::new);
+        subs.push(cx.observe(&accounts, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&accounts, window, |this, _, ev: &crate::accounts_page::AccountsEvent, window, cx| {
+            let crate::accounts_page::AccountsEvent::Confirm(action) = ev;
+            actions::open_confirm(this, action.clone(), window, cx);
+        }));
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
@@ -361,14 +387,17 @@ impl RigelApp {
             logs_page,
             helm_tools,
             catalog,
+            plugins,
             settings,
             assistant,
             apply,
+            compose,
             rightsizing,
             databases: Default::default(),
             gitops,
             rbac,
             config_editors,
+            accounts,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -391,6 +420,7 @@ impl RigelApp {
             list_scroll: UniformListScrollHandle::new(),
             cursor: None,
             selected: None,
+            drawer_seq: 0,
             drawer_tab: DrawerTab::Details,
             open_sections: HashSet::new(),
             logs: VecDeque::new(),
@@ -550,6 +580,10 @@ impl RigelApp {
     }
 
     fn select(&mut self, sel: Option<RowId>) {
+        if self.selected.is_none() && sel.is_some() {
+            // A fresh open slides in; moving between rows doesn't.
+            self.drawer_seq += 1;
+        }
         if self.selected != sel {
             self.drawer_tab = DrawerTab::Details;
             self.log_tail = None;
@@ -689,6 +723,12 @@ impl RigelApp {
             }
             return;
         }
+        if self.purge.is_none() && self.confirm.is_none() && self.batch.is_none() && self.plugins.read(cx).has_overlay() {
+            if key == "escape" {
+                self.plugins.update(cx, |p, cx| p.escape(cx));
+            }
+            return;
+        }
         if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::RightSizing && key == "escape" {
             let r = self.rightsizing.read(cx);
             if r.has_overlay() || r.selected.is_some() {
@@ -705,6 +745,10 @@ impl RigelApp {
         }
         if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::Access && key == "escape" && self.rbac.read(cx).has_overlay() {
             self.rbac.update(cx, |r, cx| r.escape(cx));
+            return;
+        }
+        if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::Accounts && key == "escape" && self.accounts.read(cx).has_overlay() {
+            self.accounts.update(cx, |a, cx| a.escape(cx));
             return;
         }
         if self.helm_tools.read(cx).sheet.is_some() {
@@ -889,6 +933,12 @@ impl Render for RigelApp {
                 let store = &self.store;
                 self.catalog.update(cx, |c, cx| c.render_page(store, header, cx))
             }
+            Panel::Plugins => {
+                let header = self.page_header("Plugins", None);
+                let (ctx, demo) = (self.kube_context(), self.is_demo());
+                let store = &self.store;
+                self.plugins.update(cx, |p, cx| p.render_page(store, ctx, demo, header, cx))
+            }
             Panel::RightSizing => {
                 let header = self.page_title("Right-sizing", None);
                 let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
@@ -918,6 +968,17 @@ impl Render for RigelApp {
                 let store = &self.store;
                 self.assistant.update(cx, |a, cx| a.render_page(store, ctx, demo, header, cx))
             }
+            Panel::Compose => {
+                let header = self.page_title("Migrate from Compose", None);
+                let (ctx, demo) = (self.kube_context(), self.is_demo());
+                self.compose.update(cx, |c, cx| c.render_page(ctx, demo, header, cx))
+            }
+            Panel::Accounts => {
+                let header = self.page_title("Accounts", None);
+                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
+                let store = &self.store;
+                self.accounts.update(cx, |a, cx| a.render_page(store, ns, ctx, demo, header, window, cx))
+            }
             Panel::Settings => {
                 let header = self.page_header("Settings", None);
                 let ctx = self.kube_context();
@@ -926,7 +987,10 @@ impl Render for RigelApp {
             p if p.is_list() => self.render_list_page(cx),
             _ => self.render_placeholder(),
         };
-        let drawer = self.selected.clone().map(|s| self.render_drawer(s, window, cx));
+        let drawer = self.selected.clone().map(|s| {
+            let d = self.render_drawer(s, window, cx);
+            crate::ui::slide_drawer(SharedString::from(format!("drawer-slide-{}", self.drawer_seq)), d)
+        });
         let mut root = div()
             .id("root")
             .track_focus(&self.focus)
@@ -948,6 +1012,7 @@ impl Render for RigelApp {
                     .child(self.render_rail(cx))
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .flex_1()
                             .min_w(px(0.))
@@ -998,6 +1063,11 @@ impl Render for RigelApp {
             let (ctx, demo) = (self.kube_context(), self.is_demo());
             let store = &self.store;
             if let Some(o) = self.catalog.update(cx, |c, cx| c.render_overlay(store, ctx, demo, cx)) {
+                root = root.child(o);
+            }
+            if self.batch.is_none()
+                && let Some(o) = self.plugins.update(cx, |p, cx| p.render_overlay(cx))
+            {
                 root = root.child(o);
             }
         }

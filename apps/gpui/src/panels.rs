@@ -43,9 +43,12 @@ pub enum Panel {
     /// Pages that need mutations, an agent or a server: not in this prototype.
     Apps,
     Helm,
+    Plugins,
     Apply,
     GitOps,
+    Compose,
     Logs,
+    Accounts,
     Settings,
 }
 
@@ -57,7 +60,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 28] = [
+    pub const ALL: [Panel; 31] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Assistant,
@@ -82,9 +85,12 @@ impl Panel {
         Panel::RightSizing,
         Panel::Apps,
         Panel::Helm,
+        Panel::Plugins,
         Panel::Apply,
         Panel::GitOps,
+        Panel::Compose,
         Panel::Logs,
+        Panel::Accounts,
         Panel::Settings,
     ];
 
@@ -115,9 +121,12 @@ impl Panel {
             Panel::RightSizing => i("Right-sizing", "gauge", "Workloads", ""),
             Panel::Apps => i("Apps", "package", "Tools", ""),
             Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
+            Panel::Plugins => i("Plugins", "puzzle", "Tools", ""),
             Panel::Apply => i("Apply YAML", "file-plus", "Tools", ""),
             Panel::GitOps => i("GitOps", "git-branch", "Tools", "Search repo or app"),
+            Panel::Compose => i("Migrate from Compose", "file-input", "Tools", ""),
             Panel::Logs => i("Logs", "scroll-text", "Tools", ""),
+            Panel::Accounts => i("Accounts", "user-round-key", "Tools", ""),
             Panel::Settings => i("Settings", "settings", "Tools", ""),
         }
     }
@@ -127,7 +136,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Assistant | Panel::Apps | Panel::Apply | Panel::GitOps | Panel::RightSizing | Panel::Logs | Panel::Settings | Panel::Access)
+        !matches!(self, Panel::Overview | Panel::Assistant | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::GitOps | Panel::Compose | Panel::RightSizing | Panel::Logs | Panel::Accounts | Panel::Settings | Panel::Access)
     }
 
     /// Kinds this page needs watched.
@@ -151,6 +160,8 @@ impl Panel {
             Panel::Backups => &[crate::backups::CLUSTERS, crate::backups::BACKUPS, crate::backups::SCHEDULED, crate::backups::SNAPSHOTS],
             Panel::Helm => &["secrets"],
             Panel::GitOps => &["configmaps", "secrets"],
+            Panel::Plugins => crate::plugins_page::KINDS,
+            Panel::Accounts => &["secrets"],
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
             Panel::Assistant => &["configmaps", "secrets", "namespaces", "serviceaccounts", "clusterroles", "clusterrolebindings"],
