@@ -244,7 +244,7 @@ impl RigelApp {
         }
     }
 
-    /// A key while a page's overlay (or the YAML / Helm sheet) is up. True when
+    /// A key while a page's overlay (or the YAML sheet) is up. True when
     /// the page took it; the app's own handling stops there. Order matters:
     /// the first overlay that's up wins.
     pub(super) fn page_keys(&self, key: &str, cx: &mut Context<Self>) -> bool {
@@ -284,12 +284,6 @@ impl RigelApp {
             if took.is_some() {
                 return true;
             }
-        }
-        if p.helm_tools.read(cx).sheet.is_some() {
-            if esc {
-                p.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
-            }
-            return true;
         }
         false
     }

@@ -16,8 +16,9 @@ pub(super) enum ListMenu {
     Group,
     /// The kind or type filter dropdown.
     Pick,
-    /// A row's menu, opened at this window position.
-    Row(RowId, Point<Pixels>),
+    /// A row's menu, opened at this window position; true for the drawer's
+    /// "…" menu (omitToolbar).
+    Row(RowId, Point<Pixels>, bool),
 }
 
 impl RigelApp {
@@ -50,7 +51,7 @@ impl RigelApp {
         }
     }
 
-    /// The Logs page on a StatefulSet's or DaemonSet's pods.
+    /// The Logs page on a pod, or on a Deployment's, StatefulSet's or DaemonSet's pods.
     pub(super) fn open_workload_logs(&mut self, kind: &str, key: &Key, v: &Value, cx: &mut Context<Self>) {
         let selector: Vec<(String, String)> = v["spec"]["selector"]["matchLabels"]
             .as_object()
@@ -72,7 +73,12 @@ impl RigelApp {
     fn run_row_act(&mut self, id: RowId, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         self.list_menu = None;
         let (kind, key) = id.clone();
-        let live = self.store.of(kind.trim_end_matches("-missing")).get(&key).cloned();
+        let live = match kind {
+            "deployments" => self.store.deployments.get(&key).map(|d| (*d.raw).clone()),
+            "pods" => self.store.pods.get(&key).map(|p| (*p.raw).clone()),
+            "nodes" => self.store.nodes.get(&key).map(|n| (*n.raw).clone()),
+            _ => self.store.of(kind.trim_end_matches("-missing")).get(&key).cloned(),
+        };
         match act {
             Act::Confirm(a) => actions::open_confirm(self, a, window, cx),
             Act::Ask(prompt) => self.ask_rigel(prompt, cx),
@@ -82,13 +88,15 @@ impl RigelApp {
                 }
             }
             Act::Forward(port) => {
-                if !self.source.demo && self.forwards.read(cx).find(&key.0, "svc", &key.1, port).is_none() {
-                    let ctx = self.kube_context();
-                    self.forwards.update(cx, |f, cx| f.start(&ctx, &key.0, "svc", &key.1, port, cx));
+                let target_kind = if kind == "pods" { "pod" } else { "svc" };
+                if kind == "services" {
+                    // The drawer lists the forward's address and Stop.
+                    self.select(Some(id));
                 }
-                // The drawer shows the forward's address and Stop.
-                self.select(Some(id));
+                self.open_forward_dialog(crate::forwards::Target { namespace: key.0.clone(), kind: target_kind, name: key.1.clone(), remote: port }, window, cx);
             }
+            Act::Yaml { editable } => self.open_yaml(crate::yaml_sheet::YamlTarget::of(kind, &key, editable), cx),
+            Act::ShowNamespace => self.ns = Some(key.1.clone()),
             Act::OpenSite(url) => cx.open_url(&url),
             Act::Edit => {
                 let ns = self.ns.clone();
@@ -176,8 +184,12 @@ impl RigelApp {
     /// A row's hover buttons and "More" button, shown while the pointer is over
     /// the row (or its menu is open). None for kinds without actions.
     pub(super) fn row_quick_actions(&self, ix: usize, id: &RowId, group: SharedString, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let m = row_menu::for_row(&self.store, id, Utc::now())?;
-        let open = matches!(&self.list_menu, Some(ListMenu::Row(r, _)) if r == id);
+        // The Databases page has its own menus (databaseMenu).
+        if self.panel == Panel::Databases {
+            return None;
+        }
+        let m = row_menu::for_row(&self.store, id, Utc::now(), false)?;
+        let open = matches!(&self.list_menu, Some(ListMenu::Row(r, _, false)) if r == id);
         let mut el = div().flex().flex_none().items_center().opacity(if open { 1. } else { 0. }).group_hover(group, |s| s.opacity(1.));
         for (qi, q) in m.quick.into_iter().enumerate() {
             let (id, act) = (id.clone(), q.act);
@@ -189,7 +201,7 @@ impl RigelApp {
         let id = id.clone();
         el = el.child(icon_button(("rm", ix), "ellipsis", 24., t::fg2()).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
             cx.stop_propagation();
-            this.list_menu = if matches!(&this.list_menu, Some(ListMenu::Row(r, _)) if *r == id) { None } else { Some(ListMenu::Row(id.clone(), ev.position())) };
+            this.list_menu = if matches!(&this.list_menu, Some(ListMenu::Row(r, _, false)) if *r == id) { None } else { Some(ListMenu::Row(id.clone(), ev.position(), false)) };
             cx.notify();
         })));
         Some(el.into_any_element())
@@ -197,16 +209,16 @@ impl RigelApp {
 
     /// Right-click on a row opens its menu at the pointer.
     pub(super) fn open_row_menu(&mut self, id: RowId, ev: &MouseDownEvent, cx: &mut Context<Self>) {
-        if row_menu::for_row(&self.store, &id, Utc::now()).is_some() {
-            self.list_menu = Some(ListMenu::Row(id, ev.position));
+        if self.panel != Panel::Databases && row_menu::for_row(&self.store, &id, Utc::now(), false).is_some() {
+            self.list_menu = Some(ListMenu::Row(id, ev.position, false));
             cx.notify();
         }
     }
 
     /// The open row menu, floating at the point it was opened from.
     pub(super) fn render_row_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(ListMenu::Row(id, at)) = &self.list_menu else { return None };
-        let m = row_menu::for_row(&self.store, id, Utc::now())?;
+        let Some(ListMenu::Row(id, at, drawer)) = &self.list_menu else { return None };
+        let m = row_menu::for_row(&self.store, id, Utc::now(), *drawer)?;
         let mut menu = ui::menu_box("row-menu", 200.).on_mouse_down_out(cx.listener(|this, _, _, cx| {
             this.list_menu = None;
             cx.notify();
@@ -227,5 +239,22 @@ impl RigelApp {
             }
         }
         Some(deferred(anchored().position(*at).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(2).into_any_element())
+    }
+
+    /// The drawer header's "…" button (DetailDrawer's More actions), for the
+    /// selected row's kind. None for kinds without a menu.
+    pub(super) fn drawer_more(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.selected.clone().filter(|_| self.panel != Panel::Databases)?;
+        row_menu::for_row(&self.store, &id, Utc::now(), true)?;
+        Some(
+            icon_button("drawer-more", "ellipsis", 26., t::fg2())
+                .ml_auto()
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.list_menu = if matches!(&this.list_menu, Some(ListMenu::Row(_, _, true))) { None } else { Some(ListMenu::Row(id.clone(), ev.position(), true)) };
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
     }
 }

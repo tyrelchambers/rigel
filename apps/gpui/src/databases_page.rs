@@ -203,7 +203,7 @@ impl RigelApp {
                 if let (Some(c), false) = (conn, self.source.demo) {
                     let ctx = self.kube_context();
                     let (ns, kind, name, port) = (c.namespace.clone(), c.target_kind, c.target.clone(), c.port);
-                    self.forwards.update(cx, |f, cx| f.start(&ctx, &ns, kind, &name, port, cx));
+                    self.forwards.update(cx, |f, cx| f.start(&ctx, &ns, kind, &name, port, None, cx));
                 }
             }
             DbAction::CopyDsn => {

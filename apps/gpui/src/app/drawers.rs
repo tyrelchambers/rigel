@@ -156,7 +156,7 @@ impl RigelApp {
                             }))),
                     )
                     .child(sans(12.).text_color(t::fg2()).child(sub))
-                    .child(buttons),
+                    .child(buttons.items_center().children(self.drawer_more(cx))),
             )
             .child(content)
             .into_any_element()

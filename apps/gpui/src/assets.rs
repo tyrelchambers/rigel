@@ -168,6 +168,8 @@ icons![
     "flask-conical",
     "share-2",
     "upload",
+    "unlink",
+    "log-out",
 ];
 
 fn icon(name: &str) -> Option<&'static [u8]> {

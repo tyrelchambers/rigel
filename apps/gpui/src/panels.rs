@@ -393,6 +393,17 @@ fn first_image(v: &Value, template: bool) -> String {
 
 // ── classification shared with the overview and issues ─────────────────────
 
+/// Needs attention (0), cordoned (1) or healthy (2).
+pub fn node_group(n: &crate::model::Node) -> usize {
+    if !n.ready || !n.pressure.is_empty() {
+        0
+    } else if n.unschedulable {
+        1
+    } else {
+        2
+    }
+}
+
 pub fn pod_group(p: &Pod) -> usize {
     if p.is_broken() {
         0
@@ -502,7 +513,7 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
         Panel::Nodes => {
             for (k, n) in &store.nodes {
                 if f.text_ok(&[&n.name, &n.version, &n.roles.join(",")]) {
-                    let g = if !n.ready || !n.pressure.is_empty() { 0 } else if n.unschedulable { 1 } else { 2 };
+                    let g = node_group(n);
                     let cpu = store.node_usage.get(&n.name).map_or(0.0, |u| u.0 as f64);
                     push(g, ("nodes", k.clone()), n.created, cpu);
                 }

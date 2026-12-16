@@ -13,6 +13,7 @@ use gpui::{
 };
 
 mod drawers;
+mod forward_dialog;
 mod list_controls;
 mod list_drawers;
 mod pages;
@@ -642,6 +643,18 @@ impl RigelApp {
         if self.page_keys(key, cx) {
             return;
         }
+        if self.confirm.is_none() && self.forwards.read(cx).dialog.is_some() {
+            if key == "escape" {
+                self.close_forward_dialog(window, cx);
+            }
+            return;
+        }
+        if self.pages.helm_tools.read(cx).sheet.is_some() {
+            if key == "escape" {
+                self.pages.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
+            }
+            return;
+        }
         if self.fix.is_some() {
             if key == "escape" {
                 crate::repo_fix::close(self, window, cx);
@@ -841,6 +854,9 @@ impl Render for RigelApp {
             root = root.child(self.render_palette(cx));
         }
         if let Some(o) = self.pages.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
+            root = root.child(o);
+        }
+        if let Some(o) = self.render_forward_dialog(cx) {
             root = root.child(o);
         }
         if let Some(c) = &self.confirm {

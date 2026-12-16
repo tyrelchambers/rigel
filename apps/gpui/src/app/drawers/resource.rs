@@ -129,16 +129,10 @@ impl RigelApp {
                         )));
                 }
                 None => {
-                    let (ns, name, ctx) = (key.0.clone(), key.1.clone(), self.kube_context());
-                    let demo = self.source.demo;
+                    let target = crate::forwards::Target { namespace: key.0.clone(), kind: "svc", name: key.1.clone(), remote: port };
                     row = row.child(
                         ui::button(SharedString::from(format!("fwd-{i}")), Some("arrow-right-left"), "Forward")
-                            .when(demo, |d| d.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !demo {
-                                    this.forwards.update(cx, |f, cx| f.start(&ctx, &ns, "svc", &name, port, cx));
-                                }
-                            })),
+                            .on_click(cx.listener(move |this, _, window, cx| this.open_forward_dialog(target.clone(), window, cx))),
                     );
                 }
             }
