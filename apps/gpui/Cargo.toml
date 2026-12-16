@@ -35,7 +35,7 @@ flate2 = "1.1.11"
 regex = "1"
 yaml-rust2 = { version = "0.13.2", default-features = false }
 # The code/YAML editor (tree-sitter highlighting, line numbers, folding, search).
-gpui-component = { version = "1.0.0", features = ["tree-sitter-yaml"] }
+gpui-component = { version = "1.0.0", features = ["syntect"] }
 # Window-wide text selection (drag-select + copy) for chat messages; already
 # pulled in by gpui-component.
 gpui-base = "1.0.0"

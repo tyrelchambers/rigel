@@ -51,6 +51,16 @@ const SYNTAX: &[(&str, &str)] = &[
     ("punctuation.delimiter", "#6b6b73"),
     ("punctuation.bracket", "#6b6b73"),
     ("punctuation.special", "#6b6b73"),
+    // Beyond YAML (JSON, TOML, nginx, shell, …).
+    ("function", "#82aaff"),
+    ("type", "#ffcb6b"),
+    ("tag", "#7dd3fc"),
+    ("attribute", "#c792ea"),
+    ("operator", "#89ddff"),
+    ("preproc", "#c792ea"),
+    ("string.escape", "#f0a479"),
+    ("string.regex", "#f0a479"),
+    ("variable.special", "#f0a479"),
 ];
 const COMMENT: &str = "#5c5f6a";
 
@@ -84,6 +94,17 @@ fn rigel_highlight(base: &HighlightTheme) -> Arc<HighlightTheme> {
         ("editor.line_number", "#3a3b42"),
         ("editor.active_line_number", "#38bdf8"),
         ("editor.invisible", INDENT_GUIDE),
+    ] {
+        style[k] = json!(c);
+    }
+    // The syntect build's theme struct names these fields with underscores.
+    for (k, c) in [
+        ("editor_background", BACKGROUND),
+        ("editor_foreground", "#e6e7eb"),
+        ("editor_active_line", ACTIVE_LINE),
+        ("editor_line_number", "#3a3b42"),
+        ("editor_active_line_number", "#38bdf8"),
+        ("editor_invisible", INDENT_GUIDE),
     ] {
         style[k] = json!(c);
     }
@@ -126,6 +147,19 @@ impl CodeEditor {
         })
         .detach();
         schedule_validation(state.clone(), generation, cx);
+        CodeEditor { state, window: window.window_handle() }
+    }
+
+    /// A general code editor in any language the highlighter knows, by name or
+    /// file extension (`json`, `toml`, `nginx`, `sh`, `ini`, `xml`, `Dockerfile`,
+    /// …; `text` for none). Kubernetes schema checks are only for manifests
+    /// (`yaml`); this has none.
+    pub fn code(text: &str, language: &str, window: &mut Window, cx: &mut App) -> Self {
+        let text = SharedString::from(text.to_string());
+        let language = SharedString::from(language.to_string());
+        // No empty rows past the end, so a short value sized to fit doesn't
+        // swallow the wheel that should scroll the dialog around it.
+        let state = cx.new(|cx| EditorState::new(window, cx).language(language).scroll_beyond_last_line(Some(0)).default_value(text));
         CodeEditor { state, window: window.window_handle() }
     }
 
@@ -301,9 +335,131 @@ fn schedule_validation(state: Entity<EditorState>, generation: Rc<Cell<u64>>, cx
     .detach();
 }
 
+/// The language of a config file's text, for highlighting: by the key's file
+/// extension first, then by what the text looks like. Returns a highlighter
+/// token (see `CodeEditor::code`) or "text".
+pub fn detect_language(key: &str, value: &str) -> &'static str {
+    let lower = key.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    let by_ext = match ext {
+        "yaml" | "yml" => Some("yaml"),
+        "json" => Some("json"),
+        "toml" => Some("toml"),
+        "ini" | "cfg" | "cnf" => Some("ini"),
+        "properties" => Some("properties"),
+        "conf" if name.contains("nginx") || looks_nginx(value) => Some("nginx"),
+        "conf" => Some("ini"),
+        "sh" | "bash" => Some("sh"),
+        "py" => Some("py"),
+        "js" | "mjs" | "cjs" => Some("js"),
+        "ts" => Some("ts"),
+        "xml" => Some("xml"),
+        "html" | "htm" => Some("html"),
+        "css" => Some("css"),
+        "sql" => Some("sql"),
+        "lua" => Some("lua"),
+        "md" => Some("md"),
+        "env" => Some("sh"),
+        "rb" => Some("rb"),
+        "go" => Some("go"),
+        "tf" | "hcl" => Some("hcl"),
+        _ => None,
+    };
+    if let Some(l) = by_ext {
+        return l;
+    }
+    match name {
+        "dockerfile" => return "Dockerfile",
+        "nginx" | "nginx.conf" | "default.conf" => return "nginx",
+        ".env" => return "sh",
+        "makefile" => return "Makefile",
+        _ => {}
+    }
+    let t = value.trim_start();
+    if (t.starts_with('{') || t.starts_with('[')) && serde_json::from_str::<serde_json::Value>(value).is_ok() {
+        return "json";
+    }
+    if t.starts_with("#!") {
+        return "sh";
+    }
+    if t.starts_with("<?xml") || t.starts_with('<') && t.trim_end().ends_with('>') {
+        return "xml";
+    }
+    if looks_nginx(value) {
+        return "nginx";
+    }
+    let lines: Vec<&str> = value.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';')).collect();
+    if lines.is_empty() {
+        return "text";
+    }
+    let section = |l: &&str| l.starts_with('[') && l.ends_with(']');
+    let assign = |l: &&str| l.split_once('=').is_some_and(|(k, _)| !k.trim().is_empty() && !k.contains(' ') || k.trim().split_whitespace().count() == 1);
+    if lines.iter().any(section) && lines.iter().all(|l| section(l) || assign(l)) {
+        return if lines.iter().any(|l| l.contains(" = \"") || l.contains("= [")) { "toml" } else { "ini" };
+    }
+    if lines.iter().all(assign) {
+        return "sh"; // KEY=value files (.env)
+    }
+    if lines.len() > 1 && lines.iter().all(|l| l.starts_with("- ") || l.split_once(':').is_some_and(|(k, _)| !k.contains(' ') || k.starts_with("- "))) {
+        return "yaml";
+    }
+    "text"
+}
+
+fn looks_nginx(value: &str) -> bool {
+    let v = value.trim_start();
+    ["server {", "http {", "events {", "upstream ", "location ", "server{", "http{"].iter().any(|k| v.contains(k)) && v.contains(';')
+}
+
+/// A short label for a detected language ("Detected nginx").
+pub fn language_label(lang: &str) -> &'static str {
+    match lang {
+        "yaml" => "YAML",
+        "json" => "JSON",
+        "toml" => "TOML",
+        "ini" => "INI",
+        "properties" => "properties",
+        "nginx" => "nginx",
+        "sh" => "shell",
+        "py" => "Python",
+        "js" => "JavaScript",
+        "ts" => "TypeScript",
+        "xml" => "XML",
+        "html" => "HTML",
+        "css" => "CSS",
+        "sql" => "SQL",
+        "lua" => "Lua",
+        "md" => "Markdown",
+        "rb" => "Ruby",
+        "go" => "Go",
+        "hcl" => "HCL",
+        "Dockerfile" => "Dockerfile",
+        "Makefile" => "Makefile",
+        _ => "plain text",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_config_languages() {
+        assert_eq!(detect_language("nginx.conf", "server { listen 80; }"), "nginx");
+        assert_eq!(detect_language("default", "http {\n  server {\n    listen 80;\n  }\n}"), "nginx");
+        assert_eq!(detect_language("app.json", "{}"), "json");
+        assert_eq!(detect_language("settings", "{\"a\": 1}"), "json");
+        assert_eq!(detect_language("config.toml", "a = 1"), "toml");
+        assert_eq!(detect_language("my.cnf", "[mysqld]\nport=3306"), "ini");
+        assert_eq!(detect_language("odd", "[mysqld]\nport=3306"), "ini");
+        assert_eq!(detect_language("run", "#!/bin/sh\necho hi"), "sh");
+        assert_eq!(detect_language("vars", "FOO=1\nBAR=two"), "sh");
+        assert_eq!(detect_language("values.yaml", "a: 1"), "yaml");
+        assert_eq!(detect_language("cfg", "a: 1\nb:\n  - x"), "yaml");
+        assert_eq!(detect_language("motd", "Welcome to the box"), "text");
+        assert_eq!(detect_language("Dockerfile", "FROM alpine"), "Dockerfile");
+    }
 
     #[test]
     fn rigel_colours() {

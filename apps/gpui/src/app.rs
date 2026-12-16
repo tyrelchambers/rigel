@@ -929,7 +929,7 @@ impl Render for RigelApp {
         }
         let clusters = self.cluster_overlays(window, cx);
         let sheet = self.confirm.as_ref().filter(|_| wizard_sheet).map(|c| actions::render_sheet(c, cx));
-        root.children(self.page_overlays(cx)).children(clusters).children(sheet).child(self.toasts.clone()).into_any_element()
+        root.children(self.page_overlays(window, cx)).children(clusters).children(sheet).child(self.toasts.clone()).into_any_element()
     }
 }
 

@@ -47,6 +47,18 @@ struct KvEdit {
     key: Entity<TextInput>,
     value: Entity<TextInput>,
     binary: Option<usize>,
+    /// ConfigMap values: a code editor in the detected language, which then
+    /// holds the value (`value` keeps only the initial text).
+    code: Option<(CodeEditor, &'static str)>,
+}
+
+impl KvEdit {
+    fn value_text(&self, cx: &gpui::App) -> String {
+        match &self.code {
+            Some((c, _)) => c.text(cx),
+            None => self.value.read(cx).text().to_string(),
+        }
+    }
 }
 
 struct CmEditor {
@@ -220,7 +232,27 @@ impl ConfigEditors {
             key: self.input(key_placeholder, &r.key, None, false, cx),
             value: self.input("value", &r.value, if masked { None } else { multiline }, masked, cx),
             binary: r.binary,
+            code: None,
         }
+    }
+
+    /// Before a frame: give each ConfigMap value a code editor in its detected
+    /// language, and swap it when the key or text changes what that is.
+    pub fn prepare(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let Some(Editor { form: Form::ConfigMap(e), .. }) = self.editor.as_mut() else { return };
+        let mut subs = Vec::new();
+        for r in e.rows.iter_mut().filter(|r| r.binary.is_none()) {
+            let key = r.key.read(cx).text().to_string();
+            let value = r.value_text(cx);
+            let lang = crate::code_editor::detect_language(&key, &value);
+            if r.code.as_ref().is_some_and(|(_, l)| *l == lang) {
+                continue;
+            }
+            let ed = CodeEditor::code(&value, lang, window, cx);
+            subs.push(ed.on_change(cx, |_: &mut Self, cx| cx.notify()));
+            r.code = Some((ed, lang));
+        }
+        self.subs.extend(subs);
     }
 
     fn open(&mut self, form: Form, cx: &mut Context<Self>) {
@@ -310,7 +342,7 @@ impl ConfigEditors {
     // ── form state ─────────────────────────────────────────────────────────
 
     fn rows_of(rows: &[KvEdit], cx: &gpui::App) -> Vec<KvRow> {
-        rows.iter().map(|r| KvRow { key: r.key.read(cx).text().to_string(), value: r.value.read(cx).text().to_string(), binary: r.binary }).collect()
+        rows.iter().map(|r| KvRow { key: r.key.read(cx).text().to_string(), value: r.value_text(cx), binary: r.binary }).collect()
     }
 
     fn ingress_input(e: &IngEditor, cx: &gpui::App) -> cl::IngressInput {
@@ -974,8 +1006,9 @@ impl ConfigEditors {
             .child(div().flex().items_center().justify_between().child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Data")).child(mono(11.).text_color(t::fg3()).child(format!("{} · plaintext", plural(n, "key")))));
         for (i, r) in e.rows.iter().enumerate() {
             let key = r.key.read(cx).text().to_string();
-            let value = r.value.read(cx).text().to_string();
+            let value = r.value_text(cx);
             let kind = cl::value_kind(&key, &value);
+            let lang = r.code.as_ref().map_or("text", |(_, l)| *l);
             let bytes = human_bytes(value.len());
             let detected = match kind {
                 ValueKind::Certificate => "Detected certificate",
@@ -983,6 +1016,10 @@ impl ConfigEditors {
                 ValueKind::Yaml => "Detected YAML",
                 ValueKind::Text => "Plain text",
             };
+            let detected_lang = format!("Detected {}", crate::code_editor::language_label(lang));
+            let detected: SharedString = if matches!(kind, ValueKind::Certificate) || lang == "text" { detected.into() } else { detected_lang.into() };
+            // Electron's editorHeight: the value's lines, 4 to 14 of them.
+            let editor_h = (value.lines().count().clamp(4, 14) as f32) * 20. + 16.;
             let done = self.copied.as_deref() == Some(format!("edit-{i}").as_str());
             let v2 = value.clone();
             data = data.child(
@@ -1006,7 +1043,7 @@ impl ConfigEditors {
                             .border_color(t::border())
                             .child(icon("grip-vertical", 14., t::fg3()))
                             .child(div().w(px(180.)).flex_none().child(input_box(&r.key, true)))
-                            .child(kind_badge(Some(kind)))
+                            .child(if matches!(kind, ValueKind::Text) && lang != "text" { lang_badge(lang) } else { kind_badge(Some(kind)) })
                             .child(mono(11.).px(px(7.)).py(px(2.)).rounded(px(3.6)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(bytes.clone()))
                             .child(div().flex_1())
                             .child(ui::icon_button(SharedString::from(format!("cm-copy-{i}")), if done { "check" } else { "copy" }, 24., if done { t::ok() } else { t::fg3() }).on_click(cx.listener(move |this, _, _, cx| this.copy(format!("edit-{i}"), v2.clone(), cx))))
@@ -1020,7 +1057,10 @@ impl ConfigEditors {
                                 })))
                             }),
                     )
-                    .child(div().p(px(8.)).bg(t::sunken()).child(input_box(&r.value, true)))
+                    .child(match &r.code {
+                        Some((c, _)) => div().h(px(editor_h)).bg(t::sunken()).child(c.view().h_full()),
+                        None => div().p(px(8.)).bg(t::sunken()).child(input_box(&r.value, true)),
+                    })
                     .child(
                         div()
                             .flex()
@@ -1427,6 +1467,20 @@ fn value_block(id: SharedString, value: &str, max_h: f32) -> gpui::Stateful<gpui
 }
 
 /// CERTIFICATE / JSON / YAML / TEXT / BINARY (None).
+/// A highlighted config language's badge (NGINX, TOML, …), styled like JSON's.
+fn lang_badge(lang: &str) -> gpui::Div {
+    mono(10.)
+        .flex()
+        .flex_none()
+        .items_center()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(3.6))
+        .bg(rgba_alpha(t::accent(), 0.12))
+        .text_color(t::accent())
+        .child(crate::code_editor::language_label(lang).to_uppercase())
+}
+
 fn kind_badge(kind: Option<ValueKind>) -> gpui::Div {
     let (fg, bg) = match kind {
         Some(ValueKind::Certificate) => (t::ok(), rgba_alpha(t::ok(), 0.12)),

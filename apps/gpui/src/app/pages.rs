@@ -323,12 +323,15 @@ impl RigelApp {
     }
 
     /// Page overlays drawn over everything, the confirm sheets included.
-    pub(super) fn page_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn page_overlays(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = &self.pages;
         let mut out = Vec::new();
         out.extend(p.helm_tools.update(cx, |h, cx| h.render_sheet(cx)));
         if self.purge.is_none() && self.confirm.is_none() {
-            out.extend(p.config_editors.update(cx, |e, cx| e.render_overlay(cx)));
+            out.extend(p.config_editors.update(cx, |e, cx| {
+                e.prepare(window, cx);
+                e.render_overlay(cx)
+            }));
             let (ctx, demo) = (self.kube_context(), self.is_demo());
             let store = &self.store;
             out.extend(p.catalog.update(cx, |c, cx| c.render_overlay(store, ctx, demo, cx)));
