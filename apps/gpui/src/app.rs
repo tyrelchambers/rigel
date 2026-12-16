@@ -76,6 +76,7 @@ pub struct RigelApp {
     logs_page: Entity<LogsPage>,
     helm_tools: Entity<crate::helm_page::HelmTools>,
     catalog: Entity<crate::catalog_page::Catalog>,
+    plugins: Entity<crate::plugins_page::Plugins>,
     settings: Entity<crate::settings_page::Settings>,
     apply: Entity<crate::apply_page::ApplyYaml>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
@@ -227,6 +228,15 @@ impl RigelApp {
                 actions::open_confirm(this, crate::catalog_page::purge_action(ns, name), window, cx);
             }
         }));
+        let plugins = cx.new(crate::plugins_page::Plugins::new);
+        subs.push(cx.observe(&plugins, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&plugins, window, |this, _, ev: &crate::plugins_page::PluginsEvent, window, cx| match ev {
+            crate::plugins_page::PluginsEvent::Finished(cmd, ok, out) => this.action_finished(cmd, *ok, out, cx),
+            crate::plugins_page::PluginsEvent::Uninstall(list) => match list.as_slice() {
+                [one] => actions::open_confirm(this, one.clone(), window, cx),
+                many => actions::open_batch_confirm(this, many.to_vec(), window, cx, |_, _, _, _| {}),
+            },
+        }));
         let settings = cx.new(crate::settings_page::Settings::new);
         subs.push(cx.observe(&settings, |_, _, cx| cx.notify()));
         let rightsizing = cx.new(crate::rightsizing_page::RightSizing::new);
@@ -304,6 +314,7 @@ impl RigelApp {
             logs_page,
             helm_tools,
             catalog,
+            plugins,
             settings,
             apply,
             rightsizing,
@@ -621,6 +632,12 @@ impl RigelApp {
             }
             return;
         }
+        if self.purge.is_none() && self.confirm.is_none() && self.batch.is_none() && self.plugins.read(cx).has_overlay() {
+            if key == "escape" {
+                self.plugins.update(cx, |p, cx| p.escape(cx));
+            }
+            return;
+        }
         if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::RightSizing && key == "escape" {
             let r = self.rightsizing.read(cx);
             if r.has_overlay() || r.selected.is_some() {
@@ -807,6 +824,12 @@ impl Render for RigelApp {
                 let store = &self.store;
                 self.catalog.update(cx, |c, cx| c.render_page(store, header, cx))
             }
+            Panel::Plugins => {
+                let header = self.page_header("Plugins", None);
+                let (ctx, demo) = (self.kube_context(), self.is_demo());
+                let store = &self.store;
+                self.plugins.update(cx, |p, cx| p.render_page(store, ctx, demo, header, cx))
+            }
             Panel::RightSizing => {
                 let header = self.page_title("Right-sizing", None);
                 let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
@@ -893,6 +916,11 @@ impl Render for RigelApp {
             let (ctx, demo) = (self.kube_context(), self.is_demo());
             let store = &self.store;
             if let Some(o) = self.catalog.update(cx, |c, cx| c.render_overlay(store, ctx, demo, cx)) {
+                root = root.child(o);
+            }
+            if self.batch.is_none()
+                && let Some(o) = self.plugins.update(cx, |p, cx| p.render_overlay(cx))
+            {
                 root = root.child(o);
             }
         }

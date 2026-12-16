@@ -9,6 +9,10 @@ pub struct Assets;
 fn icon(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "chart-column" => include_bytes!("../assets/icons/chart-column.svg"),
+        "scale" => include_bytes!("../assets/icons/scale.svg"),
+        "badge-check" => include_bytes!("../assets/icons/badge-check.svg"),
+        "timer" => include_bytes!("../assets/icons/timer.svg"),
+        "download" => include_bytes!("../assets/icons/download.svg"),
         "code" => include_bytes!("../assets/icons/code.svg"),
         "zap" => include_bytes!("../assets/icons/zap.svg"),
         "cloud" => include_bytes!("../assets/icons/cloud.svg"),
