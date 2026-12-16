@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -119,7 +119,7 @@ impl Forwards {
         let argv = args(context, kind, name, ns, local, remote);
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let spawned = Command::new(crate::actions::find_program("kubectl"))
+            let spawned = crate::actions::command("kubectl")
                 .args(&argv)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
