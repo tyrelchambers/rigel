@@ -31,11 +31,15 @@ use crate::assistant::blocks::{self, SuggestedAction, SuggestedQuestion};
 use crate::assistant::bridge::{self, AgentEvent, MODELS, Turn, TurnOpts};
 use crate::assistant::suggestions::{self, Kind as ChipKind, SuggestedPrompt};
 use crate::assistant::agents;
+use crate::assistant::watch::{self, State as WatchState, Watch};
 use crate::input::{InputEvent, TextInput};
 use crate::prefs::{data_file, load_json, save_json};
 use crate::rich_text::RichText;
 use crate::theme::{self as t, MONO, SANS};
 use crate::ui::{icon, icon_button, mono, sans};
+
+mod watches;
+use watches::load_watches;
 
 pub enum ChatPaneEvent {
     /// The user clicked an action button: open the confirm sheet for it.
@@ -163,6 +167,10 @@ pub struct ChatMessage {
     pub thinking_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolActivity>,
+    /// A system notice with its own look: "noWatch" (the reply promised to
+    /// keep watching but started no watch) or "watchEnded".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -219,7 +227,7 @@ fn new_id() -> String {
 }
 
 fn make_message(role: &str, text: impl Into<String>) -> ChatMessage {
-    ChatMessage { id: new_id(), role: role.into(), text: text.into(), thinking: None, thinking_seconds: None, tool: None }
+    ChatMessage { id: new_id(), role: role.into(), text: text.into(), thinking: None, thinking_seconds: None, tool: None, notice: None }
 }
 
 fn history_path() -> Option<PathBuf> {
@@ -321,6 +329,13 @@ pub struct ChatPane {
     pr_status: HashMap<String, Option<(u64, &'static str)>>,
     /// Chat history's "Search title or messages…" filter.
     history_query: Entity<TextInput>,
+    /// Watches the assistant handed to the app (`assistant::watch`), across
+    /// conversations, saved to gpui-watches.json; and the ones mid-check.
+    watches: Vec<Watch>,
+    watch_inflight: HashSet<String>,
+    open_watch_checks: HashSet<String>,
+    /// Where the running turn's messages start, to find its watch blocks.
+    turn_start: usize,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
@@ -416,7 +431,23 @@ impl ChatPane {
                 cx.subscribe(&q, |_, _, _: &InputEvent, cx| cx.notify()).detach();
                 q
             },
+            watches: load_watches(),
+            watch_inflight: HashSet::new(),
+            open_watch_checks: HashSet::new(),
+            turn_start: 0,
         };
+        pane.save_watches();
+        // The watch clock: runs due checks, hands ended watches back to the
+        // assistant, and repaints the countdowns once a second.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                if this.update(cx, |p, cx| p.tick_watches(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // A relaunch restores the most recent conversation, like a refresh in Electron.
         if let Some(e) = load_sessions().into_iter().next() {
             pane.restore(e);
@@ -686,6 +717,9 @@ impl ChatPane {
             ..Default::default()
         };
         let (tx, mut rx) = unbounded::<AgentEvent>();
+        // A new turn: anything still arriving from an earlier one is stale.
+        self.generation += 1;
+        self.turn_start = self.messages.len();
         self.turn = Some(bridge::start(prompt, opts, tx));
         self.started = Some(Instant::now());
         self.live_thinking.clear();
@@ -771,10 +805,12 @@ impl ChatPane {
                 if self.messages.last().is_some_and(|m| m.role == "user") {
                     self.messages.push(make_message("system", EMPTY_TURN_NOTICE));
                 }
+                self.start_turn_watches();
                 self.finish();
             }
             AgentEvent::Error(text) => {
                 self.messages.push(make_message("system", format!("⚠︎ {text}")));
+                self.start_turn_watches();
                 self.finish();
             }
         }
@@ -1072,6 +1108,7 @@ impl Render for ChatPane {
                     "assistant" => self.render_assistant(mi, m, parsed.as_ref().unwrap(), running && Some(mi) == last_assistant, cx),
                     _ => match &m.tool {
                         Some(tool) => self.tool_card(tool, cx),
+                        None if m.notice.as_deref() == Some("noWatch") => self.no_watch_notice(m, cx),
                         None => system_line(&m.id, &m.text),
                     },
                 };
@@ -1163,6 +1200,7 @@ impl ChatPane {
             .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
             .children(session.map(|s| mono(10.).text_color(t::fg3()).child(s)))
             .child(div().flex_1())
+            .children(self.watch_header_chip())
             .child(icon_button("chat-copy", "copy", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.transcript()));
             })))
@@ -1309,6 +1347,9 @@ impl ChatPane {
         }
         if !parsed.alerts.is_empty() {
             col = col.child(self.alert_list(&m.id, &parsed.alerts, cx));
+        }
+        for (i, w) in parsed.watches.iter().enumerate() {
+            col = col.child(self.watch_card(&m.id, i, w, streaming, cx));
         }
         col.into_any_element()
     }

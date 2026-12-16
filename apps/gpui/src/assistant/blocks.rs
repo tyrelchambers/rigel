@@ -1,6 +1,7 @@
 //! The fenced blocks the model writes, parsed as `packages/k8s/src/actionBlocks.ts`
 //! does: ```action (a button that runs a change after confirmation), ```question
-//! (options the user picks from) and ```alert (a suggested alert rule). The
+//! (options the user picks from), ```alert (a suggested alert rule) and
+//! ```watch (something the app keeps checking after the turn, `watch.rs`). The
 //! display text has them stripped.
 
 use serde_json::Value;
@@ -54,12 +55,21 @@ pub struct SuggestedAlert {
     pub raw: Value,
 }
 
+/// One ```watch block: `spec` is None when the JSON doesn't make a valid
+/// watch (the card says so rather than quietly showing nothing).
+#[derive(Debug, Clone)]
+pub struct SuggestedWatch {
+    pub label: String,
+    pub spec: Option<super::watch::Spec>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Parsed {
     pub display: String,
     pub actions: Vec<SuggestedAction>,
     pub questions: Vec<SuggestedQuestion>,
     pub alerts: Vec<SuggestedAlert>,
+    pub watches: Vec<SuggestedWatch>,
 }
 
 /// A fenced block: its info string, body, and byte span in the source.
@@ -175,6 +185,13 @@ pub fn parse(md: &str) -> Parsed {
                     }
                 }
             }
+            "watch" => {
+                drop.push((f.start, f.end));
+                let j: Value = serde_json::from_str(f.body.trim()).unwrap_or(Value::Null);
+                let spec = super::watch::Spec::from_json(&j);
+                let label = j["label"].as_str().map(String::from).unwrap_or_else(|| "Watch".into());
+                p.watches.push(SuggestedWatch { label, spec });
+            }
             _ => {}
         }
         i += 1;
@@ -187,7 +204,7 @@ pub fn parse(md: &str) -> Parsed {
     }
     display.push_str(&md[last..]);
     // An unterminated action/question/alert fence is still being written: hide it.
-    for tag in ["```action", "```question", "```alert"] {
+    for tag in ["```action", "```question", "```alert", "```watch"] {
         if let Some(i) = display.rfind(tag) {
             if !display[i + tag.len()..].contains("\n```") {
                 display.truncate(i);
@@ -325,6 +342,16 @@ mod tests {
         assert_eq!(p.display, "after");
         let lone = parse("```action\n{\"label\":\"Apply\",\"kind\":\"applyManifest\"}\n```\n");
         assert!(lone.actions.is_empty());
+    }
+
+    #[test]
+    fn watch_blocks() {
+        let md = "Started.\n\n```watch\n{\"label\":\"Backup\",\"command\":\"kubectl get backup b\",\"done\":[\"completed\"]}\n```\n\n```watch\n{\"label\":\"Broken\"}\n```\n";
+        let p = parse(md);
+        assert_eq!(p.display, "Started.");
+        assert_eq!(p.watches.len(), 2);
+        assert!(p.watches[0].spec.is_some() && p.watches[1].spec.is_none());
+        assert_eq!(parse("Hi\n```watch\n{\"label\"").display, "Hi");
     }
 
     #[test]

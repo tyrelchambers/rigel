@@ -250,6 +250,16 @@ impl RigelApp {
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let toasts = cx.new(|_| crate::action_toast::ActionToasts::default());
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
+        // The status bar's "watching" chip follows the chat's watches; repaint
+        // only when its state changes, not on every streamed token.
+        let last_watch = std::cell::Cell::new(None);
+        subs.push(cx.observe(&chat, move |_, chat, cx| {
+            let s = chat.read(cx).watch_status();
+            if s != last_watch.get() {
+                last_watch.set(s);
+                cx.notify();
+            }
+        }));
         cx.subscribe_in(&chat, window, |this, _chat, ev: &ChatPaneEvent, window, cx| {
             match ev {
                 ChatPaneEvent::Close => this.chat_open = false,
@@ -1189,6 +1199,23 @@ impl RigelApp {
                     .child(dot(if live { t::ok() } else { t::warn() }, false).size(px(6.)))
                     .child(if live { "api: live" } else { "api: syncing" }),
             )
+            .children(self.chat.read(cx).watch_status().map(|(n, late)| {
+                // Assistant watches run in the app, so they show here even with the chat closed.
+                let color = if late { t::warn() } else { t::accent() };
+                div()
+                    .id("status-watching")
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .cursor_pointer()
+                    .text_color(color)
+                    .child(icon(if late { "triangle-alert" } else { "radar" }, 11., color))
+                    .child(if late { format!("watching {n} · stalled") } else { format!("watching {n}") })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.chat_open = true;
+                        cx.notify();
+                    }))
+            }))
             .child(chip(crate::shortcuts::label(crate::shortcuts::Cmd::PaletteOpen), "Commands").on_click(cx.listener(|this, _, window, cx| {
                 this.open_palette(window, cx);
                 cx.notify();
