@@ -505,18 +505,12 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
     let mut body = div()
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .p(px(18.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(icon("git-branch", 16., t::accent()))
-                .child(sans(15.).font_weight(FontWeight::BOLD).flex_1().truncate().child(a.title())),
-        )
+        .gap(px(14.))
+        .px(px(20.))
+        .pt(px(16.))
+        .pb(px(18.))
         .child(sans(12.).text_color(t::fg2()).child(format!(
-            "Opens a pull request on {} changing {}. Nothing is applied to the cluster; merge it and re-sync.",
+            "Opens a pull request on {} changing {}. Review the change below; nothing is applied to the cluster until you merge and sync.",
             a.source.clone().unwrap_or_default(),
             f.file.clone().or_else(|| Fix::from_action(a).ok().map(|x| x.describe())).or_else(|| a.file_path.clone()).unwrap_or_else(|| "its manifest".into())
         )));
@@ -560,7 +554,7 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(12.8))
         .when(can_open, |d| d.cursor_pointer())
-        .child(if opening { "Opening PR…" } else { "Open pull request" })
+        .child(if opening { "Opening PR…" } else { "Open PR" })
         .on_click(cx.listener(|this, _, _, cx| start(this, cx)));
     let footer = div()
         .flex()
@@ -592,11 +586,13 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                 .rounded(px(10.))
                 .bg(t::elevated())
                 .border_1()
-                .border_color(t::border_strong())
+                .border_color(t::accent().alpha(0.25))
                 .shadow_lg()
                 .flex()
                 .flex_col()
+                .overflow_hidden()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(crate::actions::sheet_header("git-pull-request", a.title(), "PULL REQUEST", false, t::accent()))
                 .child(body)
                 .child(footer),
         )

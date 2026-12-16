@@ -738,6 +738,8 @@ pub struct Confirm {
     /// but the remote sudo prompt.
     pub password: Option<Entity<TextInput>>,
     pub state: RunState,
+    /// The Copy button just copied the command.
+    pub copied: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -813,6 +815,7 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         replicas,
         password,
         state: RunState::Ready,
+        copied: false,
         _subs: subs,
     });
     cx.notify();
@@ -880,26 +883,85 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     let done = matches!(c.state, RunState::Done(_));
     let can_run = argv.is_ok() && !c.demo && matches!(c.state, RunState::Ready);
 
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .p(px(18.))
-        .child(
+    let is_apply = c.action.kind == "applyManifest";
+    let ssh_host = c.action.host.clone().filter(|_| c.action.kind == "sshCommand");
+    let sudo = c.password.is_some();
+    let (risk, neutral) = if destructive {
+        ("DESTRUCTIVE", false)
+    } else if is_apply {
+        ("APPLY", false)
+    } else if sudo {
+        ("NEEDS SUDO", false)
+    } else if ssh_host.is_some() {
+        ("REMOTE", true)
+    } else {
+        ("SAFE", false)
+    };
+    let header_icon = if is_apply {
+        "layers"
+    } else if destructive {
+        "triangle-alert"
+    } else if sudo {
+        "lock"
+    } else {
+        "terminal"
+    };
+    let title: String = match &ssh_host {
+        Some(h) if !is_apply => format!("Run on {h}"),
+        _ => c.action.title(),
+    };
+    let description = if is_apply {
+        "Review the resources below, then apply them to the cluster.".to_string()
+    } else if let Some(h) = &ssh_host {
+        format!("This is the exact command that will run on {h}.")
+    } else {
+        "This is the exact command that will run against your cluster.".to_string()
+    };
+    let runs_on: Option<(String, bool)> = match &ssh_host {
+        None => Some((if c.context.is_empty() { "current context".into() } else { c.context.clone() }, false)),
+        Some(h) if sudo => Some((h.clone(), true)),
+        Some(_) => None,
+    };
+
+    let mut body = div().flex().flex_col().gap(px(14.)).px(px(20.)).pt(px(16.)).pb(px(18.)).child(sans(12.).text_color(t::fg2()).child(description));
+    if let Some(n) = c.action.notice.as_ref() {
+        body = body.child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .bg(t::warn().alpha(0.1))
+                .border_1()
+                .border_color(t::warn().alpha(0.4))
+                .child(sans(12.).flex_1().text_color(t::warn()).child(n.clone())),
+        );
+    }
+    if let Some((target, mono_font)) = runs_on {
+        body = body.child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .child(icon(if destructive { "triangle-alert" } else { "play" }, 16., tone))
-                .child(sans(15.).font_weight(FontWeight::BOLD).flex_1().truncate().child(c.action.title())),
-        )
-        .child(sans(12.).text_color(t::fg2()).child(if let Some(h) = c.action.host.as_ref().filter(|_| c.action.kind == "sshCommand") {
-            format!("This is the exact command that will run on {h}{}:", if c.password.is_some() { " with sudo" } else { "" })
-        } else if c.context.is_empty() {
-            "Runs against the current kubeconfig context.".to_string()
-        } else {
-            format!("Runs against context {}. This exact command will run:", c.context)
-        }));
+                .gap(px(8.))
+                .child(sans(11.).text_color(t::fg3()).child("Runs on"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(8.))
+                        .bg(gpui::rgb(0x08080a))
+                        .border_1()
+                        .border_color(gpui::rgb(0x26272b))
+                        .when(!mono_font, |d| d.child(icon("server", 12., t::fg2())))
+                        .child(if mono_font { mono(12.).text_color(t::fg()).child(target) } else { sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(target) }),
+                ),
+        );
+    }
 
     if let Some(r) = &c.replicas {
         body = body.child(
@@ -952,34 +1014,68 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .child(sans(11.).text_color(t::fg3()).child("Leave empty if sudo doesn't ask for a password on this host.")),
         );
     }
-    body = body.child(
-        div()
-            .id("confirm-cmd")
-            .p(px(12.))
-            .rounded(px(6.))
-            .bg(t::sunken())
-            .border_1()
-            .border_color(if argv.is_ok() { t::border() } else { t::bad() })
-            .max_h(px(160.))
-            .overflow_y_scroll()
-            .child(mono(12.).text_color(if argv.is_ok() { t::fg() } else { t::bad() }).child(cmd_text)),
-    );
-
-    if let Some(n) = c.action.notice.as_ref() {
-        body = body.child(
+    body = body.child(match &argv {
+        Err(_) => div().px(px(12.)).py(px(10.)).rounded(px(8.)).bg(t::bad().alpha(0.1)).child(sans(12.).text_color(t::bad()).child(cmd_text)).into_any_element(),
+        Ok(_) => {
+            let copied = c.copied;
+            let copy_text = cmd_text.to_string();
             div()
-                .flex()
-                .items_start()
-                .gap(px(8.))
-                .p(px(10.))
-                .rounded(px(6.))
-                .bg(t::warn().alpha(0.08))
+                .relative()
+                .rounded(px(12.))
+                .bg(gpui::rgb(0x08080a))
                 .border_1()
-                .border_color(t::warn().alpha(0.3))
-                .child(icon("info", 13., t::warn()))
-                .child(sans(12.).flex_1().text_color(t::fg2()).child(n.clone())),
-        );
-    }
+                .border_color(gpui::rgb(0x26272b))
+                .child(
+                    div()
+                        .id("confirm-cmd")
+                        .flex()
+                        .gap(px(8.))
+                        .px(px(16.))
+                        .py(px(14.))
+                        .pr(px(76.))
+                        .max_h(px(160.))
+                        .overflow_y_scroll()
+                        .child(mono(12.5).text_color(tone).child("$"))
+                        .child(mono(12.5).flex_1().text_color(t::fg()).child(cmd_text)),
+                )
+                .child(
+                    div()
+                        .id("confirm-copy")
+                        .absolute()
+                        .top(px(8.))
+                        .right(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t::white_a(0x0d)))
+                        .child(icon(if copied { "check" } else { "copy" }, 12., if copied { gpui::rgb(0x28c840) } else { t::fg3() }))
+                        .child(sans(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(if copied { "Copied" } else { "Copy" }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                            if let Some(c) = this.confirm.as_mut() {
+                                c.copied = true;
+                            }
+                            cx.notify();
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                                let _ = this.update(cx, |app, cx| {
+                                    if let Some(c) = app.confirm.as_mut() {
+                                        c.copied = false;
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        })),
+                )
+                .into_any_element()
+        }
+    });
+
     if let Some(m) = c.action.manifest.as_ref().filter(|_| c.action.kind == "applyManifest") {
         body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
             div()
@@ -1036,7 +1132,16 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(12.8))
         .when(can_run, |d| d.cursor_pointer())
-        .child(if running { "Running…" } else if destructive { "Run anyway" } else { "Run" })
+        .child(icon(if is_apply { "layers" } else if sudo { "lock" } else { "play" }, 13., if can_run { t::inverse() } else { t::fg3() }))
+        .child(if running {
+            if is_apply { "Applying…" } else { "Running…" }
+        } else if is_apply {
+            "Apply"
+        } else if sudo {
+            "Run as root"
+        } else {
+            "Execute"
+        })
         .on_click(cx.listener(|this, _, _, cx| run(this, cx)));
 
     let footer = div()
@@ -1070,15 +1175,58 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .rounded(px(10.))
                 .bg(t::elevated())
                 .border_1()
-                .border_color(if destructive { t::bad() } else { t::border_strong() })
+                .border_color(tone.alpha(0.25))
                 .shadow_lg()
                 .flex()
                 .flex_col()
+                .overflow_hidden()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(sheet_header(header_icon, title, risk, neutral, tone))
                 .child(body)
                 .child(footer),
         )
         .into_any_element()
+}
+
+/// Icon chip, title and risk pill over an accent-tinted wash, like ConfirmSheet.
+pub fn sheet_header(icon_name: &'static str, title: String, risk: &'static str, neutral: bool, tone: gpui::Rgba) -> gpui::Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(14.))
+        .px(px(20.))
+        .pt(px(20.))
+        .pb(px(16.))
+        .bg(gpui::linear_gradient(180., gpui::linear_color_stop(tone.alpha(0.1), 0.), gpui::linear_color_stop(tone.alpha(0.), 1.)))
+        .border_b_1()
+        .border_color(tone.alpha(0.14))
+        .child(
+            div()
+                .mt(px(2.))
+                .size(px(36.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(tone.alpha(0.13))
+                .border_1()
+                .border_color(tone.alpha(0.27))
+                .child(icon(icon_name, 18., tone)),
+        )
+        .child(sans(16.).mt(px(8.)).font_weight(FontWeight::SEMIBOLD).flex_1().min_w_0().line_clamp(2).child(title))
+        .child(
+            div()
+                .mt(px(8.))
+                .flex_none()
+                .px(px(8.))
+                .py(px(2.))
+                .rounded_full()
+                .border_1()
+                .when(neutral, |d| d.bg(t::white_a(0x0d)).border_color(t::border()).text_color(t::fg3()))
+                .when(!neutral, |d| d.bg(tone.alpha(0.12)).border_color(tone.alpha(0.24)).text_color(tone))
+                .child(sans(10.).font_weight(FontWeight::SEMIBOLD).child(risk)),
+        )
 }
 
 // ── batch confirm ──────────────────────────────────────────────────────────

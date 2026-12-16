@@ -91,6 +91,7 @@ fn icon_path(name: &'static str) -> &'static str {
         "folder-tree" => "icons/folder-tree.svg",
         "gauge" => "icons/gauge.svg",
         "git-branch" => "icons/git-branch.svg",
+        "git-pull-request" => "icons/git-pull-request.svg",
         "globe" => "icons/globe.svg",
         "hard-drive" => "icons/hard-drive.svg",
         "history" => "icons/history.svg",
