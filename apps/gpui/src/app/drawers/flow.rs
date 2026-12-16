@@ -40,7 +40,7 @@ impl RigelApp {
                 .py(px(9.))
                 .child(dot(c, false).size(px(6.)))
                 .children(label.map(|l| sans(12.).w(px(80.)).flex_none().font_weight(FontWeight::SEMIBOLD).child(l)))
-                .child(mono(11.5).flex_1().min_w(px(0.)).truncate().text_color(if bad { t::bad() } else { t::fg2() }).child(detail))
+                .child(mono(12.).flex_1().min_w(px(0.)).truncate().text_color(if bad { t::bad() } else { t::fg2() }).child(detail))
                 .children(trail.map(|x| sans(11.).text_color(t::fg2()).child(x)))
                 .when_some(target, |d, (panel, target)| {
                     d.cursor_pointer().hover(|s| s.bg(t::white_a(0x0f))).child(icon("arrow-right", 12., t::fg3())).on_click(cx.listener(move |this, _, _, cx| {
@@ -50,7 +50,7 @@ impl RigelApp {
                     }))
                 })
         };
-        let list = || div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden();
+        let list = || div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden();
 
         let mut path = list();
         let mut n = 0;
@@ -88,7 +88,7 @@ impl RigelApp {
                     .flex_col()
                     .gap(px(4.))
                     .p(px(12.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(color.alpha(0.08))
                     .border_1()
                     .border_color(color.alpha(0.3))

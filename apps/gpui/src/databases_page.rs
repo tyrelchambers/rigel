@@ -50,7 +50,7 @@ fn space_text(v: &db::Volume) -> String {
 
 /// A rounded list box with dividers, like the drawer lists in the web app.
 fn list_box() -> gpui::Div {
-    div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden()
+    div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden()
 }
 
 fn fact(label: &'static str, value: impl IntoElement) -> gpui::Div {
@@ -65,7 +65,7 @@ fn fact(label: &'static str, value: impl IntoElement) -> gpui::Div {
 
 /// A small pill button (DrawerPill).
 fn pill(id: impl Into<gpui::ElementId>, ic: &'static str, label: impl Into<SharedString>, mono_text: bool) -> gpui::Stateful<gpui::Div> {
-    let text = if mono_text { mono(11.5) } else { sans(11.5) };
+    let text = if mono_text { mono(12.) } else { sans(12.) };
     div()
         .id(id)
         .flex()
@@ -73,7 +73,7 @@ fn pill(id: impl Into<gpui::ElementId>, ic: &'static str, label: impl Into<Share
         .gap(px(6.))
         .h(px(26.))
         .px(px(8.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .bg(t::white_a(0x0d))
         .border_1()
         .border_color(t::border_strong())
@@ -333,9 +333,9 @@ impl RigelApp {
                         .cursor_pointer()
                         .hover(|d| d.bg(t::white_a(0x0f)))
                         .child(dot(if p.ready { t::ok() } else { t::bad() }, false).size(px(6.)))
-                        .child(mono(11.5).font_weight(FontWeight::SEMIBOLD).w(px(144.)).flex_none().truncate().child(p.name.clone()))
-                        .child(sans(11.5).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(role))
-                        .child(sans(11.5).flex_none().text_color(t::fg2()).child(if p.ready { "Ready".to_string() } else { p.phase.clone() }))
+                        .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(144.)).flex_none().truncate().child(p.name.clone()))
+                        .child(sans(12.).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(role))
+                        .child(sans(12.).flex_none().text_color(t::fg2()).child(if p.ready { "Ready".to_string() } else { p.phase.clone() }))
                         .child(icon("arrow-right", 12., t::fg3()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.navigate(Panel::Pods);
@@ -371,8 +371,8 @@ impl RigelApp {
                             .py(px(9.))
                             .when(n > 0, |d| d.border_t_1().border_color(t::border_strong()))
                             .child(dot(backup_color(b), false).size(px(6.)))
-                            .child(sans(11.5).font_weight(FontWeight::SEMIBOLD).w(px(112.)).flex_none().child(crate::backups::when_text(at)))
-                            .child(sans(11.5).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(db::backup_result(b))),
+                            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).w(px(112.)).flex_none().child(crate::backups::when_text(at)))
+                            .child(sans(12.).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(db::backup_result(b))),
                     );
                 }
                 list
@@ -487,7 +487,7 @@ impl RigelApp {
                     .items_center()
                     .gap(px(8.))
                     .child(dot(fc, false).size(px(6.)))
-                    .child(mono(11.5).max_w(px(180.)).truncate().text_color(fc).child(text))
+                    .child(mono(12.).max_w(px(180.)).truncate().text_color(fc).child(text))
                     .when(running, |d| d.child(pill("db-fwd-open", "globe", "Open", false).on_click(move |_, _, cx| cx.open_url(&url))))
                     .child(pill("db-fwd-stop", "x", if failed { "Dismiss" } else { "Stop" }, false).on_click(cx.listener(move |this, _, _, cx| {
                         this.forwards.update(cx, |f, cx| f.stop(fid, cx));

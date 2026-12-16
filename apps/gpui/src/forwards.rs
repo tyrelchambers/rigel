@@ -481,7 +481,7 @@ impl Forwards {
             .border_1()
             .border_color(t::white_a(0x1a))
             .shadow(vec![BoxShadow {
-                color: gpui::rgba(0x00000073).into(),
+                color: crate::theme::black_a(0x73).into(),
                 offset: point(px(0.), px(30.)),
                 blur_radius: px(80.),
                 spread_radius: px(0.),
@@ -501,7 +501,7 @@ impl Forwards {
                 .flex()
                 .justify_center()
                 .items_start()
-                .bg(gpui::rgba(0x0000001a))
+                .bg(crate::theme::black_a(0x1a))
                 .occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
                 .child(card)

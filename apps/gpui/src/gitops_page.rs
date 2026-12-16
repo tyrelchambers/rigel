@@ -763,7 +763,7 @@ impl GitOps {
             .id(SharedString::from(format!("gitops-menu-{key}")))
             .w(px(240.))
             .p(px(4.))
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -790,7 +790,7 @@ impl GitOps {
                         .gap(px(8.))
                         .px(px(8.))
                         .py(px(6.))
-                        .rounded(px(5.))
+                        .rounded(px(4.8))
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover()))
                         .child(icon(ic, 13., if destructive { t::bad() } else { t::fg2() }))
@@ -959,7 +959,7 @@ impl GitOps {
                         .flex_col()
                         .gap(px(10.))
                         .p(px(14.))
-                        .rounded(px(8.))
+                        .rounded(px(8.4))
                         .bg(t::bad().alpha(0.1))
                         .border_1()
                         .border_color(t::bad().alpha(0.25))
@@ -1139,7 +1139,7 @@ impl GitOps {
                                             .child(mono(16.).font_weight(FontWeight::BOLD).child(item.name()))
                                             .child(ns_pill(chip_ns))
                                             .children(summary.status.clone().map(|st| {
-                                                sans(10.).font_weight(FontWeight::MEDIUM).text_color(color).px(px(6.)).py(px(1.)).rounded(px(3.)).border_1().border_color(color.alpha(0.3)).bg(color.alpha(0.1)).child(st)
+                                                sans(10.).font_weight(FontWeight::MEDIUM).text_color(color).px(px(6.)).py(px(1.)).rounded(px(3.6)).border_1().border_color(color.alpha(0.3)).bg(color.alpha(0.1)).child(st)
                                             })),
                                     )
                                     .child(sans(12.).text_color(t::fg2()).child(subtitle)),
@@ -1174,7 +1174,7 @@ impl GitOps {
                 .items_start()
                 .justify_center()
                 .pt(px(60.))
-                .bg(gpui::rgba(0x00000099))
+                .bg(crate::theme::black_a(0x99))
                 .occlude()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.close_dialog();
@@ -1223,7 +1223,7 @@ impl GitOps {
             Some(Load::Ready(repos)) => {
                 let q = a.repo_q.read(cx).text().trim().to_lowercase();
                 let filtered: Vec<&GithubRepo> = repos.iter().filter(|r| q.is_empty() || r.full_name.to_lowercase().contains(&q)).take(60).collect();
-                let mut l = div().id("gitops-repos").flex().flex_col().max_h(px(176.)).overflow_y_scroll().rounded(px(8.)).bg(gpui::rgb(0x08080a)).border_1().border_color(t::border());
+                let mut l = div().id("gitops-repos").flex().flex_col().max_h(px(176.)).overflow_y_scroll().rounded(px(8.4)).bg(crate::theme::deep()).border_1().border_color(t::border());
                 if filtered.is_empty() {
                     l = l.child(div().px(px(10.)).py(px(8.)).child(sans(12.).text_color(t::fg2()).child("No matching repositories.")));
                 }
@@ -1271,8 +1271,8 @@ impl GitOps {
                                     .gap(px(8.))
                                     .px(px(8.))
                                     .py(px(6.))
-                                    .rounded(px(8.))
-                                    .bg(gpui::rgb(0x08080a))
+                                    .rounded(px(8.4))
+                                    .bg(crate::theme::deep())
                                     .border_1()
                                     .border_color(t::border())
                                     .child(icon("boxes", 13., t::accent()))
@@ -1318,7 +1318,7 @@ impl GitOps {
                 mono(12.).id(("gitops-crumb", i)).cursor_pointer().hover(|s| s.underline()).text_color(if last { t::fg() } else { t::accent() }).child(seg.to_string()).on_click(cx.listener(move |this, _, _, cx| this.browse(p.clone(), cx))),
             );
         }
-        let mut list = div().id("gitops-tree").flex().flex_col().max_h(px(176.)).overflow_y_scroll().rounded(px(8.)).bg(gpui::rgb(0x08080a)).border_1().border_color(t::border());
+        let mut list = div().id("gitops-tree").flex().flex_col().max_h(px(176.)).overflow_y_scroll().rounded(px(8.4)).bg(crate::theme::deep()).border_1().border_color(t::border());
         let line = |s: &'static str, c: Rgba| div().px(px(10.)).py(px(8.)).child(sans(12.).text_color(c).child(s));
         let mut files = 0;
         match state {
@@ -1390,10 +1390,10 @@ impl GitOps {
                     // The exact commands Apply runs.
                     let ctx = if self.context.is_empty() { "current context".to_string() } else { self.context.clone() };
                     let cmds = g::sync_commands(&self.context, &g::target(&s.repo, &s.dep));
-                    let mut c = div().flex().flex_col().gap(px(4.)).px(px(14.)).py(px(10.)).rounded(px(10.)).bg(gpui::rgb(0x08080a)).border_1().border_color(t::border());
+                    let mut c = div().flex().flex_col().gap(px(4.)).px(px(14.)).py(px(10.)).rounded(px(10.8)).bg(crate::theme::deep()).border_1().border_color(t::border());
                     for (i, argv) in cmds.iter().enumerate() {
                         let text = if i == 2 { format!("{}   # records the sync in rigel-git-sources", shell_quote(argv)) } else { shell_quote(argv) };
-                        c = c.child(div().flex().gap(px(8.)).child(mono(11.5).text_color(t::accent()).child("$")).child(mono(11.5).flex_1().min_w(px(0.)).text_color(t::fg()).child(text)));
+                        c = c.child(div().flex().gap(px(8.)).child(mono(12.).text_color(t::accent()).child("$")).child(mono(12.).flex_1().min_w(px(0.)).text_color(t::fg()).child(text)));
                     }
                     body = body.child(
                         div()
@@ -1417,7 +1417,7 @@ impl GitOps {
                         .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(t::ok()).child(format!("Applied{}.", r.sha.as_ref().map(|s| format!(" @ {}", s.chars().take(7).collect::<String>())).unwrap_or_default())))
                         .into_any_element()
                 } else {
-                    div().id("gitops-sync-err").max_h(px(320.)).overflow_y_scroll().p(px(12.)).rounded(px(8.)).bg(t::bad().alpha(0.1)).child(mono(11.).text_color(t::bad()).child(r.output.clone())).into_any_element()
+                    div().id("gitops-sync-err").max_h(px(320.)).overflow_y_scroll().p(px(12.)).rounded(px(8.4)).bg(t::bad().alpha(0.1)).child(mono(11.).text_color(t::bad()).child(r.output.clone())).into_any_element()
                 });
             }
         }
@@ -1454,7 +1454,7 @@ impl GitOps {
                     .gap(px(10.))
                     .px(px(12.))
                     .py(px(10.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .border_1()
                     .border_color(if sel { t::accent().alpha(0.35) } else { t::transparent() })
                     .when(sel, |d| d.bg(t::accent_dim()))
@@ -1486,7 +1486,7 @@ impl GitOps {
             .pb(px(16.))
             .border_b_1()
             .border_color(t::border())
-            .child(div().flex().flex_none().items_center().justify_center().size(px(36.)).rounded(px(9.)).bg(t::accent_dim()).child(icon("link", 18., t::accent())))
+            .child(div().flex().flex_none().items_center().justify_center().size(px(36.)).rounded(px(8.4)).bg(t::accent_dim()).child(icon("link", 18., t::accent())))
             .child(
                 div()
                     .flex()
@@ -1499,7 +1499,7 @@ impl GitOps {
                             .items_center()
                             .gap(px(8.))
                             .child(sans(18.).font_weight(FontWeight::BOLD).child("Link a workload to"))
-                            .child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::accent().alpha(0.12)).child(icon("box", 12., t::accent())).child(mono(12.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child(l.dep.name.clone()))),
+                            .child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::accent().alpha(0.12)).child(icon("box", 12., t::accent())).child(mono(12.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child(l.dep.name.clone()))),
                     )
                     .child(sans(12.).max_w(px(430.)).text_color(t::fg3()).child("The workload is tagged with this deployment so the AI has context and can open fix-PRs.")),
             )
@@ -1511,7 +1511,7 @@ impl GitOps {
                     .items_center()
                     .justify_center()
                     .size(px(30.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::white_a(0x0d))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::white_a(0x14)))
@@ -1569,7 +1569,7 @@ impl GitOps {
             .w(px(600.))
             .flex()
             .flex_col()
-            .rounded(px(12.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -1595,7 +1595,7 @@ impl GitOps {
             None => {
                 let api = if e.folder == "." { String::new() } else { e.folder.clone() };
                 let state = self.trees.get(&(full.clone(), e.repo.branch.clone(), api));
-                let mut l = div().id("gitops-files").flex().flex_col().max_h(px(480.)).overflow_y_scroll().rounded(px(8.)).bg(gpui::rgb(0x08080a)).border_1().border_color(t::border());
+                let mut l = div().id("gitops-files").flex().flex_col().max_h(px(480.)).overflow_y_scroll().rounded(px(8.4)).bg(crate::theme::deep()).border_1().border_color(t::border());
                 let row = |id: SharedString, ic: &'static str, c: Rgba, label: String| {
                     div().id(id).flex().flex_none().items_center().gap(px(8.)).px(px(10.)).py(px(6.)).cursor_pointer().hover(|s| s.bg(t::white_a(0x0a))).child(icon(ic, 13., c)).child(mono(12.).child(label))
                 };
@@ -1658,7 +1658,7 @@ impl GitOps {
                 body = body.child(match &e.file_state {
                     Some(Load::Loading) => div().py(px(40.)).flex().justify_center().child(sans(13.).text_color(t::fg2()).child("Loading file…")),
                     Some(Load::Failed(err)) => error_box(err.clone()),
-                    _ => div().h(px(520.)).rounded(px(8.)).overflow_hidden().border_1().border_color(t::border()).child(self.editor.view().h_full()),
+                    _ => div().h(px(520.)).rounded(px(8.4)).overflow_hidden().border_1().border_color(t::border()).child(self.editor.view().h_full()),
                 });
             }
         }
@@ -1700,7 +1700,7 @@ fn pill(id: &'static str, ic: &'static str, label: &'static str) -> gpui::Statef
         .gap(px(6.))
         .h(px(24.))
         .px(px(8.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .bg(t::white_a(0x0d))
         .border_1()
         .border_color(t::border_strong())
@@ -1731,7 +1731,7 @@ fn fact(label: &'static str, value: impl IntoElement) -> gpui::Div {
 }
 
 fn list_box() -> gpui::Div {
-    div().flex().flex_col().overflow_hidden().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08))
+    div().flex().flex_col().overflow_hidden().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08))
 }
 
 fn diff_view(diff: &str) -> gpui::Div {
@@ -1750,7 +1750,7 @@ fn diff_view(diff: &str) -> gpui::Div {
         };
         col = col.child(mono(11.).whitespace_nowrap().text_color(color).child(if line.is_empty() { " ".to_string() } else { line.to_string() }));
     }
-    div().child(div().id("gitops-diff").max_h(px(320.)).overflow_y_scroll().p(px(12.)).rounded(px(8.)).bg(gpui::rgb(0x08080a)).border_1().border_color(t::border()).child(col))
+    div().child(div().id("gitops-diff").max_h(px(320.)).overflow_y_scroll().p(px(12.)).rounded(px(8.4)).bg(crate::theme::deep()).border_1().border_color(t::border()).child(col))
 }
 
 fn dialog_card(title: &'static str, w: f32) -> gpui::Div {
@@ -1762,7 +1762,7 @@ fn dialog_card_owned(title: String, w: f32) -> gpui::Div {
         .w(px(w))
         .flex()
         .flex_col()
-        .rounded(px(12.))
+        .rounded(px(10.8))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
@@ -1787,7 +1787,7 @@ fn desc_owned(s: String) -> gpui::Div {
 }
 
 fn error_box(e: String) -> gpui::Div {
-    div().px(px(12.)).py(px(8.)).rounded(px(8.)).bg(t::bad().alpha(0.1)).child(sans(12.).text_color(t::bad()).child(e))
+    div().px(px(12.)).py(px(8.)).rounded(px(8.4)).bg(t::bad().alpha(0.1)).child(sans(12.).text_color(t::bad()).child(e))
 }
 
 fn labeled(label: &'static str, content: impl IntoElement) -> gpui::Div {
@@ -1795,7 +1795,7 @@ fn labeled(label: &'static str, content: impl IntoElement) -> gpui::Div {
 }
 
 fn field_box(input: Entity<TextInput>) -> gpui::Div {
-    div().h(px(34.)).px(px(10.)).flex().items_center().rounded(px(8.)).bg(gpui::rgb(0x08080a)).border_1().border_color(t::border()).font_family(t::MONO).text_size(px(12.)).child(input)
+    div().h(px(34.)).px(px(10.)).flex().items_center().rounded(px(8.4)).bg(crate::theme::deep()).border_1().border_color(t::border()).font_family(t::MONO).text_size(px(12.)).child(input)
 }
 
 /// Pulsing placeholders shown while the repo list loads (FormSkeleton).

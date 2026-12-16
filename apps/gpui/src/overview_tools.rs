@@ -257,14 +257,14 @@ impl OverviewTools {
                 .gap(px(5.))
                 .px(px(10.))
                 .py(px(4.))
-                .rounded(px(5.))
+                .rounded(px(4.8))
                 .bg(bg)
                 .border_1()
                 .border_color(line)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .child(icon(ic, 12., fg))
-                .child(sans(11.5).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(label))
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(label))
         };
         div()
             .flex()
@@ -351,11 +351,11 @@ impl OverviewTools {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().size(px(30.)).rounded(px(9.)).flex().items_center().justify_center().bg(t::white_a(0x14)).child(icon("git-pull-request", 16., t::fg())))
+                    .child(div().size(px(30.)).rounded(px(8.4)).flex().items_center().justify_center().bg(t::white_a(0x14)).child(icon("git-pull-request", 16., t::fg())))
                     .child(sans(16.).font_weight(FontWeight::BOLD).child("Pending PRs")),
             )
             .child(mono(11.).text_color(t::fg3()).child(format!("{} opened by Rigel", rows.len())));
-        let mut card = div().flex().flex_col().rounded(px(8.)).overflow_hidden().bg(t::elevated()).border_1().border_color(t::border()).child(header);
+        let mut card = div().flex().flex_col().rounded(px(8.4)).overflow_hidden().bg(t::elevated()).border_1().border_color(t::border()).child(header);
         if rows.is_empty() {
             return card
                 .child(
@@ -368,7 +368,7 @@ impl OverviewTools {
                         .child(div().size(px(46.)).rounded_full().flex().items_center().justify_center().bg(t::accent_dim()).child(icon("git-pull-request", 22., t::accent())))
                         .child(sans(15.).font_weight(FontWeight::SEMIBOLD).child("No open pull requests"))
                         .child(
-                            sans(12.5)
+                            sans(13.)
                                 .max_w(px(320.))
                                 .text_center()
                                 .text_color(t::fg2())
@@ -384,7 +384,7 @@ impl OverviewTools {
             let shown = state.map(PrState::word).or(row.failed.then_some("failed"));
             let tint = match shown {
                 Some("open") => t::warn(),
-                Some("merged") => gpui::rgb(0xa855f7),
+                Some("merged") => crate::theme::violet(),
                 Some("failed") => t::bad(),
                 _ => t::fg2(),
             };
@@ -394,7 +394,7 @@ impl OverviewTools {
                 Origin::Agent => ("bot", "AGENT"),
             };
             let label = format!("{}{}", row.repo_slug, row.number.map(|n| format!(" #{n}")).unwrap_or_default());
-            let title = sans(13.5).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(label);
+            let title = sans(14.).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(label);
             let title_el: AnyElement = match row.pr_url.clone() {
                 Some(u) => title.id(SharedString::from(format!("ov-pr-link-{i}"))).cursor_pointer().hover(|s| s.underline()).on_click(move |_, _, cx| cx.open_url(&u)).into_any_element(),
                 None => title.into_any_element(),
@@ -450,7 +450,7 @@ impl OverviewTools {
                                                 .gap(px(6.))
                                                 .px(px(8.))
                                                 .py(px(2.))
-                                                .rounded(px(4.))
+                                                .rounded(px(4.8))
                                                 .bg(t::white_a(0x0d))
                                                 .child(icon(origin_icon, 10., t::fg3()))
                                                 .child(mono(10.).text_color(t::fg3()).child(origin)),
@@ -510,7 +510,7 @@ impl OverviewTools {
             .flex_col()
             .gap(px(12.))
             .p(px(20.))
-            .rounded(px(10.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -547,7 +547,7 @@ impl OverviewTools {
                 .id("ov-purge-backdrop")
                 .absolute()
                 .inset_0()
-                .bg(gpui::rgba(0x00000099))
+                .bg(crate::theme::black_a(0x99))
                 .flex()
                 .justify_center()
                 .items_start()

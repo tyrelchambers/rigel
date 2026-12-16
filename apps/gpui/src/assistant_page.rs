@@ -437,7 +437,7 @@ impl AssistantPage {
             .max_h(px(280.))
             .overflow_y_scroll()
             .py(px(4.))
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -548,7 +548,7 @@ impl AssistantPage {
             .gap(px(16.))
             .px(px(18.))
             .py(px(14.))
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border());
@@ -634,11 +634,11 @@ impl AssistantPage {
                             .gap(px(6.))
                             .h(px(28.))
                             .px(px(12.))
-                            .rounded(px(4.))
+                            .rounded(px(4.8))
                             .cursor_pointer()
                             .bg(if on { t::white_a(0x14) } else { t::transparent() })
-                            .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
-                            .children(badge.filter(|n| *n > 0).map(|n| mono(10.).font_weight(FontWeight::SEMIBOLD).px(px(5.)).rounded(px(8.)).bg(t::white_a(0x14)).text_color(t::fg2()).child(n.to_string())))
+                            .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
+                            .children(badge.filter(|n| *n > 0).map(|n| mono(10.).font_weight(FontWeight::SEMIBOLD).px(px(5.)).rounded(px(8.4)).bg(t::white_a(0x14)).text_color(t::fg2()).child(n.to_string())))
                             .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx))),
                     );
                 }
@@ -649,7 +649,7 @@ impl AssistantPage {
 
     fn render_content(&mut self, d: &Rc<Derived>, phase: Phase, cx: &mut Context<Self>) -> AnyElement {
         match phase {
-            Phase::Loading => div().flex().flex_col().gap(px(12.)).children((0..3).map(|_| div().h(px(84.)).rounded(px(8.)).bg(t::white_a(0x0a)))).into_any_element(),
+            Phase::Loading => div().flex().flex_col().gap(px(12.)).children((0..3).map(|_| div().h(px(84.)).rounded(px(8.4)).bg(t::white_a(0x0a)))).into_any_element(),
             Phase::Install => self.render_install(d, cx),
             Phase::Ready => {
                 let needs_state = matches!(self.tab, Tab::Overview | Tab::Needs | Tab::Alerts | Tab::AutoFix | Tab::Activity);
@@ -711,7 +711,7 @@ impl AssistantPage {
                     .gap(px(12.))
                     .px(px(24.))
                     .py(px(32.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::elevated())
                     .border_1()
                     .border_color(t::border())
@@ -829,7 +829,7 @@ impl AssistantPage {
                         .gap(px(12.))
                         .p(px(14.))
                         .when(!detail.is_empty(), |d| d.child(log_block(label, detail)))
-                        .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(4.)).rounded(px(4.)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).child(icon("box", 12., t::fg3())).child(mono(11.).text_color(t::fg2()).child(format!("{} / {}", fp.namespace, fp.name)))))
+                        .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(4.)).rounded(px(4.8)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).child(icon("box", 12., t::fg3())).child(mono(11.).text_color(t::fg2()).child(format!("{} / {}", fp.namespace, fp.name)))))
                         .child(div().flex().child(ui::button(eid(format!("as-rep-open-{i}")), None, format!("Open in {panel_name}")).child(icon("arrow-right", 14., t::fg())).on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(AssistantEvent::OpenIn(panel, Some(tns.clone()), Some((kind, (tns.clone(), tname.clone())))));
                         })))),
@@ -911,16 +911,16 @@ impl AssistantPage {
             .when(open, |d| d.border_b_1().border_color(t::border()))
             .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., if can_expand { t::fg3() } else { t::transparent() }))
             .child(icon(st_icon, 14., st_color))
-            .children(parsed.as_ref().map(|p| mono(12.).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).text_color(t::fg3()).child(p.namespace.clone())))
+            .children(parsed.as_ref().map(|p| mono(12.).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).text_color(t::fg3()).child(p.namespace.clone())))
             .child(mono(13.).flex_none().font_weight(FontWeight::SEMIBOLD).child(name))
-            .child(mono(10.).flex_none().font_weight(FontWeight::MEDIUM).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(cond_color.alpha(0.12)).text_color(cond_color).child(condition));
+            .child(mono(10.).flex_none().font_weight(FontWeight::MEDIUM).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(cond_color.alpha(0.12)).text_color(cond_color).child(condition));
         header = if !open && !preview.is_empty() {
-            header.child(sans(10.5).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg3()).child(preview))
+            header.child(sans(11.).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg3()).child(preview))
         } else {
             header.child(div().flex_1())
         };
         if let Some(l) = m::actor_label(e.actor.as_deref()) {
-            header = header.child(mono(9.5).flex_none().px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(l.to_uppercase()));
+            header = header.child(mono(10.).flex_none().px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(l.to_uppercase()));
         }
         if !e.tier.is_empty() {
             header = header.child(
@@ -931,10 +931,10 @@ impl AssistantPage {
                     .gap(px(6.))
                     .px(px(8.))
                     .py(px(2.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .bg(t::white_a(0x0d))
                     .child(div().size(px(4.)).rounded_full().bg(t::fg3()))
-                    .child(mono(9.5).text_color(t::fg3()).child(m::tier_label(&e.tier).to_uppercase())),
+                    .child(mono(10.).text_color(t::fg3()).child(m::tier_label(&e.tier).to_uppercase())),
             );
         }
         header = header.child(mono(12.).flex_none().text_color(t::fg3()).child(m::relative_time(&e.at, chrono::Utc::now())));
@@ -971,7 +971,7 @@ impl AssistantPage {
                         .flex()
                         .flex_col()
                         .gap(px(8.))
-                        .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::accent().alpha(0.1)).child(icon("rigel", 12., t::accent())).child(mono(9.5).text_color(t::accent()).child("AI ANALYSIS"))))
+                        .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::accent().alpha(0.1)).child(icon("rigel", 12., t::accent())).child(mono(10.).text_color(t::accent()).child("AI ANALYSIS"))))
                         .child(crate::chat::markdown(&format!("as-syn-{id}"), &synopsis)),
                 );
             }
@@ -1067,7 +1067,7 @@ impl AssistantPage {
                 };
                 let (bg, fg) = match kind {
                     "Deployment" | "Pod" => (t::accent().alpha(0.12), t::accent()),
-                    "ServiceAccount" | "ClusterRole" | "ClusterRoleBinding" => (gpui::rgb(0xa855f7).alpha(0.12), gpui::rgb(0xc084fc)),
+                    "ServiceAccount" | "ClusterRole" | "ClusterRoleBinding" => (crate::theme::violet().alpha(0.12), gpui::rgb(0xc084fc)),
                     "Secret" => (t::warn().alpha(0.12), t::warn()),
                     _ => (t::white_a(0x12), t::fg2()),
                 };
@@ -1088,7 +1088,7 @@ impl AssistantPage {
                         .hover(|s| s.border_color(t::border_strong()).bg(t::white_a(0x05)))
                         .child(div().size(px(7.)).flex_none().rounded_full().bg(dot))
                         .child(mono(10.).flex_none().font_weight(FontWeight::MEDIUM).px(px(8.)).py(px(3.)).rounded(px(2.)).bg(bg).text_color(fg).child(kind))
-                        .child(mono(11.5).min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(name.clone()))
+                        .child(mono(12.).min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(name.clone()))
                         .child(div().flex_1())
                         .child(icon("arrow-up-right", 15., t::fg3()))
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::OpenIn(panel, open_ns.clone(), None)))),
@@ -1233,7 +1233,7 @@ impl AssistantPage {
                 .child(div().flex().items_center().gap(px(16.)).children(self.see_all_link(audit.len(), cx)).child(clear)),
         );
         if audit.is_empty() {
-            col = col.child(div().px(px(24.)).py(px(32.)).rounded(px(8.)).bg(t::elevated()).border_1().border_color(t::border()).flex().justify_center().child(sans(13.).text_color(t::fg3()).child("No activity yet.")));
+            col = col.child(div().px(px(24.)).py(px(32.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border()).flex().justify_center().child(sans(13.).text_color(t::fg3()).child("No activity yet.")));
         } else {
             let mut list = div().flex().flex_col().gap(px(12.));
             for e in audit.iter().skip(start).take(PAGE) {
@@ -1307,7 +1307,7 @@ impl AssistantPage {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(mono(10.).font_weight(FontWeight::MEDIUM).px(px(6.)).py(px(2.)).rounded(px(3.)).bg(if color == t::fg3() { t::white_a(0x0d) } else { color.alpha(0.15) }).text_color(color).child(p.reason.clone().unwrap_or_else(|| p.phase.to_string())))
+                            .child(mono(10.).font_weight(FontWeight::MEDIUM).px(px(6.)).py(px(2.)).rounded(px(3.6)).bg(if color == t::fg3() { t::white_a(0x0d) } else { color.alpha(0.15) }).text_color(color).child(p.reason.clone().unwrap_or_else(|| p.phase.to_string())))
                             .child(mono(10.).text_color(t::fg3()).child(format!("{} restart{}", p.restarts, if p.restarts == 1 { "" } else { "s" }))),
                     )
             }
@@ -1370,11 +1370,11 @@ pub fn uuid() -> String {
 }
 
 pub fn card() -> gpui::Div {
-    div().p(px(12.)).rounded(px(8.)).bg(t::elevated()).border_1().border_color(t::border())
+    div().p(px(12.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border())
 }
 
 pub fn bar(w: f32, h: f32) -> AnyElement {
-    div().w(px(w)).h(px(h)).rounded(px(4.)).bg(t::white_a(0x0d)).into_any_element()
+    div().w(px(w)).h(px(h)).rounded(px(4.8)).bg(t::white_a(0x0d)).into_any_element()
 }
 
 pub fn primary_button(id: impl Into<ElementId>, label: &str, enabled: bool) -> gpui::Stateful<gpui::Div> {
@@ -1415,14 +1415,14 @@ fn status_pill(enabled: bool) -> gpui::Div {
         .font_weight(FontWeight::MEDIUM)
         .px(px(6.))
         .py(px(2.))
-        .rounded(px(3.))
+        .rounded(px(3.6))
         .bg(if enabled { t::ok().alpha(0.15) } else { t::white_a(0x0d) })
         .text_color(if enabled { t::ok() } else { t::fg3() })
         .child(if enabled { "active" } else { "paused" })
 }
 
 pub fn pill(text: &str, color: Rgba) -> gpui::Div {
-    mono(10.).flex_none().px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0f)).text_color(color).child(text.to_string())
+    mono(10.).flex_none().px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0f)).text_color(color).child(text.to_string())
 }
 
 fn banner(id: &'static str, ic: &'static str, color: Rgba, text: String) -> gpui::Stateful<gpui::Div> {
@@ -1432,7 +1432,7 @@ fn banner(id: &'static str, ic: &'static str, color: Rgba, text: String) -> gpui
         .items_center()
         .gap(px(8.))
         .p(px(12.))
-        .rounded(px(8.))
+        .rounded(px(8.4))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border())
@@ -1457,7 +1457,7 @@ pub fn section_header(ic: &'static str, title: String, title_el: Option<AnyEleme
                 .min_w(px(0.))
                 .items_center()
                 .gap(px(10.))
-                .child(div().size(px(30.)).flex_none().rounded(px(8.)).flex().items_center().justify_center().bg(t::accent().alpha(0.15)).child(icon(ic, 16., t::accent())))
+                .child(div().size(px(30.)).flex_none().rounded(px(8.4)).flex().items_center().justify_center().bg(t::accent().alpha(0.15)).child(icon(ic, 16., t::accent())))
                 .child(
                     div()
                         .flex()
@@ -1486,7 +1486,7 @@ fn log_block(label: String, detail: &str) -> AnyElement {
         } else {
             t::fg2()
         };
-        lines = lines.child(mono(10.5).line_height(px(16.)).text_color(color).child(if l.is_empty() { " ".to_string() } else { l.to_string() }));
+        lines = lines.child(mono(11.).line_height(px(16.)).text_color(color).child(if l.is_empty() { " ".to_string() } else { l.to_string() }));
     }
     div()
         .flex()
@@ -1507,7 +1507,7 @@ fn log_block(label: String, detail: &str) -> AnyElement {
                 .border_b_1()
                 .border_color(t::white_a(0x0d))
                 .child(div().size(px(6.)).rounded_full().bg(t::bad()))
-                .child(mono(9.5).text_color(t::fg3()).child(label.to_uppercase())),
+                .child(mono(10.).text_color(t::fg3()).child(label.to_uppercase())),
         )
         .child(lines)
         .into_any_element()

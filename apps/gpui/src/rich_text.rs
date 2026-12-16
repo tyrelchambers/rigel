@@ -36,7 +36,7 @@ impl RichText {
             text,
             links: Rc::new(Vec::new()),
             order: 0,
-            selection: gpui::rgba(0x38bdf84d).into(),
+            selection: crate::theme::accent_a(0x4d).into(),
         }
     }
 

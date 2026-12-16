@@ -237,7 +237,7 @@ impl AssistantPage {
 
 /// The tabs' card: elevated surface, hairline border, 22px padding.
 pub fn panel() -> gpui::Div {
-    div().flex().flex_col().p(px(22.)).rounded(px(8.)).bg(t::elevated()).border_1().border_color(t::border())
+    div().flex().flex_col().p(px(22.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border())
 }
 
 /// Card heading: 16px title over a 12px tertiary subtitle.
@@ -299,7 +299,7 @@ pub fn info_line(text: impl Into<String>) -> gpui::Div {
 
 /// A header close button for the dialogs.
 pub fn close_x(id: &'static str) -> gpui::Stateful<gpui::Div> {
-    div().id(id).flex().flex_none().items_center().justify_center().size(px(30.)).rounded(px(8.)).bg(t::white_a(0x0d)).cursor_pointer().hover(|s| s.bg(t::white_a(0x14))).child(icon("x", 16., t::fg2()))
+    div().id(id).flex().flex_none().items_center().justify_center().size(px(30.)).rounded(px(8.4)).bg(t::white_a(0x0d)).cursor_pointer().hover(|s| s.bg(t::white_a(0x14))).child(icon("x", 16., t::fg2()))
 }
 
 /// Dialog header: icon tile, title and description, close button.
@@ -314,7 +314,7 @@ pub fn dialog_title(ic: &'static str, title: String, desc: Option<String>, close
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(div().size(px(36.)).flex_none().rounded(px(9.)).flex().items_center().justify_center().bg(t::accent_dim()).child(icon(ic, 18., t::accent())))
+                .child(div().size(px(36.)).flex_none().rounded(px(8.4)).flex().items_center().justify_center().bg(t::accent_dim()).child(icon(ic, 18., t::accent())))
                 .child(div().flex().flex_col().gap(px(3.)).child(sans(18.).font_weight(FontWeight::BOLD).child(title)).children(desc.map(|d| sans(12.).text_color(t::fg3()).child(d)))),
         )
         .child(close)

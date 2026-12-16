@@ -40,3 +40,20 @@ pub const FONTS: [&[u8]; 9] = [
     include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
     include_bytes!("../assets/fonts/Geist-Bold.ttf"),
 ];
+
+// Tints and one-off shades that used to be inlined across the app.
+pub fn accent_a(a: u8) -> Rgba { rgba(0x38bdf800 | a as u32) }
+pub fn ok_a(a: u8) -> Rgba { rgba(0x10b98100 | a as u32) }
+pub fn warn_a(a: u8) -> Rgba { rgba(0xf59e0b00 | a as u32) }
+pub fn bad_a(a: u8) -> Rgba { rgba(0xef444400 | a as u32) }
+pub fn black_a(a: u8) -> Rgba { rgba(a as u32) }
+/// red-400 / amber-400: error and warning text on dark tinted fills.
+pub fn bad_soft() -> Rgba { rgb(0xf87171) }
+pub fn warn_soft() -> Rgba { rgb(0xfbbf24) }
+/// Below sunken: terminal and log backgrounds.
+pub fn deep() -> Rgba { rgb(0x08080a) }
+/// zinc-900: menus and tooltips raised over the surface.
+pub fn raised() -> Rgba { rgb(0x18181b) }
+pub fn violet() -> Rgba { rgb(0xa855f7) }
+/// zinc-500: quiet link text.
+pub fn fg_muted() -> Rgba { rgb(0x71717a) }

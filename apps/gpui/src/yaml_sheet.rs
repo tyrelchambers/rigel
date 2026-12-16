@@ -254,7 +254,7 @@ impl YamlSheet {
         }
         actions = actions.child(ui::icon_button("yaml-close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| this.close(cx))));
 
-        let frame = || div().h(px(560.)).rounded(px(8.)).border_1().border_color(t::border()).overflow_hidden();
+        let frame = || div().h(px(560.)).rounded(px(8.4)).border_1().border_color(t::border()).overflow_hidden();
         let content: AnyElement = match (&self.state, self.editing) {
             (State::Loading, _) => div().py(px(40.)).flex().justify_center().child(sans(13.).text_color(t::fg2()).child("Loading…")).into_any_element(),
             (State::Failed(e), _) => div()
@@ -262,7 +262,7 @@ impl YamlSheet {
                 .max_h(px(560.))
                 .overflow_y_scroll()
                 .p(px(12.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .bg(t::bad().alpha(0.1))
                 .child(mono(11.).text_color(t::bad()).child(e.clone()))
                 .into_any_element(),
@@ -274,7 +274,7 @@ impl YamlSheet {
             .max_w(relative(0.94))
             .flex()
             .flex_col()
-            .rounded(px(12.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
@@ -301,7 +301,7 @@ impl YamlSheet {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(gpui::rgba(0x00000099))
+                .bg(crate::theme::black_a(0x99))
                 .occlude()
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
                 .child(div().id("yaml-card").flex().flex_col().max_h(relative(0.92)).occlude().on_click(|_, _, cx| cx.stop_propagation()).child(card))

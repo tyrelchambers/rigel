@@ -174,7 +174,7 @@ impl RigelApp {
                 div()
                     .flex()
                     .items_center()
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .overflow_hidden()
                     .bg(t::sunken())
                     .border_1()
@@ -417,7 +417,7 @@ impl RigelApp {
                             .flex_col()
                             .gap(px(12.))
                             .p(px(14.))
-                            .rounded(px(12.))
+                            .rounded(px(10.8))
                             .bg(t::elevated())
                             .border_1()
                             .border_color(if is { t::accent() } else { t::border() })
@@ -515,7 +515,7 @@ impl RigelApp {
                         .justify_between()
                         .px(px(12.))
                         .py(px(10.))
-                        .rounded(px(8.))
+                        .rounded(px(8.4))
                         .bg(t::sunken())
                         .border_1()
                         .border_color(if open { t::accent() } else { t::border_strong() })
@@ -530,7 +530,7 @@ impl RigelApp {
                         })),
                 );
             if open {
-                let mut list = div().id(pid("param-list", i)).flex().flex_col().max_h(px(220.)).overflow_y_scroll().p(px(4.)).rounded(px(8.)).bg(t::elevated()).border_1().border_color(t::border_strong());
+                let mut list = div().id(pid("param-list", i)).flex().flex_col().max_h(px(220.)).overflow_y_scroll().p(px(4.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border_strong());
                 for (j, o) in field.options.iter().enumerate() {
                     let v = o.clone();
                     list = list.child(
@@ -599,7 +599,7 @@ impl RigelApp {
                 .flex()
                 .items_start()
                 .gap(px(12.))
-                .child(div().flex().flex_none().items_center().justify_center().size(px(36.)).rounded(px(8.)).bg(t::elevated()).child(icon("shield-alert", 19., t::bad())))
+                .child(div().flex().flex_none().items_center().justify_center().size(px(36.)).rounded(px(8.4)).bg(t::elevated()).child(icon("shield-alert", 19., t::bad())))
                 .child(head_text),
         );
         if let Some(h) = hint {
@@ -614,7 +614,7 @@ impl RigelApp {
                         .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).line_height(px(18.)).child(*s)),
                 );
             }
-            col = col.child(div().flex().flex_col().gap(px(11.)).p(px(14.)).rounded(px(12.)).bg(t::elevated()).border_1().border_color(t::border()).child(mono(11.).text_color(t::fg3()).child("HOW TO FIX")).child(steps));
+            col = col.child(div().flex().flex_col().gap(px(11.)).p(px(14.)).rounded(px(10.8)).bg(t::elevated()).border_1().border_color(t::border()).child(mono(11.).text_color(t::fg3()).child("HOW TO FIX")).child(steps));
         }
         let err2 = error.clone();
         let mut details = div().flex().flex_col().gap(px(8.)).child(
@@ -651,7 +651,7 @@ impl RigelApp {
                 ),
         );
         if f.show_details {
-            details = details.child(div().px(px(12.)).py(px(10.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border()).child(mono(11.).text_color(t::fg2()).line_height(px(16.)).child(error)));
+            details = details.child(div().px(px(12.)).py(px(10.)).rounded(px(8.4)).bg(t::sunken()).border_1().border_color(t::border()).child(mono(11.).text_color(t::fg2()).line_height(px(16.)).child(error)));
         }
         col.child(details).child(
             div()
@@ -680,7 +680,7 @@ impl RigelApp {
                         .items_center()
                         .px(px(14.))
                         .py(px(11.))
-                        .rounded(px(10.))
+                        .rounded(px(10.8))
                         .bg(t::elevated())
                         .border_1()
                         .border_color(t::border())
@@ -732,7 +732,7 @@ impl RigelApp {
                                 .gap(px(6.))
                                 .px(px(18.))
                                 .py(px(11.))
-                                .rounded(px(9.))
+                                .rounded(px(8.4))
                                 .bg(t::accent())
                                 .text_color(t::inverse())
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -749,7 +749,7 @@ impl RigelApp {
                                 .gap(px(6.))
                                 .px(px(18.))
                                 .py(px(11.))
-                                .rounded(px(9.))
+                                .rounded(px(8.4))
                                 .bg(t::elevated())
                                 .border_1()
                                 .border_color(t::border())
@@ -771,7 +771,7 @@ impl RigelApp {
                             div()
                                 .flex()
                                 .items_center()
-                                .rounded(px(7.))
+                                .rounded(px(6.))
                                 .overflow_hidden()
                                 .bg(t::sunken())
                                 .border_1()
@@ -807,7 +807,7 @@ impl RigelApp {
                     .items_center()
                     .px(px(10.))
                     .py(px(8.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::surface())
                     .border_1()
                     .border_color(t::border_strong())
@@ -973,7 +973,7 @@ impl RigelApp {
                     .flex_col()
                     .gap(px(4.))
                     .p(px(12.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .bg(t::warn().alpha(0.1))
                     .border_1()
                     .border_color(t::warn().alpha(0.35))
@@ -984,7 +984,7 @@ impl RigelApp {
             );
         }
         // Tool: both always listed and selectable.
-        let mut seg = div().flex().w_full().gap(px(4.)).p(px(4.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border());
+        let mut seg = div().flex().w_full().gap(px(4.)).p(px(4.)).rounded(px(8.4)).bg(t::sunken()).border_1().border_color(t::border());
         for tool in [Tool::Kind, Tool::K3d] {
             let sel = c.tool == tool;
             seg = seg.child(
@@ -1052,7 +1052,7 @@ impl RigelApp {
                 div()
                     .flex()
                     .flex_col()
-                    .rounded(px(10.))
+                    .rounded(px(10.8))
                     .overflow_hidden()
                     .bg(t::sunken())
                     .border_1()
@@ -1122,7 +1122,7 @@ impl RigelApp {
                     })),
             );
             if c.version_open {
-                let mut list = div().flex().flex_col().p(px(4.)).rounded(px(8.)).bg(t::elevated()).border_1().border_color(t::border_strong());
+                let mut list = div().flex().flex_col().p(px(4.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border_strong());
                 for (i, v) in cc::K8S_VERSIONS.iter().enumerate() {
                     let id = v.0;
                     list = list.child(ui::menu_item(pid("cc-ver", i), None, v.1, false, id == c.version).on_click(cx.listener(move |this, _, _, cx| {
@@ -1188,7 +1188,7 @@ impl RigelApp {
             .flex()
             .items_center()
             .justify_between()
-            .rounded(px(10.))
+            .rounded(px(10.8))
             .overflow_hidden()
             .bg(t::sunken())
             .border_1()

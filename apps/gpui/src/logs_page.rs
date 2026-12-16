@@ -796,7 +796,7 @@ impl LogsPage {
                     .text_color(t::fg2())
                     .px(px(9.))
                     .py(px(2.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .bg(t::white_a(0x0d))
                     .border_1()
                     .border_color(t::border())
@@ -818,7 +818,7 @@ impl LogsPage {
                     .justify_center()
                     .items_center()
                     .py(px(7.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .cursor_pointer()
                     .when(on, |d| d.bg(t::white_a(0x14)))
                     .child(
@@ -865,8 +865,8 @@ impl LogsPage {
                             let it = this.items.get(ix)?.clone();
                             let on = selected.as_ref().is_some_and(|s| s.same(&it));
                             let (pill_bg, pill_fg) = match it.health {
-                                Health::Running => (rgba(0x10b98124), t::ok()),
-                                Health::Degraded => (rgba(0xf59e0b29), t::warn()),
+                                Health::Running => (crate::theme::ok_a(0x24), t::ok()),
+                                Health::Degraded => (crate::theme::warn_a(0x29), t::warn()),
                                 Health::Stopped => (t::white_a(0x0d), t::fg3()),
                             };
                             let it2 = it.clone();
@@ -878,12 +878,11 @@ impl LogsPage {
                                         .flex()
                                         .items_center()
                                         .overflow_hidden()
-                                        .rounded(px(4.))
+                                        .rounded(px(4.8))
                                         .border_1()
                                         .cursor_pointer()
-                                        .when(on, |d| d.border_color(rgba(0x38bdf859)).bg(t::accent_dim()))
+                                        .when(on, |d| d.border_color(t::accent_line()).bg(t::accent_dim()))
                                         .when(!on, |d| d.border_color(t::transparent()).hover(|s| s.bg(t::white_a(0x0a))))
-                                        .child(div().w(px(3.)).h_full().flex_none().bg(it.health.color()))
                                         .child(
                                             div()
                                                 .flex()
@@ -909,7 +908,7 @@ impl LogsPage {
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .px(px(8.))
                                                         .py(px(2.))
-                                                        .rounded(px(4.))
+                                                        .rounded(px(4.8))
                                                         .bg(pill_bg)
                                                         .text_color(pill_fg)
                                                         .child(it.status.clone()),
@@ -995,7 +994,7 @@ impl LogsPage {
                     .text_color(t::fg3())
                     .px(px(8.))
                     .py(px(2.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .border_1()
                     .border_color(t::border())
                     .bg(t::white_a(0x0a))
@@ -1028,7 +1027,7 @@ impl LogsPage {
             .py(px(7.))
             .rounded(px(6.))
             .border_1()
-            .when(following, |d| d.border_color(rgba(0x10b98166)).bg(rgba(0x10b9811f)))
+            .when(following, |d| d.border_color(crate::theme::ok_a(0x66)).bg(crate::theme::ok_a(0x1f)))
             .when(!following, |d| d.border_color(t::border_strong()).hover(|s| s.bg(t::white_a(0x0a))))
             .when(self.previous, |d| d.opacity(0.45))
             .when(!self.previous, |d| d.cursor_pointer())
@@ -1209,19 +1208,21 @@ impl LogsPage {
                 chips = chips.child(
                     div()
                         .id(("logs-pod", p as usize))
-                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
                         .flex_none()
                         .max_w(px(150.))
                         .overflow_hidden()
                         .rounded_full()
                         .border_1()
-                        .pl(px(9.))
+                        .pl(px(8.))
                         .pr(px(8.))
                         .py(px(1.))
                         .cursor_pointer()
-                        .when(on, |d| d.border_color(rgba(0x38bdf866)).bg(t::accent_dim()))
+                        .when(on, |d| d.border_color(crate::theme::accent_a(0x66)).bg(t::accent_dim()))
                         .when(!on, |d| d.border_color(t::border()))
-                        .child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(pod_color(&name)))
+                        .child(div().size(px(6.)).flex_none().rounded_full().bg(pod_color(&name)))
                         .child(mono(11.).truncate().text_color(if on { t::fg() } else { t::fg3() }).child(short_id(&name).to_string()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.isolated = if this.isolated == Some(p) { None } else { Some(p) };
@@ -1241,8 +1242,8 @@ impl LogsPage {
                 .gap(px(8.))
                 .whitespace_nowrap()
                 .child(mono(11.).text_color(t::fg3()).child(format!("{} / {} lines", thousands(self.visible.len()), thousands(total))))
-                .when(self.errors > 0, |d| d.child(mono(11.).text_color(rgb(0xf87171)).child(format!("{} err", thousands(self.errors)))))
-                .when(total >= MAX_LINES, |d| d.child(mono(11.).px(px(4.)).rounded(px(4.)).bg(rgba(0xf59e0b29)).text_color(t::warn()).child("buffer full")))
+                .when(self.errors > 0, |d| d.child(mono(11.).text_color(crate::theme::bad_soft()).child(format!("{} err", thousands(self.errors)))))
+                .when(total >= MAX_LINES, |d| d.child(mono(11.).px(px(4.)).rounded(px(4.8)).bg(crate::theme::warn_a(0x29)).text_color(t::warn()).child("buffer full")))
                 .when(self.dropped > 0, |d| d.child(mono(11.).text_color(t::warn()).child(format!("paused · {} dropped", thousands(self.dropped as usize)))))
                 .into_any_element()
         };
@@ -1271,8 +1272,8 @@ impl LogsPage {
         let id = l.id;
         let expanded = self.expanded.contains(&id);
         let (label, badge_bg, badge_fg, text_fg) = match l.level {
-            Some(Level::Error) => ("ERROR", rgba(0xef444429), rgb(0xf87171), rgb(0xf87171)),
-            Some(Level::Warn) => ("WARN", rgba(0xf59e0b29), rgb(0xfbbf24), rgb(0xfbbf24)),
+            Some(Level::Error) => ("ERROR", crate::theme::bad_a(0x29), crate::theme::bad_soft(), crate::theme::bad_soft()),
+            Some(Level::Warn) => ("WARN", crate::theme::warn_a(0x29), crate::theme::warn_soft(), crate::theme::warn_soft()),
             Some(Level::Info) => ("INFO", t::accent_dim(), rgb(0x7dd3fc), t::fg2()),
             Some(Level::Debug) => ("DEBUG", t::white_a(0x0d), t::fg3(), t::fg2()),
             None => ("LOG", t::white_a(0x0d), t::fg3(), t::fg2()),
@@ -1326,7 +1327,7 @@ impl LogsPage {
                     .mt(px(1.5))
                     .w(px(52.))
                     .h(px(15.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .bg(badge_bg)
                     .child(div().text_size(px(10.5)).line_height(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(badge_fg).child(label)),
             )
@@ -1463,7 +1464,7 @@ impl LogsPage {
                         .flex_none()
                         .px(px(20.))
                         .py(px(8.))
-                        .bg(rgba(0xef44441a))
+                        .bg(crate::theme::bad_a(0x1a))
                         .border_b_1()
                         .border_color(t::border())
                         .text_color(t::bad())
@@ -1476,7 +1477,7 @@ impl LogsPage {
                         .flex_none()
                         .px(px(20.))
                         .py(px(6.))
-                        .bg(rgba(0xf59e0b1a))
+                        .bg(crate::theme::warn_a(0x1a))
                         .border_b_1()
                         .border_color(t::border())
                         .text_color(t::warn())
@@ -1504,7 +1505,7 @@ enum Btn {
 fn icon_btn(id: &'static str, ic: &'static str, kind: Btn) -> gpui::Stateful<gpui::Div> {
     let (border, bg, fg) = match kind {
         Btn::Outline => (t::border_strong(), t::transparent(), t::fg2()),
-        Btn::Subtle => (rgba(0x38bdf84d), t::accent_dim(), t::accent()),
+        Btn::Subtle => (crate::theme::accent_a(0x4d), t::accent_dim(), t::accent()),
         Btn::Ghost => (t::transparent(), t::transparent(), t::fg2()),
     };
     div()
@@ -1520,7 +1521,7 @@ fn icon_btn(id: &'static str, ic: &'static str, kind: Btn) -> gpui::Stateful<gpu
         .bg(bg)
         .cursor_pointer()
         .hover(move |s| match kind {
-            Btn::Subtle => s.bg(rgba(0x38bdf83d)),
+            Btn::Subtle => s.bg(crate::theme::accent_a(0x3d)),
             _ => s.bg(t::white_a(0x0d)),
         })
         .child(icon(ic, 15., fg))
@@ -1552,7 +1553,7 @@ fn menu_item(id: impl Into<gpui::ElementId>, label: String, on: bool) -> gpui::S
         .gap(px(8.))
         .px(px(8.))
         .py(px(6.))
-        .rounded(px(4.))
+        .rounded(px(4.8))
         .text_color(t::fg())
         .cursor_pointer()
         .hover(|s| s.bg(t::hover()))

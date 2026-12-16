@@ -292,7 +292,7 @@ impl IssuesPage {
                     .bg(if active { t::elevated() } else { t::sunken() })
                     .cursor_pointer()
                     .child(glyph(sev, false))
-                    .child(sans(11.5).font_weight(FontWeight::BOLD).text_color(if active { t::fg() } else { t::fg2() }).child(issues::SEVERITY_LABELS[sev]))
+                    .child(sans(12.).font_weight(FontWeight::BOLD).text_color(if active { t::fg() } else { t::fg2() }).child(issues::SEVERITY_LABELS[sev]))
                     .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(if active { t::fg() } else { t::fg3() }).child(counts[sev].to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.severity = if this.severity == Some(sev) { None } else { Some(sev) };
@@ -348,7 +348,7 @@ impl IssuesPage {
                 .gap(px(10.))
                 .py(px(64.))
                 .px(px(24.))
-                .rounded(px(8.))
+                .rounded(px(8.4))
                 .border_1()
                 .border_color(t::border())
                 .bg(t::elevated())
@@ -394,7 +394,7 @@ impl IssuesPage {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t::fg3())
                             .px(px(6.))
-                            .rounded(px(3.))
+                            .rounded(px(3.6))
                             .border_1()
                             .border_color(t::border())
                             .bg(t::white_a(0x0d))
@@ -468,9 +468,9 @@ impl IssuesPage {
                             .min_w(px(0.))
                             .child(kind_badge(&lead.subject.kind, false))
                             .child(if rolled {
-                                sans(11.5).font_weight(FontWeight::BOLD).text_color(t::fg2()).child(format!("{} affected", g.members.len()))
+                                sans(12.).font_weight(FontWeight::BOLD).text_color(t::fg2()).child(format!("{} affected", g.members.len()))
                             } else {
-                                mono(11.5).text_color(t::fg2()).truncate().child(lead.subject.label())
+                                mono(12.).text_color(t::fg2()).truncate().child(lead.subject.label())
                             }),
                     ),
             )
@@ -493,7 +493,7 @@ impl IssuesPage {
                 cx.notify();
             }));
 
-        let mut card = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border()).bg(t::elevated()).overflow_hidden().child(row);
+        let mut card = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border()).bg(t::elevated()).overflow_hidden().child(row);
         if self.menu.as_ref() == Some(&key) {
             card = card.child(self.render_menu(&lead, &key, cx));
         }
@@ -668,12 +668,12 @@ impl IssuesPage {
                             .items_center()
                             .gap(px(8.))
                             .child(kind_badge(&issue.subject.kind, true))
-                            .child(mono(11.5).text_color(t::fg3()).truncate().child(issue.subject.label())),
+                            .child(mono(12.).text_color(t::fg3()).truncate().child(issue.subject.label())),
                     ),
             )
             .child(mono(11.).text_color(t::fg3()).child(issue.onset_time().map(|o| crate::model::age(Some(o.min(now)))).unwrap_or_default()))
             .child(
-                sans(11.5)
+                sans(12.)
                     .id(("iss-unmute", i))
                     .px(px(10.))
                     .py(px(6.))
@@ -700,12 +700,12 @@ fn glyph(sev: usize, dimmed: bool) -> AnyElement {
 }
 
 fn kind_badge(kind: &str, dimmed: bool) -> gpui::Div {
-    mono(9.5)
+    mono(10.)
         .flex_none()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t::fg3())
         .px(px(6.))
-        .rounded(px(3.))
+        .rounded(px(3.6))
         .border_1()
         .border_color(t::border())
         .bg(if dimmed { t::surface() } else { t::elevated() })
@@ -718,7 +718,7 @@ fn category_pill(category: &str, dimmed: bool) -> gpui::Div {
         .font_weight(FontWeight::BOLD)
         .text_color(t::fg2())
         .px(px(6.))
-        .rounded(px(3.))
+        .rounded(px(3.6))
         .border_1()
         .border_color(t::border())
         .when(!dimmed, |d| d.bg(t::white_a(0x0d)))
@@ -726,7 +726,7 @@ fn category_pill(category: &str, dimmed: bool) -> gpui::Div {
 }
 
 fn action_btn(id: &str, key: &str, label: &str, accent: bool) -> gpui::Stateful<gpui::Div> {
-    sans(11.5)
+    sans(12.)
         .id(SharedString::from(format!("{id}-{key}")))
         .flex_none()
         .px(px(12.))

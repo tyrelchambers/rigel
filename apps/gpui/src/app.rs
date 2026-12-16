@@ -43,6 +43,13 @@ mod databases_page;
 
 const ITEM_H: f32 = 46.0;
 const DRAWER_W: f32 = 480.0;
+/// A list row's padding and borders around its contents (row px 20, card
+/// border, card px 7, row pl/pr 12, row border).
+const ROW_CHROME: f32 = 2. * 20. + 2. + 2. * 7. + 2. * 12. + 2.;
+/// The least width a row's name column keeps before optional cells drop.
+const NAME_MIN: f32 = 220.;
+/// The dot, its gap, and the hover actions' slot before the cells.
+const ROW_LEAD: f32 = 8. + 16. + 3. * 24. + 16.;
 /// Assistant pane width: a little wider than Electron's 360 default, and
 /// resizable by dragging its left edge (persisted in the Rigel config dir).
 const CHAT_W: f32 = 400.0;
@@ -1048,7 +1055,8 @@ impl RigelApp {
 
     fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (store, ctx, demo) = (&self.store, self.kube_context(), self.is_demo());
-        let alarm = self.pages.issues_page.update(cx, |p, cx| p.live(store, None, &ctx, demo, cx)).iter().any(|i| i.severity == crate::issues::CRITICAL);
+        let critical = self.pages.issues_page.update(cx, |p, cx| p.live(store, None, &ctx, demo, cx)).iter().filter(|i| i.severity == crate::issues::CRITICAL).count();
+        let alarm = critical > 0;
         let ns_label = self.ns.clone().unwrap_or_else(|| "All namespaces".into());
         let controls = ui::window_controls(window);
         div()
@@ -1090,7 +1098,7 @@ impl RigelApp {
                 div().ml(px(8.)).child(
                     ui::select("ns", ns_label, 180., 28.)
                         .font_family(t::MONO)
-                        .rounded(px(4.))
+                        .rounded(px(4.8))
                         .border_color(t::border_strong())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.ns_open = !this.ns_open;
@@ -1109,14 +1117,18 @@ impl RigelApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .size(px(28.))
+                        .gap(px(6.))
+                        .h(px(28.))
+                        .px(px(10.))
                         .mr(px(12.))
                         .rounded_full()
                         .border_1()
-                        .border_color(t::warn())
-                        .bg(rgba_a(t::warn(), 0x1f))
+                        .border_color(t::bad())
+                        .bg(rgba_a(t::bad(), 0x1f))
                         .cursor_pointer()
-                        .child(icon("triangle-alert", 14., t::warn()))
+                        .hover(|s| s.bg(rgba_a(t::bad(), 0x33)))
+                        .child(icon("triangle-alert", 14., t::bad()))
+                        .child(mono(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::bad()).child(critical.to_string()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.navigate(Panel::Issues);
                             cx.notify();
@@ -1472,22 +1484,20 @@ impl RigelApp {
         let body: AnyElement = if self.items.is_empty() && self.panel == Panel::Databases && status.is_none() {
             self.databases_empty()
         } else if self.items.is_empty() && self.panel == Panel::Events {
-            div().px(px(20.)).py(px(16.)).child(sans(13.).text_color(t::fg2()).child(self.events_empty_text(status.is_some()))).into_any_element()
+            list_empty_state(self.panel.info().icon, self.events_empty_text(status.is_some()).to_string())
         } else if self.items.is_empty() {
-            div()
-                .p(px(20.))
-                .child(sans(12.).text_color(t::fg2()).child(match (self.panel, status) {
-                    (_, Some(s)) => s,
-                    (Panel::Pods, None) => crate::pods::empty_text(&self.store, self.ns.as_deref()).to_string(),
-                    _ => crate::list_empty::empty_text(self.panel, filtered),
-                }))
-                .into_any_element()
+            list_empty_state(self.panel.info().icon, match (self.panel, status) {
+                (_, Some(s)) => s,
+                (Panel::Pods, None) => crate::pods::empty_text(&self.store, self.ns.as_deref()).to_string(),
+                _ => crate::list_empty::empty_text(self.panel, filtered),
+            })
         } else {
             uniform_list(
                 "rows",
                 self.items.len(),
-                cx.processor(|this, range: std::ops::Range<usize>, _w, cx| {
-                    range.map(|ix| this.render_item(ix, cx)).collect::<Vec<_>>()
+                cx.processor(|this, range: std::ops::Range<usize>, w, cx| {
+                    let avail = this.row_width(w);
+                    range.map(|ix| this.render_item(ix, avail, cx)).collect::<Vec<_>>()
                 }),
             )
             .track_scroll(&self.list_scroll)
@@ -1508,7 +1518,14 @@ impl RigelApp {
             .into_any_element()
     }
 
-    fn render_item(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// The width a list row's contents get: the window less the rail, the chat
+    /// pane, and the row's own padding and borders.
+    fn row_width(&self, window: &Window) -> f32 {
+        let chat = if self.chat_open { self.chat_w + 1. } else { 0. };
+        f32::from(window.viewport_size().width) - 57. - chat - ROW_CHROME
+    }
+
+    fn render_item(&self, ix: usize, avail: f32, cx: &mut Context<Self>) -> AnyElement {
         match self.items[ix] {
             item @ (Item::Header(_) | Item::Section(_)) => {
                 let (label, count, collapsed): (SharedString, usize, bool) = match item {
@@ -1592,7 +1609,7 @@ impl RigelApp {
                     .when(cursor && !selected, |d| d.bg(t::hover()))
                     .hover(|s| s.bg(t::hover()))
                     .cursor_pointer()
-                    .children(view.map(|v| self.row_contents(v, badge, quick)))
+                    .children(view.map(|v| self.row_contents(v, badge, quick, avail)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| this.open_row_menu(menu_id.clone(), ev, cx)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.cursor = Some(ix);
@@ -1628,8 +1645,21 @@ impl RigelApp {
 
     /// A row: dot, name (with an optional badge) over its subtitle, the hover
     /// actions, then the page's cells.
-    fn row_contents(&self, v: RowView, badge: Option<AnyElement>, actions: Option<AnyElement>) -> impl IntoElement {
+    fn row_contents(&self, v: RowView, badge: Option<AnyElement>, actions: Option<AnyElement>, avail: f32) -> impl IntoElement {
         let narrow = self.selected.is_some();
+        let mut cells: Vec<Cell> = v.cells.into_iter().filter(|c| !narrow || c.keep_narrow()).collect();
+        // Too narrow for every column (chat open, small window): drop the
+        // optional cells right to left so the name keeps its room and the
+        // kept columns never run off the row.
+        let budget = avail - NAME_MIN - ROW_LEAD;
+        while cells.iter().map(|c| c.width() + 16.).sum::<f32>() > budget {
+            match cells.iter().rposition(|c| !c.keep_narrow()) {
+                Some(i) => {
+                    cells.remove(i);
+                }
+                None => break,
+            }
+        }
         let mut name = div()
             .flex()
             .flex_col()
@@ -1653,7 +1683,7 @@ impl RigelApp {
         }
         // Fixed-size row: a long subtitle truncates instead of pushing the columns right.
         let mut row = div().flex().flex_1().w_full().overflow_hidden().items_center().gap(px(16.)).min_w(px(0.)).child(dot(v.dot, v.hollow)).child(name).children(actions);
-        for cell in v.cells.into_iter().filter(|c| !narrow || c.keep_narrow()) {
+        for cell in cells {
             row = row.child(render_cell(cell));
         }
         row
@@ -1752,7 +1782,7 @@ impl RigelApp {
             .gap(px(12.))
             .px(px(28.))
             .py(px(10.))
-            .rounded(px(10.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border())
@@ -1782,7 +1812,7 @@ impl RigelApp {
                         .h(px(6.))
                         .rounded_full()
                         .bg(t::border())
-                        .child(div().h_full().rounded_full().w(gpui::relative(pct.clamp(0., 100.) / 100.)).bg(if pct > 85. { t::bad() } else if pct > 70. { t::warn() } else { t::accent() }))
+                        .child(div().h_full().rounded_full().w(gpui::relative(pct.clamp(0., 100.) / 100.)).bg(crate::list_parity::meter_color(pct.clamp(0., 100.) as f64 / 100.)))
                 };
                 nodes = nodes.child(
                     div()
@@ -1791,12 +1821,13 @@ impl RigelApp {
                         .gap(px(14.))
                         .child(dot(if n.ready { t::ok() } else { t::bad() }, false))
                         .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(180.)).truncate().child(n.name.clone()))
-                        .child(sans(11.).text_color(t::fg3()).w(px(28.)).child("CPU"))
-                        .child(bar(cpu_pct))
-                        .child(mono(11.).text_color(t::fg2()).w(px(40.)).child(format!("{cpu_pct:.0}%")))
-                        .child(sans(11.).text_color(t::fg3()).w(px(28.)).child("MEM"))
+                        // Memory first, like the Nodes page's meters.
+                        .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).w(px(28.)).child("MEM"))
                         .child(bar(mem_pct))
-                        .child(mono(11.).text_color(t::fg2()).w(px(40.)).child(format!("{mem_pct:.0}%"))),
+                        .child(mono(11.).text_color(t::fg2()).w(px(40.)).child(format!("{mem_pct:.0}%")))
+                        .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).w(px(28.)).child("CPU"))
+                        .child(bar(cpu_pct))
+                        .child(mono(11.).text_color(t::fg2()).w(px(40.)).child(format!("{cpu_pct:.0}%"))),
                 );
             }
         }
@@ -1890,7 +1921,7 @@ impl RigelApp {
                         .px(px(24.))
                         .pb(px(24.))
                         .child(strip)
-                        .child(card("server", "Needs attention", None, None, issue_list))
+                        .child(card("circle-alert", "Needs attention", None, None, issue_list))
                         .child(card("server", "Node overview", None, None, nodes))
                         .child(card("triangle-alert", "Recent warnings", investigate_recent, Some("Last hour"), warn_list))
                         .child(recent_card)
@@ -1913,7 +1944,7 @@ impl RigelApp {
     fn helm_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         use crate::helm_page::{Tab, tab_label};
         let cur = self.pages.helm_tools.read(cx).tab;
-        let mut bar = div().flex().items_center().gap(px(2.)).p(px(3.)).rounded(px(7.)).bg(t::sunken()).border_1().border_color(t::border());
+        let mut bar = div().flex().items_center().gap(px(2.)).p(px(3.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
         for (i, tab) in [Tab::Releases, Tab::Browse, Tab::Install].into_iter().enumerate() {
             let (ic, label) = tab_label(tab);
             let active = tab == cur;
@@ -1925,7 +1956,7 @@ impl RigelApp {
                     .gap(px(6.))
                     .h(px(28.))
                     .px(px(10.))
-                    .rounded(px(5.))
+                    .rounded(px(4.8))
                     .cursor_pointer()
                     .when(active, |d| d.bg(t::elevated()))
                     .child(icon(ic, 13., if active { t::fg() } else { t::fg2() }))
@@ -1949,6 +1980,33 @@ impl RigelApp {
 }
 
 // ── free helpers ───────────────────────────────────────────────────────────
+
+/// An empty list: the page's icon in a soft disc over one centred line, like
+/// the Logs page's placeholder, instead of a lone line in the corner.
+fn list_empty_state(ic: &'static str, text: String) -> AnyElement {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .pb(px(60.))
+        .child(
+            div()
+                .size(px(44.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(t::white_a(0x0a))
+                .border_1()
+                .border_color(t::border())
+                .child(icon(ic, 18., t::fg2())),
+        )
+        .child(sans(13.).text_color(t::fg2()).max_w(px(420.)).text_center().line_height(px(19.)).child(text))
+        .into_any_element()
+}
 
 fn rgba_a(c: Rgba, a: u8) -> Rgba {
     Rgba { a: a as f32 / 255., ..c }
@@ -1990,7 +2048,7 @@ fn render_cell(cell: Cell) -> AnyElement {
             .items_center()
             .gap(px(8.))
             .children(fraction.map(|f| databases_page::meter(f, Some(48.), 6.)))
-            .child(if fraction.is_some() { mono(10.5) } else { sans(12.) }.text_color(t::fg2()).truncate().child(text))
+            .child(if fraction.is_some() { mono(11.) } else { sans(12.) }.text_color(t::fg2()).truncate().child(text))
             .into_any_element(),
         Cell::Keep(inner) => render_cell(*inner),
         Cell::Usage { label, fraction, detail, missing } => drawers::nodes::usage_cell(label, fraction, detail, missing),
@@ -2029,7 +2087,7 @@ fn card(ic: &'static str, title: &'static str, action: Option<AnyElement>, chip:
         .flex_col()
         .gap(px(14.))
         .p(px(18.))
-        .rounded(px(10.))
+        .rounded(px(10.8))
         .bg(t::elevated())
         .border_1()
         .border_color(t::border())

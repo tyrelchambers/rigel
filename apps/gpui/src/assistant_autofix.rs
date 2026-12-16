@@ -31,7 +31,7 @@ impl AssistantPage {
                 .id(id)
                 .px(px(14.))
                 .py(px(6.))
-                .rounded(px(5.))
+                .rounded(px(4.8))
                 .cursor_pointer()
                 .bg(if active { t::accent_dim() } else { t::transparent() })
                 .child(sans(12.).when(active, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if active { t::accent() } else { t::fg3() }).child(label))
@@ -70,7 +70,7 @@ impl AssistantPage {
                     .when(max_dirty, |d| d.child(ui::button("as-af-max-save", None, "Save").on_click(cx.listener(|this, _, _, cx| this.commit_max_prs(cx))))),
             );
 
-        let mut scope = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border()).bg(t::sunken());
+        let mut scope = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border()).bg(t::sunken());
         if af.projects.is_empty() {
             scope = scope.child(sans(11.).italic().px(px(12.)).py(px(10.)).text_color(t::fg3()).child("Nothing opted in yet. Add a project below."));
         }
@@ -133,7 +133,7 @@ impl AssistantPage {
             .flex_col()
             .gap(px(14.))
             .p(px(16.))
-            .rounded(px(8.))
+            .rounded(px(8.4))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border())
@@ -312,7 +312,7 @@ impl AssistantPage {
             .child(sans(12.).line_height(px(18.)).text_color(t::fg2()).child("Point Rigel at this project's GitHub repo. It creates a GitOps source (the repo mapping) and stamps the deployment so it can open fix PRs. It won't deploy from the repo unless you set that up separately."))
             .child(field("Repository URL", &self.tabs.link_url))
             .child(div().flex().gap(px(12.)).child(field("Branch", &self.tabs.link_branch)).child(field("Manifest path (optional)", &self.tabs.link_path)))
-            .child(div().flex().items_center().gap(px(8.)).px(px(12.)).py(px(10.)).rounded(px(8.)).bg(t::accent_dim()).child(icon("info", 14., t::accent())).child(sans(11.).text_color(t::fg2()).child("Writes a rigel-git-sources entry and annotates the live deployment. No redeploy.")));
+            .child(div().flex().items_center().gap(px(8.)).px(px(12.)).py(px(10.)).rounded(px(8.4)).bg(t::accent_dim()).child(icon("info", 14., t::accent())).child(sans(11.).text_color(t::fg2()).child("Writes a rigel-git-sources entry and annotates the live deployment. No redeploy.")));
         if let Some(e) = &self.tabs.link_error {
             body = body.child(mono(11.).text_color(t::bad()).child(e.clone()));
         }

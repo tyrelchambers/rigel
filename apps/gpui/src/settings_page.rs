@@ -27,7 +27,7 @@ pub enum Tab {
 
 const TABS: [(Tab, &str, &str); 5] = [
     (Tab::Overview, "layout-dashboard", "Overview"),
-    (Tab::Agents, "sparkles", "AI agents"),
+    (Tab::Agents, "rigel", "AI agents"),
     (Tab::Channels, "radio", "Channels"),
     (Tab::Defaults, "sliders-horizontal", "App defaults"),
     (Tab::Keyboard, "terminal", "Keyboard"),
@@ -426,11 +426,11 @@ impl Settings {
                     .gap(px(6.))
                     .h(px(28.))
                     .px(px(12.))
-                    .rounded(px(4.))
+                    .rounded(px(4.8))
                     .cursor_pointer()
                     .bg(if on { t::white_a(0x14) } else { t::transparent() })
                     .child(icon(ic, 13., if on { t::fg() } else { t::fg3() }))
-                    .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
+                    .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(label))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx))),
             );
         }
@@ -475,7 +475,7 @@ impl Settings {
                             .items_center()
                             .gap(px(10.))
                             .child(sans(24.).font_weight(FontWeight::BOLD).child("Rigel"))
-                            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).px(px(8.)).py(px(2.)).rounded(px(4.)).bg(t::white_a(0x0d)).border_1().border_color(t::border()).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
+                            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0d)).border_1().border_color(t::border()).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
                     )
                     .child(sans(12.).text_color(t::fg3()).child("Native build (GPUI preview)")),
             );
@@ -512,7 +512,7 @@ impl Settings {
                         .gap(px(16.))
                         .min_h(px(112.))
                         .p(px(16.))
-                        .rounded(px(12.))
+                        .rounded(px(10.8))
                         .bg(t::elevated())
                         .border_1()
                         .border_color(if is_active { t::accent() } else { t::border() })
@@ -559,7 +559,7 @@ impl Settings {
                     .items_center()
                     .gap(px(12.))
                     .p(px(14.))
-                    .rounded(px(8.))
+                    .rounded(px(8.4))
                     .cursor_pointer()
                     .border_1()
                     .border_color(if on { t::accent() } else { t::border() })
@@ -612,7 +612,7 @@ impl Settings {
             .flex_col()
             .gap(px(18.))
             .p(px(20.))
-            .rounded(px(12.))
+            .rounded(px(10.8))
             .bg(t::elevated())
             .border_1()
             .border_color(if is_active { t::accent() } else { t::border() })
@@ -670,7 +670,7 @@ impl Settings {
                     .py(px(10.))
                     .border_b_1()
                     .border_color(t::border())
-                    .child(div().flex().flex_col().gap(px(2.)).child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(h.alias.clone())).child(mono(10.5).text_color(t::fg3()).child(format!("{}@{}:{}", h.user, h.host, h.port))))
+                    .child(div().flex().flex_col().gap(px(2.)).child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(h.alias.clone())).child(mono(11.).text_color(t::fg3()).child(format!("{}@{}:{}", h.user, h.host, h.port))))
                     .child(div().flex_1())
                     .child(switch(gpui::ElementId::Name(format!("ssh-{}", h.alias).into()), h.enabled).on_click(cx.listener(move |this, _, _, cx| this.toggle_ssh(alias.clone(), cx)))),
             );
@@ -707,11 +707,11 @@ impl Settings {
             .flex_col()
             .gap(px(16.))
             .p(px(18.))
-            .rounded(px(14.))
+            .rounded(px(13.2))
             .bg(t::elevated())
             .border_1()
             .border_color(t::border())
-            .child(div().flex().items_center().justify_between().child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Self-hosted app defaults")).child(mono(10.5).text_color(t::fg3()).px(px(8.)).py(px(4.)).rounded(px(4.)).bg(t::sunken()).border_1().border_color(t::border()).child(format!("context: {ctx}"))))
+            .child(div().flex().items_center().justify_between().child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Self-hosted app defaults")).child(mono(11.).text_color(t::fg3()).px(px(8.)).py(px(4.)).rounded(px(4.8)).bg(t::sunken()).border_1().border_color(t::border()).child(format!("context: {ctx}"))))
             .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("Defaults the catalog install wizard fills in for new self-hosted apps. Stored on this machine per cluster context; nothing is written to the cluster."))
             .child(grid)
             .child(

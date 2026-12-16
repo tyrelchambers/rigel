@@ -410,8 +410,8 @@ impl Accounts {
                             div()
                                 .flex()
                                 .gap(px(4.))
-                                .child(sans(11.5).text_color(t::fg2()).child("Connected as"))
-                                .child(mono(11.5).text_color(t::fg2()).truncate().child(login.unwrap_or_else(|| "—".into()))),
+                                .child(sans(12.).text_color(t::fg2()).child("Connected as"))
+                                .child(mono(12.).text_color(t::fg2()).truncate().child(login.unwrap_or_else(|| "—".into()))),
                         ),
                 )
                 .child(div().flex_1())
@@ -428,11 +428,11 @@ impl Accounts {
                     .gap(px(8.))
                     .child(icon("git-branch", 18., t::accent()))
                     .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("GitHub"))
-                    .child(sans(11.5).text_color(t::fg2()).child("connect to deploy from your repos (GitOps)")),
+                    .child(sans(12.).text_color(t::fg2()).child("connect to deploy from your repos (GitOps)")),
             )
             .child(
                 div().flex().child(
-                    sans(11.5)
+                    sans(12.)
                         .id("gh-token-link")
                         .text_color(t::accent())
                         .cursor_pointer()
@@ -449,7 +449,7 @@ impl Accounts {
                     .child(input_box(&self.gh_token, true, true).flex_1())
                     .child(primary("gh-connect", if self.gh_busy { "Connecting…" } else { "Connect" }, enabled).on_click(cx.listener(|this, _, _, cx| this.connect_github(cx)))),
             )
-            .children(self.gh_error.clone().map(|e| sans(11.5).text_color(t::bad()).child(e)))
+            .children(self.gh_error.clone().map(|e| sans(12.).text_color(t::bad()).child(e)))
             .into_any_element()
     }
 
@@ -482,7 +482,7 @@ impl Accounts {
                             .child(mono(13.).font_weight(FontWeight::BOLD).child(a.registry.clone()))
                             .when(a.is_default, |d| {
                                 d.child(
-                                    sans(10.5)
+                                    sans(11.)
                                         .font_weight(FontWeight::MEDIUM)
                                         .px(px(8.))
                                         .py(px(1.))
@@ -517,7 +517,7 @@ impl Accounts {
         let err = |e: Option<&'static str>| if s.submitted { e } else { None };
         let create = s.mode == AddMode::Create;
 
-        let mut tabs = div().flex().items_center().gap(px(2.)).p(px(3.)).rounded(px(7.)).bg(t::sunken()).border_1().border_color(t::border());
+        let mut tabs = div().flex().items_center().gap(px(2.)).p(px(3.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
         for (i, (mode, label)) in [(AddMode::Create, "Create"), (AddMode::Reference, "Reference existing")].into_iter().enumerate() {
             let active = mode == s.mode;
             tabs = tabs.child(
@@ -528,7 +528,7 @@ impl Accounts {
                     .justify_center()
                     .items_center()
                     .h(px(28.))
-                    .rounded(px(5.))
+                    .rounded(px(4.8))
                     .cursor_pointer()
                     .when(active, |d| d.bg(t::elevated()))
                     .text_color(if active { t::fg() } else { t::fg2() })
@@ -581,7 +581,7 @@ impl Accounts {
                     .gap(px(6.))
                     .child(
                         div().flex().child(
-                            sans(11.5)
+                            sans(12.)
                                 .id("acc-preview")
                                 .flex()
                                 .items_center()
@@ -704,7 +704,7 @@ fn footer() -> gpui::Div {
 }
 
 fn error_box(msg: String) -> gpui::Div {
-    mono(11.5).rounded(px(6.)).bg(t::bad().alpha(0.1)).text_color(t::bad()).px(px(12.)).py(px(8.)).child(msg)
+    mono(12.).rounded(px(6.)).bg(t::bad().alpha(0.1)).text_color(t::bad()).px(px(12.)).py(px(8.)).child(msg)
 }
 
 fn checkbox(on: bool) -> gpui::Div {
@@ -713,7 +713,7 @@ fn checkbox(on: bool) -> gpui::Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(3.))
+        .rounded(px(3.6))
         .border_1()
         .border_color(if on { t::accent() } else { t::border_strong() })
         .when(on, |d| d.bg(t::accent()).child(icon("check", 11., t::inverse())))
@@ -757,7 +757,7 @@ fn modal(id: &'static str, width: f32, content: gpui::Div, cx: &mut Context<Acco
         .id(SharedString::from(format!("{id}-backdrop")))
         .absolute()
         .inset_0()
-        .bg(gpui::rgba(0x00000099))
+        .bg(crate::theme::black_a(0x99))
         .flex()
         .justify_center()
         .items_start()
@@ -777,7 +777,7 @@ fn modal(id: &'static str, width: f32, content: gpui::Div, cx: &mut Context<Acco
                 .mt(px(60.))
                 .w(px(width))
                 .max_w(gpui::relative(0.94))
-                .rounded(px(12.))
+                .rounded(px(10.8))
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())
