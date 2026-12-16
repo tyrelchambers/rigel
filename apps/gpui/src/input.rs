@@ -38,6 +38,8 @@ actions!(
         Up,
         Down,
         Newline,
+        Undo,
+        Redo,
     ]
 );
 
@@ -76,6 +78,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Cancel, c),
         KeyBinding::new("up", Up, c),
         KeyBinding::new("down", Down, c),
+        KeyBinding::new("cmd-z", Undo, c),
+        KeyBinding::new("ctrl-z", Undo, c),
+        KeyBinding::new("cmd-shift-z", Redo, c),
+        KeyBinding::new("ctrl-shift-z", Redo, c),
     ]);
 }
 
@@ -114,6 +120,7 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             masked: false,
+            history: History::default(),
         }
     }
 
@@ -131,6 +138,7 @@ impl TextInput {
 
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = text.into();
+        self.history = History::default();
         // Editors open a loaded file at the top; fields keep the cursor at the end.
         let n = if self.enter_newline { 0 } else { self.content.len() };
         self.selected_range = n..n;
@@ -159,7 +167,19 @@ pub struct TextInput {
     wrapped: Vec<(usize, Pixels, WrappedLine)>,
     line_height: Pixels,
     scroll_y: Pixels,
+    history: History,
 }
+
+/// Undo and redo snapshots (text, selection). A run of typed characters is one step.
+#[derive(Default)]
+struct History {
+    undo: Vec<(SharedString, Range<usize>)>,
+    redo: Vec<(SharedString, Range<usize>)>,
+    /// Where the last typed character ended, to fold the next one into the same step.
+    typing_at: Option<usize>,
+}
+
+const HISTORY_MAX: usize = 200;
 
 impl TextInput {
     /// Where `offset` sits in the multi-line layout, relative to its unscrolled top.
@@ -336,6 +356,45 @@ impl TextInput {
         }
     }
 
+    /// Snapshot before an edit of `range` to `new_text`, unless it continues a run of typing.
+    fn record(&mut self, range: &Range<usize>, new_text: &str) {
+        let typing = range.is_empty() && new_text.chars().count() == 1 && !new_text.chars().all(char::is_whitespace);
+        let continues = typing && self.history.typing_at == Some(range.start);
+        if !continues {
+            self.history.undo.push((self.content.clone(), self.selected_range.clone()));
+            if self.history.undo.len() > HISTORY_MAX {
+                self.history.undo.remove(0);
+            }
+        }
+        self.history.redo.clear();
+        self.history.typing_at = typing.then(|| range.start + new_text.len());
+    }
+
+    fn restore(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (from, to) = if redo { (&mut self.history.redo, &mut self.history.undo) } else { (&mut self.history.undo, &mut self.history.redo) };
+        let Some((text, sel)) = from.pop() else {
+            window.play_system_bell();
+            return;
+        };
+        to.push((self.content.clone(), self.selected_range.clone()));
+        self.history.typing_at = None;
+        self.content = text;
+        self.selected_range = sel.start.min(self.content.len())..sel.end.min(self.content.len());
+        self.selection_reversed = false;
+        self.marked_range = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(InputEvent::Changed);
+        cx.notify();
+    }
+
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        self.restore(false, window, cx);
+    }
+
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        self.restore(true, window, cx);
+    }
+
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         self.selected_range = offset..offset;
         self.selection_reversed = false;
@@ -442,6 +501,7 @@ impl TextInput {
 
     pub fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content = "".into();
+        self.history = History::default();
         self.selected_range = 0..0;
         self.selection_reversed = false;
         self.marked_range = None;
@@ -527,6 +587,7 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        self.record(&range, new_text);
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -982,6 +1043,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(|this, _: &Submit, window, cx| {
                 if this.enter_newline && this.multiline.is_some() {
                     this.replace_text_in_range(None, "\n", window, cx);

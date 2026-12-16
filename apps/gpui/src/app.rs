@@ -2,8 +2,8 @@
 //! cluster rail, the page, an optional 480px detail drawer, the assistant pane
 //! frame and a 24px status bar. Every page reads straight from `Store`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
@@ -16,6 +16,7 @@ mod deployment_drawer;
 mod drawers;
 mod events_page;
 mod forward_dialog;
+mod launcher;
 mod list_controls;
 mod list_drawers;
 mod pages;
@@ -50,16 +51,6 @@ enum Item {
     Row(usize, bool),
 }
 
-struct Palette {
-    cursor: usize,
-}
-
-#[derive(Clone)]
-enum Hit {
-    Page(Panel),
-    Row(Panel, RowId),
-}
-
 pub struct RigelApp {
     store: Store,
     source: Source,
@@ -71,7 +62,15 @@ pub struct RigelApp {
     ns: Option<String>,
     ns_open: bool,
     launcher_open: bool,
-    palette: Option<Palette>,
+    palette: Option<launcher::Palette>,
+    pickers: launcher::Pickers,
+    /// UI state saved across launches, and the copy last written.
+    pub(crate) ui: crate::prefs::UiState,
+    ui_saved: crate::prefs::UiState,
+    /// The context whose remembered namespace was adopted (setActiveContextInitial).
+    ns_context: String,
+    /// A page render that panicked: the message, shown with Try again / Reload.
+    crash: Option<String>,
     chat_open: bool,
     chat: Entity<ChatPane>,
     /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
@@ -123,9 +122,6 @@ pub struct RigelApp {
     /// Annotations whose JSON value is expanded in the drawer.
     open_json: HashSet<String>,
 
-    last_batch: (usize, Duration),
-    last_build: Duration,
-    frames: VecDeque<Instant>,
 }
 
 impl RigelApp {
@@ -142,12 +138,9 @@ impl RigelApp {
                     batch.push(u);
                 }
                 let ok = this.update(cx, |app, cx| {
-                    let started = Instant::now();
-                    let n = batch.len();
                     for u in batch {
                         app.apply(u);
                     }
-                    app.last_batch = (n, started.elapsed());
                     cx.notify();
                 });
                 if ok.is_err() {
@@ -193,27 +186,19 @@ impl RigelApp {
                     InputEvent::Changed => {
                         if let Some(p) = &mut this.palette {
                             p.cursor = 0;
+                            p.scroll.scroll_to_item(0);
                         }
                     }
-                    InputEvent::Up => {
-                        if let Some(p) = &mut this.palette {
-                            p.cursor = p.cursor.saturating_sub(1);
-                        }
-                    }
-                    InputEvent::Down => {
-                        let n = this.palette_hits(cx).len();
-                        if let Some(p) = &mut this.palette {
-                            p.cursor = (p.cursor + 1).min(n.saturating_sub(1));
-                        }
-                    }
+                    InputEvent::Up => this.palette_move(-1, cx),
+                    InputEvent::Down => this.palette_move(1, cx),
                     InputEvent::Submit => {
                         let hits = this.palette_hits(cx);
-                        let c = this.palette.as_ref().map_or(0, |p| p.cursor);
-                        if let Some(h) = hits.get(c.min(hits.len().saturating_sub(1))).cloned() {
-                            this.open_hit(h);
+                        let target = this.palette.as_ref().and_then(|p| hits.get(p.cursor).map(|&ix| p.entries[ix].target.clone()));
+                        if let Some(target) = target {
+                            this.open_target(target);
                             this.after_navigate(window, cx);
+                            window.focus(&this.focus, cx);
                         }
-                        window.focus(&this.focus, cx);
                     }
                     InputEvent::Cancel => {
                         this.palette = None;
@@ -225,6 +210,8 @@ impl RigelApp {
         ];
         let mut subs = subs;
         let pages = pages::Pages::new(&source, &mut subs, window, cx);
+        let pickers = launcher::Pickers::new(&mut subs, window, cx);
+        let ui = crate::prefs::UiState::load();
         let update_chip = cx.new(crate::app_update::AppUpdate::new);
         let recent = cx.new(crate::ledger::RecentDeploys::new);
         subs.push(cx.observe(&recent, |_, _, cx| cx.notify()));
@@ -278,22 +265,27 @@ impl RigelApp {
             panel: Panel::Overview,
             back: Vec::new(),
             fwd: Vec::new(),
-            ns: None,
+            ns: ui.namespace.clone(),
             ns_open: false,
             launcher_open: false,
             palette: None,
+            pickers,
+            ui_saved: ui.clone(),
+            ns_context: String::new(),
+            crash: None,
             confirm: None,
             batch: None,
             purge: None,
             fix: None,
             pages,
+            ui: Default::default(),
             databases: Default::default(),
             recent,
             update_chip,
             forwards,
             terminal: None,
             terminal_open: false,
-            chat_open: true,
+            chat_open: !ui.chat_hidden,
             chat,
             chat_action: None,
             query: String::new(),
@@ -320,10 +312,12 @@ impl RigelApp {
             drawer_seq: 0,
             open_sections: HashSet::new(),
             open_json: HashSet::new(),
-            last_batch: (0, Duration::ZERO),
-            last_build: Duration::ZERO,
-            frames: VecDeque::new(),
         };
+        // TerminalDrawer opens again if it was open when the app last closed.
+        if ui.terminal_open {
+            cx.defer_in(window, |this: &mut Self, window, cx| this.toggle_terminal(window, cx));
+        }
+        app.ui = ui;
         app.ensure_kinds();
         app
     }
@@ -391,7 +385,6 @@ impl RigelApp {
             self.pick.remove(&Panel::Pods);
             return self.refresh_items();
         }
-        let started = Instant::now();
         self.items_key = Some(key);
         let (sort, desc) = self.sort_of();
         let q = self.query.to_lowercase();
@@ -460,7 +453,6 @@ impl RigelApp {
                 self.cursor = None;
             }
         }
-        self.last_build = started.elapsed();
     }
 
     // ── navigation and interaction ─────────────────────────────────────────
@@ -541,56 +533,6 @@ impl RigelApp {
             Item::Row(ix, _) => self.rows.get(*ix).map(|r| r.1.clone()),
             _ => None,
         }
-    }
-
-    fn palette_hits(&self, cx: &App) -> Vec<Hit> {
-        if self.palette.is_none() {
-            return Vec::new();
-        }
-        let q = self.palette_input.read(cx).text().to_lowercase();
-        let mut hits: Vec<Hit> = Panel::ALL
-            .iter()
-            .filter(|p| q.is_empty() || p.title().to_lowercase().contains(&q))
-            .map(|p| Hit::Page(*p))
-            .collect();
-        if q.len() >= 2 {
-            let mut add = |panel, id: RowId, hits: &mut Vec<Hit>| {
-                if hits.len() < 60 {
-                    hits.push(Hit::Row(panel, id));
-                }
-            };
-            for k in self.store.deployments.keys().filter(|k| k.1.contains(&q)) {
-                add(Panel::Deployments, ("deployments", k.clone()), &mut hits);
-            }
-            for k in self.store.nodes.keys().filter(|k| k.1.contains(&q)) {
-                add(Panel::Nodes, ("nodes", k.clone()), &mut hits);
-            }
-            for k in self.store.of("services").keys().filter(|k| k.1.contains(&q)) {
-                add(Panel::Services, ("services", k.clone()), &mut hits);
-            }
-            for k in self.store.pods.keys().filter(|k| k.1.contains(&q)) {
-                add(Panel::Pods, ("pods", k.clone()), &mut hits);
-            }
-        }
-        hits
-    }
-
-    fn open_hit(&mut self, hit: Hit) {
-        self.palette = None;
-        match hit {
-            Hit::Page(p) => self.navigate(p),
-            Hit::Row(p, id) => {
-                self.navigate(p);
-                self.select(Some(id));
-            }
-        }
-    }
-
-    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette = Some(Palette { cursor: 0 });
-        self.palette_input.update(cx, |i, cx| i.set_text("", cx));
-        let f = self.palette_input.focus_handle(cx);
-        window.focus(&f, cx);
     }
 
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -771,15 +713,6 @@ impl RigelApp {
         }
     }
 
-    fn fps(&mut self) -> usize {
-        let now = Instant::now();
-        self.frames.push_back(now);
-        while self.frames.front().is_some_and(|f| now - *f > Duration::from_secs(1)) {
-            self.frames.pop_front();
-        }
-        self.frames.len()
-    }
-
     fn warnings_last_hour(&self) -> Vec<&crate::model::Event> {
         let cutoff = chrono::Utc::now() - chrono::Duration::hours(1);
         let mut w: Vec<_> = self
@@ -812,13 +745,28 @@ impl Render for RigelApp {
         if !placeholder || (self.query.is_empty() && !text_empty) {
             self.after_navigate(window, cx);
         }
-        self.refresh_items();
-        let page = self.render_page(window, cx);
-        let fps = self.fps();
-        let drawer = self.selected.clone().map(|s| {
-            let d = self.render_drawer(s, cx);
-            crate::ui::slide_drawer(SharedString::from(format!("drawer-slide-{}", self.drawer_seq)), d)
+        self.adopt_context_namespace();
+        self.sync_pickers(window, cx);
+        self.persist_ui(cx);
+        if let Some(msg) = &self.crash {
+            return self.render_crash(msg.clone(), cx);
+        }
+        let main = crate::crash::catch(|| {
+            self.refresh_items();
+            let page = self.render_page(window, cx);
+            let drawer = self.selected.clone().map(|s| {
+                let d = self.render_drawer(s, cx);
+                crate::ui::slide_drawer(SharedString::from(format!("drawer-slide-{}", self.drawer_seq)), d)
+            });
+            (page, drawer)
         });
+        let (page, drawer) = match main {
+            Ok(v) => v,
+            Err(msg) => {
+                self.crash = Some(msg.clone());
+                return self.render_crash(msg, cx);
+            }
+        };
         let mut root = div()
             .id("root")
             .track_focus(&self.focus)
@@ -857,15 +805,15 @@ impl Render for RigelApp {
                     )
                     .when(self.chat_open, |d| d.child(self.render_chat(cx))),
             )
-            .child(self.render_status(fps, cx));
+            .child(self.render_status(cx));
         if self.launcher_open {
-            root = root.child(self.render_launcher(cx));
+            root = root.child(self.render_launcher(window, cx));
         }
         if self.ns_open {
             root = root.child(self.render_ns_menu(cx));
         }
         if self.palette.is_some() {
-            root = root.child(self.render_palette(cx));
+            root = root.child(self.render_palette(window, cx));
         }
         if let Some(o) = self.pages.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
             root = root.child(o);
@@ -885,7 +833,57 @@ impl Render for RigelApp {
         if let Some(f) = &self.fix {
             root = root.child(crate::repo_fix::render(f, cx));
         }
-        root.children(self.page_overlays(cx))
+        root.children(self.page_overlays(cx)).into_any_element()
+    }
+}
+
+impl RigelApp {
+    /// Write the UI state when any of it changed since the last write.
+    fn persist_ui(&mut self, cx: &Context<Self>) {
+        self.ui.namespace = self.ns.clone();
+        if !self.ns_context.is_empty() {
+            self.ui.namespace_by_context.insert(self.ns_context.clone(), self.ns.clone());
+        }
+        self.ui.chat_hidden = !self.chat_open;
+        self.ui.terminal_open = self.terminal_open;
+        if let Some(t) = &self.terminal {
+            let t = t.read(cx);
+            if !t.is_resizing() {
+                self.ui.terminal_height = Some(t.height);
+            }
+        }
+        if self.ui != self.ui_saved {
+            self.ui.save();
+            self.ui_saved = self.ui.clone();
+        }
+    }
+
+    /// Once the context is known, adopt the namespace last picked on it.
+    fn adopt_context_namespace(&mut self) {
+        if !self.ns_context.is_empty() || self.store.context.is_empty() {
+            return;
+        }
+        self.ns_context = self.store.context.clone();
+        if let Some(ns) = self.ui.namespace_by_context.get(&self.ns_context) {
+            self.ns = ns.clone();
+        }
+    }
+
+    fn render_crash(&self, msg: String, cx: &mut Context<Self>) -> AnyElement {
+        let (again, reload) = crate::crash::buttons();
+        let screen = crate::crash::render(
+            &msg,
+            again.on_click(cx.listener(|this, _, _, cx| {
+                this.crash = None;
+                this.select(None);
+                cx.notify();
+            })),
+            reload.on_click(cx.listener(|_, _, window, cx| {
+                cx.defer(crate::open_main_window);
+                window.remove_window();
+            })),
+        );
+        div().id("root").size_full().track_focus(&self.focus).font_family(t::SANS).text_color(t::fg()).child(screen).into_any_element()
     }
 }
 
@@ -902,7 +900,12 @@ impl RigelApp {
         let term = match &self.terminal {
             Some(t) => t.clone(),
             None => {
-                let t = cx.new(crate::terminal::Terminal::new);
+                let height = self.ui.terminal_height();
+                let t = cx.new(|cx| {
+                    let mut t = crate::terminal::Terminal::new(cx);
+                    t.height = height;
+                    t
+                });
                 self._subs.push(cx.observe(&t, |_, _, cx| cx.notify()));
                 self._subs.push(cx.subscribe_in(&t, window, |this, _, ev: &crate::terminal::TerminalEvent, window, cx| match ev {
                     crate::terminal::TerminalEvent::Close => {
@@ -925,6 +928,13 @@ impl RigelApp {
         self.terminal_open = true;
         let fh = term.read(cx).focus_handle(cx);
         window.focus(&fh, cx);
+        cx.notify();
+    }
+
+    /// Go to a page from outside the view (the app menu's Settings…).
+    pub(crate) fn open_panel(&mut self, p: Panel, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(p);
+        self.after_navigate(window, cx);
         cx.notify();
     }
 
@@ -1131,7 +1141,7 @@ impl RigelApp {
             .into_any_element()
     }
 
-    fn render_status(&self, fps: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
         let live = ["pods", "deployments", "nodes", "events"]
             .iter()
             .all(|k| self.store.status.get(k).is_some_and(|s| s == "live"));
@@ -1142,6 +1152,10 @@ impl RigelApp {
             .filter(|(k, _)| matches!(**k, "pods" | "deployments" | "nodes" | "events"))
             .find_map(|(_, s)| (s != "live").then(|| s.clone()));
         let sep = || div().text_color(t::fg3()).child("·");
+        // StatusBar: "{namespace or context} · pods N · nodes N"; pods follow the namespace filter.
+        let label = self.ns.clone().or_else(|| (!self.store.context.is_empty()).then(|| self.store.context.clone()));
+        let pods = self.store.pods.keys().filter(|k| self.ns.as_ref().is_none_or(|n| *n == k.0)).count();
+        let nodes = self.store.nodes.len();
         let chip = |k: String, label: &'static str| {
             div()
                 .id(label)
@@ -1165,11 +1179,9 @@ impl RigelApp {
             .font_family(t::MONO)
             .text_size(px(11.))
             .text_color(t::fg2())
-            .child(if self.store.context.is_empty() { "connecting…".to_string() } else { self.store.context.clone() })
-            .child(sep())
-            .child(format!("pods {}", self.store.pods.len()))
-            .child(sep())
-            .child(format!("nodes {}", self.store.nodes.len()))
+            .children(label.clone().map(|l| div().child(l)))
+            .when(pods > 0, |d| d.when(label.is_some(), |d| d.child(sep())).child(format!("pods {pods}")))
+            .when(nodes > 0, |d| d.when(pods > 0 || label.is_some(), |d| d.child(sep())).child(format!("nodes {nodes}")))
             .children(err.map(|e| div().text_color(t::warn()).truncate().max_w(px(520.)).child(e)))
             .child(div().flex_1())
             .child(
@@ -1179,14 +1191,6 @@ impl RigelApp {
                     .gap(px(5.))
                     .child(dot(if live { t::ok() } else { t::warn() }, false).size(px(6.)))
                     .child(if live { "api: live" } else { "api: syncing" }),
-            )
-            .child(
-                div().text_color(t::fg3()).child(format!(
-                    "{} updates in {:.2} ms · list {:.2} ms · {fps} fps",
-                    self.last_batch.0,
-                    self.last_batch.1.as_secs_f64() * 1000.,
-                    self.last_build.as_secs_f64() * 1000.,
-                )),
             )
             .child(chip(crate::shortcuts::label(crate::shortcuts::Cmd::PaletteOpen), "Commands").on_click(cx.listener(|this, _, window, cx| {
                 this.open_palette(window, cx);
@@ -1223,195 +1227,6 @@ impl RigelApp {
             let (stdout, stderr) = if ok { (output, "") } else { ("", output) };
             self.chat.update(cx, |c, cx| c.report_action_result(&label, command, if ok { 0 } else { 1 }, stdout, stderr, cx));
         }
-    }
-
-    fn render_launcher(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut sections: Vec<(&'static str, Vec<Panel>)> = Vec::new();
-        for p in Panel::ALL {
-            let s = p.info().section;
-            match sections.iter_mut().find(|(n, _)| *n == s) {
-                Some((_, v)) => v.push(p),
-                None => sections.push((s, vec![p])),
-            }
-        }
-        let mut body = div().flex().flex_wrap().gap(px(18.)).p(px(16.));
-        for (name, pages) in sections {
-            let mut col = div().flex().flex_col().gap(px(2.)).w(px(170.)).child(div().pb(px(6.)).child(ui::section_title(name)));
-            for p in pages {
-                let active = p == self.panel;
-                let info = p.info();
-                col = col.child(
-                    div()
-                        .id(SharedString::from(format!("l-{}", info.title)))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .h(px(30.))
-                        .px(px(8.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .when(active, |d| d.bg(t::accent_dim()))
-                        .hover(|s| s.bg(t::hover()))
-                        .child(icon(info.icon, 15., if active { t::accent() } else { t::fg2() }))
-                        .child(sans(13.).text_color(if active { t::accent() } else { t::fg() }).child(info.title))
-                        .when(!p.is_list() && p != Panel::Overview, |d| {
-                            d.child(div().flex_1()).child(sans(10.).text_color(t::fg3()).child("Electron"))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.navigate(p);
-                            cx.notify();
-                        })),
-                );
-            }
-            body = body.child(col);
-        }
-        div()
-            .absolute()
-            .left(px(64.))
-            .bottom(px(32.))
-            .w(px(600.))
-            .rounded(px(10.))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border_strong())
-            .shadow_lg()
-            .child(body)
-            .into_any_element()
-    }
-
-    fn render_ns_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut names: Vec<(String, usize)> = self.store.namespaces();
-        for (_, n) in self.store.of("namespaces").keys() {
-            if !names.iter().any(|(x, _)| x == n) {
-                names.push((n.clone(), 0));
-            }
-        }
-        names.sort();
-        let mut list = div()
-            .id("ns-menu")
-            .flex()
-            .flex_col()
-            .max_h(px(420.))
-            .overflow_y_scroll()
-            .p(px(4.));
-        let entries = std::iter::once((None, self.store.pods.len())).chain(names.into_iter().map(|(n, c)| (Some(n), c)));
-        for (i, (ns, count)) in entries.enumerate() {
-            let active = ns == self.ns;
-            let label = ns.clone().unwrap_or_else(|| "All namespaces".into());
-            list = list.child(
-                div()
-                    .id(("ns", i))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .when(active, |d| d.bg(t::accent_dim()).text_color(t::accent()))
-                    .hover(|s| s.bg(t::hover()))
-                    .child(mono(12.).child(label))
-                    .child(mono(11.).text_color(t::fg3()).child(count.to_string()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ns = ns.clone();
-                        this.ns_open = false;
-                        cx.notify();
-                    })),
-            );
-        }
-        div()
-            .absolute()
-            .top(px(38.))
-            .left(px(172.))
-            .w(px(240.))
-            .rounded(px(6.))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border_strong())
-            .shadow_lg()
-            .child(list)
-            .into_any_element()
-    }
-
-    fn render_palette(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.as_ref().unwrap();
-        let hits = self.palette_hits(cx);
-        let cursor = p.cursor.min(hits.len().saturating_sub(1));
-        let mut list = div().id("palette-list").flex().flex_col().max_h(px(420.)).overflow_y_scroll().p(px(6.));
-        for (i, h) in hits.iter().enumerate() {
-            let (ic, title, hint) = match h {
-                Hit::Page(p) => (p.info().icon, p.title().to_string(), "Page".to_string()),
-                Hit::Row(p, (_, (ns, name))) => (
-                    p.info().icon,
-                    name.clone(),
-                    if ns.is_empty() { p.title().trim_end_matches('s').to_string() } else { format!("{} · {ns}", p.title().trim_end_matches('s')) },
-                ),
-            };
-            let h2 = h.clone();
-            list = list.child(
-                div()
-                    .id(("hit", i))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(32.))
-                    .px(px(10.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .when(i == cursor, |d| d.bg(t::accent_dim()))
-                    .hover(|s| s.bg(t::hover()))
-                    .child(icon(ic, 15., if i == cursor { t::accent() } else { t::fg2() }))
-                    .child(mono(12.).font_weight(FontWeight::MEDIUM).flex_1().truncate().child(title))
-                    .child(sans(11.).text_color(t::fg3()).child(hint))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_hit(h2.clone());
-                        cx.notify();
-                    })),
-            );
-        }
-        let q = div().flex_1().font_family(t::MONO).text_size(px(14.)).line_height(px(20.)).child(self.palette_input.clone());
-        div()
-            .id("palette-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(gpui::rgba(0x00000080))
-            .flex()
-            .justify_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.palette = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .id("palette")
-                    .mt(px(80.))
-                    .w(px(600.))
-                    .h_auto()
-                    .max_h(px(480.))
-                    .rounded(px(10.))
-                    .bg(t::elevated())
-                    .border_1()
-                    .border_color(t::border_strong())
-                    .shadow_lg()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .h(px(48.))
-                            .px(px(14.))
-                            .border_b_1()
-                            .border_color(t::border())
-                            .child(icon("search", 16., t::fg2()))
-                            .child(q),
-                    )
-                    .child(list),
-            )
-            .into_any_element()
     }
 
     // ── pages ──────────────────────────────────────────────────────────────

@@ -32,6 +32,7 @@ use crate::assistant::bridge::{self, AgentEvent, MODELS, Turn, TurnOpts};
 use crate::assistant::suggestions::{self, Kind as ChipKind, SuggestedPrompt};
 use crate::assistant::agents;
 use crate::input::{InputEvent, TextInput};
+use crate::prefs::{data_file, load_json, save_json};
 use crate::theme::{self as t, MONO, SANS};
 use crate::ui::{icon, icon_button, mono, sans};
 
@@ -218,8 +219,7 @@ fn make_message(role: &str, text: impl Into<String>) -> ChatMessage {
 }
 
 fn history_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/Rigel/gpui-chat-sessions.json"))
+    data_file("gpui-chat-sessions.json")
 }
 
 fn load_sessions() -> Vec<ChatHistoryEntry> {
@@ -927,25 +927,6 @@ pub fn resolve_read_contexts(scope: &ScopeSelection, active: Option<&str>, all: 
         }
     }
     out
-}
-
-fn data_file(name: &str) -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Rigel").join(name))
-}
-
-fn load_json<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
-    serde_json::from_str(&std::fs::read_to_string(data_file(name)?).ok()?).ok()
-}
-
-fn save_json<T: Serialize>(name: &str, v: &T) {
-    if let Some(p) = data_file(name) {
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        if let Ok(j) = serde_json::to_string(v) {
-            let _ = std::fs::write(p, j);
-        }
-    }
 }
 
 // ── rendering ──────────────────────────────────────────────────────────────

@@ -34,7 +34,7 @@ const FONT_SIZE: f32 = 13.;
 const LINE_H: f32 = 16.;
 const PAD_X: f32 = 10.;
 const PAD_Y: f32 = 6.;
-const MIN_HEIGHT: f32 = 140.;
+const MIN_HEIGHT: f32 = crate::prefs::TERMINAL_MIN_HEIGHT;
 const BG: u32 = 0x0a0a0c;
 const FG: u32 = 0xe4e4e7;
 const CURSOR: u32 = 0x7dd3fc;
@@ -136,7 +136,7 @@ impl Terminal {
             size: Size { cols: 80, rows: 24 },
             cell_w: 8.,
             origin: Rc::new(StdCell::new(point(px(0.), px(0.)))),
-            height: 320.,
+            height: crate::prefs::TERMINAL_DEFAULT_HEIGHT,
             ended: None,
             scroll_acc: 0.,
             selecting: false,
@@ -248,6 +248,11 @@ impl Terminal {
     }
 
     /// Kill the shell (app quit).
+    /// The top edge is being dragged; the height isn't settled yet.
+    pub fn is_resizing(&self) -> bool {
+        self.drag.is_some()
+    }
+
     pub fn stop(&mut self) {
         self.session = None;
     }
