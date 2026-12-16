@@ -84,6 +84,7 @@ pub struct RigelApp {
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
     databases: crate::databases::State,
     gitops: Entity<crate::gitops_page::GitOps>,
+    rbac: Entity<crate::rbac_page::RbacPage>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -256,6 +257,17 @@ impl RigelApp {
                 cx.notify();
             }
         }));
+        let rbac = cx.new(crate::rbac_page::RbacPage::new);
+        subs.push(cx.observe(&rbac, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&rbac, window, |this, _, ev: &crate::rbac_page::RbacEvent, window, cx| match ev {
+            crate::rbac_page::RbacEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
+            crate::rbac_page::RbacEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::rbac_page::RbacEvent::Open(p, id) => {
+                this.navigate(*p);
+                this.select(Some(id.clone()));
+                cx.notify();
+            }
+        }));
         let apply = cx.new(crate::apply_page::ApplyYaml::new);
         subs.push(cx.observe(&apply, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&apply, window, |this, _, ev: &crate::apply_page::ApplyEvent, window, cx| {
@@ -325,6 +337,7 @@ impl RigelApp {
             rightsizing,
             databases: Default::default(),
             gitops,
+            rbac,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -653,6 +666,10 @@ impl RigelApp {
                 return;
             }
         }
+        if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::Access && key == "escape" && self.rbac.read(cx).has_overlay() {
+            self.rbac.update(cx, |r, cx| r.escape(cx));
+            return;
+        }
         if self.helm_tools.read(cx).sheet.is_some() {
             if key == "escape" {
                 self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
@@ -846,6 +863,12 @@ impl Render for RigelApp {
                 let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
                 let store = &self.store;
                 self.gitops.update(cx, |g, cx| g.render_page(store, ns, ctx, demo, header, cx))
+            }
+            Panel::Access => {
+                let header = self.page_title("Access", None);
+                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
+                let store = &self.store;
+                self.rbac.update(cx, |r, cx| r.render_page(store, ns, ctx, demo, header, window, cx))
             }
             Panel::Apply => {
                 let header = self.page_header("Apply YAML", None);
@@ -2252,12 +2275,9 @@ impl RigelApp {
                 ));
             }
             crate::connectivity::KIND => return self.render_flow_drawer(key, cx),
-            "subjects" | "secrets-missing" | "configmaps-missing" => {
+            "secrets-missing" | "configmaps-missing" => {
                 dot_color = t::bad();
-                sub = match *kind {
-                    "subjects" => "Who this is bound to".into(),
-                    _ => "Referenced but doesn't exist".into(),
-                };
+                sub = "Referenced but doesn't exist".into();
             }
             other => {
                 let Some(v) = s.of(other).get(key) else { return self.drawer_gone(cx) };

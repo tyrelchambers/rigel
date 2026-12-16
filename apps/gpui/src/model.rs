@@ -76,6 +76,8 @@ pub struct Pod {
     pub refs: Vec<String>,
     pub labels: Vec<(String, String)>,
     pub owner_kind: String,
+    /// spec.serviceAccountName (empty means "default").
+    pub service_account: String,
     /// Summed container requests: (millicores, MiB). Used by the catalog's node fit.
     pub requests: (f32, f32),
 }
@@ -212,6 +214,7 @@ impl Pod {
             refs,
             labels,
             owner_kind: v["metadata"]["ownerReferences"][0]["kind"].as_str().unwrap_or_default().to_string(),
+            service_account: s(v, &["spec", "serviceAccountName"]),
             namespace: s(v, &["metadata", "namespace"]),
             name: s(v, &["metadata", "name"]),
             node: s(v, &["spec", "nodeName"]),

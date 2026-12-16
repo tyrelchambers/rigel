@@ -134,6 +134,10 @@ fn icon_path(name: &'static str) -> &'static str {
         "triangle-alert" => "icons/triangle-alert.svg",
         "user-lock" => "icons/user-lock.svg",
         "users" => "icons/users.svg",
+        "user" => "icons/user.svg",
+        "circle-help" => "icons/circle-help.svg",
+        "loader-circle" => "icons/loader-circle.svg",
+        "file-badge" => "icons/file-badge.svg",
         "workflow" => "icons/workflow.svg",
         _ => "icons/x.svg",
     }
