@@ -438,16 +438,32 @@ pub fn shell_quote(argv: &[String]) -> String {
 }
 
 /// GUI apps on macOS start with a short PATH, so look in the usual places too.
-pub fn find_program(name: &str) -> PathBuf {
+/// PATH plus the usual install dirs: an app started from Finder gets launchd's
+/// bare PATH, which misses Homebrew and kubectl plugins (`kubectl-cnpg`).
+pub fn search_path() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         dirs.push(d.into());
     }
     if let Some(home) = std::env::var_os("HOME") {
         dirs.push(PathBuf::from(&home).join(".rd/bin"));
-        dirs.push(PathBuf::from(home).join(".local/bin"));
+        dirs.push(PathBuf::from(&home).join(".local/bin"));
+        dirs.push(PathBuf::from(home).join(".krew/bin"));
     }
-    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| name.into())
+    dirs
+}
+
+pub fn find_program(name: &str) -> PathBuf {
+    search_path().into_iter().map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| name.into())
+}
+
+/// A command for `program` whose own PATH can find kubectl plugins too.
+pub fn command(program: &str) -> Command {
+    let mut cmd = Command::new(find_program(program));
+    if let Ok(path) = std::env::join_paths(search_path()) {
+        cmd.env("PATH", path);
+    }
+    cmd
 }
 
 pub struct RunResult {
@@ -461,7 +477,7 @@ pub struct RunResult {
 pub fn execute_sudo(argv: &[String], password: &str) -> RunResult {
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
-    let mut cmd = Command::new(find_program(&argv[0]));
+    let mut cmd = command(&argv[0]);
     cmd.args(&argv[1..]).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -542,7 +558,7 @@ pub fn execute_sudo(argv: &[String], password: &str) -> RunResult {
 /// Blocking: call from a background task.
 pub fn execute(argv: &[String], stdin: Option<&str>) -> RunResult {
     use std::io::Write;
-    let mut cmd = Command::new(find_program(&argv[0]));
+    let mut cmd = command(&argv[0]);
     cmd.args(&argv[1..]).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
     let mut child = match cmd.spawn() {
         Ok(c) => c,

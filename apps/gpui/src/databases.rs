@@ -318,8 +318,13 @@ pub struct DbPod {
 }
 
 pub fn pods<'a>(store: &'a Store, i: &'a Instance) -> impl Iterator<Item = &'a crate::model::Pod> + 'a {
+    let label = |p: &crate::model::Pod, k: &str| p.labels.iter().find(|(pk, _)| pk == k).map(|(_, v)| v.clone());
     store.pods.values().filter(move |p| {
-        p.namespace == i.namespace && !i.selector.is_empty() && i.selector.iter().all(|(k, v)| p.labels.iter().any(|(pk, pv)| pk == k && pv == v))
+        p.namespace == i.namespace
+            && !i.selector.is_empty()
+            && i.selector.iter().all(|(k, v)| p.labels.iter().any(|(pk, pv)| pk == k && pv == v))
+            // A CNPG cluster's label is also on its PgBouncer Pooler pods.
+            && (!i.cnpg() || label(p, "cnpg.io/podRole").as_deref() == Some("instance"))
     })
 }
 
@@ -339,7 +344,7 @@ pub fn match_pods(store: &Store, i: &Instance) -> Vec<DbPod> {
             phase: phase_text(p.phase).into(),
             ready: p.phase == PodState::Running && p.ready.1 > 0 && p.ready.0 == p.ready.1,
             node: p.node.clone(),
-            primary: i.primary.as_deref() == Some(p.name.as_str()),
+            primary: p.labels.iter().any(|(k, v)| k == "cnpg.io/instanceRole" && v == "primary"),
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
