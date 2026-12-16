@@ -171,7 +171,7 @@ pub fn agent_models(id: &str) -> AgentModels {
 
 const USER_CONFIG_SECRET: &str = "rigel-user-config";
 const AGENTS_CONFIG_KEY: &str = "agents.json";
-const CLAUDE_TOKEN_KEY: &str = "claude-oauth-token";
+pub const CLAUDE_TOKEN_KEY: &str = "claude-oauth-token";
 
 /// The `rigel-user-config` Secret's keys, decoded. Empty when the cluster
 /// can't be read or the Secret doesn't exist.

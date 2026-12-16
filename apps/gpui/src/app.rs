@@ -77,6 +77,7 @@ pub struct RigelApp {
     helm_tools: Entity<crate::helm_page::HelmTools>,
     catalog: Entity<crate::catalog_page::Catalog>,
     settings: Entity<crate::settings_page::Settings>,
+    assistant: Entity<crate::assistant_page::AssistantPage>,
     apply: Entity<crate::apply_page::ApplyYaml>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
     forwards: Entity<Forwards>,
@@ -229,6 +230,22 @@ impl RigelApp {
         }));
         let settings = cx.new(crate::settings_page::Settings::new);
         subs.push(cx.observe(&settings, |_, _, cx| cx.notify()));
+        let assistant = cx.new(crate::assistant_page::AssistantPage::new);
+        subs.push(cx.observe(&assistant, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&assistant, window, |this, _, ev: &crate::assistant_page::AssistantEvent, window, cx| match ev {
+            crate::assistant_page::AssistantEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
+            crate::assistant_page::AssistantEvent::Batch(list) => actions::open_batch_confirm(this, list.clone(), window, cx, |_, _, _, _| {}),
+            crate::assistant_page::AssistantEvent::Open(p, ns, row) => {
+                if ns.is_some() {
+                    this.ns = ns.clone();
+                }
+                this.navigate(*p);
+                if row.is_some() {
+                    this.select(row.clone());
+                }
+                cx.notify();
+            }
+        }));
         let rightsizing = cx.new(crate::rightsizing_page::RightSizing::new);
         subs.push(cx.observe(&rightsizing, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&rightsizing, window, |this, _, ev: &crate::rightsizing_page::RightSizingEvent, window, cx| match ev {
@@ -305,6 +322,7 @@ impl RigelApp {
             helm_tools,
             catalog,
             settings,
+            assistant,
             apply,
             rightsizing,
             forwards,
@@ -817,6 +835,12 @@ impl Render for RigelApp {
                 let header = self.page_header("Apply YAML", None);
                 let (ctx, demo) = (self.kube_context(), self.is_demo());
                 self.apply.update(cx, |a, cx| a.render_page(ctx, demo, header, cx))
+            }
+            Panel::Assistant => {
+                let header = self.page_header("Assistant", None);
+                let (ctx, demo) = (self.kube_context(), self.is_demo());
+                let store = &self.store;
+                self.assistant.update(cx, |a, cx| a.render_page(store, ctx, demo, header, cx))
             }
             Panel::Settings => {
                 let header = self.page_header("Settings", None);
