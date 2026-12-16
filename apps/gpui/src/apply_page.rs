@@ -22,10 +22,8 @@ data:
   hello: world
 ";
 
-pub enum ApplyEvent {
-    /// "Apply…": open the confirm sheet for this action.
-    Confirm(Action),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type ApplyEvent = crate::app::PageEvent;
 
 #[derive(Default)]
 enum Validation {

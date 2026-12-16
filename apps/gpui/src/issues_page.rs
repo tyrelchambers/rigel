@@ -13,16 +13,12 @@ use crate::actions::Action;
 use crate::input::{InputEvent, TextInput};
 use crate::issues::{self, Group, Issue, Mutes};
 use crate::list_parity::panel_for;
-use crate::panels::{Panel, RowId};
 use crate::store::Store;
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
-pub enum IssuesEvent {
-    Confirm(Action),
-    AskRigel(String),
-    Open(Panel, RowId),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type IssuesEvent = crate::app::PageEvent;
 
 pub struct IssuesPage {
     search: Entity<TextInput>,

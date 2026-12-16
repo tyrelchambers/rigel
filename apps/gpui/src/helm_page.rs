@@ -302,10 +302,8 @@ impl Sheet {
     }
 }
 
-pub enum HelmEvent {
-    /// An install finished: (summary command, ok, output) for the activity record.
-    Finished(String, bool, String),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type HelmEvent = crate::app::PageEvent;
 
 pub struct HelmTools {
     pub tab: Tab,

@@ -792,14 +792,8 @@ enum Scope {
     Installed,
 }
 
-pub enum CatalogEvent {
-    /// An install finished: (summary command, ok, output) for the activity record.
-    Finished(String, bool, String),
-    /// Hand the install off to the assistant, in a new thread.
-    AskRigel(String),
-    /// Uninstall: open the typed-name purge sheet for this workload.
-    Purge(String, String),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type CatalogEvent = crate::app::PageEvent;
 
 pub struct Catalog {
     search: Entity<TextInput>,
@@ -1442,7 +1436,8 @@ impl Catalog {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(w) = &target {
                                 this.detail = None;
-                                cx.emit(CatalogEvent::Purge(w.namespace.clone(), w.name.clone()));
+                                // Uninstall: the typed-name purge sheet for this workload.
+                                cx.emit(CatalogEvent::Confirm(purge_action(&w.namespace, &w.name)));
                                 cx.notify();
                             }
                         })),

@@ -56,7 +56,7 @@ impl RigelApp {
             .as_object()
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
             .unwrap_or_default();
-        self.logs_page.update(cx, |p, _| p.open(kind, &key.0, &key.1, selector));
+        self.pages.logs_page.update(cx, |p, _| p.open(kind, &key.0, &key.1, selector));
         self.navigate(Panel::Logs);
     }
 
@@ -92,7 +92,7 @@ impl RigelApp {
             Act::OpenSite(url) => cx.open_url(&url),
             Act::Edit => {
                 let ns = self.ns.clone();
-                self.config_editors.update(cx, |e, cx| match kind {
+                self.pages.config_editors.update(cx, |e, cx| match kind {
                     "configmaps" => e.edit_configmap(live, None, None, cx),
                     "configmaps-missing" => e.edit_configmap(None, Some(key), ns, cx),
                     "secrets" => e.edit_secret(live, None, cx),

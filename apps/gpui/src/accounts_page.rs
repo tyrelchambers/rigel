@@ -19,10 +19,8 @@ use crate::store::Store;
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
-pub enum AccountsEvent {
-    /// Open the confirm sheet for this action.
-    Confirm(Action),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type AccountsEvent = crate::app::PageEvent;
 
 struct AddSheet {
     mode: AddMode,

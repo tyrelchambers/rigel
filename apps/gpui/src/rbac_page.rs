@@ -16,7 +16,6 @@ use gpui::{
 };
 
 use crate::{
-    actions::Action,
     input::{InputEvent, TextInput},
     panels::{Panel, RowId},
     rbac::{self as rb, ApiResources, Binding, BindingKind, Check, CheckResult, Grant, ListSubject, Power, Rbac, Role, Rule, Scope, SubjectRef, Summary, Tone},
@@ -25,16 +24,8 @@ use crate::{
     ui::{self, icon, mono, ns_pill, sans},
 };
 
-pub enum RbacEvent {
-    Confirm(Action),
-    /// Open the shared YAML sheet (editYaml).
-    Yaml(crate::yaml_sheet::YamlTarget),
-    AskRigel(String),
-    /// Open a row on another page (a workload that runs as a service account).
-    Open(Panel, RowId),
-    /// The assistant's own ClusterRole: edit it on Assistant → Permissions.
-    ManageAssistant,
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type RbacEvent = crate::app::PageEvent;
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {

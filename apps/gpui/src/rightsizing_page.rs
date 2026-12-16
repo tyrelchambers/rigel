@@ -20,14 +20,8 @@ use crate::{
     ui::{self, dot, icon, mono, ns_pill, sans},
 };
 
-pub enum RightSizingEvent {
-    Confirm(Action),
-    AskRigel(String),
-    /// Open a row on another page (the workload itself).
-    Open(crate::panels::Panel, crate::panels::RowId),
-    /// Open the shared YAML sheet (viewYaml).
-    Yaml(crate::yaml_sheet::YamlTarget),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type RightSizingEvent = crate::app::PageEvent;
 
 const REFRESH: Duration = Duration::from_secs(120);
 

@@ -29,11 +29,8 @@ pub const KINDS: [&str; 5] = ["configmaps", "configmaps-missing", "secrets", "se
 
 const MASK: &str = "••••••••••••";
 
-pub enum ConfigEvent {
-    Confirm(Action),
-    AskRigel(String),
-    Open(Panel, RowId),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type ConfigEvent = crate::app::PageEvent;
 
 /// What the app's drawer frame needs from a drawer.
 pub struct DrawerParts {

@@ -10,21 +10,18 @@ use std::collections::{HashMap, HashSet};
 use gpui::{AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, MouseButton, Rgba, SharedString, Subscription, div, prelude::*, px};
 
 use crate::{
-    actions::{Action, shell_quote},
+    actions::shell_quote,
     gitops::{self as g, GitDeployment, GitSource, GithubRepo, Item, RepoEntry, SyncResult, Tone},
     input::{InputEvent, TextInput},
     model::Key,
-    panels::{Panel, RowId},
+    panels::Panel,
     store::Store,
     theme as t,
     ui::{self, dot, icon, mono, ns_pill, sans},
 };
 
-pub enum GitOpsEvent {
-    Confirm(Action),
-    AskRigel(String),
-    Open(Panel, RowId),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type GitOpsEvent = crate::app::PageEvent;
 
 #[derive(Clone)]
 enum Load<T> {

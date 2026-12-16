@@ -27,10 +27,8 @@ services:
     ports: [\"8080:80\"]
 ";
 
-pub enum ComposeEvent {
-    /// "Apply…": open the confirm sheet for this action.
-    Confirm(Action),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type ComposeEvent = crate::app::PageEvent;
 
 #[derive(Default)]
 enum DryRun {

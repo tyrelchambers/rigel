@@ -18,22 +18,13 @@ use serde_json::{Value, json};
 use crate::actions::Action;
 use crate::assistant_model::{self as m, ClusterState, Config, Role, TokenLevel};
 use crate::input::TextInput;
-use crate::panels::{Panel, RowId};
+use crate::panels::Panel;
 use crate::store::Store;
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
-pub enum AssistantEvent {
-    Confirm(Action),
-    /// Several plain kubectl commands, reviewed together.
-    Batch(Vec<Action>),
-    /// Open another page scoped to a namespace, optionally selecting a row.
-    Open(Panel, Option<String>, Option<RowId>),
-    /// Bind the assistant's ServiceAccount (in this namespace) to a role.
-    GrantRole(String),
-    /// Hand a prompt (and the text to show for it) to a new chat thread.
-    Ask(String, Option<String>),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type AssistantEvent = crate::app::PageEvent;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -840,7 +831,7 @@ impl AssistantPage {
                         .when(!detail.is_empty(), |d| d.child(log_block(label, detail)))
                         .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(4.)).rounded(px(4.)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).child(icon("box", 12., t::fg3())).child(mono(11.).text_color(t::fg2()).child(format!("{} / {}", fp.namespace, fp.name)))))
                         .child(div().flex().child(ui::button(eid(format!("as-rep-open-{i}")), None, format!("Open in {panel_name}")).child(icon("arrow-right", 14., t::fg())).on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(AssistantEvent::Open(panel, Some(tns.clone()), Some((kind, (tns.clone(), tname.clone())))));
+                            cx.emit(AssistantEvent::OpenIn(panel, Some(tns.clone()), Some((kind, (tns.clone(), tname.clone())))));
                         })))),
                 );
             }
@@ -1009,7 +1000,7 @@ impl AssistantPage {
                     let kind = if panel == Panel::Deployments { "deployments" } else { "pods" };
                     ui::button(eid(format!("as-open-{id}")), None, format!("Open in {panel_name}"))
                         .child(icon("arrow-right", 14., t::fg()))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::Open(panel, Some(p.namespace.clone()), Some((kind, (p.namespace.clone(), p.name.clone())))))))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::OpenIn(panel, Some(p.namespace.clone()), Some((kind, (p.namespace.clone(), p.name.clone())))))))
                         .into_any_element()
                 })
             };
@@ -1100,7 +1091,7 @@ impl AssistantPage {
                         .child(mono(11.5).min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(name.clone()))
                         .child(div().flex_1())
                         .child(icon("arrow-up-right", 15., t::fg3()))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::Open(panel, open_ns.clone(), None)))),
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::OpenIn(panel, open_ns.clone(), None)))),
                 );
             }
             g = g.child(list);
@@ -1130,7 +1121,7 @@ impl AssistantPage {
     fn render_needs(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
         let mut col = div().flex().flex_col().gap(px(14.));
         if d.live_issues > 0 {
-            col = col.child(banner("as-live", "triangle-alert", t::bad(), format!("{} live {}", d.live_issues, if d.live_issues == 1 { "issue" } else { "issues" })).on_click(cx.listener(|_, _, _, cx| cx.emit(AssistantEvent::Open(Panel::Issues, None, None)))));
+            col = col.child(banner("as-live", "triangle-alert", t::bad(), format!("{} live {}", d.live_issues, if d.live_issues == 1 { "issue" } else { "issues" })).on_click(cx.listener(|_, _, _, cx| cx.emit(AssistantEvent::OpenIn(Panel::Issues, None, None)))));
         }
         let queue: Vec<m::Queued> = d.queue().to_vec();
         if !queue.is_empty() {

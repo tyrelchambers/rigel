@@ -12,8 +12,12 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+mod drawers;
 mod list_controls;
 mod list_drawers;
+mod pages;
+
+pub use pages::PageEvent;
 
 use crate::actions::{self, Action};
 use crate::chat::{ChatPane, ChatPaneEvent, MentionCandidate, MentionKind};
@@ -81,23 +85,8 @@ pub struct RigelApp {
     pub(crate) batch: Option<actions::BatchConfirm>,
     pub(crate) purge: Option<crate::purge::PurgeSheet>,
     pub(crate) fix: Option<crate::repo_fix::FixSheet>,
-    logs_page: Entity<LogsPage>,
-    helm_tools: Entity<crate::helm_page::HelmTools>,
-    catalog: Entity<crate::catalog_page::Catalog>,
-    plugins: Entity<crate::plugins_page::Plugins>,
-    settings: Entity<crate::settings_page::Settings>,
-    assistant: Entity<crate::assistant_page::AssistantPage>,
-    apply: Entity<crate::apply_page::ApplyYaml>,
-    compose: Entity<crate::compose_page::ComposeMigrate>,
-    rightsizing: Entity<crate::rightsizing_page::RightSizing>,
+    pub(crate) pages: pages::Pages,
     databases: crate::databases::State,
-    gitops: Entity<crate::gitops_page::GitOps>,
-    rbac: Entity<crate::rbac_page::RbacPage>,
-    /// The shared View YAML / Edit YAML sheet.
-    yaml: Entity<crate::yaml_sheet::YamlSheet>,
-    config_editors: Entity<crate::config_editors::ConfigEditors>,
-    accounts: Entity<crate::accounts_page::Accounts>,
-    issues_page: Entity<crate::issues_page::IssuesPage>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -241,142 +230,8 @@ impl RigelApp {
                 cx.notify();
             }),
         ];
-        let logs_page = cx.new(|cx| LogsPage::new(source.clone(), window, cx));
         let mut subs = subs;
-        subs.push(cx.observe(&logs_page, |_, _, cx| cx.notify()));
-        let helm_tools = cx.new(crate::helm_page::HelmTools::new);
-        subs.push(cx.observe(&helm_tools, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe(&helm_tools, |this, _, ev: &crate::helm_page::HelmEvent, cx| {
-            let crate::helm_page::HelmEvent::Finished(cmd, ok, out) = ev;
-            this.action_finished(cmd, *ok, out, cx);
-        }));
-        let catalog = cx.new(crate::catalog_page::Catalog::new);
-        subs.push(cx.observe(&catalog, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&catalog, window, |this, _, ev: &crate::catalog_page::CatalogEvent, window, cx| match ev {
-            crate::catalog_page::CatalogEvent::Finished(cmd, ok, out) => this.action_finished(cmd, *ok, out, cx),
-            crate::catalog_page::CatalogEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
-            crate::catalog_page::CatalogEvent::Purge(ns, name) => {
-                actions::open_confirm(this, crate::catalog_page::purge_action(ns, name), window, cx);
-            }
-        }));
-        let plugins = cx.new(crate::plugins_page::Plugins::new);
-        subs.push(cx.observe(&plugins, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&plugins, window, |this, _, ev: &crate::plugins_page::PluginsEvent, window, cx| match ev {
-            crate::plugins_page::PluginsEvent::Finished(cmd, ok, out) => this.action_finished(cmd, *ok, out, cx),
-            crate::plugins_page::PluginsEvent::Uninstall(list) => match list.as_slice() {
-                [one] => actions::open_confirm(this, one.clone(), window, cx),
-                many => actions::open_batch_confirm(this, many.to_vec(), window, cx, |_, _, _, _| {}),
-            },
-        }));
-        let settings = cx.new(crate::settings_page::Settings::new);
-        subs.push(cx.observe(&settings, |_, _, cx| cx.notify()));
-        let assistant = cx.new(crate::assistant_page::AssistantPage::new);
-        subs.push(cx.observe(&assistant, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&assistant, window, |this, _, ev: &crate::assistant_page::AssistantEvent, window, cx| match ev {
-            crate::assistant_page::AssistantEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
-            crate::assistant_page::AssistantEvent::Batch(list) => actions::open_batch_confirm(this, list.clone(), window, cx, |_, _, _, _| {}),
-            crate::assistant_page::AssistantEvent::Open(p, ns, row) => {
-                if ns.is_some() {
-                    this.ns = ns.clone();
-                }
-                this.navigate(*p);
-                if row.is_some() {
-                    this.select(row.clone());
-                }
-                cx.notify();
-            }
-            crate::assistant_page::AssistantEvent::GrantRole(ns) => this.rbac.update(cx, |r, cx| r.open_grant(ns, cx)),
-            crate::assistant_page::AssistantEvent::Ask(prompt, display) => {
-                this.chat_open = true;
-                this.chat.update(cx, |c, cx| c.submit(prompt.clone(), display.clone(), true, false, cx));
-                cx.notify();
-            }
-        }));
-        let rightsizing = cx.new(crate::rightsizing_page::RightSizing::new);
-        subs.push(cx.observe(&rightsizing, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&rightsizing, window, |this, _, ev: &crate::rightsizing_page::RightSizingEvent, window, cx| match ev {
-            crate::rightsizing_page::RightSizingEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
-            crate::rightsizing_page::RightSizingEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
-            crate::rightsizing_page::RightSizingEvent::Yaml(target) => this.open_yaml(target.clone(), cx),
-            crate::rightsizing_page::RightSizingEvent::Open(p, id) => {
-                this.navigate(*p);
-                this.select(Some(id.clone()));
-                cx.notify();
-            }
-        }));
-        let gitops = cx.new(crate::gitops_page::GitOps::new);
-        subs.push(cx.observe(&gitops, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&gitops, window, |this, _, ev: &crate::gitops_page::GitOpsEvent, window, cx| match ev {
-            crate::gitops_page::GitOpsEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
-            crate::gitops_page::GitOpsEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
-            crate::gitops_page::GitOpsEvent::Open(p, id) => {
-                this.navigate(*p);
-                this.select(Some(id.clone()));
-                cx.notify();
-            }
-        }));
-        let yaml = cx.new(crate::yaml_sheet::YamlSheet::new);
-        subs.push(cx.observe(&yaml, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&yaml, window, |this, _, ev: &crate::yaml_sheet::YamlEvent, window, cx| {
-            let crate::yaml_sheet::YamlEvent::Confirm(action) = ev;
-            actions::open_confirm(this, action.clone(), window, cx);
-        }));
-        let rbac = cx.new(crate::rbac_page::RbacPage::new);
-        subs.push(cx.observe(&rbac, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&rbac, window, |this, _, ev: &crate::rbac_page::RbacEvent, window, cx| match ev {
-            crate::rbac_page::RbacEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
-            crate::rbac_page::RbacEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
-            crate::rbac_page::RbacEvent::Yaml(target) => this.open_yaml(target.clone(), cx),
-            crate::rbac_page::RbacEvent::Open(p, id) => {
-                this.navigate(*p);
-                this.select(Some(id.clone()));
-                cx.notify();
-            }
-            crate::rbac_page::RbacEvent::ManageAssistant => {
-                this.navigate(Panel::Assistant);
-                this.assistant.update(cx, |a, cx| a.open_permissions(cx));
-            }
-        }));
-        let config_editors = cx.new(crate::config_editors::ConfigEditors::new);
-        subs.push(cx.observe(&config_editors, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&config_editors, window, |this, _, ev: &crate::config_editors::ConfigEvent, window, cx| match ev {
-            crate::config_editors::ConfigEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
-            crate::config_editors::ConfigEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
-            crate::config_editors::ConfigEvent::Open(p, id) => {
-                this.navigate(*p);
-                this.select(Some(id.clone()));
-                cx.notify();
-            }
-        }));
-        let issues_page = cx.new(crate::issues_page::IssuesPage::new);
-        subs.push(cx.observe(&issues_page, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&issues_page, window, |this, _, ev: &crate::issues_page::IssuesEvent, window, cx| match ev {
-            crate::issues_page::IssuesEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
-            crate::issues_page::IssuesEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
-            crate::issues_page::IssuesEvent::Open(p, id) => {
-                this.navigate(*p);
-                this.select(Some(id.clone()));
-                cx.notify();
-            }
-        }));
-        let apply = cx.new(crate::apply_page::ApplyYaml::new);
-        subs.push(cx.observe(&apply, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&apply, window, |this, _, ev: &crate::apply_page::ApplyEvent, window, cx| {
-            let crate::apply_page::ApplyEvent::Confirm(action) = ev;
-            actions::open_confirm(this, action.clone(), window, cx);
-        }));
-        let compose = cx.new(crate::compose_page::ComposeMigrate::new);
-        subs.push(cx.observe(&compose, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&compose, window, |this, _, ev: &crate::compose_page::ComposeEvent, window, cx| {
-            let crate::compose_page::ComposeEvent::Confirm(action) = ev;
-            actions::open_confirm(this, action.clone(), window, cx);
-        }));
-        let accounts = cx.new(crate::accounts_page::Accounts::new);
-        subs.push(cx.observe(&accounts, |_, _, cx| cx.notify()));
-        subs.push(cx.subscribe_in(&accounts, window, |this, _, ev: &crate::accounts_page::AccountsEvent, window, cx| {
-            let crate::accounts_page::AccountsEvent::Confirm(action) = ev;
-            actions::open_confirm(this, action.clone(), window, cx);
-        }));
+        let pages = pages::Pages::new(&source, &mut subs, window, cx);
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
@@ -432,22 +287,8 @@ impl RigelApp {
             batch: None,
             purge: None,
             fix: None,
-            logs_page,
-            helm_tools,
-            catalog,
-            plugins,
-            settings,
-            assistant,
-            apply,
-            compose,
-            rightsizing,
+            pages,
             databases: Default::default(),
-            gitops,
-            rbac,
-            yaml,
-            config_editors,
-            accounts,
-            issues_page,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -777,7 +618,7 @@ impl RigelApp {
     /// Keep the search box in step with the page after any navigation.
     fn after_navigate(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.panel != Panel::Logs {
-            self.logs_page.update(cx, |p, _| p.stop());
+            self.pages.logs_page.update(cx, |p, _| p.stop());
         }
         let placeholder = self.panel.info().search;
         self.search_input.update(cx, |i, cx| {
@@ -798,56 +639,7 @@ impl RigelApp {
             cx.notify();
             return;
         }
-        if self.confirm.is_none() && self.batch.is_none() && self.fix.is_none() && self.yaml.read(cx).is_open() {
-            if key == "escape" {
-                self.yaml.update(cx, |y, cx| y.close(cx));
-            }
-            return;
-        }
-        if self.purge.is_none() && self.confirm.is_none() && self.catalog.read(cx).has_overlay() {
-            if key == "escape" {
-                self.catalog.update(cx, |c, cx| c.escape(cx));
-            }
-            return;
-        }
-        if self.purge.is_none() && self.confirm.is_none() && self.config_editors.read(cx).has_overlay() {
-            if key == "escape" {
-                self.config_editors.update(cx, |e, cx| e.escape(cx));
-            }
-            return;
-        }
-        if self.purge.is_none() && self.confirm.is_none() && self.batch.is_none() && self.plugins.read(cx).has_overlay() {
-            if key == "escape" {
-                self.plugins.update(cx, |p, cx| p.escape(cx));
-            }
-            return;
-        }
-        if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::RightSizing && key == "escape" {
-            let r = self.rightsizing.read(cx);
-            if r.has_overlay() || r.selected.is_some() {
-                self.rightsizing.update(cx, |r, cx| r.escape(cx));
-                return;
-            }
-        }
-        if self.purge.is_none() && self.confirm.is_none() && self.fix.is_none() && self.panel == Panel::GitOps && key == "escape" {
-            let g = self.gitops.read(cx);
-            if g.has_overlay() || g.selected.is_some() {
-                self.gitops.update(cx, |g, cx| g.escape(cx));
-                return;
-            }
-        }
-        if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::Access && key == "escape" && self.rbac.read(cx).has_overlay() {
-            self.rbac.update(cx, |r, cx| r.escape(cx));
-            return;
-        }
-        if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::Accounts && key == "escape" && self.accounts.read(cx).has_overlay() {
-            self.accounts.update(cx, |a, cx| a.escape(cx));
-            return;
-        }
-        if self.helm_tools.read(cx).sheet.is_some() {
-            if key == "escape" {
-                self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
-            }
+        if self.page_keys(key, cx) {
             return;
         }
         if self.fix.is_some() {
@@ -994,106 +786,10 @@ impl Render for RigelApp {
             self.after_navigate(window, cx);
         }
         self.refresh_items();
-        if self.panel == Panel::Databases {
-            self.databases_poll(cx);
-        }
+        let page = self.render_page(window, cx);
         let fps = self.fps();
-        let page = match self.panel {
-            Panel::Overview => self.render_overview(cx),
-            Panel::Logs => {
-                let store = &self.store;
-                let ns = &self.ns;
-                self.logs_page.update(cx, |p, cx| {
-                    p.sync(store, ns, cx);
-                    p.take_pending(store);
-                    p.render_page(cx)
-                })
-            }
-            Panel::Helm if self.helm_tools.read(cx).tab != crate::helm_page::Tab::Releases => {
-                let (ctx, demo) = (self.kube_context(), self.is_demo());
-                let tabs = self.helm_tabs(cx);
-                let body = self.helm_tools.update(cx, |h, cx| h.render_tab(ctx, demo, cx));
-                div()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .child(self.page_header("Helm", None).child(tabs).border_b_1().border_color(t::border()))
-                    .child(body)
-                    .into_any_element()
-            }
-            Panel::Apps => {
-                let header = self.page_header("Apps", None);
-                let store = &self.store;
-                self.catalog.update(cx, |c, cx| c.render_page(store, header, cx))
-            }
-            Panel::Plugins => {
-                let header = self.page_header("Plugins", None);
-                let (ctx, demo) = (self.kube_context(), self.is_demo());
-                let store = &self.store;
-                self.plugins.update(cx, |p, cx| p.render_page(store, ctx, demo, header, cx))
-            }
-            Panel::RightSizing => {
-                let header = self.page_title("Right-sizing", None);
-                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
-                let store = &self.store;
-                self.rightsizing.update(cx, |r, cx| r.render_page(store, ns, ctx, demo, header, cx))
-            }
-            Panel::GitOps => {
-                let header = self.page_title("GitOps", None);
-                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
-                let store = &self.store;
-                self.gitops.update(cx, |g, cx| g.render_page(store, ns, ctx, demo, header, cx))
-            }
-            Panel::Access => {
-                let header = self.page_title("Access", None);
-                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
-                let store = &self.store;
-                self.rbac.update(cx, |r, cx| r.render_page(store, ns, ctx, demo, header, window, cx))
-            }
-            Panel::Issues => {
-                let header = self.page_title("Issues", None);
-                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
-                let store = &self.store;
-                self.issues_page.update(cx, |p, cx| p.render_page(store, ns, ctx, demo, header, cx))
-            }
-            Panel::Apply => {
-                let header = self.page_header("Apply YAML", None);
-                let (ctx, demo) = (self.kube_context(), self.is_demo());
-                self.apply.update(cx, |a, cx| a.render_page(ctx, demo, header, cx))
-            }
-            Panel::Assistant => {
-                let header = self.page_header("Assistant", None);
-                let (ctx, demo) = (self.kube_context(), self.is_demo());
-                let store = &self.store;
-                let page = self.assistant.update(cx, |a, cx| a.render_page(store, ctx, demo, header, cx));
-                // "Grant a role" opens the Access page's binding editor over this page.
-                let ctx = self.kube_context();
-                match self.rbac.update(cx, |r, cx| r.render_binding_overlay(store, ctx, window, cx)) {
-                    Some(o) => div().relative().size_full().child(page).child(o).into_any_element(),
-                    None => page,
-                }
-            }
-            Panel::Compose => {
-                let header = self.page_title("Migrate from Compose", None);
-                let (ctx, demo) = (self.kube_context(), self.is_demo());
-                self.compose.update(cx, |c, cx| c.render_page(ctx, demo, header, cx))
-            }
-            Panel::Accounts => {
-                let header = self.page_title("Accounts", None);
-                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
-                let store = &self.store;
-                self.accounts.update(cx, |a, cx| a.render_page(store, ns, ctx, demo, header, window, cx))
-            }
-            Panel::Settings => {
-                let header = self.page_header("Settings", None);
-                let ctx = self.kube_context();
-                self.settings.update(cx, |s, cx| s.render_page(&ctx, header, cx))
-            }
-            p if p.is_list() => self.render_list_page(cx),
-            _ => self.render_placeholder(),
-        };
         let drawer = self.selected.clone().map(|s| {
-            let d = self.render_drawer(s, window, cx);
+            let d = self.render_drawer(s, cx);
             crate::ui::slide_drawer(SharedString::from(format!("drawer-slide-{}", self.drawer_seq)), d)
         });
         let mut root = div()
@@ -1144,7 +840,7 @@ impl Render for RigelApp {
         if self.palette.is_some() {
             root = root.child(self.render_palette(cx));
         }
-        if let Some(o) = self.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
+        if let Some(o) = self.pages.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
             root = root.child(o);
         }
         if let Some(c) = &self.confirm {
@@ -1159,27 +855,7 @@ impl Render for RigelApp {
         if let Some(f) = &self.fix {
             root = root.child(crate::repo_fix::render(f, cx));
         }
-        if let Some(sheet) = self.helm_tools.update(cx, |h, cx| h.render_sheet(cx)) {
-            root = root.child(sheet);
-        }
-        if self.purge.is_none() && self.confirm.is_none() {
-            if let Some(o) = self.config_editors.update(cx, |e, cx| e.render_overlay(cx)) {
-                root = root.child(o);
-            }
-        }
-        if self.purge.is_none() && self.confirm.is_none() {
-            let (ctx, demo) = (self.kube_context(), self.is_demo());
-            let store = &self.store;
-            if let Some(o) = self.catalog.update(cx, |c, cx| c.render_overlay(store, ctx, demo, cx)) {
-                root = root.child(o);
-            }
-            if self.batch.is_none()
-                && let Some(o) = self.plugins.update(cx, |p, cx| p.render_overlay(cx))
-            {
-                root = root.child(o);
-            }
-        }
-        root
+        root.children(self.page_overlays(cx))
     }
 }
 
@@ -1231,7 +907,7 @@ impl RigelApp {
     /// Open the shared YAML sheet (viewYaml / editYaml) for the current context.
     pub(crate) fn open_yaml(&mut self, target: crate::yaml_sheet::YamlTarget, cx: &mut Context<Self>) {
         let ctx = self.kube_context();
-        self.yaml.update(cx, |y, cx| y.open(target, ctx, cx));
+        self.pages.yaml.update(cx, |y, cx| y.open(target, ctx, cx));
     }
 
     pub(crate) fn is_demo(&self) -> bool {
@@ -1247,7 +923,7 @@ impl RigelApp {
 
     fn render_topbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let (store, ctx, demo) = (&self.store, self.kube_context(), self.is_demo());
-        let alarm = self.issues_page.update(cx, |p, cx| p.live(store, None, &ctx, demo, cx)).iter().any(|i| i.severity == crate::issues::CRITICAL);
+        let alarm = self.pages.issues_page.update(cx, |p, cx| p.live(store, None, &ctx, demo, cx)).iter().any(|i| i.severity == crate::issues::CRITICAL);
         let ns_label = self.ns.clone().unwrap_or_else(|| "All namespaces".into());
         div()
             .flex()
@@ -1422,57 +1098,6 @@ impl RigelApp {
             .into_any_element()
     }
 
-    fn render_forward_ports(&self, key: &Key, v: &serde_json::Value, cx: &mut Context<Self>) -> AnyElement {
-        let fw = self.forwards.read(cx);
-        let mut rows = div().flex().flex_col().gap(px(8.));
-        let ports = v["spec"]["ports"].as_array().cloned().unwrap_or_default();
-        if ports.is_empty() || js(v, &["spec", "type"]) == "ExternalName" {
-            rows = rows.child(sans(12.).text_color(t::fg3()).child("No ports to forward."));
-        }
-        for (i, p) in ports.iter().enumerate() {
-            let Some(port) = p["port"].as_u64().map(|x| x as u16) else { continue };
-            let label = format!("{}{}/{}", p["name"].as_str().map(|n| format!("{n} · ")).unwrap_or_default(), port, p["protocol"].as_str().unwrap_or("TCP"));
-            let active = fw.find(&key.0, "svc", &key.1, port);
-            let mut row = div().flex().items_center().gap(px(10.)).min_h(px(30.)).child(mono(12.).flex_1().truncate().child(label));
-            match active {
-                Some(f) => {
-                    let (id, url) = (f.id, f.url());
-                    let (color, text) = match &f.status {
-                        FwdStatus::Starting => (t::warn(), format!("starting on :{}", f.local)),
-                        FwdStatus::Running => (t::ok(), format!("localhost:{}", f.local)),
-                        FwdStatus::Failed(e) => (t::bad(), e.clone()),
-                    };
-                    row = row
-                        .child(dot(color, false).size(px(6.)))
-                        .child(mono(11.5).max_w(px(180.)).truncate().text_color(color).child(text))
-                        .when(f.status == FwdStatus::Running, |d| {
-                            d.child(ui::button(SharedString::from(format!("open-{i}")), Some("globe"), "Open").on_click(move |_, _, cx| cx.open_url(&url)))
-                        })
-                        .child(ui::button(SharedString::from(format!("stop-{i}")), None, if matches!(f.status, FwdStatus::Failed(_)) { "Dismiss" } else { "Stop" }).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.forwards.update(cx, |f, cx| f.stop(id, cx));
-                            },
-                        )));
-                }
-                None => {
-                    let (ns, name, ctx) = (key.0.clone(), key.1.clone(), self.kube_context());
-                    let demo = self.source.demo;
-                    row = row.child(
-                        ui::button(SharedString::from(format!("fwd-{i}")), Some("arrow-right-left"), "Forward")
-                            .when(demo, |d| d.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !demo {
-                                    this.forwards.update(cx, |f, cx| f.start(&ctx, &ns, "svc", &name, port, cx));
-                                }
-                            })),
-                    );
-                }
-            }
-            rows = rows.child(row);
-        }
-        section("Port-forward", rows).into_any_element()
-    }
-
     fn render_status(&self, fps: usize, cx: &mut Context<Self>) -> AnyElement {
         let live = ["pods", "deployments", "nodes", "events"]
             .iter()
@@ -1556,10 +1181,10 @@ impl RigelApp {
 
     /// An action run from the confirm sheet finished; if the chat proposed it, tell the chat.
     pub(crate) fn action_finished(&mut self, command: &str, ok: bool, output: &str, cx: &mut Context<Self>) {
-        self.config_editors.update(cx, |e, cx| e.finished(ok, cx));
+        self.pages.config_editors.update(cx, |e, cx| e.finished(ok, cx));
         // Issue mutes live in the user-config Secret: read them again after a write.
         if command.contains(crate::assistant::agents::USER_CONFIG_SECRET) {
-            self.issues_page.update(cx, |p, cx| p.reload_mutes(cx));
+            self.pages.issues_page.update(cx, |p, cx| p.reload_mutes(cx));
         }
         if let Some(label) = self.chat_action.take() {
             let (stdout, stderr) = if ok { (output, "") } else { ("", output) };
@@ -1873,7 +1498,7 @@ impl RigelApp {
                         .on_click(cx.listener(|this, _, _, cx| {
                             let ns = this.ns.clone();
                             let cm = this.panel == Panel::ConfigMaps;
-                            this.config_editors.update(cx, |e, cx| if cm { e.edit_configmap(None, None, ns, cx) } else { e.edit_secret(None, None, cx) });
+                            this.pages.config_editors.update(cx, |e, cx| if cm { e.edit_configmap(None, None, ns, cx) } else { e.edit_secret(None, None, cx) });
                         })),
                 )
             })
@@ -2307,7 +1932,7 @@ impl RigelApp {
         }
 
         let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
-        let groups = crate::issues::roll_up(&self.issues_page.update(cx, |p, cx| p.live(s, ns.as_ref(), &ctx, demo, cx)));
+        let groups = crate::issues::roll_up(&self.pages.issues_page.update(cx, |p, cx| p.live(s, ns.as_ref(), &ctx, demo, cx)));
         let mut issue_list = div().flex().flex_col().gap(px(4.));
         if groups.is_empty() {
             issue_list = issue_list.child(sans(12.).text_color(t::fg2()).child("Nothing needs attention."));
@@ -2372,617 +1997,6 @@ impl RigelApp {
 
     // ── drawer ─────────────────────────────────────────────────────────────
 
-    fn render_drawer(&self, id: RowId, _w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let s = &self.store;
-        let (kind, key) = &id;
-        let mut dot_color = t::fg3();
-        let mut sub = String::new();
-        let mut chip: Option<gpui::Div> = None;
-        let mut body = div().flex().flex_col();
-        let mut buttons = div().flex().gap(px(8.));
-        let mut raw: Option<&serde_json::Value> = None;
-        let mut selector: Option<&serde_json::Value> = None;
-        // Kinds the drawer already shows above its Related section.
-        let mut related_skip: Option<&[&str]> = None;
-
-        let link = |cx: &mut Context<Self>, i: &'static str, label: String, to: Panel, target: RowId| {
-            div()
-                .id(SharedString::from(format!("link-{label}")))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(px(26.))
-                .px(px(8.))
-                .rounded(px(4.))
-                .bg(t::white_a(0x0d))
-                .border_1()
-                .border_color(t::border_strong())
-                .cursor_pointer()
-                .child(icon(i, 13., t::fg2()))
-                .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(label))
-                .child(icon("arrow-right", 13., t::fg2()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.navigate(to);
-                    this.select(Some(target.clone()));
-                    cx.notify();
-                }))
-        };
-
-        if self.panel == Panel::Databases && matches!(*kind, crate::backups::CLUSTERS | "deployments" | "statefulsets") {
-            return self.render_database_drawer(&id, cx);
-        }
-        if let Some(d) = self.render_list_drawer(&id, cx) {
-            return d;
-        }
-        match *kind {
-            panels::HELM_KIND => return self.render_helm_drawer(key, cx),
-            "pods" => {
-                let Some(p) = s.pods.get(key) else { return self.drawer_gone(cx) };
-                dot_color = panels::pod_color(p);
-                sub = format!("Created {} on {}", ago(p.created), if p.node.is_empty() { "no node yet" } else { &p.node });
-                raw = Some(&*p.raw);
-                related_skip = Some(&["deployments", "statefulsets", "daemonsets", "nodes"]);
-                let del = Action { pod: Some(p.name.clone()), ..Action::named("deletePod", &p.namespace, "") };
-                buttons = buttons
-                    .child(ui::button("logs-btn", Some("scroll-text"), "Logs").on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))))
-                    .child(self.view_yaml_button("pods", key, cx))
-                    .child(self.action_button("delete-pod", "trash-2", "Delete", Action { name: None, ..del }, cx))
-                    .when(self.drawer_tab == DrawerTab::Logs, |d| {
-                        d.child(ui::button("details-btn", Some("info"), "Details").on_click(cx.listener(|this, _, _, cx| {
-                            this.drawer_tab = DrawerTab::Details;
-                            this.log_tail = None;
-                            cx.notify();
-                        })))
-                    });
-                if self.drawer_tab == DrawerTab::Logs {
-                    return self.drawer_frame(dot_color, key, None, sub, buttons, self.render_logs(cx), cx);
-                }
-                let mut containers = div().flex().flex_col().gap(px(10.));
-                for c in &p.containers {
-                    let (repo, tag) = split_image(&c.image);
-                    let color = if c.state == "running" && c.ready { t::ok() } else if c.state == "running" || c.state == "Completed" { t::warn() } else { t::bad() };
-                    containers = containers.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(dot(color, false).size(px(6.)))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(c.name.clone()))
-                                    .child(mono(11.).text_color(t::fg2()).child(format!("{repo}:{tag}")))
-                                    .when(c.state != "running", |d| {
-                                        d.child(sans(11.).text_color(color).child(match &c.last_exit {
-                                            Some(l) => format!("{} · last exit {l}", c.state),
-                                            None => c.state.clone(),
-                                        }))
-                                    }),
-                            )
-                            .child(icon("rotate-cw", 12., t::fg3()))
-                            .child(mono(11.).text_color(if c.restarts > 0 { t::warn() } else { t::fg3() }).child(c.restarts.to_string())),
-                    );
-                }
-                let mut details = kv_list();
-                if let Some(d) = p.deployment_name().filter(|_| p.owner_kind == "ReplicaSet") {
-                    let k = (p.namespace.clone(), d.to_string());
-                    if s.deployments.contains_key(&k) {
-                        details = details.child(kv("Deployment", link(cx, "layers", d.to_string(), Panel::Deployments, ("deployments", k)).into_any_element()));
-                    }
-                }
-                if !p.node.is_empty() {
-                    details = details.child(kv("Node", link(cx, "server", p.node.clone(), Panel::Nodes, ("nodes", (String::new(), p.node.clone()))).into_any_element()));
-                }
-                details = details
-                    .child(kv_text("Pod IP", if p.ip.is_empty() { "—" } else { &p.ip }))
-                    .child(kv_text("Status", &p.status))
-                    .child(kv_text("Restarts", &p.restarts.to_string()));
-                if !p.cpu.is_empty() {
-                    details = details.child(kv("CPU", div().flex().items_center().gap(px(10.)).child(ui::sparkline(&p.cpu, 120.)).child(mono(12.).child(format!("{:.0}m · {:.0} MiB", p.cpu.last().unwrap(), p.mem_mi))).into_any_element()));
-                }
-                body = body.child(section("Container", containers)).child(section("Details", details));
-            }
-            "deployments" => {
-                let Some(d) = s.deployments.get(key) else { return self.drawer_gone(cx) };
-                let (h, why) = s.health(d);
-                dot_color = panels::health_color(h);
-                sub = format!("Created {}", ago(d.created));
-                raw = Some(&*d.raw);
-                selector = Some(&d.raw["spec"]["selector"]["matchLabels"]);
-                related_skip = Some(&["pods"]);
-                let (ns, nm) = (d.namespace.as_str(), d.name.as_str());
-                buttons = buttons
-                    .child(self.action_button("restart", "refresh-cw", "Restart", Action::named("restart", ns, nm), cx))
-                    .child(self.action_button("scale", "sliders-horizontal", "Scale", Action { replicas: Some(d.desired), ..Action::named("scale", ns, nm) }, cx))
-                    .child(self.action_button("rollback", "history", "Roll back", Action::named("rollback", ns, nm), cx))
-                    .child(if d.paused {
-                        self.action_button("resume", "play", "Resume", Action::named("resume", ns, nm), cx)
-                    } else {
-                        self.action_button("pause", "square-dashed", "Pause", Action::named("pause", ns, nm), cx)
-                    });
-                let mut details = kv_list()
-                    .child(kv_text("Replicas", &format!("{} ready of {} · {} updated", d.ready, d.desired, d.updated)))
-                    .child(kv_text("Health", if why.is_empty() { h.label() } else { &why }))
-                    .child(kv_text("Selector", &d.selector));
-                for img in &d.images {
-                    details = details.child(kv_text("Image", img));
-                }
-                let mut pods = div().flex().flex_col().gap(px(2.));
-                for (k, p) in s.pods.range((d.namespace.clone(), d.name.clone())..).take_while(|(k, _)| k.0 == d.namespace && k.1.starts_with(&d.name)) {
-                    if p.deployment_name() != Some(d.name.as_str()) {
-                        continue;
-                    }
-                    let target: RowId = ("pods", k.clone());
-                    pods = pods.child(
-                        div()
-                            .id(SharedString::from(format!("dp-{}", p.name)))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .h(px(28.))
-                            .px(px(6.))
-                            .rounded(px(4.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t::hover()))
-                            .child(dot(panels::pod_color(p), false).size(px(6.)))
-                            .child(mono(12.).flex_1().truncate().child(p.name.clone()))
-                            .child(sans(11.).text_color(t::fg2()).child(p.status.clone()))
-                            .child(mono(11.).text_color(t::fg3()).child(age(p.created)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.navigate(Panel::Pods);
-                                this.select(Some(target.clone()));
-                                cx.notify();
-                            })),
-                    );
-                }
-                body = body.child(section("Details", details)).child(section("Pods", pods));
-            }
-            "nodes" => {
-                let Some(n) = s.nodes.get(key) else { return self.drawer_gone(cx) };
-                dot_color = if n.ready { t::ok() } else { t::bad() };
-                sub = format!("Joined {} · {}", ago(n.created), n.version);
-                raw = Some(&*n.raw);
-                let node = |k: &str| Action { node: Some(n.name.clone()), ..Action::new(k) };
-                buttons = buttons
-                    .child(if n.unschedulable {
-                        self.action_button("uncordon", "lock-open", "Uncordon", node("uncordon"), cx)
-                    } else {
-                        self.action_button("cordon", "lock", "Cordon", node("cordon"), cx)
-                    })
-                    .child(self.action_button("drain", "arrow-down", "Drain", node("drain"), cx))
-                    .child(self.view_yaml_button("nodes", key, cx));
-                let mut details = kv_list()
-                    .child(kv_text("Roles", &if n.roles.is_empty() { "worker".into() } else { n.roles.join(", ") }))
-                    .child(kv_text("Internal IP", &n.ip))
-                    .child(kv_text("Allocatable", &format!("{} CPU · {}", n.cpu, n.memory)))
-                    .child(kv_text("Scheduling", if n.unschedulable { "Cordoned" } else { "Accepting pods" }));
-                if let Some((c, m)) = s.node_usage.get(&n.name) {
-                    details = details.child(kv_text("Usage", &format!("{c:.0}m CPU · {:.1} GiB", m / 1024.)));
-                }
-                if !n.pressure.is_empty() {
-                    details = details.child(kv_text("Pressure", &n.pressure.join(", ")));
-                }
-                let pods: Vec<_> = s.pods.values().filter(|p| p.node == n.name).collect();
-                let mut list = div().flex().flex_col().gap(px(2.));
-                for p in pods.iter().take(200) {
-                    list = list.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .h(px(24.))
-                            .child(dot(panels::pod_color(p), false).size(px(6.)))
-                            .child(mono(12.).flex_1().truncate().child(p.name.clone()))
-                            .child(ns_pill(p.namespace.clone())),
-                    );
-                }
-                body = body.child(section("Details", details)).child(section(if pods.len() > 200 { "Pods (first 200)" } else { "Pods" }, list));
-            }
-            "events" => {
-                let Some(e) = s.events.get(key) else { return self.drawer_gone(cx) };
-                dot_color = if e.warning { t::warn() } else { t::fg3() };
-                sub = format!("{} · {}", e.reason, ago(e.last));
-                body = body.child(section(
-                    "Details",
-                    kv_list()
-                        .child(kv_text("Object", &e.object))
-                        .child(kv_text("Count", &e.count.to_string()))
-                        .child(kv_text("Message", &e.message)),
-                ));
-            }
-            crate::connectivity::KIND => return self.render_flow_drawer(key, cx),
-            k if crate::config_editors::KINDS.contains(&k) => {
-                let ns = self.ns.clone();
-                let Some(p) = self.config_editors.update(cx, |e, cx| e.drawer(s, &id, ns, cx)) else { return self.drawer_gone(cx) };
-                dot_color = p.color;
-                chip = p.chip;
-                sub = p.sub;
-                buttons = p.buttons;
-                body = body.child(p.body);
-                raw = s.of(k).get(key);
-                if k == "ingresses" {
-                    buttons = buttons.child(self.view_yaml_button(k, key, cx));
-                    related_skip = Some(&["services", "secrets"]);
-                }
-            }
-            other => {
-                let Some(v) = s.of(other).get(key) else { return self.drawer_gone(cx) };
-                raw = Some(v);
-                dot_color = t::ok();
-                sub = format!("Created {}", ago(panels::created(v)));
-                let mut details = kv_list().child(kv_text("Kind", crate::kinds::spec(other).map_or(other, |k| k.kind)));
-                if other == "orders" || other == "challenges" {
-                    let state = panels::js(v, &["status", "state"]);
-                    dot_color = panels::acme_color(panels::acme_group(state));
-                    let reason = panels::js(v, &["status", "reason"]);
-                    details = details.child(kv_text("State", if state.is_empty() { "—" } else { state }));
-                    if !reason.is_empty() {
-                        details = details.child(kv("Reason", sans(12.).flex_1().text_color(dot_color).child(reason.to_string()).into_any_element()));
-                    }
-                    let what = if other == "orders" { "order" } else { "challenge" };
-                    let del = Action { resource_kind: Some(what.into()), ..Action::named("deleteResource", &key.0, &key.1) };
-                    buttons = buttons.child(self.action_button("acme-delete", "trash-2", "Delete", del, cx));
-                }
-                if other == "orders" {
-                    details = details.child(kv_text("Issuer", &panels::issuer_label(v)));
-                    if let Some(cert) = panels::order_certificate(s, v) {
-                        let target = ("certificates", (key.0.clone(), cert.clone()));
-                        details = details.child(kv("Certificate", link(cx, "shield-check", cert, Panel::Certificates, target).into_any_element()));
-                    }
-                    let names: Vec<&str> = v["spec"]["dnsNames"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect();
-                    details = details.child(kv_text("DNS names", &if names.is_empty() { "—".to_string() } else { names.join(", ") }));
-                    let mut chs = div().flex().flex_col().gap(px(6.));
-                    let mut n = 0;
-                    for (ck, ch) in s.of("challenges").iter().filter(|(_, ch)| panels::owned_by(ch, v)) {
-                        n += 1;
-                        let st = panels::js(ch, &["status", "state"]);
-                        chs = chs.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .px(px(10.))
-                                .py(px(7.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(t::border())
-                                .bg(t::elevated())
-                                .child(dot(panels::acme_color(panels::acme_group(st)), false).size(px(6.)))
-                                .child(mono(12.).flex_1().min_w(px(0.)).truncate().child(ck.1.clone()))
-                                .child(mono(11.).text_color(t::fg3()).child(panels::js(ch, &["spec", "type"]).to_string()))
-                                .child(sans(11.).text_color(t::fg2()).child(if st.is_empty() { "—".to_string() } else { st.to_string() })),
-                        );
-                    }
-                    body = body.child(section("Details", details));
-                    body = body.child(section(if n == 1 { "Challenge" } else { "Challenges" }, if n == 0 { sans(12.).text_color(t::fg3()).child("No challenges") } else { chs }));
-                    details = kv_list();
-                } else if other == "challenges" {
-                    let wildcard = v["spec"]["wildcard"].as_bool().unwrap_or(false);
-                    let yn = |b: bool| if b { "Yes" } else { "No" };
-                    details = details
-                        .child(kv_text("Type", panels::js(v, &["spec", "type"])))
-                        .child(kv_text("DNS name", &format!("{}{}", panels::js(v, &["spec", "dnsName"]), if wildcard { " (wildcard)" } else { "" })))
-                        .child(kv_text("Token", panels::js(v, &["spec", "token"])))
-                        .child(kv_text("Presented", yn(v["status"]["presented"].as_bool().unwrap_or(false))))
-                        .child(kv_text("Processing", yn(v["status"]["processing"].as_bool().unwrap_or(false))));
-                }
-                let is_backup = other == crate::backups::BACKUPS || other == crate::backups::SNAPSHOTS;
-                if is_backup {
-                    use crate::backups as b;
-                    let now = chrono::Utc::now();
-                    let sm = b::summarize(other, v, now);
-                    dot_color = match sm.group {
-                        0 => t::bad(),
-                        1 => t::accent(),
-                        _ => t::ok(),
-                    };
-                    let is_run = other == b::BACKUPS;
-                    let cluster = b::cluster_of(s, other, &key.0, v);
-                    let db = b::database(other, v);
-                    let status = b::backup_status(panels::js(v, &["status", "phase"]));
-                    sub = if is_run && status == b::Status::Completed {
-                        let fin = b::finished_at(v).map(|t| t.with_timezone(&chrono::Local).format("%b %-d at %-H:%M").to_string()).unwrap_or_default();
-                        let took = b::duration_secs(v).filter(|d| *d > 0).map(|d| format!(" in {}", crate::ui::ago_words(now - chrono::Duration::seconds(d), now).trim_end_matches(" ago"))).unwrap_or_default();
-                        format!("Completed {fin}{took}")
-                    } else if is_run && status == b::Status::Failed {
-                        format!("Failed {}", b::when_text(b::event_time(other, v)).to_lowercase())
-                    } else if !is_run {
-                        let pvc = panels::js(v, &["spec", "source", "persistentVolumeClaimName"]);
-                        let size = panels::js(v, &["status", "restoreSize"]);
-                        format!("Snapshot of {}{}", if pvc.is_empty() { "a volume" } else { pvc }, if size.is_empty() { String::new() } else { format!(", {size}") })
-                    } else {
-                        sm.reason.clone().unwrap_or_default()
-                    };
-                    // Back up the same database again (the cnpg kubectl plugin).
-                    let again = cluster.map(|c| {
-                        let name = panels::js(c, &["metadata", "name"]).to_string();
-                        Action {
-                            label: Some(format!("Back up {name}")),
-                            args: Some(vec!["cnpg".into(), "backup".into(), name, "-n".into(), key.0.clone()]),
-                            destructive: Some(false),
-                            ..Action::named("command", "", "")
-                        }
-                    });
-                    let prompt = b::ask_prompt(other, &key.0, &key.1, sm.group == 0);
-                    buttons = buttons.child(ui::button("bk-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))));
-                    let restore = if is_run { b::restore_manifest(cluster, &key.0, &key.1, v, now) } else { None };
-                    if let Some(m) = restore.clone() {
-                        let a = Action { label: Some(format!("Restore {db} from {} into a new database", key.1)), manifest: Some(m), ..Action::named("applyManifest", "", "") };
-                        buttons = buttons.child(self.action_button("bk-restore", "history", "Restore", a, cx));
-                    }
-                    let loc = if is_run { b::location(v) } else { None };
-                    if let Some(l) = loc.clone() {
-                        buttons = buttons.child(ui::button("bk-copy", Some("copy"), "Copy location").on_click(cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(l.clone()));
-                        })));
-                    }
-                    if let Some((head, detail)) = sm.problem.clone() {
-                        let mut pb = div()
-                            .m(px(20.))
-                            .mb(px(0.))
-                            .p(px(12.))
-                            .rounded(px(8.))
-                            .bg(t::bad().alpha(0.08))
-                            .border_1()
-                            .border_color(t::bad().alpha(0.3))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::bad()).child(head))
-                            .child(sans(12.).text_color(t::fg2()).child(detail));
-                        if let Some(a) = again.clone() {
-                            pb = pb.child(div().flex().pt(px(4.)).child(self.action_button("bk-again", "database", "Back up again", a, cx)));
-                        }
-                        body = body.child(pb);
-                    }
-                    let mut facts = kv_list();
-                    if is_run {
-                        if let Some(c) = cluster {
-                            let target = (b::CLUSTERS, (key.0.clone(), panels::js(c, &["metadata", "name"]).to_string()));
-                            facts = facts.child(kv("Database", link(cx, "database", db.clone(), Panel::Databases, target).into_any_element()));
-                        } else {
-                            facts = facts.child(kv_text("Database", &db));
-                        }
-                        let from = panels::js(v, &["status", "instanceID", "podName"]);
-                        if !from.is_empty() {
-                            let primary = cluster.map(|c| panels::js(c, &["status", "currentPrimary"])).unwrap_or_default();
-                            let role = if primary.is_empty() { "" } else if primary == from { ", the primary" } else { ", a replica" };
-                            facts = facts.child(kv_text("Taken from", &format!("{from}{role}")));
-                        }
-                        facts = facts.child(kv_text("Method", b::method_label(panels::js(v, &["spec", "method"]))));
-                        if let Some(l) = &loc {
-                            facts = facts.child(kv("Saved to", mono(12.).flex_1().child(l.clone()).into_any_element()));
-                        }
-                        if status == b::Status::Completed && b::continuous_archiving(cluster) {
-                            if let Some(f) = b::finished_at(v) {
-                                facts = facts.child(kv_text("Can restore to", &format!("Any point from {} to now", f.with_timezone(&chrono::Local).format("%b %-d, %-H:%M"))));
-                            }
-                        }
-                        if let Some(u) = b::kept_until(cluster, v) {
-                            facts = facts.child(kv_text("Kept until", &format!("{}, then deleted", u.with_timezone(&chrono::Local).format("%b %-d"))));
-                        }
-                    } else {
-                        let pvc = panels::js(v, &["spec", "source", "persistentVolumeClaimName"]);
-                        if !pvc.is_empty() {
-                            let target = ("persistentvolumeclaims", (key.0.clone(), pvc.to_string()));
-                            facts = facts.child(kv("Volume claim", link(cx, "hard-drive", pvc.to_string(), Panel::Storage, target).into_any_element()));
-                        }
-                        let class = panels::js(v, &["spec", "volumeSnapshotClassName"]);
-                        if !class.is_empty() {
-                            facts = facts.child(kv_text("Snapshot class", class));
-                        }
-                        let size = panels::js(v, &["status", "restoreSize"]);
-                        if !size.is_empty() {
-                            facts = facts.child(kv_text("Size", size));
-                        }
-                        facts = facts.child(kv_text("Taken", &ago(b::event_time(other, v))));
-                    }
-                    body = body.child(section(if is_run { "Backup" } else { "Snapshot" }, facts));
-                    if restore.is_some() {
-                        body = body.child(section(
-                            "Restoring",
-                            sans(12.).text_color(t::fg2()).child(format!(
-                                "Restore creates a new database from this backup and leaves {db} as it is, so you can check the copy before switching apps to it. You'll see the manifest before anything is created."
-                            )),
-                        ));
-                    }
-                    // Newer runs of the same database.
-                    let mine = b::event_time(other, v);
-                    let mut newer: Vec<(&'static str, crate::model::Key, Option<chrono::DateTime<chrono::Utc>>)> = b::events(s)
-                        .into_iter()
-                        .filter(|(k2, key2)| !(*k2 == other && key2 == key))
-                        .filter_map(|(k2, key2)| {
-                            let v2 = s.of(k2).get(&key2)?;
-                            let t2 = b::event_time(k2, v2);
-                            (b::database(k2, v2) == db && t2 > mine).then_some((k2, key2, t2))
-                        })
-                        .collect();
-                    newer.sort_by(|a, b2| b2.2.cmp(&a.2));
-                    if !newer.is_empty() {
-                        let mut list = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).overflow_hidden();
-                        for (i, (k2, key2, t2)) in newer.into_iter().take(5).enumerate() {
-                            let v2 = &s.of(k2)[&key2];
-                            let sm2 = b::summarize(k2, v2, now);
-                            let c2 = match sm2.group {
-                                0 => t::bad(),
-                                1 => t::accent(),
-                                _ => t::ok(),
-                            };
-                            let target: RowId = (k2, key2);
-                            list = list.child(
-                                div()
-                                    .id(SharedString::from(format!("bk-newer-{i}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.))
-                                    .px(px(12.))
-                                    .py(px(9.))
-                                    .when(i > 0, |d| d.border_t_1().border_color(t::border_strong()))
-                                    .cursor_pointer()
-                                    .hover(|d| d.bg(t::white_a(0x0f)))
-                                    .child(dot(c2, false).size(px(6.)))
-                                    .child(sans(12.).font_weight(FontWeight::SEMIBOLD).w(px(120.)).child(b::when_text(t2)))
-                                    .child(sans(12.).flex_1().text_color(t::fg2()).child(sm2.status.unwrap_or("Completed")))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.select(Some(target.clone()));
-                                        cx.notify();
-                                    })),
-                            );
-                        }
-                        body = body.child(section("Newer backups", list));
-                    }
-                }
-                if other != "orders" && !is_backup {
-                    body = body.child(section("Details", details));
-                }
-                if other == "services" {
-                    body = body.child(self.render_forward_ports(key, v, cx));
-                }
-            }
-        }
-        if let Some(v) = raw {
-            if let Some(skip) = related_skip {
-                body = body.children(self.related_section(kind, v, skip, cx));
-            }
-            body = body.children(self.meta_sections(kind, key, v, selector, cx));
-        }
-        let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body.flex_none()).into_any_element();
-        self.drawer_frame(dot_color, key, chip, sub, buttons, content, cx)
-    }
-
-    /// FlowDrawer: the path a request takes, the pods behind it, other routes on the host.
-    fn render_flow_drawer(&self, key: &Key, cx: &mut Context<Self>) -> AnyElement {
-        use crate::connectivity as cn;
-        let s = &self.store;
-        let Some(f) = cn::find(s, key) else { return self.drawer_gone(cx) };
-        let color = [t::bad(), t::warn(), t::ok()][f.group()];
-        let ns = f.namespace.clone();
-        let host = f.hosts.first().cloned();
-        let tls = host.as_ref().and_then(|h| cn::tls_for(s, &f, h));
-        let (mine, others) = cn::host_routes(s, &f);
-        let port = mine.first().map(|r| r.0.port.clone()).filter(|p| !p.is_empty());
-        let scheme = if tls.is_some() { "https" } else { "http" };
-        let sub = if f.external {
-            format!("Public, through ingress {} in {ns}", f.ingresses.join(", "))
-        } else {
-            format!("Internal only, service {} in {ns}", f.service)
-        };
-
-        let prompt = cn::ask_prompt(&f);
-        let mut buttons = div().flex().gap(px(8.));
-        if let (true, Some(h)) = (f.external, host.clone()) {
-            let url = format!("{scheme}://{h}");
-            buttons = buttons.child(ui::button("flow-open", Some("external-link"), "Open site").on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))));
-        }
-        buttons = buttons.child(ui::button("flow-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))));
-
-        // One row of a path/pods/routes list.
-        let step = |id: SharedString, c: Rgba, label: Option<String>, detail: String, bad: bool, trail: Option<String>, target: Option<(Panel, RowId)>, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .px(px(12.))
-                .py(px(9.))
-                .child(dot(c, false).size(px(6.)))
-                .children(label.map(|l| sans(12.).w(px(80.)).flex_none().font_weight(FontWeight::SEMIBOLD).child(l)))
-                .child(mono(11.5).flex_1().min_w(px(0.)).truncate().text_color(if bad { t::bad() } else { t::fg2() }).child(detail))
-                .children(trail.map(|x| sans(11.).text_color(t::fg2()).child(x)))
-                .when_some(target, |d, (panel, target)| {
-                    d.cursor_pointer().hover(|s| s.bg(t::white_a(0x0f))).child(icon("arrow-right", 12., t::fg3())).on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate(panel);
-                        this.select(Some(target.clone()));
-                        cx.notify();
-                    }))
-                })
-        };
-        let list = || div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden();
-
-        let mut path = list();
-        let mut n = 0;
-        let mut add = |path: gpui::Div, row: gpui::Stateful<gpui::Div>| {
-            n += 1;
-            if n > 1 { path.child(div().h(px(1.)).bg(t::border_strong())).child(row) } else { path.child(row) }
-        };
-        if let (true, Some(h)) = (f.external, host.clone()) {
-            let p = mine.first().map(|r| r.0.path.clone()).filter(|p| p != "/").unwrap_or_default();
-            path = add(path, step("flow-visitor".into(), t::ok(), Some("Visitor".into()), format!("{scheme}://{h}{p}"), false, None, None, cx));
-        }
-        if f.external {
-            let first = f.ingresses.first().cloned();
-            let class = first.as_ref().and_then(|i| s.of("ingresses").get(&(ns.clone(), i.clone()))).and_then(|v| v["spec"]["ingressClassName"].as_str().map(str::to_string));
-            let detail = [Some(f.ingresses.join(", ")), class, tls.as_ref().map(|t| format!("TLS from {t}"))].into_iter().flatten().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
-            let target = first.map(|i| (Panel::Ingresses, ("ingresses", (ns.clone(), i))));
-            path = add(path, step("flow-ingress".into(), t::ok(), Some("Ingress".into()), detail, false, None, target, cx));
-        }
-        let port_s = port.map(|p| format!(":{p}")).unwrap_or_default();
-        path = if f.service_exists {
-            add(path, step("flow-svc".into(), t::ok(), Some("Service".into()), format!("{}{port_s}, {}", f.service, f.service_type), false, None, Some((Panel::Services, ("services", (ns.clone(), f.service.clone())))), cx))
-        } else {
-            add(path, step("flow-svc".into(), t::bad(), Some("Service".into()), format!("{}{port_s} doesn't exist", f.service), true, None, None, cx))
-        };
-        let pods_ok = f.total() > 0 && f.ready > 0;
-        let pc = if !f.service_exists { t::fg3() } else if pods_ok { if f.ready < f.total() { t::accent() } else { t::ok() } } else { t::bad() };
-        let pd = if !f.service_exists { "Nothing to send traffic to".into() } else if f.total() == 0 { "No pods match the service".into() } else { f.pods_text() };
-        path = add(path, step("flow-pods".into(), pc, Some("Pods".into()), pd, f.service_exists && !pods_ok, None, None, cx));
-
-        let mut body = div().flex().flex_col().gap(px(18.)).p(px(18.));
-        if let Some((_, headline, detail)) = cn::summary(&f, s) {
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .p(px(12.))
-                    .rounded(px(8.))
-                    .bg(color.alpha(0.08))
-                    .border_1()
-                    .border_color(color.alpha(0.3))
-                    .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(color).child(headline))
-                    .child(sans(12.).text_color(t::fg2()).child(detail)),
-            );
-        }
-        body = body.child(div().flex().flex_col().gap(px(10.)).child(ui::section_title("Path")).child(path));
-        if !f.pods.is_empty() {
-            let mut l = list();
-            for (i, p) in f.pods.iter().enumerate() {
-                if i > 0 {
-                    l = l.child(div().h(px(1.)).bg(t::border_strong()));
-                }
-                let target = Some((Panel::Pods, ("pods", (ns.clone(), p.name.clone()))));
-                let state = if p.ready { "Ready".to_string() } else { p.phase.clone() };
-                l = l.child(step(format!("flow-pod-{i}").into(), if p.ready { t::ok() } else { t::bad() }, None, p.name.clone(), false, Some(state), target, cx));
-            }
-            body = body.child(div().flex().flex_col().gap(px(10.)).child(ui::section_title("Pods")).child(l));
-        }
-        if !others.is_empty() {
-            let mut l = list();
-            for (i, (r, o)) in others.iter().enumerate() {
-                if i > 0 {
-                    l = l.child(div().h(px(1.)).bg(t::border_strong()));
-                }
-                let port = if r.port.is_empty() { String::new() } else { format!(":{}", r.port) };
-                let target = Some((self.panel, (cn::KIND, (o.namespace.clone(), o.service.clone()))));
-                l = l.child(step(
-                    format!("flow-other-{i}").into(),
-                    if o.issues.is_empty() { t::ok() } else { t::bad() },
-                    Some(r.path.clone()),
-                    format!("{}{port}, {}", o.service, o.pods_text()),
-                    false,
-                    None,
-                    target,
-                    cx,
-                ));
-            }
-            body = body.child(div().flex().flex_col().gap(px(10.)).child(ui::section_title("Other routes on this host")).child(l));
-        }
-        let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body).into_any_element();
-        self.drawer_frame(color, &(ns.clone(), f.name()), None, sub, buttons, content, cx)
-    }
-
     /// Open the assistant on a new thread with `prompt` (Electron's handoffToChat).
     pub(crate) fn ask_rigel(&mut self, prompt: String, cx: &mut Context<Self>) {
         self.chat_open = true;
@@ -2993,7 +2007,7 @@ impl RigelApp {
     /// Releases / Browse charts / Install chart (HelmPanel's TabBar).
     fn helm_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         use crate::helm_page::{Tab, tab_label};
-        let cur = self.helm_tools.read(cx).tab;
+        let cur = self.pages.helm_tools.read(cx).tab;
         let mut bar = div().flex().items_center().gap(px(2.)).p(px(3.)).rounded(px(7.)).bg(t::sunken()).border_1().border_color(t::border());
         for (i, tab) in [Tab::Releases, Tab::Browse, Tab::Install].into_iter().enumerate() {
             let (ic, label) = tab_label(tab);
@@ -3012,7 +2026,7 @@ impl RigelApp {
                     .child(icon(ic, 13., if active { t::fg() } else { t::fg2() }))
                     .child(sans(12.).text_color(if active { t::fg() } else { t::fg2() }).child(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.helm_tools.update(cx, |h, cx| h.set_tab(tab, cx));
+                        this.pages.helm_tools.update(cx, |h, cx| h.set_tab(tab, cx));
                         this.select(None);
                         cx.notify();
                     })),
@@ -3021,369 +2035,12 @@ impl RigelApp {
         bar
     }
 
-    fn helm_action(kind: &str, r: &crate::helm::Release, revision: Option<i64>) -> Action {
-        Action { revision, ..Action::named(kind, &r.namespace, &r.name) }
-    }
-
-    /// ReleaseDrawer: history with per-revision roll back, what the chart
-    /// installed, the values you set and the manifest.
-    fn render_helm_drawer(&self, key: &Key, cx: &mut Context<Self>) -> AnyElement {
-        let Some(r) = crate::helm::find(&self.store, key) else { return self.drawer_gone(cx) };
-        let now = chrono::Utc::now();
-        let summary = r.summary(now);
-        let color = match summary.group {
-            0 => t::bad(),
-            1 => t::accent(),
-            _ => t::ok(),
-        };
-        let sub = [
-            Some(format!("{} {}", r.chart_name, r.chart_version)),
-            Some(format!("revision {}", r.current)),
-            r.updated.map(|u| format!("deployed {}", ui::ago_words(u, now))),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(", ");
-        let target = r.suggested_rollback();
-        let ask_prompt = format!(
-            "{}",
-            if summary.group == 0 {
-                format!("Investigate errors on helm release {} in namespace {} — check pod statuses, recent events, and crash/restart reasons.", r.name, r.namespace)
-            } else {
-                format!("Explain what helm release {} in namespace {} does and its current state.", r.name, r.namespace)
-            }
-        );
-        let up = r.clone();
-        let mut buttons = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .child(ui::button("helm-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(ask_prompt.clone(), cx))))
-            .child(ui::button("helm-upgrade", Some("arrow-up"), "Upgrade").on_click(cx.listener(move |this, _, _, cx| {
-                this.helm_tools.update(cx, |h, cx| h.prefill_release(&up, cx));
-                this.select(None);
-                cx.notify();
-            })));
-        if let Some(rev) = target {
-            buttons = buttons.child(self.action_button_owned(
-                "helm-rollback",
-                "rotate-ccw",
-                format!("Roll back to {rev}"),
-                Self::helm_action("ui:helmRollback", &r, Some(rev)),
-                cx,
-            ));
-        }
-        buttons = buttons.child(self.action_button_owned("helm-uninstall", "trash-2", "Uninstall".into(), Self::helm_action("ui:helmUninstall", &r, None), cx));
-
-        let mut body = div().flex().flex_col();
-        if let Some((headline, detail)) = &summary.problem {
-            let mut callout = div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .p(px(12.))
-                .rounded(px(6.))
-                .bg(rgba_a(t::bad(), 0x14))
-                .border_1()
-                .border_color(rgba_a(t::bad(), 0x40))
-                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::bad()).child(headline.clone()))
-                .child(sans(12.).text_color(t::fg2()).child(detail.clone()));
-            if let Some(rev) = target {
-                callout = callout.child(div().pt(px(4.)).child(self.action_button_owned(
-                    "helm-problem-rollback",
-                    "rotate-ccw",
-                    format!("Roll back to revision {rev}"),
-                    Self::helm_action("ui:helmRollback", &r, Some(rev)),
-                    cx,
-                )));
-            }
-            body = body.child(div().px(px(18.)).pt(px(16.)).child(callout));
-        }
-
-        // History
-        let mut hist = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08));
-        for (i, rv) in r.revisions.iter().enumerate() {
-            let tone = if rv.status == "failed" {
-                t::bad()
-            } else if rv.status == "deployed" || rv.status == "superseded" {
-                t::ok()
-            } else if rv.status.starts_with("pending") {
-                t::accent()
-            } else {
-                t::fg3()
-            };
-            let restorable = rv.revision != r.current && (rv.status == "superseded" || rv.status == "deployed");
-            let running = rv.revision == r.current;
-            let text = crate::helm::revision_text(rv, r.revisions.get(i + 1));
-            hist = hist.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .min_h(px(38.))
-                    .px(px(12.))
-                    .py(px(5.))
-                    .when(i > 0, |d| d.border_t_1().border_color(t::border_strong()))
-                    .child(dot(tone, false).size(px(6.)))
-                    .child(mono(11.).font_weight(FontWeight::SEMIBOLD).w(px(24.)).flex_none().child(rv.revision.to_string()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(6.))
-                                    .child(sans(11.).text_color(t::fg2()).truncate().child(text))
-                                    .when(running, |d| d.child(sans(11.).text_color(t::fg3()).child("(running)"))),
-                            )
-                            // Electron keeps helm's reason in a tooltip; show it, it's the useful part.
-                            .when(rv.status == "failed" && !rv.description.is_empty(), |d| {
-                                d.child(mono(10.5).text_color(t::bad()).line_height(px(15.)).child(rv.description.clone()))
-                            }),
-                    )
-                    .child(sans(11.).text_color(t::fg3()).flex_none().child(ago(rv.updated)))
-                    .when(restorable, |d| {
-                        d.child(self.action_button_owned(
-                            SharedString::from(format!("helm-rb-{}", rv.revision)),
-                            "rotate-ccw",
-                            "Roll back".into(),
-                            Self::helm_action("ui:helmRollback", &r, Some(rv.revision)),
-                            cx,
-                        ))
-                    }),
-            );
-        }
-        body = body.child(section("History", hist));
-
-        // What it installed
-        let current = r.revisions.iter().find(|x| x.revision == r.current).unwrap_or(r.latest());
-        let kinds = crate::helm::manifest_kinds(&current.manifest);
-        if !kinds.is_empty() {
-            let mut list = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08));
-            let mut n = 0;
-            for (label, ks) in crate::helm::INSTALLED {
-                let count: usize = kinds.iter().filter(|(k, _)| ks.contains(&k.as_str())).map(|(_, c)| c).sum();
-                if count == 0 {
-                    continue;
-                }
-                let to = match label {
-                    "Deployments" => Panel::Deployments,
-                    "Services" => Panel::Services,
-                    "Ingresses" => Panel::Ingresses,
-                    "ConfigMaps" => Panel::ConfigMaps,
-                    "Secrets" => Panel::Secrets,
-                    "Volume claims" => Panel::Storage,
-                    _ => Panel::Workloads,
-                };
-                let ns = r.namespace.clone();
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("helm-inst-{label}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .px(px(12.))
-                        .py(px(9.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t::hover()))
-                        .when(n > 0, |d| d.border_t_1().border_color(t::border_strong()))
-                        .child(sans(11.).flex_1().child(label))
-                        .child(mono(11.).font_weight(FontWeight::SEMIBOLD).child(count.to_string()))
-                        .child(icon("arrow-right", 12., t::fg3()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ns = Some(ns.clone());
-                            this.select(None);
-                            this.navigate(to);
-                            cx.notify();
-                        })),
-                );
-                n += 1;
-            }
-            let other: Vec<&(String, usize)> = kinds.iter().filter(|(k, _)| !crate::helm::INSTALLED.iter().any(|(_, ks)| ks.contains(&k.as_str()))).collect();
-            if !other.is_empty() {
-                list = list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .px(px(12.))
-                        .py(px(9.))
-                        .when(n > 0, |d| d.border_t_1().border_color(t::border_strong()))
-                        .child(sans(11.).text_color(t::fg2()).flex_1().truncate().child(other.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")))
-                        .child(mono(11.).font_weight(FontWeight::SEMIBOLD).child(other.iter().map(|(_, c)| c).sum::<usize>().to_string())),
-                );
-            }
-            body = body.child(section("What it installed", list));
-        }
-
-        let pre = |text: &str| {
-            let mut l = div().flex().flex_col().p(px(10.)).rounded(px(6.)).bg(rgba_a(t::inverse(), 0x33));
-            for line in text.lines().take(600) {
-                l = l.child(mono(11.).text_color(t::fg2()).whitespace_nowrap().child(line.to_string()));
-            }
-            l
-        };
-        let has_values = current.config.as_object().is_some_and(|m| !m.is_empty());
-        let values_text = if has_values { serde_json::to_string_pretty(&current.config).unwrap_or_default() } else { "# no values set".into() };
-        let open = self.open_sections.contains("helm-values");
-        body = body.child(collapsible(
-            "helm-values",
-            "Values you set",
-            Some(if has_values { crate::helm::leaf_count(&current.config) } else { 0 }),
-            open,
-            if open { pre(&values_text) } else { div() },
-            cx,
-        ));
-        let open = self.open_sections.contains("helm-manifest");
-        let manifest = if current.manifest.is_empty() { "# empty".to_string() } else { current.manifest.clone() };
-        body = body.child(collapsible("helm-manifest", "Manifest", None, open, if open { pre(&manifest) } else { div() }, cx));
-
-        let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body.flex_none()).into_any_element();
-        let key = key.clone();
-        self.drawer_frame(color, &key, None, sub, buttons, content, cx)
-    }
-
     fn action_button_owned(&self, id: impl Into<gpui::ElementId>, ic: &'static str, label: String, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         ui::button(id, Some(ic), label).on_click(cx.listener(move |this, _, window, cx| {
             actions::open_confirm(this, action.clone(), window, cx);
         }))
     }
 
-    fn drawer_gone(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .w(px(DRAWER_W))
-            .flex_none()
-            .p(px(20.))
-            .bg(t::elevated())
-            .border_l_1()
-            .border_color(t::border())
-            .child(sans(12.).text_color(t::fg2()).child("This object is gone."))
-            .child(
-                div().pt(px(10.)).child(ui::button("close-gone", Some("x"), "Close").on_click(cx.listener(|this, _, _, cx| {
-                    this.select(None);
-                    cx.notify();
-                }))),
-            )
-            .into_any_element()
-    }
-
-    /// The drawer header (dot, name, namespace, optional status chip, close),
-    /// subtitle and toolbar over `content`.
-    #[allow(clippy::too_many_arguments)]
-    fn drawer_frame(&self, color: Rgba, key: &Key, chip: Option<gpui::Div>, sub: String, buttons: gpui::Div, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(DRAWER_W))
-            .bg(t::elevated())
-            .border_l_1()
-            .border_color(t::border())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .p(px(18.))
-                    .border_b_1()
-                    .border_color(t::border())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(dot(color, false))
-                            .child(mono(16.).font_weight(FontWeight::BOLD).truncate().child(key.1.clone()))
-                            .when(!key.0.is_empty(), |d| d.child(ns_pill(key.0.clone())))
-                            .children(chip)
-                            .child(div().flex_1())
-                            .child(icon_button("close", "x", 26., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
-                                this.select(None);
-                                cx.notify();
-                            }))),
-                    )
-                    .child(sans(12.).text_color(t::fg2()).child(sub))
-                    .child(buttons),
-            )
-            .child(content)
-            .into_any_element()
-    }
-
-    fn render_logs(&self, cx: &mut Context<Self>) -> AnyElement {
-        let bar = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(32.))
-            .px(px(14.))
-            .border_b_1()
-            .border_color(t::border())
-            .child(mono(11.).text_color(t::fg3()).child(format!("{} lines", self.logs.len())))
-            .child(
-                div()
-                    .id("follow")
-                    .px(px(8.))
-                    .h(px(22.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(if self.follow { rgba_a(t::accent(), 0x4d) } else { t::border_strong() })
-                    .bg(if self.follow { rgba_a(t::accent(), 0x1f) } else { t::transparent() })
-                    .child(sans(11.).text_color(if self.follow { t::accent() } else { t::fg2() }).child(if self.follow { "Following" } else { "Follow" }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.follow = !this.follow;
-                        if this.follow && !this.logs.is_empty() {
-                            this.logs_scroll.scroll_to_item(this.logs.len() - 1, ScrollStrategy::Bottom);
-                        }
-                        cx.notify();
-                    })),
-            );
-        let list = uniform_list(
-            "logs",
-            self.logs.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _w, _cx| {
-                range
-                    .filter_map(|ix| {
-                        let line = this.logs.get(ix)?;
-                        let color = if line.contains(" ERROR ") || line.contains("error") {
-                            t::bad()
-                        } else if line.contains(" WARN ") {
-                            t::warn()
-                        } else {
-                            t::fg2()
-                        };
-                        Some(mono(11.).w_full().px(px(14.)).h(px(18.)).whitespace_nowrap().truncate().text_color(color).child(line.clone()).into_any_element())
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.logs_scroll)
-        .flex_1();
-        div()
-            .id("logs-wrap")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .bg(t::sunken())
-            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                // Scrolling up pauses follow, like a terminal.
-                if ev.delta.pixel_delta(px(18.)).y > px(0.) && this.follow {
-                    this.follow = false;
-                    cx.notify();
-                }
-            }))
-            .child(bar)
-            .child(list)
-            .into_any_element()
-    }
 }
 
 // ── free helpers ───────────────────────────────────────────────────────────

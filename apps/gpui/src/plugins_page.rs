@@ -8,7 +8,7 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, MouseButton, Subscription, canvas, div, prelude::*, px};
 
 use crate::{
-    actions::{self, Action, RunResult, shell_quote},
+    actions::{self, RunResult, shell_quote},
     input::{InputEvent, TextInput},
     plugins::{self as p, Addon, FieldType, Install, IntervalUnit, Val, Values},
     source::Kind,
@@ -20,12 +20,8 @@ use crate::{
 /// Kinds the page needs beyond the core ones (Deployments are always watched).
 pub const KINDS: &[Kind] = &["cronjobs"];
 
-pub enum PluginsEvent {
-    /// Open the confirm sheet (one action) or the batch sheet (several).
-    Uninstall(Vec<Action>),
-    /// An install finished: (summary command, ok, output) for the activity record.
-    Finished(String, bool, String),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type PluginsEvent = crate::app::PageEvent;
 
 enum SheetState {
     Form,
@@ -429,7 +425,9 @@ impl Plugins {
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if installed {
-                    cx.emit(PluginsEvent::Uninstall(p::uninstall_actions(a)));
+                    // One action gets the confirm sheet, several the batch sheet.
+                    let mut list = p::uninstall_actions(a);
+                    cx.emit(if list.len() == 1 { PluginsEvent::Confirm(list.remove(0)) } else { PluginsEvent::Batch(list) });
                 } else {
                     this.open_install(a, cx);
                 }

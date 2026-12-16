@@ -317,9 +317,8 @@ enum State {
     Ready(String),
 }
 
-pub enum YamlEvent {
-    Confirm(Action),
-}
+/// The app handles every page's events in one place (`app/pages.rs`).
+pub type YamlEvent = crate::app::PageEvent;
 
 pub struct YamlSheet {
     target: Option<YamlTarget>,
