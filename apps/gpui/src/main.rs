@@ -19,6 +19,8 @@ mod helm_page;
 mod input;
 mod model;
 mod panels;
+mod plugins;
+mod plugins_page;
 mod purge;
 mod repo_fix;
 mod settings_page;

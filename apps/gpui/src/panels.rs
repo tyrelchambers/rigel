@@ -40,6 +40,7 @@ pub enum Panel {
     /// Pages that need mutations, an agent or a server: not in this prototype.
     Apps,
     Helm,
+    Plugins,
     Apply,
     Logs,
     Settings,
@@ -53,7 +54,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 26] = [
+    pub const ALL: [Panel; 27] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -77,6 +78,7 @@ impl Panel {
         Panel::RightSizing,
         Panel::Apps,
         Panel::Helm,
+        Panel::Plugins,
         Panel::Apply,
         Panel::Logs,
         Panel::Settings,
@@ -108,6 +110,7 @@ impl Panel {
             Panel::RightSizing => i("Right-sizing", "gauge", "Workloads", ""),
             Panel::Apps => i("Apps", "package", "Tools", ""),
             Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
+            Panel::Plugins => i("Plugins", "puzzle", "Tools", ""),
             Panel::Apply => i("Apply YAML", "file-plus", "Tools", ""),
             Panel::Logs => i("Logs", "scroll-text", "Tools", ""),
             Panel::Settings => i("Settings", "settings", "Tools", ""),
@@ -119,7 +122,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::RightSizing | Panel::Logs | Panel::Settings)
+        !matches!(self, Panel::Overview | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::RightSizing | Panel::Logs | Panel::Settings)
     }
 
     /// Kinds this page needs watched.
@@ -142,6 +145,7 @@ impl Panel {
             Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
             Panel::Backups => &[crate::backups::CLUSTERS, crate::backups::BACKUPS, crate::backups::SCHEDULED, crate::backups::SNAPSHOTS],
             Panel::Helm => &["secrets"],
+            Panel::Plugins => crate::plugins_page::KINDS,
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
             _ => &[],
