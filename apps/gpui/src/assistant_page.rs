@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::actions::Action;
 use crate::assistant_model::{self as m, ClusterState, Config, Role, TokenLevel};
-use crate::input::{InputEvent, TextInput};
+use crate::input::TextInput;
 use crate::panels::{Panel, RowId};
 use crate::store::Store;
 use crate::theme as t;
@@ -29,6 +29,8 @@ pub enum AssistantEvent {
     Batch(Vec<Action>),
     /// Open another page scoped to a namespace, optionally selecting a row.
     Open(Panel, Option<String>, Option<RowId>),
+    /// Hand a prompt (and the text to show for it) to a new chat thread.
+    Ask(String, Option<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,6 +86,8 @@ pub enum Menu {
     LimitsNs,
     SourceSecret,
     SourceKey,
+    /// A select in the Alerts / Auto Fix / Reports tabs, by key.
+    Pick(&'static str),
 }
 
 /// The credential source dialog (CredentialSourceDialog.tsx).
@@ -128,6 +132,8 @@ pub struct Derived {
     /// Owned-object presence by (kind, key): Some(true) present, Some(false)
     /// missing (the kind loaded without it), None still loading.
     pub present: HashMap<(&'static str, crate::model::Key), Option<bool>>,
+    /// What the Alerts / Auto Fix / Reports tabs read beyond the above.
+    pub tabs: crate::assistant_tabs::TabsData,
 }
 
 impl Derived {
@@ -241,6 +247,7 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         check("secrets", n(m::CREDENTIALS_SECRET_NAME));
     }
     let foreign_deployment = store.deployments.get(&(hint.to_string(), m::DEPLOYMENT_NAME.to_string())).is_some_and(|d| !m::is_managed(&d.labels));
+    let tabs = crate::assistant_tabs::derive_tabs(store, &state_ns);
     Derived {
         deployments_ready: !store.deployments.is_empty(),
         pods_ready: !store.pods.is_empty(),
@@ -260,6 +267,7 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         needs_reconcile,
         foreign_deployment,
         present,
+        tabs,
     }
 }
 
@@ -269,7 +277,7 @@ pub struct AssistantPage {
     pub menu: Option<Menu>,
     menu_closed: Option<(Menu, Instant)>,
     no_agent_since: Option<Instant>,
-    cache: Option<(u64, String, Rc<Derived>)>,
+    pub(crate) cache: Option<(u64, String, Rc<Derived>)>,
     pub context: String,
     pub demo: bool,
 
@@ -306,6 +314,8 @@ pub struct AssistantPage {
     copied: bool,
     activity_page: usize,
     clear_armed: Option<Instant>,
+    /// Alerts / Auto Fix / Reports dialogs and fields.
+    pub tabs: crate::assistant_tabs::TabsState,
     _subs: Vec<Subscription>,
 }
 
@@ -314,21 +324,7 @@ impl EventEmitter<AssistantEvent> for AssistantPage {}
 impl AssistantPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
-        let mut input = |cx: &mut Context<Self>, ph: &str, text: &str| {
-            let e = cx.new(|cx| {
-                let mut i = TextInput::new(ph.to_string(), cx);
-                if !text.is_empty() {
-                    i.set_text(text.to_string(), cx);
-                }
-                i
-            });
-            subs.push(cx.subscribe(&e, |_: &mut Self, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Changed) {
-                    cx.notify();
-                }
-            }));
-            e
-        };
+        let mut input = |cx: &mut Context<Self>, ph: &str, text: &str| crate::assistant_tabs::text_input(cx, &mut subs, ph, text);
         let install_token = input(cx, "CLAUDE_CODE_OAUTH_TOKEN", "");
         install_token.update(cx, |i, _| i.set_masked(true));
         let install_image = input(cx, "", &m::InstallConfig::default().image);
@@ -338,6 +334,7 @@ impl AssistantPage {
         let cred_blob = input(cx, "", "");
         cred_blob.update(cx, |i, _| i.set_multiline(5, 10));
         let limit_inputs = m::LIMIT_FIELDS.iter().map(|_| input(cx, "", "")).collect();
+        let tabs = crate::assistant_tabs::TabsState::new(cx, &mut subs);
         AssistantPage {
             tab: Tab::Overview,
             error: None,
@@ -374,6 +371,7 @@ impl AssistantPage {
             copied: false,
             activity_page: 0,
             clear_armed: None,
+            tabs,
             _subs: subs,
         }
     }
@@ -446,6 +444,7 @@ impl AssistantPage {
             .border_1()
             .border_color(t::border_strong())
             .shadow_lg()
+            .occlude()
             .children(items)
             .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
                 if this.menu == Some(which) {
@@ -674,6 +673,10 @@ impl AssistantPage {
                     Tab::Activity => self.render_activity(d, cx),
                     Tab::Agents => self.render_agents(d, cx),
                     Tab::Settings => self.render_settings(d, cx),
+                    Tab::Alerts => self.render_alerts(d, cx),
+                    Tab::AutoFix => self.render_autofix(d, cx),
+                    Tab::Reports => self.render_reports(d, cx),
+                    Tab::Audits => self.render_audits(cx),
                     other => not_ported(TABS.iter().find(|(t, _)| *t == other).map_or("", |(_, l)| l)),
                 }
             }
@@ -1362,7 +1365,7 @@ pub fn command(args: Vec<String>) -> Action {
     Action { kind: "command".into(), args: Some(args), ..Default::default() }
 }
 
-fn uuid() -> String {
+pub fn uuid() -> String {
     let n: u128 = rand::random();
     let h = format!("{n:032x}");
     format!("{}-{}-4{}-{}-{}", &h[0..8], &h[8..12], &h[13..16], &h[16..20], &h[20..32])

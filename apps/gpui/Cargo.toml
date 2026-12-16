@@ -33,6 +33,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 alacritty_terminal = "0.26"
 flate2 = "1.1.11"
 yaml-rust2 = { version = "0.13.2", default-features = false }
+sha2 = "0.11"
 
 [profile.dev]
 # GPUI is painfully slow unoptimised; keep our crate debuggable but optimise deps.

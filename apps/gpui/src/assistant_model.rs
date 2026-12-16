@@ -884,6 +884,21 @@ pub struct ClusterState {
     pub auto_silenced_reasons: HashMap<String, String>,
     /// Fix PRs the agent opened (only the count is shown here).
     pub pull_requests: usize,
+    /// Per-rule last-fired timestamps (`alertState.lastFiredAt`).
+    pub alert_last_fired_at: HashMap<String, String>,
+    /// Scheduled-digest send state (`digestState`), absent until one fired.
+    pub digest_state: Option<DigestState>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DigestState {
+    pub last_sent_at: HashMap<String, String>,
+    /// (digest id, at, text) of the last generated preview.
+    pub last_preview: Option<(String, String, String)>,
+}
+
+fn str_map(v: &Value) -> HashMap<String, String> {
+    v.as_object().map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect()).unwrap_or_default()
 }
 
 fn opt_str(v: &Value, k: &str) -> Option<String> {
@@ -930,11 +945,17 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
             .collect(),
         report: v["report"].as_str().unwrap_or("").to_string(),
         auto_silenced: arr("autoSilenced").iter().filter_map(|x| x.as_str().map(String::from)).collect(),
-        auto_silenced_reasons: v["autoSilencedReasons"]
-            .as_object()
-            .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect())
-            .unwrap_or_default(),
+        auto_silenced_reasons: str_map(&v["autoSilencedReasons"]),
         pull_requests: arr("pullRequests").len(),
+        alert_last_fired_at: str_map(&v["alertState"]["lastFiredAt"]),
+        digest_state: v["digestState"].is_object().then(|| {
+            let d = &v["digestState"];
+            let p = &d["lastPreview"];
+            DigestState {
+                last_sent_at: str_map(&d["lastSentAt"]),
+                last_preview: p.is_object().then(|| (req_str(p, "id"), req_str(p, "at"), req_str(p, "text"))),
+            }
+        }),
     })
 }
 
