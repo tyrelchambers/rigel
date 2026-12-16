@@ -35,6 +35,7 @@ pub enum Panel {
     Orders,
     Challenges,
     Databases,
+    Backups,
     RightSizing,
     /// Pages that need mutations, an agent or a server: not in this prototype.
     Apps,
@@ -52,7 +53,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 25] = [
+    pub const ALL: [Panel; 26] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -72,6 +73,7 @@ impl Panel {
         Panel::Orders,
         Panel::Challenges,
         Panel::Databases,
+        Panel::Backups,
         Panel::RightSizing,
         Panel::Apps,
         Panel::Helm,
@@ -102,6 +104,7 @@ impl Panel {
             Panel::Orders => i("Orders", "receipt", "Network", "Search name, certificate, state"),
             Panel::Challenges => i("Challenges", "flag", "Network", "Search name, domain, type, state"),
             Panel::Databases => i("Databases", "database", "Workloads", "Search name or engine"),
+            Panel::Backups => i("Backups", "archive", "Workloads", "Search database or backup"),
             Panel::RightSizing => i("Right-sizing", "gauge", "Workloads", ""),
             Panel::Apps => i("Apps", "package", "Tools", ""),
             Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
@@ -137,6 +140,7 @@ impl Panel {
             Panel::Orders => &["orders", "challenges", "certificaterequests"],
             Panel::Challenges => &["challenges"],
             Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
+            Panel::Backups => &[crate::backups::CLUSTERS, crate::backups::BACKUPS, crate::backups::SCHEDULED, crate::backups::SNAPSHOTS],
             Panel::Helm => &["secrets"],
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
@@ -172,6 +176,7 @@ impl Panel {
             Panel::Orders | Panel::Challenges => &["Failed", "In progress", "Valid"],
             Panel::Connectivity => &crate::connectivity::GROUPS,
             Panel::Databases => &["Needs attention", "Changing", "Healthy", "Stopped"],
+            Panel::Backups => crate::backups::GROUPS,
             Panel::Issues => &["Critical", "Warning", "Info"],
             Panel::Helm => &crate::helm::GROUPS,
             _ => &[],
@@ -756,6 +761,17 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
                 }
             }
         }
+        Panel::Backups => {
+            let now = chrono::Utc::now();
+            for (kind, k) in crate::backups::events(store) {
+                let Some(v) = store.of(kind).get(&k) else { continue };
+                let db = crate::backups::database(kind, v);
+                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &db, &k.0]) {
+                    let sm = crate::backups::summarize(kind, v, now);
+                    push(sm.group, (kind, k.clone()), crate::backups::event_time(kind, v), 0.0);
+                }
+            }
+        }
         Panel::Databases => {
             for (k, v) in store.of("clusters.postgresql.cnpg.io") {
                 if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, "postgresql"]) {
@@ -1221,6 +1237,24 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
                 Cell::text(if state.is_empty() { "—".into() } else { state.to_string() }, 80.),
                 Cell::mono(js(v, &["spec", "dnsName"]).to_string(), 200.),
                 Cell::text(ago(created(v)), 76.),
+                Cell::Ns(key.0.clone().into()),
+            ])
+        }
+        crate::backups::BACKUPS | crate::backups::SNAPSHOTS => {
+            use crate::backups as b;
+            let v = store.of(kind).get(key)?;
+            let sm = b::summarize(kind, v, chrono::Utc::now());
+            let c = match sm.group {
+                0 => t::bad(),
+                1 => t::accent(),
+                _ => t::ok(),
+            };
+            let size = if *kind == b::SNAPSHOTS { js(v, &["status", "restoreSize"]).to_string() } else { String::new() };
+            rv(c, &key.1, sm.reason.map(|r| (r, c)), vec![
+                Cell::mono(b::database(kind, v), 150.),
+                Cell::text(b::when_text(b::event_time(kind, v)), 120.),
+                Cell::mono(if size.is_empty() { "—".into() } else { size }, 80.),
+                Cell::text(b::trigger_text(kind, v).to_string(), 80.),
                 Cell::Ns(key.0.clone().into()),
             ])
         }

@@ -80,6 +80,7 @@ fn icon(name: &str) -> Option<&'static [u8]> {
         "folder-tree" => include_bytes!("../assets/icons/folder-tree.svg"),
         "gauge" => include_bytes!("../assets/icons/gauge.svg"),
         "git-branch" => include_bytes!("../assets/icons/git-branch.svg"),
+        "git-pull-request" => include_bytes!("../assets/icons/git-pull-request.svg"),
         "globe" => include_bytes!("../assets/icons/globe.svg"),
         "hard-drive" => include_bytes!("../assets/icons/hard-drive.svg"),
         "history" => include_bytes!("../assets/icons/history.svg"),

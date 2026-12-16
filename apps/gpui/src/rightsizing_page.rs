@@ -643,6 +643,8 @@ impl RightSizing {
             .child(div().w(px(100.)).flex_none().overflow_hidden().child(ns_pill(w.namespace.clone())))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = if this.selected.as_ref() == Some(&key) { None } else { Some(key.clone()) };
+                this.raw_open = false;
+                this.drawer_scroll.set_offset(gpui::point(px(0.), px(0.)));
                 cx.notify();
             }))
     }
@@ -712,7 +714,7 @@ impl RightSizing {
                     for ms in [60, 700] {
                         cx.background_executor().timer(Duration::from_millis(ms)).await;
                         let _ = this.update(cx, |this, cx| {
-                            this.drawer_scroll.scroll_to_bottom();
+                            this.drawer_scroll.scroll_to_top_of_item(1);
                             cx.notify();
                         });
                     }
@@ -819,6 +821,7 @@ impl RightSizing {
         body = body.child(section("Details".to_string()).child(details));
         // Raw spec, like the workload drawers: the live object from the API server.
         let raw_key = format!("{raw_kind}/{}/{}", w.namespace, w.name);
+        let mut raw_sec = div();
         let raw = store.raw.get(raw_kind).and_then(|m| m.get(&(w.namespace.clone(), w.name.clone()))).cloned().map(Ok).or_else(|| {
             self.raw_spec.as_ref().filter(|(k, _)| *k == raw_key).map(|(_, r)| r.clone())
         });
@@ -848,14 +851,14 @@ impl RightSizing {
                 sec = sec.child(sans(12.).mt(px(8.)).text_color(t::bad()).child(e.clone()));
             }
             if let (true, Some(Ok(v))) = (open, &raw) {
-                let text = serde_json::to_string_pretty(v).unwrap_or_default();
+                let text = crate::ui::to_yaml(v);
                 let mut l = div().flex().flex_col().mt(px(8.)).p(px(12.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
                 for line in text.lines().take(400) {
                     l = l.child(mono(11.).text_color(t::fg2()).child(line.to_string()));
                 }
                 sec = sec.child(l);
             }
-            body = body.child(sec);
+            raw_sec = sec;
         }
 
         div()
@@ -899,7 +902,7 @@ impl RightSizing {
                     )
                     .child(toolbar),
             )
-            .child(div().id("rs-drawer-scroll").flex_1().overflow_y_scroll().track_scroll(&self.drawer_scroll).child(body.pb(px(20.))))
+            .child(div().id("rs-drawer-scroll").flex_1().overflow_y_scroll().track_scroll(&self.drawer_scroll).child(body).child(raw_sec.pb(px(20.))))
             .into_any_element()
     }
 

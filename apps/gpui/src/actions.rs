@@ -1036,7 +1036,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                         .max_h(px(160.))
                         .overflow_y_scroll()
                         .child(mono(12.5).text_color(tone).child("$"))
-                        .child(mono(12.5).flex_1().text_color(t::fg()).child(cmd_text)),
+                        .child(mono(12.5).flex_1().min_w(px(0.)).text_color(t::fg()).child(cmd_text)),
                 )
                 .child(
                     div()

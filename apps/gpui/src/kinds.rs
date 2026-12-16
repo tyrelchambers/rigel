@@ -45,6 +45,8 @@ pub const KINDS: &[KindSpec] = &[
     k("challenges", "acme.cert-manager.io", "v1", "Challenge", true),
     k("clusters.postgresql.cnpg.io", "postgresql.cnpg.io", "v1", "Cluster", true),
     k("backups.postgresql.cnpg.io", "postgresql.cnpg.io", "v1", "Backup", true),
+    k("scheduledbackups.postgresql.cnpg.io", "postgresql.cnpg.io", "v1", "ScheduledBackup", true),
+    k("volumesnapshots", "snapshot.storage.k8s.io", "v1", "VolumeSnapshot", true),
 ];
 
 pub fn spec(name: &str) -> Option<&'static KindSpec> {

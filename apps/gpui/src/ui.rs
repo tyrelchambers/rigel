@@ -313,3 +313,88 @@ pub fn ago_words(t: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono:
     };
     format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
+
+/// JSON as block-style YAML, for Raw spec views.
+pub fn to_yaml(v: &serde_json::Value) -> String {
+    fn scalar(v: &serde_json::Value) -> String {
+        match v {
+            serde_json::Value::String(s) => {
+                let plain = !s.is_empty()
+                    && !s.contains(": ")
+                    && !s.contains(" #")
+                    && !s.contains('\n')
+                    && !s.starts_with(|c: char| " ?:,[]{}#&*!|>'\"%@`~".contains(c))
+                    && s != "-"
+                    && !s.starts_with("- ")
+                    && !s.ends_with(' ')
+                    && s.parse::<f64>().is_err()
+                    && !matches!(s.as_str(), "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "~");
+                if plain { s.clone() } else { serde_json::to_string(s).unwrap_or_default() }
+            }
+            serde_json::Value::Null => "null".into(),
+            other => other.to_string(),
+        }
+    }
+    fn key(k: &str) -> String {
+        if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) { k.to_string() } else { serde_json::to_string(k).unwrap_or_default() }
+    }
+    fn walk(v: &serde_json::Value, ind: usize, out: &mut String) {
+        let pad = " ".repeat(ind);
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, val) in m {
+                    match val {
+                        serde_json::Value::Object(o) if !o.is_empty() => {
+                            out.push_str(&format!("{pad}{}:\n", key(k)));
+                            walk(val, ind + 2, out);
+                        }
+                        serde_json::Value::Array(a) if !a.is_empty() => {
+                            out.push_str(&format!("{pad}{}:\n", key(k)));
+                            walk(val, ind, out);
+                        }
+                        serde_json::Value::Object(_) => out.push_str(&format!("{pad}{}: {{}}\n", key(k))),
+                        serde_json::Value::Array(_) => out.push_str(&format!("{pad}{}: []\n", key(k))),
+                        serde_json::Value::String(s) if s.contains('\n') => {
+                            out.push_str(&format!("{pad}{}: |\n", key(k)));
+                            for line in s.trim_end_matches('\n').lines() {
+                                out.push_str(&format!("{pad}  {line}\n"));
+                            }
+                        }
+                        _ => out.push_str(&format!("{pad}{}: {}\n", key(k), scalar(val))),
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => {
+                for item in a {
+                    match item {
+                        serde_json::Value::Object(o) if !o.is_empty() => {
+                            let mut inner = String::new();
+                            walk(item, ind + 2, &mut inner);
+                            // First line of the item goes after the dash.
+                            let body = inner.strip_prefix(&" ".repeat(ind + 2)).unwrap_or(&inner);
+                            out.push_str(&format!("{pad}- {body}"));
+                        }
+                        serde_json::Value::Array(_) => {
+                            out.push_str(&format!("{pad}-\n"));
+                            walk(item, ind + 2, out);
+                        }
+                        _ => out.push_str(&format!("{pad}- {}\n", scalar(item))),
+                    }
+                }
+            }
+            other => out.push_str(&format!("{pad}{}\n", scalar(other))),
+        }
+    }
+    let mut out = String::new();
+    walk(v, 0, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod yaml_tests {
+    #[test]
+    fn yaml() {
+        let v = serde_json::json!({"kind":"Deployment","metadata":{"name":"web","labels":{}},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"web","args":["--port","8080"]}]}}}});
+        assert_eq!(super::to_yaml(&v), "kind: Deployment\nmetadata:\n  name: web\n  labels: {}\nspec:\n  replicas: 2\n  template:\n    spec:\n      containers:\n      - name: web\n        args:\n        - --port\n        - \"8080\"\n");
+    }
+}
