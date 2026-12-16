@@ -347,7 +347,7 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         .child(mono(11.5).text_color(t::fg2()).child(format!("namespace: {}", p.namespace)));
     let mut can_purge = false;
     match &p.state {
-        PurgeState::Discovering => body = body.child(sans(12.).text_color(t::fg2()).child("Discovering resources…")),
+        PurgeState::Discovering => body = body.child(div().flex().items_center().gap(px(8.)).child(crate::rigel_mark::rigel_loader(16., t::fg2())).child(sans(12.).text_color(t::fg2()).child("Discovering resources…"))),
         PurgeState::Failed(e) => body = body.child(sans(12.).text_color(t::bad()).child(e.clone())),
         PurgeState::Ready(plan) | PurgeState::Running(plan) | PurgeState::Done(plan, _) => {
             if let Some(b) = &plan.blocked {
@@ -452,9 +452,11 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         .id("purge-run")
         .flex()
         .items_center()
+        .gap(px(6.))
         .h(px(30.))
         .px(px(14.))
         .rounded(px(4.8))
+        .when(running, |d| d.child(crate::rigel_mark::rigel_loader(14., t::inverse())))
         .bg(if can_purge { t::bad() } else { t::white_a(0x0d) })
         .text_color(if can_purge { t::inverse() } else { t::fg3() })
         .font_weight(FontWeight::SEMIBOLD)

@@ -161,6 +161,19 @@ impl CodeEditor {
         })
     }
 
+    /// Show `text`, replacing it only when it changed (for live previews).
+    pub fn show(&self, text: &str, cx: &mut App) {
+        if self.text(cx) != text {
+            self.set_text(text.to_string(), cx);
+        }
+    }
+
+    /// A read-only view (Electron's `<YamlEditor readOnly>`): selectable and
+    /// copyable, but not editable.
+    pub fn preview(&self) -> Editor {
+        self.view().readonly(true)
+    }
+
     /// The editor element; size it with `.h(…)` or `.h_full()`.
     pub fn view(&self) -> Editor {
         let accent: Hsla = crate::theme::accent().into();
