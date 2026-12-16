@@ -885,7 +885,8 @@ impl RbacPage {
             })));
         }
 
-        let narrow = self.selected.is_some();
+        // The drawer floats over the list (slide_drawer), so the columns stay put.
+        let narrow = false;
         let mut list = div().id("rbac-list").flex_1().min_w(px(0.)).overflow_y_scroll().flex().flex_col().pb(px(20.));
         let shown: Vec<usize> = order.iter().copied().filter(|i| self.filter.is_none_or(|f| data.subjects[*i].summary.group == f)).collect();
         if data.subjects.is_empty() {

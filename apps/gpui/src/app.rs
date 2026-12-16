@@ -1658,7 +1658,8 @@ impl RigelApp {
     /// A row: dot, name (with an optional badge) over its subtitle, the hover
     /// actions, then the page's cells.
     fn row_contents(&self, v: RowView, badge: Option<AnyElement>, actions: Option<AnyElement>, avail: f32) -> impl IntoElement {
-        let narrow = self.selected.is_some();
+        // The drawer floats over the list (slide_drawer), so the columns stay put.
+        let narrow = false;
         let mut cells: Vec<Cell> = v.cells.into_iter().filter(|c| !narrow || c.keep_narrow()).collect();
         // Too narrow for every column (chat open, small window): drop the
         // optional cells right to left so the name keeps its room and the

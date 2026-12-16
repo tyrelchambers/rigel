@@ -716,7 +716,8 @@ impl GitOps {
     }
 
     fn render_sections(&self, mut list: gpui::Stateful<gpui::Div>, shown: &[&(Item, g::Summary)], store: &Store, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let narrow = self.selected.is_some();
+        // The drawer floats over the list (slide_drawer), so the columns stay put.
+        let narrow = false;
         for (gi, label) in g::GROUPS.iter().enumerate() {
             let rows: Vec<&(Item, g::Summary)> = shown.iter().copied().filter(|e| e.1.group == gi).collect();
             if rows.is_empty() {

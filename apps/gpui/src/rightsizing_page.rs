@@ -601,7 +601,8 @@ impl RightSizing {
                 }
             }
         }
-        let narrow = self.selected.is_some();
+        // The drawer floats over the list (slide_drawer), so the columns stay put.
+        let narrow = false;
         for (si, (label, ws)) in sections.into_iter().enumerate() {
             let collapsed = self.collapsed.contains(&label);
             let key = label.clone();
