@@ -1351,7 +1351,20 @@ impl ChatPane {
         for (i, w) in parsed.watches.iter().enumerate() {
             col = col.child(self.watch_card(&m.id, i, w, streaming, cx));
         }
-        col.into_any_element()
+        // MessageAvatar: the Rigel mark in an accent-tinted circle beside each reply.
+        let avatar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(24.))
+            .mt(px(2.))
+            .rounded_full()
+            .bg(t::accent().alpha(0.15))
+            .border_1()
+            .border_color(t::accent().alpha(0.3))
+            .child(crate::rigel_mark::rigel_mark(14., t::accent()));
+        div().flex().items_start().gap(px(8.)).child(avatar).child(col.flex_1()).into_any_element()
     }
 
     /// `SuggestedAlertList`: one "Create alert" button per ```alert block; a

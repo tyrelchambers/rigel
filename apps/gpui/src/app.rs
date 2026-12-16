@@ -1721,9 +1721,8 @@ impl RigelApp {
             div()
                 .id(id)
                 .flex()
-                .flex_1()
+                .flex_none()
                 .items_center()
-                .justify_center()
                 .gap(px(10.))
                 .h(px(36.))
                 .cursor_pointer()
@@ -1736,7 +1735,7 @@ impl RigelApp {
                     cx.notify();
                 }))
         };
-        let vsep = || div().w(px(1.)).h(px(24.)).bg(t::border());
+        let vsep = || div().flex_none().w(px(1.)).h(px(24.)).bg(t::border());
         let pod_dots = div()
             .flex()
             .gap(px(3.))
@@ -1744,10 +1743,14 @@ impl RigelApp {
             .child(dot(t::warn(), false).size(px(6.)).when(by_group[1] == 0, |d| d.bg(t::border_strong())))
             .child(dot(t::bad(), false).size(px(6.)).when(by_group[0] == 0, |d| d.bg(t::border_strong())))
             .into_any_element();
+        // StatBar: wraps rather than overflowing when the pane is narrow.
         let strip = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .px(px(12.))
+            .justify_between()
+            .gap(px(12.))
+            .px(px(28.))
             .py(px(10.))
             .rounded(px(10.))
             .bg(t::elevated())

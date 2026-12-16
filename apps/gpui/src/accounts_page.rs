@@ -34,6 +34,7 @@ struct AddSheet {
     busy: bool,
     server_error: Option<String>,
     show_preview: bool,
+    preview: crate::code_editor::CodeEditor,
     _subs: Vec<Subscription>,
 }
 
@@ -185,6 +186,7 @@ impl Accounts {
             busy: false,
             server_error: None,
             show_preview: false,
+            preview: crate::code_editor::CodeEditor::yaml("", window, cx),
             _subs: subs,
         });
         cx.notify();
@@ -600,15 +602,17 @@ impl Accounts {
                     )
                     .when(s.show_preview, |d| {
                         d.child(
-                            mono(11.5)
-                                .p(px(12.))
+                            div()
+                                .h(px(240.))
+                                .overflow_hidden()
                                 .rounded(px(6.))
                                 .bg(t::sunken())
                                 .border_1()
                                 .border_color(t::border())
-                                .text_color(t::fg2())
-                                .whitespace_normal()
-                                .children(logic::preview_yaml(&form).lines().map(|l| div().min_h(px(16.)).child(l.to_string())).collect::<Vec<_>>()),
+                                .child({
+                                    s.preview.show(&logic::preview_yaml(&form), cx);
+                                    s.preview.preview().h_full()
+                                }),
                         )
                     }),
             );

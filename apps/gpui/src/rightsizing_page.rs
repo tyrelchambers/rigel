@@ -55,6 +55,7 @@ struct RemoveDialog {
 }
 
 struct InstallDialog {
+    preview: crate::code_editor::CodeEditor,
     flavor: Flavor,
     namespace: Entity<TextInput>,
     persistent: bool,
@@ -272,7 +273,8 @@ impl RightSizing {
         cx.notify();
     }
 
-    fn open_install(&mut self, cx: &mut Context<Self>) {
+    fn open_install(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let preview = crate::code_editor::CodeEditor::yaml("", window, cx);
         let namespace = cx.new(|cx| {
             let mut i = TextInput::new("rigel-metrics", cx);
             i.set_text("rigel-metrics", cx);
@@ -288,7 +290,7 @@ impl RightSizing {
             subs.push(cx.subscribe(e, |_: &mut Self, _, _: &InputEvent, cx| cx.notify()));
         }
         self._subs.extend(subs);
-        self.install = Some(InstallDialog { flavor: Flavor::Victoria, namespace, persistent: true, size });
+        self.install = Some(InstallDialog { preview, flavor: Flavor::Victoria, namespace, persistent: true, size });
         self.menu_open = false;
         cx.notify();
     }
@@ -549,7 +551,7 @@ impl RightSizing {
                 "Right-sizing needs a record of what your apps use. Set up a small metrics store and Rigel can start making suggestions after a day."
             }))
             .when(!demo, |d| {
-                d.child(primary_button("rs-setup", "database", "Set up a data source").on_click(cx.listener(|this, _, _, cx| this.open_install(cx))))
+                d.child(primary_button("rs-setup", "database", "Set up a data source").on_click(cx.listener(|this, _, window, cx| this.open_install(window, cx))))
             })
             .into_any_element()
     }
@@ -1178,14 +1180,16 @@ impl RightSizing {
                 .child(
                     div()
                         .id("rs-manifest")
-                        .h(px(240.))
-                        .overflow_y_scroll()
-                        .p(px(12.))
+                        .h(px(260.))
+                        .overflow_hidden()
                         .rounded(px(6.))
                         .bg(t::sunken())
                         .border_1()
                         .border_color(t::border_strong())
-                        .child(mono(11.).text_color(t::fg2()).child(preview)),
+                        .child({
+                            d.preview.show(&preview, cx);
+                            d.preview.preview().h_full()
+                        }),
                 )
                 .child(
                     modal_footer()
@@ -1404,7 +1408,7 @@ impl RightSizing {
         }
         menu = menu
             .child(div().h(px(1.)).my(px(4.)).bg(t::border()))
-            .child(item("rs-src-setup".into(), "plus", "Set up a data source…".into(), None, false).on_click(cx.listener(|this, _, _, cx| this.open_install(cx))));
+            .child(item("rs-src-setup".into(), "plus", "Set up a data source…".into(), None, false).on_click(cx.listener(|this, _, window, cx| this.open_install(window, cx))));
         // Only our own install (Service rigel-metrics) is removable: never a
         // Prometheus/VictoriaMetrics the user already had.
         if let Some(b) = self.choice.clone().or(auto).filter(|b| b.service == rs::INSTALL_SERVICE) {

@@ -1497,7 +1497,7 @@ impl Catalog {
         };
         let row = div().flex().items_center().justify_between().gap(px(6.)).min_h(px(22.));
         let el = match (&result, checking) {
-            (None, true) => row.justify_start().child(icon("loader-circle", 11., t::fg2())).child(sans(11.).text_color(t::fg2()).child("Checking for updates…")),
+            (None, true) => row.justify_start().child(crate::rigel_mark::rigel_loader(11., t::fg2())).child(sans(11.).text_color(t::fg2()).child("Checking for updates…")),
             (None, false) => row.child(sans(11.).text_color(t::fg3()).child("Not checked")),
             (Some(r), _) if r.update_available && r.latest.is_some() => {
                 let latest = r.latest.clone().unwrap_or_default();
@@ -2303,16 +2303,16 @@ impl Catalog {
         let w = self.wizard.as_ref().unwrap();
         let (state, ready, total, _) = pod_readiness(store, &w.ns(cx), &w.instance(cx));
         let over_soft = w.verify_start.is_some_and(|s| s.elapsed() >= SOFT_TIMEOUT);
-        let line = |ic: &'static str, c: Rgba, label: &'static str, detail: String| {
-            div().flex().items_center().gap(px(8.)).child(icon(ic, 15., c)).child(sans(13.).child(label)).child(div().flex_1()).child(mono(11.5).text_color(t::fg3()).child(detail))
+        let line = |ic: AnyElement, label: &'static str, detail: String| {
+            div().flex().items_center().gap(px(8.)).child(ic).child(sans(13.).child(label)).child(div().flex_1()).child(mono(11.5).text_color(t::fg3()).child(detail))
         };
         let pods = match state {
-            Readiness::Failed => line("circle-alert", t::bad(), "Pods", format!("{ready}/{total} ready")),
-            _ if total == 0 => line("refresh-cw", t::fg3(), "Pods", "creating…".into()),
-            _ => line("refresh-cw", t::fg3(), "Pods", format!("{ready}/{total} ready")),
+            Readiness::Failed => line(icon("circle-alert", 15., t::bad()).into_any_element(), "Pods", format!("{ready}/{total} ready")),
+            _ if total == 0 => line(crate::rigel_mark::rigel_loader(15., t::fg3()).into_any_element(), "Pods", "creating…".into()),
+            _ => line(crate::rigel_mark::rigel_loader(15., t::fg3()).into_any_element(), "Pods", format!("{ready}/{total} ready")),
         };
         let applied = if w.app.is_helm() { "Chart installed" } else { "Manifest applied" };
-        let mut body = div().flex().flex_col().gap(px(10.)).p(px(20.)).child(line("check", t::ok(), applied, String::new())).child(pods);
+        let mut body = div().flex().flex_col().gap(px(10.)).p(px(20.)).child(line(icon("check", 15., t::ok()).into_any_element(), applied, String::new())).child(pods);
         if over_soft {
             body = body.child(
                 div()
