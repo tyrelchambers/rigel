@@ -15,6 +15,10 @@ macro_rules! icons {
 }
 
 icons![
+    "agent-claude",
+    "agent-codex",
+    "agent-gemini",
+    "agent-opencode",
     "chart-column",
     "chevron-left",
     "arrow-up-right",

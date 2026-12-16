@@ -1839,7 +1839,7 @@ impl ChatPane {
                 .hover(|s| s.text_color(t::fg2()))
         };
         let model_pill = pill("chat-model")
-            .child(icon("sparkles", 12., t::accent()))
+            .child(agent_glyph(&self.active_agent, 12.))
             .child(div().max_w(px(140.)).overflow_hidden().text_ellipsis().child(config.as_ref().map_or("Model".to_string(), |c| model_name(&self.active_agent, &c.model))))
             .child(icon("chevron-down", 11., t::fg3()))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -1939,8 +1939,8 @@ impl ChatPane {
         div()
             .id(id)
             .absolute()
-            .left(px(26.))
-            .bottom(gpui::relative(1.))
+            .left(px(22.))
+            .bottom(px(46.))
             .w(px(280.))
             .p(px(8.))
             .rounded(px(12.))
@@ -2007,7 +2007,7 @@ impl ChatPane {
                 menu = menu.child(
                     Self::menu_row(("agent-row", i), active)
                         .when(!usable && !active, |d| d.opacity(0.5))
-                        .child(icon("sparkles", 12., if active { t::accent() } else { t::fg3() }))
+                        .child(agent_glyph(id, 14.))
                         .child(sans(12.).flex_1().child(*name))
                         .children(hint.map(|h| sans(10.).text_color(t::fg3()).child(h)))
                         .when(active, |d| d.child(icon("circle-check", 14., t::accent())))
@@ -2133,6 +2133,18 @@ fn action_icon(kind: &str) -> &'static str {
 
 fn with_alpha(c: Rgba, a: u8) -> Rgba {
     Rgba { a: a as f32 / 255., ..c }
+}
+
+/// The agent vendor's brand mark in its brand colour (Electron's AgentGlyph).
+fn agent_glyph(agent: &str, size: f32) -> AnyElement {
+    let (name, color) = match agent {
+        "claude" => ("agent-claude", gpui::rgb(0xD97757)),
+        "codex" => ("agent-codex", gpui::rgb(0xECECEC)),
+        "gemini" => ("agent-gemini", gpui::rgb(0x4796E3)),
+        "opencode" => ("agent-opencode", gpui::rgb(0xECECEC)),
+        _ => return icon("sparkles", size, t::accent()).into_any_element(),
+    };
+    icon(name, size, color).into_any_element()
 }
 
 fn user_bubble(id: &str, s: &str) -> AnyElement {
