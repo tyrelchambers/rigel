@@ -1864,7 +1864,7 @@ fn user_bubble(s: &str) -> AnyElement {
         .justify_end()
         .child(
             sans(13.)
-                .max_w(px(300.))
+                .max_w(gpui::relative(0.85))
                 .px(px(12.))
                 .py(px(8.))
                 .rounded(px(10.))

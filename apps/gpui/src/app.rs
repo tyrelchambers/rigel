@@ -39,7 +39,23 @@ mod databases_page;
 
 const ITEM_H: f32 = 46.0;
 const DRAWER_W: f32 = 480.0;
-const CHAT_W: f32 = 360.0;
+/// Assistant pane width: a little wider than Electron's 360 default, and
+/// resizable by dragging its left edge (persisted in the Rigel config dir).
+const CHAT_W: f32 = 400.0;
+const CHAT_MIN_W: f32 = 280.0;
+const CHAT_MAX_W: f32 = 720.0;
+
+fn chat_width_file() -> std::path::PathBuf {
+    crate::settings_page::rigel_dir().join("chat_width")
+}
+
+fn load_chat_width() -> f32 {
+    std::fs::read_to_string(chat_width_file())
+        .ok()
+        .and_then(|t| t.trim().parse::<f32>().ok())
+        .map(|w| w.clamp(CHAT_MIN_W, CHAT_MAX_W))
+        .unwrap_or(CHAT_W)
+}
 
 /// One line of a grouped list: a group's header or a row (index into `rows`).
 #[derive(Clone, Copy)]
@@ -73,6 +89,8 @@ pub struct RigelApp {
     launcher_open: bool,
     palette: Option<Palette>,
     chat_open: bool,
+    chat_w: f32,
+    chat_resizing: bool,
     chat: Entity<ChatPane>,
     /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
     pub(crate) chat_action: Option<String>,
@@ -294,6 +312,8 @@ impl RigelApp {
             terminal: None,
             terminal_open: false,
             chat_open: true,
+            chat_w: load_chat_width(),
+            chat_resizing: false,
             chat,
             chat_action: None,
             query: String::new(),
@@ -837,6 +857,28 @@ impl Render for RigelApp {
                     .flex()
                     .flex_1()
                     .min_h(px(0.))
+                    .when(self.chat_resizing, |d| d.cursor(gpui::CursorStyle::ResizeLeftRight))
+                    .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+                        if !this.chat_resizing {
+                            return;
+                        }
+                        if !e.dragging() {
+                            this.end_chat_resize();
+                            cx.notify();
+                            return;
+                        }
+                        let w = (window.viewport_size().width - e.position.x).as_f32().clamp(CHAT_MIN_W, CHAT_MAX_W);
+                        if (w - this.chat_w).abs() >= 1. {
+                            this.chat_w = w;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        if this.chat_resizing {
+                            this.end_chat_resize();
+                            cx.notify();
+                        }
+                    }))
                     .child(self.render_rail(cx))
                     .child(
                         div()
@@ -1201,14 +1243,42 @@ impl RigelApp {
             .into_any_element()
     }
 
-    fn render_chat(&self, _cx: &mut Context<Self>) -> AnyElement {
+    fn end_chat_resize(&mut self) {
+        self.chat_resizing = false;
+        let _ = std::fs::write(chat_width_file(), format!("{}", self.chat_w.round()));
+    }
+
+    fn render_chat(&self, cx: &mut Context<Self>) -> AnyElement {
+        // A 6px handle on the left edge, as in Electron's ChatPane.
+        let handle = div()
+            .id("chat-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-3.))
+            .w(px(6.))
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .when(self.chat_resizing, |d| d.bg(t::accent().opacity(0.4)))
+            .hover(|d| d.bg(t::accent().opacity(0.25)))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                if e.click_count == 2 {
+                    this.chat_w = CHAT_W;
+                    this.end_chat_resize();
+                } else {
+                    this.chat_resizing = true;
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }));
         div()
+            .relative()
             .flex()
             .flex_none()
-            .w(px(CHAT_W))
+            .w(px(self.chat_w))
             .border_l_1()
             .border_color(t::border_strong())
             .child(self.chat.clone())
+            .child(handle)
             .into_any_element()
     }
 
