@@ -140,15 +140,6 @@ fn rgba_alpha(c: Rgba, a: f32) -> Rgba {
     Rgba { a, ..c }
 }
 
-/// The object as `kubectl get -o yaml` would print it, minus managedFields.
-fn object_yaml(v: &Value) -> String {
-    let mut v = v.clone();
-    if let Some(m) = v.get_mut("metadata").and_then(|m| m.as_object_mut()) {
-        m.remove("managedFields");
-    }
-    ui::to_yaml(&v)
-}
-
 impl ConfigEditors {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         ConfigEditors { drawer_for: None, shown: false, open_keys: HashSet::new(), copied: None, editor: None, pending: false, subs: Vec::new() }
@@ -283,7 +274,11 @@ impl ConfigEditors {
         let annotations = ann.iter().map(|r| self.kv_edit(r, Some((1, 4)), false, "key (e.g. cert-manager.io/cluster-issuer)", cx)).collect();
         let form = IngEditor {
             class: self.input("nginx", &i.class, None, false, cx),
-            yaml: self.input("", "", Some((18, 34)), false, cx),
+            yaml: {
+                let y = self.input("", "", Some((18, 34)), false, cx);
+                y.update(cx, |i, _| i.set_highlighter(crate::yaml_sheet::highlight));
+                y
+            },
             name: i.name,
             namespace: i.namespace,
             labels: i.labels,
@@ -530,7 +525,7 @@ impl ConfigEditors {
             sub.push(format!("created {}", ago_words(c, Utc::now())));
         }
         let live = v.clone();
-        let yaml = object_yaml(v);
+        let yaml = crate::yaml_sheet::object_yaml(v);
         let (yaml2, name) = (yaml.clone(), key.1.clone());
         let notice = (!consumers.is_empty()).then(|| {
             format!("{} {} it and won't start again without it.", consumers.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "), if consumers.len() == 1 { "reads" } else { "read" })

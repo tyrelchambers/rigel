@@ -25,6 +25,8 @@ pub enum RightSizingEvent {
     AskRigel(String),
     /// Open a row on another page (the workload itself).
     Open(crate::panels::Panel, crate::panels::RowId),
+    /// Open the shared YAML sheet (viewYaml).
+    Yaml(crate::yaml_sheet::YamlTarget),
 }
 
 const REFRESH: Duration = Duration::from_secs(120);
@@ -700,30 +702,16 @@ impl RightSizing {
             "statefulset" => "statefulsets",
             _ => "daemonsets",
         };
-        let raw_target = (raw_kind, w.namespace.clone(), w.name.clone());
-        let raw_target2 = raw_target.clone();
+        let raw_target2 = (raw_kind, w.namespace.clone(), w.name.clone());
+        let yaml_target = crate::yaml_sheet::YamlTarget::view(w.kind, &w.name, Some(&w.namespace));
         let toolbar = div()
             .flex()
             .gap(px(8.))
             .child(ui::button("rs-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(RightSizingEvent::AskRigel(prompt.clone()));
             })))
-            .child(ui::button("rs-yaml", Some("eye"), "View YAML").on_click(cx.listener(move |this, _, _, cx| {
-                this.raw_open = true;
-                this.load_raw(&raw_target, cx);
-                cx.notify();
-                // Scroll once the expanded spec has been laid out.
-                cx.spawn(async move |this, cx| {
-                    // Once for a spec already here, again once a fetched one lands.
-                    for ms in [60, 700] {
-                        cx.background_executor().timer(Duration::from_millis(ms)).await;
-                        let _ = this.update(cx, |this, cx| {
-                            this.drawer_scroll.scroll_to_top_of_item(1);
-                            cx.notify();
-                        });
-                    }
-                })
-                .detach();
+            .child(ui::button("rs-yaml", Some("eye"), "View YAML").on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(RightSizingEvent::Yaml(yaml_target.clone()));
             })));
         let apply_btn = sole.clone().map(|f| {
             let a = rs::apply_action(w, &f, store);

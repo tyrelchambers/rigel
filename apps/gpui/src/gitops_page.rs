@@ -283,6 +283,7 @@ impl GitOps {
             let mut i = TextInput::new("", cx);
             i.set_multiline(22, 30);
             i.set_enter_newline(true);
+            i.set_highlighter(crate::yaml_sheet::highlight);
             i
         });
         self.dialog_subs.push(cx.subscribe(&editor, |this: &mut Self, _, ev: &InputEvent, cx| {

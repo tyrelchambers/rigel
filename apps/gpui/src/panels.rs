@@ -2,8 +2,6 @@
 //! each row shows. Building a list only collects (group, id) pairs; the row
 //! contents are made on demand for the rows that are actually on screen.
 
-use std::collections::HashMap;
-
 use chrono::{DateTime, Utc};
 use gpui::{Rgba, SharedString};
 use serde_json::Value;
@@ -390,17 +388,6 @@ pub fn health_color(h: Health) -> Rgba {
     }
 }
 
-/// Pods that reference `cm/x`, `secret/x` or `pvc/x` in a namespace.
-fn refs_index(store: &Store) -> HashMap<(String, String), usize> {
-    let mut m: HashMap<(String, String), usize> = HashMap::new();
-    for p in store.pods.values() {
-        for r in &p.refs {
-            *m.entry((p.namespace.clone(), r.clone())).or_default() += 1;
-        }
-    }
-    m
-}
-
 fn workload_state(kind: Kind, v: &Value) -> (usize, String, Rgba) {
     match kind {
         "statefulsets" => {
@@ -448,70 +435,6 @@ fn workload_state(kind: Kind, v: &Value) -> (usize, String, Rgba) {
 }
 
 
-fn ingress_state(store: &Store, v: &Value, ns: &str) -> (usize, String, Rgba) {
-    for tls in v["spec"]["tls"].as_array().into_iter().flatten() {
-        if let Some(s) = tls["secretName"].as_str() {
-            if !store.of("secrets").contains_key(&(ns.to_string(), s.to_string())) {
-                let ready_cert = store.of("certificates").values().any(|c| {
-                    js(c, &["metadata", "namespace"]) == ns && js(c, &["spec", "secretName"]) == s
-                });
-                return if ready_cert {
-                    (1, format!("Waiting for certificate {s}"), t::accent())
-                } else {
-                    (0, format!("TLS secret {s} doesn't exist"), t::bad())
-                };
-            }
-        }
-    }
-    (2, String::new(), t::ok())
-}
-
-fn pvc_state(v: &Value, used: usize) -> (usize, String, Rgba) {
-    match js(v, &["status", "phase"]) {
-        "Lost" => (0, "Its volume is gone".into(), t::bad()),
-        "Pending" if used > 0 => (0, "A pod is waiting for this volume".into(), t::bad()),
-        "Pending" => (2, "Gets a volume when a pod first uses it".into(), t::fg3()),
-        _ if used > 0 => (1, String::new(), t::ok()),
-        _ => (2, String::new(), t::fg3()),
-    }
-}
-
-
-/// Every problem worth a look, newest first per severity: (severity, title, category, detail, row).
-pub fn issues(store: &Store) -> Vec<(usize, String, &'static str, String, RowId)> {
-    let mut out = Vec::new();
-    for (k, d) in &store.deployments {
-        let (h, why) = store.health(d);
-        if h == Health::Attention {
-            out.push((0, "Deployment is failing".into(), "Runtime", why, ("deployments", k.clone())));
-        } else if d.desired == 0 {
-            out.push((1, "Scaled to zero".into(), "Runtime", "Deployment scaled to zero replicas".into(), ("deployments", k.clone())));
-        }
-    }
-    for (k, n) in &store.nodes {
-        if !n.ready {
-            out.push((0, "Node not ready".into(), "Nodes", "Kubelet stopped reporting Ready".into(), ("nodes", k.clone())));
-        } else if n.unschedulable {
-            out.push((1, "Node cordoned".into(), "Nodes", "New pods won't be scheduled here".into(), ("nodes", k.clone())));
-        }
-        for p in &n.pressure {
-            out.push((1, format!("Node under {p}"), "Nodes", format!("{} reports {p}", n.name), ("nodes", k.clone())));
-        }
-    }
-    let used = refs_index(store);
-    for (k, v) in store.of("persistentvolumeclaims") {
-        let n = used.get(&(k.0.clone(), format!("pvc/{}", k.1))).copied().unwrap_or(0);
-        if pvc_state(v, n).0 == 0 || js(v, &["status", "phase"]) == "Pending" {
-            out.push((0, "Volume claim unbound".into(), "Storage", "Claim is still waiting for a volume".into(), ("persistentvolumeclaims", k.clone())));
-        }
-    }
-    for ((ns, name), v) in store.of("ingresses") {
-        if ingress_state(store, v, ns).0 == 0 {
-            out.push((0, "Ingress TLS secret missing".into(), "Networking", "Ingress TLS Secret does not exist".into(), ("ingresses", (ns.clone(), name.clone()))));
-        }
-    }
-    out
-}
 
 // ── building lists ─────────────────────────────────────────────────────────
 
@@ -754,13 +677,6 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
                 let fields = [r.name.as_str(), r.namespace.as_str(), r.chart_name.as_str(), r.chart_version.as_str(), r.app_version.as_str()];
                 if f.ns_ok(&r.namespace) && f.text_ok(&fields) {
                     push(r.summary(now).group, (HELM_KIND, (r.namespace.clone(), r.name.clone())), r.updated, 0.0);
-                }
-            }
-        }
-        Panel::Issues => {
-            for (sev, title, cat, detail, id) in issues(store) {
-                if f.ns_ok(&id.1.0) && f.text_ok(&[&title, cat, &detail, &id.1.1]) {
-                    push(sev, id, None, 0.0);
                 }
             }
         }
@@ -1200,22 +1116,6 @@ fn summary_row(name: &str, sm: &lp::Summary, cells: Vec<Cell>) -> RowView {
         sub: sm.reason.clone().filter(|r| !r.is_empty()).map(|r| (r.into(), sm.tone.text())),
         cells,
     }
-}
-
-/// Rows on the Issues page.
-pub fn issue_row(store: &Store, id: &RowId) -> Option<RowView> {
-    let (sev, title, cat, detail, _) = issues(store).into_iter().find(|i| &i.4 == id)?;
-    let c = [t::bad(), t::warn(), t::accent()][sev];
-    let kind = crate::kinds::spec(id.0).map_or(id.0, |s| s.kind);
-    let mut cells = vec![
-        Cell::text(cat, 90.),
-        Cell::mono(kind.to_uppercase(), 170.),
-        Cell::mono(if id.1.0.is_empty() { id.1.1.clone() } else { format!("{} / {}", id.1.0, id.1.1) }, 220.),
-    ];
-    if !id.1.0.is_empty() {
-        cells.push(Cell::Ns(id.1.0.clone().into()));
-    }
-    Some(RowView { dot: c, hollow: false, name: title.into(), sub: Some((detail.into(), t::fg2())), cells })
 }
 
 /// "566 B", "1.5 KB", "2 MB": whole values drop the decimal, 10 or more rounds.

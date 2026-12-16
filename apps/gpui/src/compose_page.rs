@@ -89,6 +89,7 @@ impl ComposeMigrate {
                 let mut i = TextInput::new("", cx);
                 i.set_multiline(24, 100_000);
                 i.set_enter_newline(true);
+                i.set_highlighter(crate::yaml_sheet::highlight);
                 i.set_text(text.to_string(), cx);
                 i
             })

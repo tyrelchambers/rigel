@@ -107,6 +107,7 @@ impl ApplyYaml {
             let mut i = TextInput::new("# Paste a manifest", cx);
             i.set_multiline(18, 40);
             i.set_enter_newline(true);
+            i.set_highlighter(crate::yaml_sheet::highlight);
             i.set_text(DEFAULT_MANIFEST, cx);
             i
         });

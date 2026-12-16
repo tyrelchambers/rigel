@@ -1311,6 +1311,13 @@ pub fn diagnose_prompt(i: &Issue) -> String {
     lines.join("\n")
 }
 
+/// The replica count a Deployment's scale fix sets, for "Fix in Git"
+/// (IssueRow.tsx repoScaleEdit).
+pub fn repo_scale_edit(i: &Issue) -> Option<i64> {
+    let fix = i.fix.as_ref().filter(|f| i.subject.kind == "Deployment" && f.command.first().map(String::as_str) == Some("scale"))?;
+    fix.command.iter().find_map(|a| a.strip_prefix("--replicas="))?.parse::<i64>().ok().filter(|r| *r >= 0)
+}
+
 /// Store kind for an issue subject's Kubernetes kind.
 pub fn store_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
@@ -1339,6 +1346,18 @@ pub fn store_kind(kind: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_edit_for_fix_in_git() {
+        let mut i = Issue::new("r", "t", "Runtime", 1, Subject::new("Deployment", "a", "web"), "c", String::new(), "n");
+        assert_eq!(repo_scale_edit(&i), None);
+        i.fix = Some(Fix { label: "Scale".into(), destructive: false, command: vec!["scale".into(), "deployment/web".into(), "--replicas=2".into()] });
+        assert_eq!(repo_scale_edit(&i), Some(2));
+        i.fix.as_mut().unwrap().command[2] = "--replicas=-1".into();
+        assert_eq!(repo_scale_edit(&i), None);
+        i.fix = Some(Fix { label: "Restart".into(), destructive: false, command: vec!["rollout".into(), "--replicas=2".into()] });
+        assert_eq!(repo_scale_edit(&i), None);
+    }
     use serde_json::json;
 
     fn now() -> DateTime<Utc> {
