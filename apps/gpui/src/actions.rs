@@ -77,6 +77,10 @@ pub struct Action {
     /// never by chat blocks.
     #[serde(skip)]
     pub notice: Option<String>,
+    /// applyManifest only: what the sheet shows instead of `manifest`, when the
+    /// manifest carries a credential (set by pages, never by chat blocks).
+    #[serde(skip)]
+    pub manifest_preview: Option<String>,
 }
 
 const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall"];
@@ -1076,7 +1080,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         }
     });
 
-    if let Some(m) = c.action.manifest.as_ref().filter(|_| c.action.kind == "applyManifest") {
+    if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| c.action.kind == "applyManifest") {
         body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
             div()
                 .id("confirm-manifest")

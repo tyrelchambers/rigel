@@ -79,6 +79,7 @@ pub struct RigelApp {
     settings: Entity<crate::settings_page::Settings>,
     apply: Entity<crate::apply_page::ApplyYaml>,
     rightsizing: Entity<crate::rightsizing_page::RightSizing>,
+    accounts: Entity<crate::accounts_page::Accounts>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -246,6 +247,12 @@ impl RigelApp {
             let crate::apply_page::ApplyEvent::Confirm(action) = ev;
             actions::open_confirm(this, action.clone(), window, cx);
         }));
+        let accounts = cx.new(crate::accounts_page::Accounts::new);
+        subs.push(cx.observe(&accounts, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&accounts, window, |this, _, ev: &crate::accounts_page::AccountsEvent, window, cx| {
+            let crate::accounts_page::AccountsEvent::Confirm(action) = ev;
+            actions::open_confirm(this, action.clone(), window, cx);
+        }));
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
@@ -307,6 +314,7 @@ impl RigelApp {
             settings,
             apply,
             rightsizing,
+            accounts,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -628,6 +636,10 @@ impl RigelApp {
                 return;
             }
         }
+        if self.purge.is_none() && self.confirm.is_none() && self.panel == Panel::Accounts && key == "escape" && self.accounts.read(cx).has_overlay() {
+            self.accounts.update(cx, |a, cx| a.escape(cx));
+            return;
+        }
         if self.helm_tools.read(cx).sheet.is_some() {
             if key == "escape" {
                 self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
@@ -817,6 +829,12 @@ impl Render for RigelApp {
                 let header = self.page_header("Apply YAML", None);
                 let (ctx, demo) = (self.kube_context(), self.is_demo());
                 self.apply.update(cx, |a, cx| a.render_page(ctx, demo, header, cx))
+            }
+            Panel::Accounts => {
+                let header = self.page_title("Accounts", None);
+                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
+                let store = &self.store;
+                self.accounts.update(cx, |a, cx| a.render_page(store, ns, ctx, demo, header, window, cx))
             }
             Panel::Settings => {
                 let header = self.page_header("Settings", None);

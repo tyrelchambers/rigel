@@ -118,6 +118,9 @@ fn icon(name: &str) -> Option<&'static [u8]> {
         "user-lock" => include_bytes!("../assets/icons/user-lock.svg"),
         "users" => include_bytes!("../assets/icons/users.svg"),
         "workflow" => include_bytes!("../assets/icons/workflow.svg"),
+        "star" => include_bytes!("../assets/icons/star.svg"),
+        "file-code" => include_bytes!("../assets/icons/file-code.svg"),
+        "user-round-key" => include_bytes!("../assets/icons/user-round-key.svg"),
         "x" => include_bytes!("../assets/icons/x.svg"),
         _ => return None,
     })
