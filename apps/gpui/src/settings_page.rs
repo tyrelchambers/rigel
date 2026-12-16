@@ -47,16 +47,11 @@ pub fn rigel_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("RIGEL_USER_DATA_DIR") {
         return PathBuf::from(d);
     }
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let mac = home.join("Library/Application Support/Rigel");
-    if mac.is_dir() {
-        return mac;
+    let electron = crate::platform::electron_user_data_dir();
+    if electron.is_dir() {
+        return electron;
     }
-    let linux = home.join(".config/Rigel");
-    if linux.is_dir() {
-        return linux;
-    }
-    home.join(".rigel")
+    crate::platform::home_dir().join(".rigel")
 }
 
 fn defaults_file() -> PathBuf {

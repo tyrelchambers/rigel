@@ -539,7 +539,7 @@ impl ConfigEditors {
                     .on_click(cx.listener(move |this, _, _, cx| this.copy("yaml".into(), yaml.clone(), cx))),
             )
             .child(ui::button("cfg-download", Some("download"), "Download").on_click(cx.listener(move |_, _, _, cx| {
-                let dir = std::env::var("HOME").map(|h| std::path::PathBuf::from(h).join("Downloads")).unwrap_or_default();
+                let dir = crate::platform::downloads_dir();
                 let rx = cx.prompt_for_new_path(&dir, Some(&format!("{name}.yaml")));
                 let text = yaml2.clone();
                 cx.spawn(async move |_, _| {

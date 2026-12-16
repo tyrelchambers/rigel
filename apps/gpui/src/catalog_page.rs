@@ -888,7 +888,6 @@ impl Catalog {
         };
         let issuer = store.raw.get("clusterissuers").and_then(|m| m.values().next()).and_then(|v| v["metadata"]["name"].as_str()).unwrap_or_default().to_string();
         let storage = app.requirements.storage_gib.map(|g| if g.fract() == 0. { format!("{}", g as i64) } else { g.to_string() }).unwrap_or_else(|| "0".into());
-        let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
         // Settings > App defaults, per context.
         let d = crate::settings_page::load_defaults(&context);
         let host = if d.ingress_domain.is_empty() { String::new() } else { format!("{}.{}", app.id, d.ingress_domain) };
@@ -906,7 +905,7 @@ impl Catalog {
             farthest: 0,
             artifact: String::new(),
             secrets: Vec::new(),
-            values_file: format!("{}/rigel-values-{}-{}-{}.yaml", dir.trim_end_matches('/'), app.id, std::process::id(), rand::random::<u32>() % 1_000_000),
+            values_file: std::env::temp_dir().join(format!("rigel-values-{}-{}-{}.yaml", app.id, std::process::id(), rand::random::<u32>() % 1_000_000)).to_string_lossy().into_owned(),
             context,
             demo,
             fail: String::new(),

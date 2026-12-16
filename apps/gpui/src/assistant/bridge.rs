@@ -130,9 +130,10 @@ pub(super) fn js_string(v: &Value) -> String {
     }
 }
 
-/// `<dir>:$PATH`, to put a shim dir first on an agent's PATH.
+/// `<dir>:$PATH` (`;` on Windows), to put a shim dir first on an agent's PATH.
 pub(super) fn path_with(dir: &Path) -> String {
-    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default())
+    let sep = if crate::platform::WINDOWS { ';' } else { ':' };
+    format!("{}{sep}{}", dir.display(), std::env::var("PATH").unwrap_or_default())
 }
 
 /// `formatProcessError`: a failed agent subprocess as a short chat error.
@@ -162,7 +163,7 @@ pub(super) fn stream_process(
     map: &mut dyn FnMut(&Value) -> Vec<AgentEvent>,
     emit: &mut dyn FnMut(AgentEvent),
 ) {
-    let mut cmd = Command::new(&argv[0]);
+    let mut cmd = Command::new(crate::platform::resolve(&argv[0]));
     cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.envs(env.iter().map(|(k, v)| (k, v)));
     if let Some(dir) = cwd {
@@ -214,15 +215,11 @@ pub(super) fn stream_process(
 
 // ── Claude (claudeBridge.ts) ───────────────────────────────────────────────
 
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
-}
-
 /// Inline `--settings` registering the PreToolUse Bash hook (this binary).
 fn hook_settings() -> String {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "rigel-gpui".into());
     serde_json::json!({
-        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{} --pretooluse-hook", shell_quote(&exe))}]}]}
+        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{} --pretooluse-hook", crate::platform::quote_path(&exe))}]}]}
     })
     .to_string()
 }
@@ -505,6 +502,7 @@ mod tests {
         assert!(sys.contains("READ-ONLY FAN-OUT") && sys.contains("SSH HOSTS") && sys.contains("`web-1`"));
     }
 
+    #[cfg(unix)]
     fn run_sh(script: &str, stop_first: bool) -> Vec<AgentEvent> {
         let turn = Turn { child: Arc::default(), stopped: Arc::default() };
         if stop_first {
@@ -519,6 +517,7 @@ mod tests {
         out
     }
 
+    #[cfg(unix)]
     #[test]
     fn process_lifecycle() {
         let e = run_sh(r#"echo '{"t":"a"}'; echo; echo 'not json'; echo '{"t":"b"}'"#, false);

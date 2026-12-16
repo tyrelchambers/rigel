@@ -851,7 +851,7 @@ impl Render for RigelApp {
             .text_color(t::fg())
             .font_family(t::SANS)
             .text_size(px(13.))
-            .child(self.render_topbar(cx))
+            .child(self.render_topbar(window, cx))
             .child(
                 div()
                     .flex()
@@ -993,22 +993,23 @@ impl RigelApp {
 
     // ── chrome ─────────────────────────────────────────────────────────────
 
-    fn render_topbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (store, ctx, demo) = (&self.store, self.kube_context(), self.is_demo());
         let alarm = self.pages.issues_page.update(cx, |p, cx| p.live(store, None, &ctx, demo, cx)).iter().any(|i| i.severity == crate::issues::CRITICAL);
         let ns_label = self.ns.clone().unwrap_or_else(|| "All namespaces".into());
+        let controls = ui::window_controls(window);
         div()
             .flex()
             .flex_none()
             .items_center()
             .h(px(42.))
-            .pr(px(12.))
+            .pr(px(if controls.is_some() { 0. } else { 12. }))
             .gap(px(4.))
             .bg(t::surface())
             .border_b_1()
             .border_color(t::border())
-            // Room for the window's traffic lights, which sit in this bar.
-            .child(drag_area("topbar-lights").w(px(76.)))
+            // Room for the window's traffic lights, which sit in this bar on macOS.
+            .child(drag_area("topbar-lights").w(px(if crate::platform::MAC { 76. } else { 14. })))
             .child(
                 icon_button("back", "arrow-left", 28., if self.back.is_empty() { t::fg3() } else { t::fg() })
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1089,6 +1090,7 @@ impl RigelApp {
                         cx.notify();
                     })),
             )
+            .children(controls.map(|c| div().ml(px(8.)).h_full().child(c)))
             .into_any_element()
     }
 

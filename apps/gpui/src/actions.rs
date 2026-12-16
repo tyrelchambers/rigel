@@ -501,7 +501,7 @@ pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
 
 /// Whether `word` names a kubectl plugin (a `kubectl-<word>` binary on the search path).
 fn is_kubectl_plugin(word: &str) -> bool {
-    !word.starts_with('-') && search_path().iter().any(|d| d.join(format!("kubectl-{word}")).is_file())
+    !word.starts_with('-') && crate::platform::find_in(search_path(), &format!("kubectl-{word}")).is_some()
 }
 
 /// Shell-style rendering for the sheet, so the command can be copied as is.
@@ -518,24 +518,17 @@ pub fn shell_quote(argv: &[String]) -> String {
         .join(" ")
 }
 
-/// GUI apps on macOS start with a short PATH, so look in the usual places too.
-/// PATH plus the usual install dirs: an app started from Finder gets launchd's
-/// bare PATH, which misses Homebrew and kubectl plugins (`kubectl-cnpg`).
+/// PATH plus the platform's usual install dirs: an app started from Finder or a
+/// desktop launcher gets a bare PATH, which misses Homebrew and kubectl plugins
+/// (`kubectl-cnpg`).
 pub fn search_path() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
-        dirs.push(d.into());
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(&home).join(".rd/bin"));
-        dirs.push(PathBuf::from(&home).join(".local/bin"));
-        dirs.push(PathBuf::from(home).join(".krew/bin"));
-    }
+    let mut dirs = crate::platform::path_dirs();
+    dirs.extend(crate::platform::extra_bin_dirs());
     dirs
 }
 
 pub fn find_program(name: &str) -> PathBuf {
-    search_path().into_iter().map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| name.into())
+    crate::platform::find_in(search_path(), name).unwrap_or_else(|| name.into())
 }
 
 /// A command for `program` whose own PATH can find kubectl plugins too.
@@ -742,9 +735,7 @@ pub mod ssh {
         (aliases, includes)
     }
 
-    fn home() -> PathBuf {
-        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
-    }
+    use crate::platform::home_dir as home;
 
     fn expand(inc: &str, ssh_dir: &Path) -> Vec<PathBuf> {
         let p = if let Some(r) = inc.strip_prefix("~/") { home().join(r) } else if Path::new(inc).is_absolute() { PathBuf::from(inc) } else { ssh_dir.join(inc) };
@@ -793,8 +784,7 @@ pub mod ssh {
         if let Some(d) = std::env::var_os("RIGEL_USER_DATA_DIR") {
             v.push(PathBuf::from(d).join("ssh-hosts.json"));
         }
-        v.push(home().join("Library/Application Support/Rigel/ssh-hosts.json"));
-        v.push(home().join(".config/Rigel/ssh-hosts.json"));
+        v.push(crate::platform::electron_user_data_dir().join("ssh-hosts.json"));
         v.push(home().join(".rigel/ssh-hosts.json"));
         v
     }

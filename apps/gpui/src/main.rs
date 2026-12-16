@@ -5,11 +5,16 @@
 //!   cargo run --release -- --demo       # a fake 5,000-pod cluster with constant churn
 //!   cargo run --release -- --demo --pods 20000
 
+// No console window behind the app on Windows (release builds). The hook and
+// guard modes still get their stdio, since agent CLIs run them with pipes.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod actions;
 mod app;
 mod app_update;
 mod assets;
 mod forwards;
+mod platform;
 mod gitops;
 mod gitops_page;
 mod assistant;
@@ -116,6 +121,15 @@ fn main() {
         input::bind_keys(cx);
         code_editor::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
+        // Like Electron: closing the last window quits, except on macOS.
+        if !platform::MAC {
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+        }
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("ctrl-q", Quit, None),
@@ -126,11 +140,14 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Rigel (GPUI prototype)".into()),
-                    // Like Electron's hiddenInset: no title bar, the traffic lights sit
-                    // inside the app's own top bar.
-                    appears_transparent: true,
+                    // Like Electron: hiddenInset on macOS (the traffic lights sit in the
+                    // app's own top bar), hidden on Windows (the top bar draws min/max/
+                    // close), and the system frame on Linux.
+                    appears_transparent: !cfg!(target_os = "linux"),
                     traffic_light_position: Some(gpui::point(px(16.), px(15.))),
                 }),
+                app_id: Some("rigel".into()),
+                window_min_size: Some(size(px(960.), px(640.))),
                 focus: true,
                 ..Default::default()
             },

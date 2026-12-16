@@ -12,9 +12,9 @@ path = "src/main.rs"
 [dependencies]
 gpui = "=0.3.0"
 # font-kit is the macOS text backend: without it GPUI on Mac draws no text at all.
-# x11 is only used on Linux (and is how the prototype is screenshotted in CI-like
-# sandboxes); it's a no-op on macOS, which uses Metal.
-gpui_platform = { version = "=0.3.0", features = ["x11", "font-kit", "runtime_shaders"] }
+# x11 and wayland are the Linux backends (no-ops elsewhere). runtime_shaders compiles
+# the Metal shaders at launch, so building needs no Xcode Metal toolchain.
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit", "runtime_shaders"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"

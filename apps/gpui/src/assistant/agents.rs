@@ -133,7 +133,7 @@ pub fn parse_opencode_models(stdout: &str) -> Vec<String> {
 /// `captureCliStdout`: a short-lived listing command's stdout, "" when it
 /// can't start; killed after 10 s.
 fn capture_cli_stdout(cmd: &str, args: &[&str]) -> String {
-    let Ok(mut child) = Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+    let Ok(mut child) = Command::new(crate::platform::resolve(cmd)).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
         return String::new();
     };
     let mut stdout = child.stdout.take().unwrap();
@@ -294,12 +294,10 @@ pub enum Connection {
 }
 
 fn command_on_path(bin: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
+    crate::platform::find_in(crate::platform::path_dirs(), bin).is_some()
 }
 
-fn home() -> std::path::PathBuf {
-    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default()
-}
+use crate::platform::home_dir as home;
 
 fn auth_method_for(cfg: &AgentsConfig, id: &str) -> String {
     cfg.agents

@@ -381,3 +381,53 @@ pub fn menu_item(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>
 pub fn menu_separator() -> Div {
     div().h(px(1.)).my(px(4.)).bg(t::border())
 }
+
+/// Minimize / maximize / close for a window whose title bar the app draws:
+/// Electron's WindowControls.tsx on Windows, and Linux when the compositor
+/// leaves decorations to the client. None on macOS (native traffic lights) and
+/// on Linux with server-side decorations (the system frame, as in Electron).
+pub fn window_controls(window: &gpui::Window) -> Option<gpui::AnyElement> {
+    use gpui::WindowControlArea as Area;
+    let client = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
+    if !(crate::platform::WINDOWS || (!crate::platform::MAC && client)) {
+        return None;
+    }
+    let maximized = window.is_maximized();
+    let button = |id: &'static str, name: &'static str, area: Area| {
+        let close = area == Area::Close;
+        div()
+            .id(id)
+            .group(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(30.))
+            .h(px(26.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            // Windows hit-tests these areas itself (snap layouts on maximize);
+            // elsewhere the clicks are ours.
+            .when(crate::platform::WINDOWS, |d| d.window_control_area(area))
+            .when(!crate::platform::WINDOWS, |d| {
+                d.on_click(move |_, window, _| match area {
+                    Area::Min => window.minimize_window(),
+                    Area::Max => window.zoom_window(),
+                    _ => window.remove_window(),
+                })
+            })
+            .hover(move |s| s.bg(if close { gpui::rgb(0xc42b1c) } else { t::elevated() }))
+            .child(icon(name, 11., t::fg2()).group_hover(id, move |s| if close { s.text_color(gpui::white()) } else { s }))
+    };
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h_full()
+            .pr(px(6.))
+            .child(button("win-min", "minus", Area::Min))
+            .child(button("win-max", if maximized { "copy" } else { "square" }, Area::Max))
+            .child(button("win-close", "x", Area::Close))
+            .into_any_element(),
+    )
+}

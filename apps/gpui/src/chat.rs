@@ -218,8 +218,7 @@ fn make_message(role: &str, text: impl Into<String>) -> ChatMessage {
 }
 
 fn history_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/Rigel/gpui-chat-sessions.json"))
+    Some(crate::platform::electron_user_data_dir().join("gpui-chat-sessions.json"))
 }
 
 fn load_sessions() -> Vec<ChatHistoryEntry> {
@@ -930,7 +929,7 @@ pub fn resolve_read_contexts(scope: &ScopeSelection, active: Option<&str>, all: 
 }
 
 fn data_file(name: &str) -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Rigel").join(name))
+    Some(crate::platform::electron_user_data_dir().join(name))
 }
 
 fn load_json<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
