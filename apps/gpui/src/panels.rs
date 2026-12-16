@@ -120,6 +120,7 @@ impl Panel {
             Panel::Certificates => &["certificates"],
             Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
             Panel::Helm => &["secrets"],
+            Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             _ => &[],
         }
     }

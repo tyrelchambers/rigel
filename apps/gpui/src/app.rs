@@ -75,6 +75,7 @@ pub struct RigelApp {
     pub(crate) fix: Option<crate::repo_fix::FixSheet>,
     logs_page: Entity<LogsPage>,
     helm_tools: Entity<crate::helm_page::HelmTools>,
+    catalog: Entity<crate::catalog_page::Catalog>,
     forwards: Entity<Forwards>,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     terminal_open: bool,
@@ -214,6 +215,15 @@ impl RigelApp {
             let crate::helm_page::HelmEvent::Finished(cmd, ok, out) = ev;
             this.action_finished(cmd, *ok, out, cx);
         }));
+        let catalog = cx.new(crate::catalog_page::Catalog::new);
+        subs.push(cx.observe(&catalog, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&catalog, window, |this, _, ev: &crate::catalog_page::CatalogEvent, window, cx| match ev {
+            crate::catalog_page::CatalogEvent::Finished(cmd, ok, out) => this.action_finished(cmd, *ok, out, cx),
+            crate::catalog_page::CatalogEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::catalog_page::CatalogEvent::Purge(ns, name) => {
+                actions::open_confirm(this, crate::catalog_page::purge_action(ns, name), window, cx);
+            }
+        }));
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
@@ -271,6 +281,7 @@ impl RigelApp {
             fix: None,
             logs_page,
             helm_tools,
+            catalog,
             forwards,
             terminal: None,
             terminal_open: false,
@@ -575,6 +586,12 @@ impl RigelApp {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let before = self.panel;
+        if self.purge.is_none() && self.confirm.is_none() && self.catalog.read(cx).has_overlay() {
+            if key == "escape" {
+                self.catalog.update(cx, |c, cx| c.escape(cx));
+            }
+            return;
+        }
         if self.helm_tools.read(cx).sheet.is_some() {
             if key == "escape" {
                 self.helm_tools.update(cx, |h, cx| h.close_sheet(cx));
@@ -749,6 +766,11 @@ impl Render for RigelApp {
                     .child(body)
                     .into_any_element()
             }
+            Panel::Apps => {
+                let header = self.page_header("Apps", None);
+                let store = &self.store;
+                self.catalog.update(cx, |c, cx| c.render_page(store, header, cx))
+            }
             p if p.is_list() => self.render_list_page(cx),
             _ => self.render_placeholder(),
         };
@@ -814,6 +836,13 @@ impl Render for RigelApp {
         }
         if let Some(sheet) = self.helm_tools.update(cx, |h, cx| h.render_sheet(cx)) {
             root = root.child(sheet);
+        }
+        if self.purge.is_none() && self.confirm.is_none() {
+            let (ctx, demo) = (self.kube_context(), self.is_demo());
+            let store = &self.store;
+            if let Some(o) = self.catalog.update(cx, |c, cx| c.render_overlay(store, ctx, demo, cx)) {
+                root = root.child(o);
+            }
         }
         root
     }
@@ -2193,7 +2222,7 @@ impl RigelApp {
                 }
                 let text = serde_json::to_string_pretty(&v).unwrap_or_default();
                 for line in text.lines().take(400) {
-                    l = l.child(mono(11.).text_color(t::fg2()).whitespace_nowrap().child(line.to_string()));
+                    l = l.child(mono(11.).text_color(t::fg2()).child(line.to_string()));
                 }
             }
             body = body.child(collapsible("raw", "Raw spec", None, open, l, cx));
@@ -2349,11 +2378,21 @@ impl RigelApp {
                     .child(
                         div()
                             .flex()
+                            .flex_col()
                             .flex_1()
                             .min_w(px(0.))
-                            .gap(px(6.))
-                            .child(sans(11.).text_color(t::fg2()).truncate().child(text))
-                            .when(running, |d| d.child(sans(11.).text_color(t::fg3()).child("(running)"))),
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(6.))
+                                    .child(sans(11.).text_color(t::fg2()).truncate().child(text))
+                                    .when(running, |d| d.child(sans(11.).text_color(t::fg3()).child("(running)"))),
+                            )
+                            // Electron keeps helm's reason in a tooltip; show it, it's the useful part.
+                            .when(rv.status == "failed" && !rv.description.is_empty(), |d| {
+                                d.child(mono(10.5).text_color(t::bad()).line_height(px(15.)).child(rv.description.clone()))
+                            }),
                     )
                     .child(sans(11.).text_color(t::fg3()).flex_none().child(ago(rv.updated)))
                     .when(restorable, |d| {

@@ -76,6 +76,8 @@ pub struct Pod {
     pub refs: Vec<String>,
     pub labels: Vec<(String, String)>,
     pub owner_kind: String,
+    /// Summed container requests: (millicores, MiB). Used by the catalog's node fit.
+    pub requests: (f32, f32),
 }
 
 impl Pod {
@@ -204,7 +206,15 @@ impl Pod {
             .as_object()
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
             .unwrap_or_default();
+        let requests = v["spec"]["containers"].as_array().into_iter().flatten().fold((0.0, 0.0), |(c, m), x| {
+            let r = &x["resources"]["requests"];
+            (
+                c + r["cpu"].as_str().map(crate::source::cpu_milli).unwrap_or(0.0),
+                m + r["memory"].as_str().map(crate::source::mem_mi).unwrap_or(0.0),
+            )
+        });
         Pod {
+            requests,
             refs,
             labels,
             owner_kind: v["metadata"]["ownerReferences"][0]["kind"].as_str().unwrap_or_default().to_string(),
@@ -290,6 +300,8 @@ pub struct Deployment {
     pub observed_generation: i64,
     pub progress_failed: Option<String>,
     pub selector: String,
+    /// The `rigel.dev/catalog-app` binding annotation, if any.
+    pub catalog_app: String,
 }
 
 impl Deployment {
@@ -332,6 +344,7 @@ impl Deployment {
             observed_generation: i(v, &["status", "observedGeneration"]),
             progress_failed,
             selector,
+            catalog_app: s(v, &["metadata", "annotations", "rigel.dev/catalog-app"]),
         }
     }
 }
@@ -349,6 +362,10 @@ pub struct Node {
     pub created: Option<DateTime<Utc>>,
     pub pressure: Vec<String>,
     pub unschedulable: bool,
+    /// A NoSchedule or NoExecute taint is present.
+    pub tainted: bool,
+    /// Allocatable ephemeral storage.
+    pub disk: String,
 }
 
 impl Node {
@@ -393,6 +410,8 @@ impl Node {
             created: ts(v, &["metadata", "creationTimestamp"]),
             pressure,
             unschedulable: v["spec"]["unschedulable"].as_bool().unwrap_or(false),
+            tainted: v["spec"]["taints"].as_array().into_iter().flatten().any(|t| t["effect"] == "NoSchedule" || t["effect"] == "NoExecute"),
+            disk: s(v, &["status", "allocatable", "ephemeral-storage"]),
         }
     }
 }

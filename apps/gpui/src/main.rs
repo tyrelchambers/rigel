@@ -10,6 +10,7 @@ mod app;
 mod assets;
 mod forwards;
 mod assistant;
+mod catalog_page;
 mod chat;
 mod kinds;
 mod logs_page;

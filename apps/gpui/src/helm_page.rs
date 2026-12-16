@@ -203,6 +203,50 @@ fn fetch(url: &str) -> Result<(Vec<Chart>, usize), String> {
     Ok((parse_results(&v), total))
 }
 
+/// GET a text body (Artifact Hub's values endpoint).
+fn curl_text(url: &str) -> RunResult {
+    match std::process::Command::new(actions::find_program("curl")).args(["-sSf", "--max-time", "20", "-A", "rigel", url]).output() {
+        Ok(o) => RunResult { ok: o.status.success(), output: String::from_utf8_lossy(if o.status.success() { &o.stdout } else { &o.stderr }).to_string() },
+        Err(e) => RunResult { ok: false, output: e.to_string() },
+    }
+}
+
+/// Run argv, killing it after `limit`.
+fn execute_timeout(argv: &[String], limit: Duration) -> RunResult {
+    use std::process::{Command, Stdio};
+    let mut child = match Command::new(actions::find_program(&argv[0])).args(&argv[1..]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => return RunResult { ok: false, output: format!("{}: {e}", argv[0]) },
+    };
+    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let (mut o, mut e) = (String::new(), String::new());
+        let t = std::thread::spawn(move || {
+            let _ = err.read_to_string(&mut e);
+            e
+        });
+        let _ = out.read_to_string(&mut o);
+        (o, t.join().unwrap_or_default())
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let (o, e) = reader.join().unwrap_or_default();
+                return RunResult { ok: status.success(), output: if status.success() { o } else { format!("{o}{e}").trim().to_string() } };
+            }
+            Ok(None) if start.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return RunResult { ok: false, output: format!("helm didn't answer in {}s (the chart repo's index may be huge or unreachable)", limit.as_secs()) };
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return RunResult { ok: false, output: e.to_string() },
+        }
+    }
+}
+
 // ── the view ───────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, PartialEq)]
@@ -222,7 +266,8 @@ enum Mode {
 enum Browse {
     Loading,
     Failed,
-    Loaded { items: Vec<Chart>, total: usize, more: bool },
+    /// `fetched` counts rows Artifact Hub returned (before de-duplication), for paging.
+    Loaded { items: Vec<Chart>, total: usize, more: bool, fetched: usize },
 }
 
 pub enum SheetState {
@@ -271,6 +316,8 @@ pub struct HelmTools {
     namespace: Entity<TextInput>,
     values: Entity<TextInput>,
     defaults_note: Option<String>,
+    /// The Artifact Hub package (repo, name, version) the form was filled from, for its values endpoint.
+    hub_pick: Option<(String, String, String)>,
     form_error: Option<String>,
     pub sheet: Option<Sheet>,
     _subs: Vec<Subscription>,
@@ -314,6 +361,7 @@ impl HelmTools {
             namespace,
             values,
             defaults_note: None,
+            hub_pick: None,
             form_error: None,
             sheet: None,
             _subs: subs,
@@ -369,6 +417,7 @@ impl HelmTools {
             }
         }
         Self::set(&self.version, &c.version, cx);
+        self.hub_pick = Some((c.repo_name.clone(), c.name.clone(), c.version.clone()));
         if self.text(&self.release, cx).is_empty() {
             Self::set(&self.release, &c.name, cx);
         }
@@ -408,7 +457,7 @@ impl HelmTools {
         self.browse_gen += 1;
         let generation = self.browse_gen;
         let offset = match (&self.browse, more) {
-            (Browse::Loaded { items, .. }, true) => items.len(),
+            (Browse::Loaded { fetched, .. }, true) => *fetched,
             _ => {
                 self.browse = Browse::Loading;
                 0
@@ -423,21 +472,23 @@ impl HelmTools {
                     return;
                 }
                 this.browse = match (res, std::mem::replace(&mut this.browse, Browse::Loading)) {
-                    (Err(_), Browse::Loaded { items, total, .. }) if more => Browse::Loaded { items, total, more: true },
+                    (Err(_), Browse::Loaded { items, total, fetched, .. }) if more => Browse::Loaded { items, total, more: true, fetched },
                     (Err(_), _) => Browse::Failed,
                     (Ok((new, total)), prev) => {
-                        let mut items = match prev {
-                            Browse::Loaded { items, .. } if more => items,
-                            _ => Vec::new(),
+                        let (mut items, mut fetched) = match prev {
+                            Browse::Loaded { items, fetched, .. } if more => (items, fetched),
+                            _ => (Vec::new(), 0),
                         };
+                        let got = new.len();
+                        fetched += got;
                         // Artifact Hub can repeat a chart across repos and pages.
                         for c in new {
                             if !items.iter().any(|x| x.repo_name == c.repo_name && x.name == c.name && x.version == c.version) {
                                 items.push(c);
                             }
                         }
-                        let more = items.len() < total;
-                        Browse::Loaded { items, total, more }
+                        let more = got > 0 && fetched < total;
+                        Browse::Loaded { items, total, more, fetched }
                     }
                 };
                 cx.notify();
@@ -473,10 +524,29 @@ impl HelmTools {
             argv.extend(["--version".into(), version]);
         }
         argv.extend(["--".into(), reference]);
+        // A chart picked in Browse: Artifact Hub serves its default values directly,
+        // which is much faster than helm downloading a large repo index.
+        let hub_url = self.hub_pick.as_ref().and_then(|(repo, name, ver)| {
+            let (chart, v) = (self.text(&self.chart, cx), self.text(&self.version, cx));
+            (self.mode == Mode::Repo && chart == *name && (v.is_empty() || v == *ver))
+                .then(|| format!("https://artifacthub.io/api/v1/packages/helm/{}/{}/{}/values", enc(repo), enc(name), enc(ver)))
+        });
         self.defaults_note = Some("Loading defaults…".into());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { actions::execute(&argv, None) }).await;
+            // `helm show values` can stall on a huge repo index (charts.bitnami.com):
+            // give up after 30s with an error instead of spinning forever.
+            let r = cx
+                .background_spawn(async move {
+                    if let Some(url) = &hub_url {
+                        let r = curl_text(url);
+                        if r.ok && !r.output.trim().is_empty() {
+                            return r;
+                        }
+                    }
+                    execute_timeout(&argv, Duration::from_secs(30))
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if r.ok {
                     let v = this.values.clone();
@@ -630,7 +700,7 @@ impl HelmTools {
             Browse::Loading => note("Loading charts…"),
             Browse::Failed => note("Couldn't reach Artifact Hub."),
             Browse::Loaded { items, .. } if items.is_empty() => note("No charts found."),
-            Browse::Loaded { items, total, more } => {
+            Browse::Loaded { items, total, more, .. } => {
                 let mut grid = div().flex().flex_wrap().gap(px(8.));
                 for (i, c) in items.iter().enumerate() {
                     let chart = c.clone();
