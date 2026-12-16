@@ -102,6 +102,17 @@ pub struct Action {
     /// the apply ledger for Overview's Undo. Set by pages, never by chat blocks.
     #[serde(skip)]
     pub apply_source: Option<String>,
+    /// ui:clusterConnect / ui:clusterCreate only: the exact commands, program
+    /// first, run in order against the kubeconfig (set by the cluster wizards,
+    /// never by chat blocks).
+    #[serde(skip)]
+    pub steps: Option<Vec<Vec<String>>>,
+}
+
+/// The cluster wizards' kubeconfig writes: they run on this machine, not
+/// against the active context.
+pub fn is_cluster_write(kind: &str) -> bool {
+    matches!(kind, "ui:clusterConnect" | "ui:clusterCreate")
 }
 
 const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall", "ui:deleteManifest", "ui:deleteIfPresent"];
@@ -471,6 +482,9 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
 /// The full argv that runs, program first.
 pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
     let context = a.target_context.as_deref().unwrap_or(context);
+    if is_cluster_write(&a.kind) {
+        return a.steps.as_ref().and_then(|s| s.first()).filter(|s| !s.is_empty()).cloned().ok_or_else(|| "missing command".to_string());
+    }
     match a.kind.as_str() {
         "ui:helmRollback" => {
             let rev = a.revision.ok_or("missing revision")?;
@@ -985,6 +999,14 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     }
     let a = c.resolved(cx);
     let Ok(argv) = full_argv(&a, &c.context) else { return };
+    // Connect / create: the wizard that opened the sheet runs it and shows
+    // the progress (ConnectWizard's "Connecting…", CreateClusterBody's log).
+    if is_cluster_write(&a.kind) {
+        app.confirm = None;
+        app.run_cluster_write(a, cx);
+        cx.notify();
+        return;
+    }
     let argv_shown = argv.clone();
     let stdin = if matches!(a.kind.as_str(), "applyManifest" | "ui:deleteManifest") { a.manifest.clone() } else { None };
     let ledger = a.apply_source.clone().filter(|_| a.kind == "applyManifest").map(|src| (c.context.clone(), src));
@@ -1082,7 +1104,10 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     } else {
         t::accent()
     };
+    let cluster_write = is_cluster_write(&c.action.kind);
+    let kubeconfig = crate::clusters::kubeconfig_path();
     let cmd_text: SharedString = match &argv {
+        Ok(_) if cluster_write => c.action.steps.iter().flatten().map(|s| crate::cloud_connect::show_step(&kubeconfig, s)).collect::<Vec<_>>().join("\n").into(),
         Ok(v) => shell_quote(v).into(),
         Err(e) => format!("Can't run this: {e}").into(),
     };
@@ -1093,7 +1118,9 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     let is_apply = c.action.kind == "applyManifest";
     let ssh_host = c.action.host.clone().filter(|_| c.action.kind == "sshCommand");
     let sudo = c.password.is_some();
-    let (risk, neutral) = if destructive {
+    let (risk, neutral) = if cluster_write {
+        ("KUBECONFIG", false)
+    } else if destructive {
         ("DESTRUCTIVE", false)
     } else if is_apply {
         ("APPLY", false)
@@ -1104,7 +1131,9 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     } else {
         ("SAFE", false)
     };
-    let header_icon = if is_apply {
+    let header_icon = if cluster_write {
+        if c.action.kind == "ui:clusterCreate" { "boxes" } else { "cloud" }
+    } else if is_apply {
         "layers"
     } else if destructive {
         "triangle-alert"
@@ -1118,7 +1147,15 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         _ => c.action.title(),
     };
     let is_merge = c.action.kind == "mergePullRequest";
-    let description = if is_merge {
+    let description = if cluster_write {
+        let n = c.action.steps.as_ref().map_or(0, Vec::len);
+        format!(
+            "{} that will run on this machine. {} the cluster to your kubeconfig, which is backed up to {} first.",
+            if n > 1 { "These are the exact commands" } else { "This is the exact command" },
+            if c.action.kind == "ui:clusterCreate" { "It creates the cluster in Docker and adds" } else if n > 1 { "They add" } else { "It adds" },
+            crate::clusters::backup_path(&kubeconfig, "<timestamp>").display()
+        )
+    } else if is_merge {
         "This is the exact request that will squash-merge the pull request on GitHub. Your GitHub token goes in on stdin.".to_string()
     } else if is_apply {
         "Review the resources below, then apply them to the cluster.".to_string()
@@ -1128,6 +1165,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         "This is the exact command that will run against your cluster.".to_string()
     };
     let runs_on: Option<(String, bool)> = match &ssh_host {
+        None if cluster_write => Some(("This machine".into(), false)),
         None if is_merge => Some(("GitHub".into(), false)),
         None => Some((if c.context.is_empty() { "current context".into() } else { c.context.clone() }, false)),
         Some(h) if sudo => Some((h.clone(), true)),
@@ -1358,6 +1396,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         .child(icon(if is_apply { "layers" } else if sudo { "lock" } else { "play" }, 13., if can_run { t::inverse() } else { t::fg3() }))
         .child(if running {
             if is_apply { "Applying…" } else { "Running…" }
+        } else if cluster_write {
+            if c.action.kind == "ui:clusterCreate" { "Create cluster" } else { "Connect" }
         } else if is_apply {
             "Apply"
         } else if sudo {
@@ -1396,7 +1436,14 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         .flex()
         .justify_center()
         .items_start()
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| close(this, window, cx)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                close(this, window, cx);
+                // A wizard dialog under the sheet must not take this click as its own scrim's.
+                cx.stop_propagation();
+            }),
+        )
         .child(
             div()
                 .id("confirm")
@@ -1764,6 +1811,17 @@ mod tests {
         got.sort();
         assert_eq!(got, ["one", "three", "two"]);
         assert_eq!(r.output, "one\nthree\ntwo");
+    }
+
+    #[test]
+    fn cluster_writes_run_their_own_steps() {
+        let steps = vec![vec!["az".to_string(), "aks".into(), "get-credentials".into()], vec!["kubelogin".into(), "convert-kubeconfig".into()]];
+        let c = Action { steps: Some(steps.clone()), ..Action::new("ui:clusterConnect") };
+        // No --context: these run on this machine, not against the active cluster.
+        assert_eq!(full_argv(&c, "prod").unwrap(), steps[0]);
+        assert!(full_argv(&Action::new("ui:clusterCreate"), "prod").is_err());
+        // A chat block can't smuggle steps in.
+        assert!(full_argv(&a(json!({"kind":"ui:clusterCreate","steps":[["sh","-c","x"]]})), "prod").is_err());
     }
 
     #[test]
