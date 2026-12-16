@@ -692,6 +692,7 @@ impl RigelApp {
                         self.open_palette(window, cx);
                     }
                 }
+                "w" if m.alt && self.panel == Panel::Logs => self.pages.logs_page.update(cx, |p, cx| p.toggle_wrap(cx)),
                 "j" => self.chat_open = !self.chat_open,
                 "`" if m.control => self.toggle_terminal(window, cx),
                 "f" => self.focus_search(window, cx),

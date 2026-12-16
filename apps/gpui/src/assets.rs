@@ -170,6 +170,10 @@ icons![
     "upload",
     "unlink",
     "log-out",
+    "asterisk",
+    "heart-crack",
+    "scroll",
+    "text-align-start",
     // The code editor's search bar (gpui-component asks for these paths).
     "case-sensitive",
     "close",

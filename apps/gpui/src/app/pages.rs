@@ -72,8 +72,7 @@ pub(crate) struct Pages {
 
 impl Pages {
     pub(super) fn new(source: &Source, subs: &mut Vec<Subscription>, window: &mut Window, cx: &mut Context<RigelApp>) -> Self {
-        let logs_page = cx.new(|cx| LogsPage::new(source.clone(), window, cx));
-        subs.push(cx.observe(&logs_page, |_, _, cx| cx.notify()));
+        let logs_page = page(cx.new(|cx| LogsPage::new(source.clone(), window, cx)), subs, window, cx);
         Pages {
             logs_page,
             helm_tools: page(cx.new(|cx| HelmTools::new(window, cx)), subs, window, cx),

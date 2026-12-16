@@ -216,6 +216,68 @@ impl Source {
         });
         LogTail { stop, task: Some(task) }
     }
+
+    /// Stream one container's log, like `kubectl logs --timestamps -c <c> <pod>`
+    /// with the Logs page's tail / since / previous options. Lines arrive raw
+    /// ("<RFC3339> <text>") on `session`; failures arrive on `session | LOG_ERR`.
+    pub fn stream_logs(&self, session: u64, namespace: &str, pod: &str, container: &str, opts: &LogOpts, tx: Tx) -> LogTail {
+        let stop = Arc::new(AtomicBool::new(false));
+        if self.demo {
+            let (stop2, pod, container, opts) = (stop.clone(), pod.to_string(), container.to_string(), opts.clone());
+            thread::spawn(move || demo::container_logs(session, pod, container, opts, stop2, tx));
+            return LogTail { stop, task: None };
+        }
+        let Some(client) = self.inner.client.get().cloned() else {
+            let _ = tx.unbounded_send(Update::LogLines(session | LOG_ERR, vec!["not connected to a cluster yet".into()]));
+            return LogTail { stop, task: None };
+        };
+        let api: Api<k8s_openapi::api::core::v1::Pod> = Api::namespaced(client, namespace);
+        let lp = LogParams {
+            container: Some(container.to_string()),
+            follow: !opts.previous,
+            previous: opts.previous,
+            since_seconds: opts.since_secs,
+            tail_lines: Some(opts.tail),
+            timestamps: true,
+            ..Default::default()
+        };
+        let name = pod.to_string();
+        let task = runtime().spawn(async move {
+            match api.log_stream(&name, &lp).await {
+                Ok(stream) => {
+                    let mut lines = stream.lines().ready_chunks(512);
+                    while let Some(chunk) = lines.next().await {
+                        let batch: Vec<String> = chunk.into_iter().filter_map(Result::ok).collect();
+                        if tx.unbounded_send(Update::LogLines(session, batch)).is_err() {
+                            return;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let msg = match &e {
+                        kube::Error::Api(s) => format!("Error from server ({}): {}", s.reason, s.message),
+                        e => e.to_string(),
+                    };
+                    let _ = tx.unbounded_send(Update::LogLines(session | LOG_ERR, vec![msg]));
+                }
+            }
+        });
+        LogTail { stop, task: Some(task) }
+    }
+}
+
+/// Error messages for a `stream_logs` session arrive on `session | LOG_ERR`.
+pub const LOG_ERR: u64 = 1 << 63;
+
+/// The `kubectl logs` options the Logs page exposes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogOpts {
+    /// `--tail`
+    pub tail: i64,
+    /// `--since`, in seconds
+    pub since_secs: Option<i64>,
+    /// `--previous` (a one-shot dump of the crashed instance; no follow)
+    pub previous: bool,
 }
 
 pub struct LogTail {
@@ -779,6 +841,59 @@ mod demo {
             if tx.unbounded_send(Update::LogLines(session, batch)).is_err() {
                 return;
             }
+        }
+    }
+
+    /// One container's log for the Logs page, kubectl `--timestamps` style:
+    /// a backlog of `opts.tail` lines, then a live trickle (none for `previous`).
+    pub fn container_logs(session: u64, pod: String, container: String, opts: LogOpts, stop: Arc<AtomicBool>, tx: Tx) {
+        let mut rng = rand::rng();
+        let paths = ["/api/v1/orders", "/api/v1/cart", "/healthz", "/api/v1/users/me", "/metrics", "/api/v1/search?q=k8s"];
+        let mut n: u64 = 0;
+        let now = Utc::now();
+        let span = opts.since_secs.unwrap_or(1800).min(1800) as f64;
+        let count = opts.tail.max(0) as usize;
+        let stamp = |t: chrono::DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        let mut backlog: Vec<String> = (0..count)
+            .map(|i| {
+                let ago = span * (1.0 - i as f64 / count.max(1) as f64) * 1000.0;
+                let t = now - chrono::Duration::milliseconds(ago as i64 + rng.random_range(0..400));
+                format!("{} {}", stamp(t), entry(&mut rng, &container, &paths, &mut n))
+            })
+            .collect();
+        if opts.previous {
+            backlog.push(format!("{} panic: runtime error: invalid memory address or nil pointer dereference", stamp(now)));
+            backlog.push(format!("{} [signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a1f2c]", stamp(now)));
+        }
+        let _ = tx.unbounded_send(Update::LogLines(session, backlog));
+        if opts.previous {
+            return;
+        }
+        let _ = pod;
+        while !stop.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(rng.random_range(250..900)));
+            let batch: Vec<String> = (0..rng.random_range(1..4)).map(|_| format!("{} {}", stamp(Utc::now()), entry(&mut rng, &container, &paths, &mut n))).collect();
+            if tx.unbounded_send(Update::LogLines(session, batch)).is_err() {
+                return;
+            }
+        }
+    }
+
+    fn entry(rng: &mut impl Rng, container: &str, paths: &[&str], n: &mut u64) -> String {
+        *n += 1;
+        match rng.random_range(0..60) {
+            0 | 1 => format!("level=error msg=\"upstream timed out after 3000ms\" component={container} req_id={:08x}", rng.random::<u32>()),
+            2..=4 => format!("level=warn msg=\"slow query\" took={}ms table=orders", rng.random_range(200..1500)),
+            5 => format!("level=debug msg=\"cache refresh\" keys={}", rng.random_range(10..400)),
+            6..=9 => format!("10.244.0.1 - - \"GET /healthz HTTP/1.1\" 200 2 \"-\" \"kube-probe/1.34\""),
+            _ => format!(
+                "level=info method={} path={} status={} dur={}ms seq={}",
+                ["GET", "GET", "POST", "PUT"][rng.random_range(0..4)],
+                paths[rng.random_range(0..paths.len())],
+                [200, 200, 200, 201, 204, 304, 404][rng.random_range(0..7)],
+                rng.random_range(1..90),
+                n
+            ),
         }
     }
 
