@@ -1,4 +1,4 @@
-//! Rigel on GPUI: a prototype of Rigel's main screens as a native app.
+//! Rigel on GPUI: Rigel's desktop app, native.
 //!
 //!   cargo run --release                 # your current kubectl context
 //!   cargo run --release -- --context X  # a specific context
@@ -31,6 +31,7 @@ mod channels;
 mod channels_page;
 mod catalog_updates;
 mod chat;
+mod crash;
 mod code_editor;
 mod kinds;
 mod logs_page;
@@ -41,10 +42,12 @@ mod issues;
 mod issues_page;
 mod list_parity;
 mod model;
+mod nav;
 mod nodes;
 mod panels;
 mod pods;
 mod plugins;
+mod prefs;
 mod plugins_page;
 mod purge;
 mod rbac;
@@ -56,6 +59,7 @@ mod image_updates;
 mod repo_fix;
 mod settings_page;
 mod shortcuts;
+mod single_instance;
 mod accounts;
 mod accounts_page;
 mod apply_page;
@@ -84,11 +88,113 @@ mod related;
 mod yaml_sheet;
 
 use gpui::{
-    App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px,
-    size,
+    App, AppContext, Bounds, Global, KeyBinding, Menu, MenuItem, OsAction, PromptLevel, SystemMenuType, TitlebarOptions, WindowBounds,
+    WindowOptions, actions, prelude::*, px, size,
 };
 
-actions!(rigel, [Quit]);
+actions!(rigel, [Quit, About, OpenSettings, Hide, HideOthers, ShowAll, Minimize, Zoom, CloseWindow, ToggleFullScreen]);
+
+/// What the first window was opened with, so the dock (on_reopen) and Reload
+/// open the same cluster view again.
+struct Launch {
+    demo: bool,
+    pods: usize,
+    context: Option<String>,
+}
+
+impl Global for Launch {}
+
+/// Open Rigel's main window with a fresh connection, like Electron's createWindow:
+/// maximized, 960×640 at least, traffic lights inside the app's top bar.
+pub fn open_main_window(cx: &mut App) {
+    let l = cx.global::<Launch>();
+    let source = source::Source::new(l.demo, l.pods, l.context.clone());
+    let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Maximized(bounds)),
+            window_min_size: Some(size(px(960.), px(640.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Rigel".into()),
+                // Like Electron: hiddenInset on macOS (the traffic lights sit in the
+                // app's own top bar), hidden on Windows (the top bar draws min/max/
+                // close), and the system frame on Linux.
+                appears_transparent: !cfg!(target_os = "linux"),
+                traffic_light_position: Some(gpui::point(px(16.), px(15.))),
+            }),
+            app_id: Some("rigel".into()),
+            focus: true,
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| app::RigelApp::new(source, window, cx)),
+    )
+    .detach_and_log_err(cx);
+    cx.activate(true);
+}
+
+/// Bring the existing window forward, or open one when every window was closed.
+fn show_main_window(cx: &mut App) {
+    match cx.windows().first() {
+        Some(w) => {
+            let _ = w.update(cx, |_, window, _| window.activate_window());
+            cx.activate(true);
+        }
+        None => open_main_window(cx),
+    }
+}
+
+/// Run `f` on the frontmost Rigel window.
+fn with_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App)) {
+    if let Some(w) = cx.active_window().or_else(|| cx.windows().first().copied()) {
+        let _ = w.update(cx, |_, window, cx| f(window, cx));
+    }
+}
+
+fn set_menus(cx: &mut App) {
+    cx.set_menus([
+        Menu {
+            name: "Rigel".into(),
+            items: vec![
+                MenuItem::action("About Rigel", About),
+                MenuItem::separator(),
+                MenuItem::action("Settings…", OpenSettings),
+                MenuItem::separator(),
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Hide Rigel", Hide),
+                MenuItem::action("Hide Others", HideOthers),
+                MenuItem::action("Show All", ShowAll),
+                MenuItem::separator(),
+                MenuItem::action("Quit Rigel", Quit),
+            ],
+            disabled: false,
+        },
+        Menu {
+            name: "Edit".into(),
+            items: vec![
+                MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+            ],
+            disabled: false,
+        },
+        Menu { name: "View".into(), items: vec![MenuItem::action("Toggle Full Screen", ToggleFullScreen)], disabled: false },
+        Menu {
+            name: "Window".into(),
+            items: vec![
+                MenuItem::action("Minimize", Minimize),
+                MenuItem::action("Zoom", Zoom),
+                MenuItem::separator(),
+                MenuItem::action("Close", CloseWindow),
+            ],
+            disabled: false,
+        },
+    ]);
+}
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
@@ -108,18 +214,28 @@ fn main() {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
-    let source = source::Source::new(
-        args.iter().any(|a| a == "--demo"),
-        flag("--pods").and_then(|n| n.parse().ok()).unwrap_or(5000),
-        flag("--context"),
-    );
+    let launch = Launch {
+        demo: args.iter().any(|a| a == "--demo"),
+        pods: flag("--pods").and_then(|n| n.parse().ok()).unwrap_or(5000),
+        context: flag("--context"),
+    };
 
-    gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+    // One Rigel at a time: a second launch brings the running one forward.
+    let Some(focus_requests) = single_instance::claim() else {
+        return;
+    };
+    crash::install_hook();
+
+    let application = gpui_platform::application().with_assets(assets::Assets);
+    // macOS: closing the window keeps Rigel in the dock; clicking it opens a new one.
+    application.on_reopen(show_main_window);
+    application.run(move |cx: &mut App| {
         cx.text_system()
             .add_fonts(theme::FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect())
             .expect("bundled fonts");
         input::bind_keys(cx);
         code_editor::init(cx);
+        cx.set_global(launch);
         cx.on_action(|_: &Quit, cx| cx.quit());
         // Like Electron: closing the last window quits, except on macOS.
         if !platform::MAC {
@@ -130,30 +246,38 @@ fn main() {
             })
             .detach();
         }
+        cx.on_action(|_: &Hide, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        cx.on_action(|_: &Minimize, cx| with_window(cx, |w, _| w.minimize_window()));
+        cx.on_action(|_: &Zoom, cx| with_window(cx, |w, _| w.zoom_window()));
+        cx.on_action(|_: &ToggleFullScreen, cx| with_window(cx, |w, _| w.toggle_fullscreen()));
+        cx.on_action(|_: &CloseWindow, cx| with_window(cx, |w, _| w.remove_window()));
+        cx.on_action(|_: &OpenSettings, cx| {
+            show_main_window(cx);
+            if let Some(w) = cx.windows().first().and_then(|w| w.downcast::<app::RigelApp>()) {
+                let _ = w.update(cx, |app, window, cx| app.open_panel(panels::Panel::Settings, window, cx));
+            }
+        });
+        cx.on_action(|_: &About, cx| {
+            with_window(cx, |w, cx| {
+                let detail = format!("Version {}", app_update::current_version());
+                let answer = w.prompt(PromptLevel::Info, "Rigel", Some(&detail), &["OK"], cx);
+                cx.foreground_executor().spawn(async move { answer.await.ok() }).detach();
+            })
+        });
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("ctrl-q", Quit, None),
+            KeyBinding::new("cmd-h", Hide, None),
+            KeyBinding::new("alt-cmd-h", HideOthers, None),
+            KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("cmd-m", Minimize, None),
+            KeyBinding::new("cmd-w", CloseWindow, None),
+            KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
         ]);
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Rigel (GPUI prototype)".into()),
-                    // Like Electron: hiddenInset on macOS (the traffic lights sit in the
-                    // app's own top bar), hidden on Windows (the top bar draws min/max/
-                    // close), and the system frame on Linux.
-                    appears_transparent: !cfg!(target_os = "linux"),
-                    traffic_light_position: Some(gpui::point(px(16.), px(15.))),
-                }),
-                app_id: Some("rigel".into()),
-                window_min_size: Some(size(px(960.), px(640.))),
-                focus: true,
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| app::RigelApp::new(source, window, cx)),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
+        set_menus(cx);
+        single_instance::listen(focus_requests, show_main_window, cx);
+        open_main_window(cx);
     });
 }
