@@ -134,6 +134,7 @@ icons![
     "signpost",
     "sliders-horizontal",
     "sparkles",
+    "square",
     "square-dashed",
     "square-pen",
     "terminal",

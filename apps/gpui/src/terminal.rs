@@ -3,7 +3,8 @@
 //! open and kept alive while the drawer is hidden (that persistence is why it's
 //! a drawer and not a page). Same shell as Electron: $HELMSMAN_SHELL or
 //! /bin/bash, run with -i, TERM=xterm-256color, cwd $HOME, so kubectl/helm see
-//! the same kubeconfig as the rest of the app.
+//! the same kubeconfig as the rest of the app ($SHELL on Linux and PowerShell
+//! over ConPTY on Windows, see `platform::shell`).
 //!
 //! The terminal emulation is alacritty_terminal (what Zed uses); this file only
 //! feeds it keys and paints its grid.
@@ -42,7 +43,9 @@ const SELECTION: u32 = 0x264f78;
 
 #[cfg(target_os = "macos")]
 const FONT: &str = "Menlo";
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+const FONT: &str = "Consolas";
+#[cfg(not(any(target_os = "macos", windows)))]
 const FONT: &str = "DejaVu Sans Mono";
 
 /// xterm.js's default 16-colour theme, which is what the Electron drawer shows.
@@ -154,16 +157,17 @@ impl Terminal {
         if self.session.is_some() {
             return;
         }
-        let shell = std::env::var("HELMSMAN_SHELL").unwrap_or_else(|_| "/bin/bash".into());
-        let home = std::env::var("HOME").ok().map(Into::into);
+        let (shell, args) = crate::platform::shell();
+        let home = Some(crate::platform::home_dir());
         let mut env = HashMap::new();
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
         let opts = tty::Options {
-            shell: Some(tty::Shell::new(shell.clone(), vec!["-i".into()])),
+            shell: Some(tty::Shell::new(shell.clone(), args)),
             working_directory: home,
             drain_on_exit: false,
             env,
+            ..Default::default()
         };
         let (etx, mut erx) = mpsc::unbounded();
         let proxy = Proxy(etx);

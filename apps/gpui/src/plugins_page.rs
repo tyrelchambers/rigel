@@ -147,13 +147,12 @@ impl Plugins {
                 _ => {}
             }
         }
-        let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
         self.sheet = Some(InstallSheet {
             addon,
             values,
             amount,
             texts,
-            values_file: format!("{}/rigel-values-{}-{}-{}.yaml", dir.trim_end_matches('/'), addon.id, std::process::id(), rand::random::<u32>() % 1_000_000),
+            values_file: std::env::temp_dir().join(format!("rigel-values-{}-{}-{}.yaml", addon.id, std::process::id(), rand::random::<u32>() % 1_000_000)).to_string_lossy().into_owned(),
             context: self.context.clone(),
             demo: self.demo,
             state: SheetState::Form,

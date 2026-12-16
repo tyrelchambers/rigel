@@ -7,8 +7,11 @@
 //! on the agent's PATH. Each wrapper execs `rigel-gpui --guard <logicalName>
 //! <realBinaryPath> <sshHosts> "$@"`, which applies the same command policy as
 //! the hook: reads exec the real binary, mutations are denied with the
-//! steering hint on stderr and exit 1 without running anything.
+//! steering hint on stderr and exit 1 without running anything. On Windows
+//! each tool also gets a `<name>.cmd` twin, which cmd.exe and PowerShell pick
+//! over the real `<name>.exe` further down PATH (Git Bash uses the sh script).
 
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -74,6 +77,7 @@ pub fn run_guard(argv: &[String]) -> i32 {
             eprint!("guarded-kubectl: failed to exec {real}: {}\n", spawn_error(real, &e));
             127
         }
+        #[cfg(unix)]
         Ok(status) => {
             use std::os::unix::process::ExitStatusExt;
             match status.signal() {
@@ -82,6 +86,8 @@ pub fn run_guard(argv: &[String]) -> i32 {
                 None => status.code().unwrap_or(0),
             }
         }
+        #[cfg(not(unix))]
+        Ok(status) => status.code().unwrap_or(0),
     }
 }
 
@@ -99,25 +105,27 @@ pub(super) fn make_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
     loop {
         let suffix: String = (0..6).map(|_| CHARS[rng.random_range(0..CHARS.len())] as char).collect();
         let dir = std::env::temp_dir().join(format!("{prefix}{suffix}"));
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        match builder.create(&dir) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             r => return r.map(|_| dir),
         }
     }
 }
 
-/// The guard runner: this binary in `--guard` mode (the TS uses
+/// This binary, which runs the guard in `--guard` mode (the TS uses
 /// `node --import tsx guardedKubectl.ts` or RIGEL_GUARD_CMD).
-fn guard_runner_command() -> Result<String, String> {
+fn guard_exe() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| format!("guarded-kubectl: {e}"))?;
-    Ok(format!("{} --guard", shell_quote(&exe.to_string_lossy())))
+    Ok(exe.to_string_lossy().into_owned())
 }
 
-/// `command -v <name>` on the current PATH.
+/// `command -v <name>`: the binary on the current PATH (with PATHEXT on Windows).
 fn which_binary(name: &str) -> Option<String> {
-    let out = Command::new("/bin/sh").args(["-c", &format!("command -v {name}")]).stderr(std::process::Stdio::null()).output().ok()?;
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !path.is_empty()).then_some(path)
+    crate::platform::find_in(crate::platform::path_dirs(), name).map(|p| p.to_string_lossy().into_owned())
 }
 
 /// One wrapper script (`wrapperScript`): exec the guard with (logicalName,
@@ -129,10 +137,24 @@ pub fn wrapper_script(runner: &str, logical_name: &str, real_binary_path: &str, 
     )
 }
 
-fn write_wrapper(dir: &Path, runner: &str, logical_name: &str, real: &str, ssh_hosts: &[String]) -> Result<(), String> {
+/// The Windows twin of `wrapper_script`, a batch file for cmd.exe/PowerShell.
+pub fn wrapper_cmd(exe: &str, logical_name: &str, real_binary_path: &str, ssh_hosts: &[String]) -> String {
+    let hosts = ssh_hosts.iter().filter(|h| !h.contains([',', '"'])).cloned().collect::<Vec<_>>().join(",").replace('%', "%%");
+    format!(
+        "@echo off\r\nrem Auto-generated guarded shim for `{logical_name}`: routes through Rigel's command policy.\r\n\"{exe}\" --guard \"{logical_name}\" \"{real_binary_path}\" \"{hosts}\" %*\r\n"
+    )
+}
+
+fn write_wrapper(dir: &Path, exe: &str, logical_name: &str, real: &str, ssh_hosts: &[String]) -> Result<(), String> {
     let path = dir.join(logical_name);
-    std::fs::write(&path, wrapper_script(runner, logical_name, real, ssh_hosts)).map_err(|e| e.to_string())?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
+    let runner = format!("{} --guard", shell_quote(exe));
+    std::fs::write(&path, wrapper_script(&runner, logical_name, real, ssh_hosts)).map_err(|e| e.to_string())?;
+    if crate::platform::WINDOWS {
+        std::fs::write(dir.join(format!("{logical_name}.cmd")), wrapper_cmd(exe, logical_name, real, ssh_hosts)).map_err(|e| e.to_string())?;
+    }
+    #[cfg(unix)]
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// `provisionGuardBin`: a fresh temp dir holding a `kubectl` wrapper, plus
@@ -141,7 +163,7 @@ fn write_wrapper(dir: &Path, runner: &str, logical_name: &str, real: &str, ssh_h
 pub fn provision_guard_bin(ssh_hosts: &[String]) -> Result<PathBuf, String> {
     let dir = make_temp_dir("rigel-guard-").map_err(|e| e.to_string())?;
     let result = (|| {
-        let runner = guard_runner_command()?;
+        let runner = guard_exe()?;
         let kubectl = which_binary("kubectl")
             .ok_or("guarded-kubectl: `kubectl` was not found on PATH — cannot provision the guarded shim.")?;
         write_wrapper(&dir, &runner, "kubectl", &kubectl, ssh_hosts)?;
@@ -203,6 +225,7 @@ mod tests {
         assert_eq!(guard_exec_args("kubectl", &s(&["get", "pods"])), s(&["get", "pods"]));
     }
 
+    #[cfg(unix)]
     #[test]
     fn dispatch() {
         assert_eq!(run_guard(&s(&["kubectl"])), 2);
@@ -217,6 +240,7 @@ mod tests {
         assert_eq!(run_guard(&s(&["kubectl", "/nonexistent/kubectl", "", "get", "pods"])), 127);
     }
 
+    #[cfg(unix)]
     #[test]
     fn provisions_wrappers() {
         match provision_guard_bin(&s(&["web-1", "nas"])) {
@@ -240,5 +264,12 @@ mod tests {
         assert!(text.trim_end().ends_with("\"$@\""));
         let text = wrapper_script("r", "ssh", "/usr/bin/ssh", &s(&["web-1", "o'brien", "a,b"]));
         assert!(text.contains(r#"'ssh' '/usr/bin/ssh' 'web-1,o'\''brien' "$@""#));
+    }
+
+    #[test]
+    fn cmd_wrapper() {
+        let text = wrapper_cmd(r"C:\Program Files\Rigel\rigel-gpui.exe", "kubectl", r"C:\bin\kubectl.exe", &s(&["web-1", "a,b", "50%"]));
+        assert!(text.starts_with("@echo off\r\n"));
+        assert!(text.contains(r#""C:\Program Files\Rigel\rigel-gpui.exe" --guard "kubectl" "C:\bin\kubectl.exe" "web-1,50%%" %*"#), "{text}");
     }
 }

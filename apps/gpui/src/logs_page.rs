@@ -766,8 +766,7 @@ impl LogsPage {
     fn download(&mut self, cx: &mut Context<Self>) {
         let name = self.selected.as_ref().map_or("logs".to_string(), |s| format!("{}-{}", s.namespace, s.name));
         let text = self.log_text();
-        let home = std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
-        let dir = if home.join("Downloads").is_dir() { home.join("Downloads") } else { home };
+        let dir = crate::platform::downloads_dir();
         let rx = cx.prompt_for_new_path(&dir, Some(&format!("{name}.log")));
         cx.spawn(async move |_, _| {
             if let Ok(Ok(Some(path))) = rx.await {
