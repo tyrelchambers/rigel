@@ -31,6 +31,8 @@ pub enum Panel {
     Nodes,
     Events,
     Certificates,
+    Orders,
+    Challenges,
     Databases,
     /// Pages that need mutations, an agent or a server: not in this prototype.
     Apps,
@@ -48,7 +50,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 21] = [
+    pub const ALL: [Panel; 23] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -64,6 +66,8 @@ impl Panel {
         Panel::Nodes,
         Panel::Events,
         Panel::Certificates,
+        Panel::Orders,
+        Panel::Challenges,
         Panel::Databases,
         Panel::Apps,
         Panel::Helm,
@@ -90,6 +94,8 @@ impl Panel {
             Panel::Nodes => i("Nodes", "server", "Cluster", "Search name, role, version"),
             Panel::Events => i("Events", "activity", "Cluster", "Search reason, object, message"),
             Panel::Certificates => i("Certificates", "shield-check", "Network", "Search name or domain"),
+            Panel::Orders => i("Orders", "receipt", "Network", "Search name, certificate, state"),
+            Panel::Challenges => i("Challenges", "flag", "Network", "Search name, domain, type, state"),
             Panel::Databases => i("Databases", "database", "Workloads", "Search name or engine"),
             Panel::Apps => i("Apps", "package", "Tools", ""),
             Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
@@ -121,6 +127,8 @@ impl Panel {
             Panel::Namespaces => &["namespaces"],
             Panel::Access => &["rolebindings", "clusterrolebindings"],
             Panel::Certificates => &["certificates"],
+            Panel::Orders => &["orders", "challenges", "certificaterequests"],
+            Panel::Challenges => &["challenges"],
             Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
             Panel::Helm => &["secrets"],
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
@@ -153,6 +161,7 @@ impl Panel {
             Panel::Nodes => &["Needs attention", "Cordoned", "Healthy"],
             Panel::Events => &["Warnings", "Normal"],
             Panel::Certificates => &["Needs attention", "Renewing", "Valid"],
+            Panel::Orders | Panel::Challenges => &["Failed", "In progress", "Valid"],
             Panel::Databases => &["Needs attention", "Changing", "Healthy", "Stopped"],
             Panel::Issues => &["Critical", "Warning", "Info"],
             Panel::Helm => &crate::helm::GROUPS,
@@ -709,6 +718,24 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
                 }
             }
         }
+        Panel::Orders => {
+            for (k, v) in store.of("orders") {
+                let cert = order_certificate(store, v).unwrap_or_default();
+                let state = js(v, &["status", "state"]);
+                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, &cert, state, js(v, &["status", "reason"])]) {
+                    push(acme_group(state), ("orders", k.clone()), created(v), 0.0);
+                }
+            }
+        }
+        Panel::Challenges => {
+            for (k, v) in store.of("challenges") {
+                let state = js(v, &["status", "state"]);
+                let fields = [k.1.as_str(), &k.0, js(v, &["spec", "dnsName"]), js(v, &["spec", "type"]), state, js(v, &["status", "reason"])];
+                if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                    push(acme_group(state), ("challenges", k.clone()), created(v), 0.0);
+                }
+            }
+        }
         Panel::Databases => {
             for (k, v) in store.of("clusters.postgresql.cnpg.io") {
                 if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, "postgresql"]) {
@@ -1136,6 +1163,36 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
                 Cell::Ns(key.0.clone().into()),
             ])
         }
+        "orders" => {
+            let v = store.of(kind).get(key)?;
+            let state = js(v, &["status", "state"]);
+            let g = acme_group(state);
+            let c = acme_color(g);
+            let sub = if g == 0 { js(v, &["status", "reason"]).to_string() } else { String::new() };
+            let n = store.of("challenges").values().filter(|ch| owned_by(ch, v)).count();
+            rv(c, &key.1, Some((sub, c)), vec![
+                Cell::text(if state.is_empty() { "—".into() } else { state.to_string() }, 80.),
+                Cell::mono(order_certificate(store, v).unwrap_or_else(|| "—".into()), 180.),
+                Cell::text(issuer_label(v), 160.),
+                Cell::text(plural(n, "challenge"), 90.),
+                Cell::text(ago(created(v)), 76.),
+                Cell::Ns(key.0.clone().into()),
+            ])
+        }
+        "challenges" => {
+            let v = store.of(kind).get(key)?;
+            let state = js(v, &["status", "state"]);
+            let g = acme_group(state);
+            let c = acme_color(g);
+            let sub = if g != 2 { js(v, &["status", "reason"]).to_string() } else { String::new() };
+            rv(c, &key.1, Some((sub, c)), vec![
+                Cell::text(js(v, &["spec", "type"]).to_string(), 60.),
+                Cell::text(if state.is_empty() { "—".into() } else { state.to_string() }, 80.),
+                Cell::mono(js(v, &["spec", "dnsName"]).to_string(), 200.),
+                Cell::text(ago(created(v)), 76.),
+                Cell::Ns(key.0.clone().into()),
+            ])
+        }
         "clusters.postgresql.cnpg.io" => {
             let v = store.of(kind).get(key)?;
             let (_, sub, c) = cnpg_state(v);
@@ -1197,5 +1254,67 @@ pub fn human_bytes(n: usize) -> String {
         0..1024 => format!("{n} B"),
         1024..1048576 => format!("{:.1} KB", n as f64 / 1024.),
         _ => format!("{:.1} MB", n as f64 / 1048576.),
+    }
+}
+
+// ── ACME orders and challenges (acmeChain.ts) ───────────────────────────────
+
+/// Failed (invalid, errored, expired), In progress (pending, processing,
+/// ready, or no state yet), Valid.
+pub fn acme_group(state: &str) -> usize {
+    match state.to_lowercase().as_str() {
+        "invalid" | "errored" | "expired" => 0,
+        "valid" => 2,
+        _ => 1,
+    }
+}
+
+pub fn acme_color(group: usize) -> Rgba {
+    [t::bad(), t::accent(), t::ok()][group.min(2)]
+}
+
+/// `Kind/name` of the issuerRef, or the bare name.
+pub fn issuer_label(v: &Value) -> String {
+    let (kind, name) = (js(v, &["spec", "issuerRef", "kind"]), js(v, &["spec", "issuerRef", "name"]));
+    match (kind, name) {
+        (_, "") => "—".into(),
+        ("", n) => n.into(),
+        (k, n) => format!("{k}/{n}"),
+    }
+}
+
+/// Whether `child` lists `owner`'s uid in its ownerReferences.
+pub fn owned_by(child: &Value, owner: &Value) -> bool {
+    let uid = &owner["metadata"]["uid"];
+    child["metadata"]["ownerReferences"].as_array().is_some_and(|refs| refs.iter().any(|r| &r["uid"] == uid))
+}
+
+/// The Certificate an Order is for: the order is owned by a
+/// CertificateRequest, which names its Certificate in an annotation.
+pub fn order_certificate(store: &Store, order: &Value) -> Option<String> {
+    store
+        .of("certificaterequests")
+        .values()
+        .find(|r| owned_by(order, r))
+        .and_then(|r| r["metadata"]["annotations"]["cert-manager.io/certificate-name"].as_str())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod acme_tests {
+    use super::*;
+
+    #[test]
+    fn groups_and_labels() {
+        assert_eq!(acme_group("Errored"), 0);
+        assert_eq!(acme_group("pending"), 1);
+        assert_eq!(acme_group(""), 1);
+        assert_eq!(acme_group("valid"), 2);
+        let v = serde_json::json!({"spec": {"issuerRef": {"kind": "ClusterIssuer", "name": "le"}}});
+        assert_eq!(issuer_label(&v), "ClusterIssuer/le");
+        let owner = serde_json::json!({"metadata": {"uid": "u1"}});
+        let child = serde_json::json!({"metadata": {"ownerReferences": [{"uid": "u1"}]}});
+        assert!(owned_by(&child, &owner));
+        assert!(!owned_by(&owner, &child));
     }
 }

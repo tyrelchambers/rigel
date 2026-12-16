@@ -2202,7 +2202,64 @@ impl RigelApp {
                     let keys: Vec<&String> = v["data"].as_object().map(|m| m.keys().collect()).unwrap_or_default();
                     details = details.child(kv_text("Keys", &keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")));
                 }
-                body = body.child(section("Details", details));
+                if other == "orders" || other == "challenges" {
+                    let state = panels::js(v, &["status", "state"]);
+                    dot_color = panels::acme_color(panels::acme_group(state));
+                    let reason = panels::js(v, &["status", "reason"]);
+                    details = details.child(kv_text("State", if state.is_empty() { "—" } else { state }));
+                    if !reason.is_empty() {
+                        details = details.child(kv("Reason", sans(12.).flex_1().text_color(dot_color).child(reason.to_string()).into_any_element()));
+                    }
+                    let what = if other == "orders" { "order" } else { "challenge" };
+                    let del = Action { resource_kind: Some(what.into()), ..Action::named("deleteResource", &key.0, &key.1) };
+                    buttons = buttons.child(self.action_button("acme-delete", "trash-2", "Delete", del, cx));
+                }
+                if other == "orders" {
+                    details = details.child(kv_text("Issuer", &panels::issuer_label(v)));
+                    if let Some(cert) = panels::order_certificate(s, v) {
+                        let target = ("certificates", (key.0.clone(), cert.clone()));
+                        details = details.child(kv("Certificate", link(cx, "shield-check", cert, Panel::Certificates, target).into_any_element()));
+                    }
+                    let names: Vec<&str> = v["spec"]["dnsNames"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect();
+                    details = details.child(kv_text("DNS names", &if names.is_empty() { "—".to_string() } else { names.join(", ") }));
+                    let mut chs = div().flex().flex_col().gap(px(6.));
+                    let mut n = 0;
+                    for (ck, ch) in s.of("challenges").iter().filter(|(_, ch)| panels::owned_by(ch, v)) {
+                        n += 1;
+                        let st = panels::js(ch, &["status", "state"]);
+                        chs = chs.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .px(px(10.))
+                                .py(px(7.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(t::border())
+                                .bg(t::elevated())
+                                .child(dot(panels::acme_color(panels::acme_group(st)), false).size(px(6.)))
+                                .child(mono(12.).flex_1().min_w(px(0.)).truncate().child(ck.1.clone()))
+                                .child(mono(11.).text_color(t::fg3()).child(panels::js(ch, &["spec", "type"]).to_string()))
+                                .child(sans(11.).text_color(t::fg2()).child(if st.is_empty() { "—".to_string() } else { st.to_string() })),
+                        );
+                    }
+                    body = body.child(section("Details", details));
+                    body = body.child(section(if n == 1 { "Challenge" } else { "Challenges" }, if n == 0 { sans(12.).text_color(t::fg3()).child("No challenges") } else { chs }));
+                    details = kv_list();
+                } else if other == "challenges" {
+                    let wildcard = v["spec"]["wildcard"].as_bool().unwrap_or(false);
+                    let yn = |b: bool| if b { "Yes" } else { "No" };
+                    details = details
+                        .child(kv_text("Type", panels::js(v, &["spec", "type"])))
+                        .child(kv_text("DNS name", &format!("{}{}", panels::js(v, &["spec", "dnsName"]), if wildcard { " (wildcard)" } else { "" })))
+                        .child(kv_text("Token", panels::js(v, &["spec", "token"])))
+                        .child(kv_text("Presented", yn(v["status"]["presented"].as_bool().unwrap_or(false))))
+                        .child(kv_text("Processing", yn(v["status"]["processing"].as_bool().unwrap_or(false))));
+                }
+                if other != "orders" {
+                    body = body.child(section("Details", details));
+                }
                 if other == "services" {
                     body = body.child(self.render_forward_ports(key, v, cx));
                 }

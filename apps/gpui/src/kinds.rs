@@ -39,6 +39,7 @@ pub const KINDS: &[KindSpec] = &[
     k("clusterrolebindings", "rbac.authorization.k8s.io", "v1", "ClusterRoleBinding", false),
     k("certificates", "cert-manager.io", "v1", "Certificate", true),
     k("clusterissuers", "cert-manager.io", "v1", "ClusterIssuer", false),
+    k("certificaterequests", "cert-manager.io", "v1", "CertificateRequest", true),
     k("orders", "acme.cert-manager.io", "v1", "Order", true),
     k("challenges", "acme.cert-manager.io", "v1", "Challenge", true),
     k("clusters.postgresql.cnpg.io", "postgresql.cnpg.io", "v1", "Cluster", true),
