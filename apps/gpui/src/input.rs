@@ -97,9 +97,16 @@ impl TextInput {
         self.enter_newline = on;
     }
 
+    /// Colour the content with `f` (byte ranges and their colours), such as
+    /// crate::yaml_sheet::highlight for YAML editors.
+    pub fn set_highlighter(&mut self, f: Highlighter) {
+        self.highlighter = Some(f);
+    }
+
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         TextInput {
             enter_newline: false,
+            highlighter: None,
             multiline: None,
             wrapped: Vec::new(),
             line_height: px(0.),
@@ -141,9 +148,13 @@ impl TextInput {
     }
 }
 
+/// Syntax colours for a TextInput: byte ranges of the content and their colour.
+pub type Highlighter = fn(&str) -> Vec<(Range<usize>, gpui::Rgba)>;
+
 pub struct TextInput {
     /// Editor mode (YAML values): Enter adds a line instead of submitting.
     enter_newline: bool,
+    highlighter: Option<Highlighter>,
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
@@ -679,9 +690,33 @@ fn display_runs(input: &TextInput, window: &Window) -> (SharedString, Vec<TextRu
         .into_iter()
         .filter(|r| r.len > 0)
         .collect(),
-        None => vec![run],
+        None => match input.highlighter.filter(|_| !input.content.is_empty() && !input.masked) {
+            Some(h) => highlighted_runs(&display_text, h(&display_text), run),
+            None => vec![run],
+        },
     };
     (display_text, runs)
+}
+
+/// Runs for `text` coloured by `spans` (sorted, non-overlapping); gaps use `base`.
+fn highlighted_runs(text: &str, spans: Vec<(Range<usize>, gpui::Rgba)>, base: TextRun) -> Vec<TextRun> {
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for (r, c) in spans {
+        if r.start < at || r.end > text.len() {
+            continue;
+        }
+        if r.start > at {
+            runs.push(TextRun { len: r.start - at, ..base.clone() });
+        }
+        runs.push(TextRun { len: r.end - r.start, color: c.into(), ..base.clone() });
+        at = r.end;
+    }
+    if at < text.len() {
+        runs.push(TextRun { len: text.len() - at, ..base });
+    }
+    runs.retain(|r| r.len > 0);
+    runs
 }
 
 /// Wrap `text` to `width`: one (byte offset, top y, line) per hard line, and the total height.

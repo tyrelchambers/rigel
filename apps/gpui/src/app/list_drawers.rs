@@ -98,6 +98,30 @@ fn kv_sans(label: &'static str, value: impl Into<SharedString>) -> gpui::Div {
     kv(label, sans(12.).flex_1().text_color(t::fg()).child(value.into()).into_any_element())
 }
 
+/// Friendly names for well-known annotations (annotationLabels.ts).
+fn annotation_label(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "cert-manager.io/cluster-issuer" | "cert-manager.io/issuer" => "Certificate issuer",
+        "external-dns.alpha.kubernetes.io/hostname" => "DNS hostname",
+        "kubernetes.io/ingress.class" => "Ingress class",
+        "nginx.ingress.kubernetes.io/proxy-body-size" => "Upload size limit",
+        "nginx.ingress.kubernetes.io/ssl-redirect" => "Redirect to HTTPS",
+        "traefik.ingress.kubernetes.io/router.entrypoints" => "Traefik entry points",
+        "traefik.ingress.kubernetes.io/router.middlewares" => "Traefik middleware",
+        "deployment.kubernetes.io/revision" => "Revision",
+        "kubectl.kubernetes.io/last-applied-configuration" => "Last applied configuration",
+        "kubernetes.io/change-cause" => "Change cause",
+        "meta.helm.sh/release-name" => "Helm release",
+        "meta.helm.sh/release-namespace" => "Helm release namespace",
+        "prometheus.io/path" => "Prometheus path",
+        "prometheus.io/port" => "Prometheus port",
+        "prometheus.io/scrape" => "Prometheus scraping",
+        "rigel.dev/source-path" => "GitOps source path",
+        "rigel.dev/source-repo" => "GitOps source",
+        _ => return None,
+    })
+}
+
 impl RigelApp {
     /// The drawer for a row on one of these pages, or None for other kinds.
     pub(super) fn render_list_drawer(&self, id: &RowId, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -162,63 +186,230 @@ impl RigelApp {
         list
     }
 
-    /// Labels, Annotations and Raw spec (ResourceSections.tsx).
-    fn meta_sections(&self, kind: &str, v: &Value, selector: Option<&Value>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// "View YAML" for a drawer toolbar: the shared YAML sheet, read-only.
+    pub(super) fn view_yaml_button(&self, kind: &str, key: &Key, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let target = crate::yaml_sheet::YamlTarget::of(kind, key, false);
+        ui::button("view-yaml", Some("eye"), "View YAML").on_click(cx.listener(move |this, _, _, cx| this.open_yaml(target.clone(), cx)))
+    }
+
+    /// RelatedSection: what this object is wired to, minus the kinds the
+    /// drawer already shows above (`skip`). Each row opens its drawer.
+    pub(super) fn related_section(&self, kind: &str, v: &Value, skip: &[&str], cx: &mut Context<Self>) -> Option<AnyElement> {
+        for k in crate::related::kinds_for(kind) {
+            self.source.ensure(k);
+        }
+        let items: Vec<(crate::related::Ref, &'static str)> = crate::related::groups(&self.store, kind, v)
+            .into_iter()
+            .filter(|g| !skip.contains(&g.kind))
+            .flat_map(|g| g.items.into_iter().map(move |r| (r, g.singular)))
+            .collect();
+        if items.is_empty() {
+            return None;
+        }
+        let open = self.open_sections.contains("related");
+        let mut list = div().flex().flex_col();
+        if open {
+            for (i, (r, singular)) in items.iter().enumerate() {
+                let missing = r.status == crate::related::Status::Missing;
+                let mut row = div()
+                    .id(SharedString::from(format!("rel-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .py(px(8.))
+                    .when(i > 0, |d| d.border_t_1().border_color(t::border()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(
+                                mono(12.)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .when(missing, |d| d.text_color(t::fg2()).line_through())
+                                    .child(r.name.clone()),
+                            )
+                            .child(sans(10.5).text_color(if missing { t::bad() } else { t::fg2() }).child(if missing { format!("{singular} not found") } else { singular.to_string() })),
+                    );
+                if !missing {
+                    let (k, key) = (r.kind, r.key());
+                    row = row
+                        .cursor_pointer()
+                        .child(icon("arrow-right", 12., t::fg2()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.go_to(k, key.clone());
+                            cx.notify();
+                        }));
+                }
+                list = list.child(row);
+            }
+        }
+        Some(collapsible("related", "Related resources", Some(items.len()), open, list, cx))
+    }
+
+    /// Labels, Annotations and Raw spec (ResourceSections.tsx), shared by every
+    /// drawer. `selector` adds the "Selects pods" pills; the spec's Edit YAML
+    /// opens the shared YAML sheet for the kinds Electron lets you edit.
+    pub(super) fn meta_sections(&self, kind: &str, key: &Key, v: &Value, selector: Option<&Value>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        let labels: Vec<(String, String)> = v["metadata"]["labels"]
-            .as_object()
-            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
-            .unwrap_or_default();
-        if !labels.is_empty() {
+        if let Some(labels) = v["metadata"]["labels"].as_object().filter(|m| !m.is_empty()) {
             let open = self.open_sections.contains("labels");
-            let mut l = div().flex().flex_wrap().gap(px(6.));
+            let mut l = div().flex().flex_col();
             if open {
-                for (k, v) in &labels {
-                    l = l.child(ns_pill(format!("{k}={v}")));
+                for (i, (k, val)) in labels.iter().enumerate() {
+                    l = l.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .gap(px(12.))
+                            .py(px(8.))
+                            .when(i > 0, |d| d.border_t_1().border_color(t::border()))
+                            .child(mono(11.).min_w(px(0.)).text_color(t::fg2()).child(k.clone()))
+                            .child(mono(11.).max_w(gpui::relative(0.5)).flex_none().font_weight(FontWeight::SEMIBOLD).text_right().child(val.as_str().unwrap_or_default().to_string())),
+                    );
                 }
             }
             out.push(collapsible("labels", "Labels", Some(labels.len()), open, l, cx));
         }
         if let Some(ann) = v["metadata"]["annotations"].as_object().filter(|m| !m.is_empty()) {
             let open = self.open_sections.contains("annotations");
-            let mut l = div().flex().flex_col().gap(px(4.));
+            let mut l = div().flex().flex_col();
             if open {
-                for (k, val) in ann {
-                    let val = val.as_str().unwrap_or_default();
-                    let short: String = val.chars().take(160).collect();
-                    l = l.child(mono(11.).text_color(t::fg2()).child(format!("{k}: {short}")));
+                for (i, (k, val)) in ann.iter().enumerate() {
+                    l = l.child(self.annotation_row(i, k, val.as_str().unwrap_or_default(), cx));
                 }
             }
             out.push(collapsible("annotations", "Annotations", Some(ann.len()), open, l, cx));
         }
+        // Electron's Secret drawer has no spec section.
+        if kind == "secrets" {
+            return out;
+        }
         let sel = selector.and_then(|s| s.as_object()).filter(|m| !m.is_empty());
         let open = self.open_sections.contains("raw");
-        let mut l = div().flex().flex_col();
+        let mut l = div().flex().flex_col().gap(px(14.));
         if open {
             if let Some(sel) = sel {
-                let mut pills = div().flex().flex_wrap().gap(px(6.)).pb(px(10.));
+                let mut pills = div().flex().flex_wrap().items_center().gap(px(8.)).child(sans(11.).text_color(t::fg2()).child("Selects pods"));
                 for (k, v) in sel {
-                    pills = pills.child(ns_pill(format!("{k}={}", v.as_str().unwrap_or_default())));
+                    pills = pills.child(
+                        mono(11.)
+                            .font_weight(FontWeight::MEDIUM)
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(t::border_strong())
+                            .bg(t::white_a(0x0a))
+                            .child(format!("{k}={}", v.as_str().unwrap_or_default())),
+                    );
                 }
                 l = l.child(pills);
             }
-            let mut v = v.clone();
-            if kind == "secrets" {
-                if let Some(d) = v.get_mut("data").and_then(|d| d.as_object_mut()) {
-                    for val in d.values_mut() {
-                        *val = Value::String("••••••".into());
-                    }
-                }
-            }
-            if let Some(m) = v.get_mut("metadata").and_then(|m| m.as_object_mut()) {
-                m.remove("managedFields");
-            }
-            for line in crate::ui::to_yaml(&v).lines().take(400) {
-                l = l.child(mono(11.).text_color(t::fg2()).child(line.to_string()));
-            }
+            l = l.child(self.spec_block(kind, key, v, cx));
         }
-        out.push(collapsible("raw", if sel.is_some() { "Selector & raw spec" } else { "Raw spec" }, sel.map(|s| s.len()), open, l, cx));
+        let title = if selector.is_some() { "Selector & raw spec" } else { "Raw spec" };
+        out.push(collapsible("raw", title, selector.map(|_| sel.map_or(0, |s| s.len())), open, l, cx));
         out
+    }
+
+    /// AnnotationRow: a known label over the key, the value on the right, or
+    /// View JSON for a JSON object or array.
+    fn annotation_row(&self, i: usize, k: &str, val: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let json = serde_json::from_str::<Value>(val).ok().filter(|j| j.is_object() || j.is_array());
+        let shown = self.open_json.contains(k);
+        let id = k.to_string();
+        let mut row = div().flex().flex_col().py(px(8.)).when(i > 0, |d| d.border_t_1().border_color(t::border()));
+        let name = div()
+            .flex()
+            .flex_col()
+            .min_w(px(0.))
+            .children(annotation_label(k).map(|l| sans(12.).font_weight(FontWeight::SEMIBOLD).child(l)))
+            .child(mono(10.5).text_color(t::fg2()).child(k.to_string()));
+        let right: AnyElement = match &json {
+            Some(_) => pill(SharedString::from(format!("ann-{i}")), "braces", if shown { "Hide JSON" } else { "View JSON" }.into(), None)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.open_json.remove(&id) {
+                        this.open_json.insert(id.clone());
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+            None => mono(11.).max_w(gpui::relative(0.5)).flex_none().font_weight(FontWeight::SEMIBOLD).text_right().child(val.to_string()).into_any_element(),
+        };
+        row = row.child(div().flex().items_center().justify_between().gap(px(12.)).child(name).child(right));
+        if let (true, Some(j)) = (shown, json) {
+            let mut body = div().flex().flex_col().mt(px(8.)).p(px(12.)).rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08));
+            for line in serde_json::to_string_pretty(&j).unwrap_or_default().lines().take(400) {
+                body = body.child(mono(11.).text_color(t::fg2()).whitespace_nowrap().child(line.to_string()));
+            }
+            row = row.child(body);
+        }
+        row
+    }
+
+    /// SpecBlock: the object's `spec:` with line numbers, the first 12 lines
+    /// until "Show all", Copy, and Edit YAML where Electron offers it.
+    fn spec_block(&self, kind: &str, key: &Key, v: &Value, cx: &mut Context<Self>) -> gpui::Div {
+        const PREVIEW: usize = 12;
+        let lines = crate::yaml_sheet::spec_lines(&crate::ui::to_yaml(v));
+        let all = self.open_sections.contains("raw-all");
+        let text = lines.join("\n");
+        let mut header = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .py(px(6.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .border_b_1()
+            .border_color(t::border_strong())
+            .child(sans(12.).flex_1().font_weight(FontWeight::SEMIBOLD).child("Spec"))
+            .child(pill("spec-copy", "copy", "Copy".into(), None).on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))));
+        if matches!(kind, "deployments" | "services" | "ingresses" | "configmaps") {
+            let target = crate::yaml_sheet::YamlTarget::of(kind, key, true);
+            header = header.child(pill("spec-edit", "pencil", "Edit YAML".into(), None).on_click(cx.listener(move |this, _, _, cx| this.open_yaml(target.clone(), cx))));
+        }
+        let mut card = div().flex().flex_col().rounded(px(8.)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08)).overflow_hidden().child(header);
+        if !lines.is_empty() {
+            let mut list = div().flex().flex_col().px(px(12.)).py(px(10.));
+            for (i, line) in lines.iter().enumerate().take(if all { usize::MAX } else { PREVIEW }) {
+                let cut = line.find(": ").map(|c| c + 1).or_else(|| line.ends_with(':').then_some(line.len())).unwrap_or(0);
+                list = list.child(
+                    div()
+                        .flex()
+                        .whitespace_nowrap()
+                        .child(mono(11.).w(px(32.)).flex_none().text_color(t::fg3()).child((i + 1).to_string()))
+                        .child(mono(11.).text_color(t::fg2()).child(line[..cut].to_string()))
+                        .child(mono(11.).child(line[cut..].to_string())),
+                );
+            }
+            card = card.child(list);
+        }
+        if lines.len() > PREVIEW {
+            card = card.child(
+                sans(11.)
+                    .id("spec-more")
+                    .px(px(12.))
+                    .py(px(8.))
+                    .border_t_1()
+                    .border_color(t::border_strong())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t::fg2())
+                    .cursor_pointer()
+                    .hover(|d| d.text_color(t::fg()))
+                    .child(if all { "Show fewer lines".to_string() } else { format!("Show all {} lines", lines.len()) })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.open_sections.remove("raw-all") {
+                            this.open_sections.insert("raw-all");
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        card
     }
 
     /// DetailDrawer: header with status chip, toolbar, problem card, then the body.
@@ -362,6 +553,7 @@ impl RigelApp {
                 cx.notify();
             })));
         }
+        toolbar = toolbar.child(self.view_yaml_button(kind, key, cx));
         toolbar = toolbar.child(self.confirm_button("wl-delete", "trash-2", "Delete", acts.delete, cx));
 
         let mut body: Vec<AnyElement> = Vec::new();
@@ -482,7 +674,8 @@ impl RigelApp {
         details = details.child(kv_sans("Kind", lp::kind_singular(kind)));
         body.push(section("Details", details).into_any_element());
         let selector = (kind != "cronjobs").then(|| &v["spec"]["selector"]["matchLabels"]);
-        body.extend(self.meta_sections(kind, v, selector, cx));
+        body.extend(self.related_section(kind, v, &["pods"], cx));
+        body.extend(self.meta_sections(kind, key, v, selector, cx));
 
         let ask = lp::handoff_prompt(rk, name, Some(ns), sm.group == 0);
         self.list_frame(name, ns, sm, subtitle, toolbar, None, ask, body, cx)
@@ -509,6 +702,7 @@ impl RigelApp {
                 this.ns = Some(focus.clone());
                 cx.notify();
             })))
+            .child(self.view_yaml_button("namespaces", key, cx))
             .child(self.confirm_button(
                 "ns-delete",
                 "trash-2",
@@ -568,7 +762,7 @@ impl RigelApp {
             );
         }
         body.push(section("What's in it", list).into_any_element());
-        body.extend(self.meta_sections("namespaces", v, None, cx));
+        body.extend(self.meta_sections("namespaces", key, v, None, cx));
         let ask = lp::handoff_prompt("namespace", &name, None, sm.group != 2);
         self.list_frame(&name, "namespace", &sm, sub.join(", "), toolbar, None, ask, body, cx)
     }
@@ -597,6 +791,7 @@ impl RigelApp {
         if let Some(a) = expand.clone() {
             toolbar = toolbar.child(self.confirm_button("st-expand", "maximize-2", "Expand", a, cx));
         }
+        toolbar = toolbar.child(self.view_yaml_button(kind, key, cx));
         let problem_action = expand.clone().filter(|_| sm.status.as_deref() == Some("Almost full")).map(|a| {
             let gib = a.replicas.unwrap_or(0);
             self.confirm_button("st-expand-problem", "maximize-2", format!("Expand to {gib} GiB"), a, cx).into_any_element()
@@ -707,7 +902,7 @@ impl RigelApp {
                 ("storage class".to_string(), subtitle, "storageclass")
             }
         };
-        body.extend(self.meta_sections(kind, v, None, cx));
+        body.extend(self.meta_sections(kind, key, v, None, cx));
         let ask = lp::handoff_prompt(rk, &name, (kind == "persistentvolumeclaims").then_some(key.0.as_str()), sm.group == 0);
         self.list_frame(&name, &ns_label, &sm, subtitle, toolbar, problem_action, ask, body, cx)
     }
@@ -722,7 +917,12 @@ impl RigelApp {
         let mut sub = vec![lp::type_label(v).to_string()];
         sub.extend(lp::ts(v, &["metadata", "creationTimestamp"]).map(|c| format!("created {}", lp::fuzzy_rel(c, now))));
         let delete = crate::row_menu::delete_action(s, "services", key);
-        let toolbar = div().flex().items_center().gap(px(8.)).child(self.confirm_button("svc-delete", "trash-2", "Delete", delete, cx));
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(self.view_yaml_button("services", key, cx))
+            .child(self.confirm_button("svc-delete", "trash-2", "Delete", delete, cx));
 
         let mut body: Vec<AnyElement> = vec![self.render_forward_ports(key, v, cx)];
         if let Some(pods) = view.pods.as_ref().filter(|p| !p.is_empty()) {
@@ -770,7 +970,8 @@ impl RigelApp {
             _ => {}
         }
         body.push(section("Details", facts).into_any_element());
-        body.extend(self.meta_sections("services", v, Some(&v["spec"]["selector"]), cx));
+        body.extend(self.related_section("services", v, &["pods"], cx));
+        body.extend(self.meta_sections("services", key, v, Some(&v["spec"]["selector"]), cx));
         let ask = lp::handoff_prompt("service", name, Some(ns), view.summary.group == 0);
         self.list_frame(name, ns, &view.summary, sub.join(", "), toolbar, None, ask, body, cx)
     }
@@ -819,6 +1020,7 @@ impl RigelApp {
             };
             toolbar = toolbar.child(self.confirm_button("cert-del-secret", "trash-2", "Delete saved certificate", a, cx));
         }
+        toolbar = toolbar.child(self.view_yaml_button("certificates", key, cx));
         let problem_action = retry.map(|a| self.confirm_button("cert-retry-problem", "refresh-cw", "Retry", a, cx).into_any_element());
 
         let mut body: Vec<AnyElement> = Vec::new();
@@ -868,7 +1070,7 @@ impl RigelApp {
         }
         facts = facts.child(kv_sans("Renews", lp::renews_text(&view, now)));
         body.push(section("Certificate", facts).into_any_element());
-        body.extend(self.meta_sections("certificates", v, None, cx));
+        body.extend(self.meta_sections("certificates", key, v, None, cx));
         let ask = lp::handoff_prompt("certificate", name, Some(ns), sm.group != 2);
         self.list_frame(name, ns, &sm, sub.join(", "), toolbar, problem_action, ask, body, cx)
     }

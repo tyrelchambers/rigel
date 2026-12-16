@@ -93,6 +93,8 @@ pub struct RigelApp {
     databases: crate::databases::State,
     gitops: Entity<crate::gitops_page::GitOps>,
     rbac: Entity<crate::rbac_page::RbacPage>,
+    /// The shared View YAML / Edit YAML sheet.
+    yaml: Entity<crate::yaml_sheet::YamlSheet>,
     config_editors: Entity<crate::config_editors::ConfigEditors>,
     accounts: Entity<crate::accounts_page::Accounts>,
     issues_page: Entity<crate::issues_page::IssuesPage>,
@@ -131,6 +133,8 @@ pub struct RigelApp {
     drawer_seq: u64,
     drawer_tab: DrawerTab,
     open_sections: HashSet<&'static str>,
+    /// Annotations whose JSON value is expanded in the drawer.
+    open_json: HashSet<String>,
     logs: VecDeque<SharedString>,
     log_session: u64,
     log_tail: Option<LogTail>,
@@ -293,6 +297,7 @@ impl RigelApp {
         subs.push(cx.subscribe_in(&rightsizing, window, |this, _, ev: &crate::rightsizing_page::RightSizingEvent, window, cx| match ev {
             crate::rightsizing_page::RightSizingEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
             crate::rightsizing_page::RightSizingEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::rightsizing_page::RightSizingEvent::Yaml(target) => this.open_yaml(target.clone(), cx),
             crate::rightsizing_page::RightSizingEvent::Open(p, id) => {
                 this.navigate(*p);
                 this.select(Some(id.clone()));
@@ -310,11 +315,18 @@ impl RigelApp {
                 cx.notify();
             }
         }));
+        let yaml = cx.new(crate::yaml_sheet::YamlSheet::new);
+        subs.push(cx.observe(&yaml, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&yaml, window, |this, _, ev: &crate::yaml_sheet::YamlEvent, window, cx| {
+            let crate::yaml_sheet::YamlEvent::Confirm(action) = ev;
+            actions::open_confirm(this, action.clone(), window, cx);
+        }));
         let rbac = cx.new(crate::rbac_page::RbacPage::new);
         subs.push(cx.observe(&rbac, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(&rbac, window, |this, _, ev: &crate::rbac_page::RbacEvent, window, cx| match ev {
             crate::rbac_page::RbacEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
             crate::rbac_page::RbacEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::rbac_page::RbacEvent::Yaml(target) => this.open_yaml(target.clone(), cx),
             crate::rbac_page::RbacEvent::Open(p, id) => {
                 this.navigate(*p);
                 this.select(Some(id.clone()));
@@ -432,6 +444,7 @@ impl RigelApp {
             databases: Default::default(),
             gitops,
             rbac,
+            yaml,
             config_editors,
             accounts,
             issues_page,
@@ -465,6 +478,7 @@ impl RigelApp {
             drawer_seq: 0,
             drawer_tab: DrawerTab::Details,
             open_sections: HashSet::new(),
+            open_json: HashSet::new(),
             logs: VecDeque::new(),
             log_session: 0,
             log_tail: None,
@@ -502,6 +516,12 @@ impl RigelApp {
         }
         if self.panel == Panel::Logs {
             for k in LogsPage::KINDS {
+                self.source.ensure(k);
+            }
+        }
+        // The Overview's "Needs attention" runs the Issues engine.
+        if self.panel == Panel::Overview {
+            for k in crate::issues::KINDS {
                 self.source.ensure(k);
             }
         }
@@ -776,6 +796,12 @@ impl RigelApp {
         if key == "escape" && self.list_menu.is_some() {
             self.list_menu = None;
             cx.notify();
+            return;
+        }
+        if self.confirm.is_none() && self.batch.is_none() && self.fix.is_none() && self.yaml.read(cx).is_open() {
+            if key == "escape" {
+                self.yaml.update(cx, |y, cx| y.close(cx));
+            }
             return;
         }
         if self.purge.is_none() && self.confirm.is_none() && self.catalog.read(cx).has_overlay() {
@@ -1118,6 +1144,9 @@ impl Render for RigelApp {
         if self.palette.is_some() {
             root = root.child(self.render_palette(cx));
         }
+        if let Some(o) = self.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
+            root = root.child(o);
+        }
         if let Some(c) = &self.confirm {
             root = root.child(actions::render_sheet(c, cx));
         }
@@ -1199,6 +1228,12 @@ impl RigelApp {
     pub(crate) fn kube_context(&self) -> String {
         if self.source.demo { String::new() } else { self.store.context.clone() }
     }
+    /// Open the shared YAML sheet (viewYaml / editYaml) for the current context.
+    pub(crate) fn open_yaml(&mut self, target: crate::yaml_sheet::YamlTarget, cx: &mut Context<Self>) {
+        let ctx = self.kube_context();
+        self.yaml.update(cx, |y, cx| y.open(target, ctx, cx));
+    }
+
     pub(crate) fn is_demo(&self) -> bool {
         self.source.demo
     }
@@ -1211,7 +1246,8 @@ impl RigelApp {
     // ── chrome ─────────────────────────────────────────────────────────────
 
     fn render_topbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let alarm = panels::issues(&self.store).iter().any(|i| i.0 == 0);
+        let (store, ctx, demo) = (&self.store, self.kube_context(), self.is_demo());
+        let alarm = self.issues_page.update(cx, |p, cx| p.live(store, None, &ctx, demo, cx)).iter().any(|i| i.severity == crate::issues::CRITICAL);
         let ns_label = self.ns.clone().unwrap_or_else(|| "All namespaces".into());
         div()
             .flex()
@@ -2011,7 +2047,6 @@ impl RigelApp {
                 let id = self.rows[r].1.clone();
                 let view = match self.panel {
                     Panel::Databases => self.database_row(&id),
-                    Panel::Issues => panels::issue_row(&self.store, &id),
                     _ => panels::row(&self.store, &id),
                 };
                 let selected = self.selected.as_ref() == Some(&id);
@@ -2271,19 +2306,19 @@ impl RigelApp {
             );
         }
 
-        let issues = panels::issues(s);
+        let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
+        let groups = crate::issues::roll_up(&self.issues_page.update(cx, |p, cx| p.live(s, ns.as_ref(), &ctx, demo, cx)));
         let mut issue_list = div().flex().flex_col().gap(px(4.));
-        if issues.is_empty() {
+        if groups.is_empty() {
             issue_list = issue_list.child(sans(12.).text_color(t::fg2()).child("Nothing needs attention."));
         }
-        for (i, (sev, title, _, detail, id)) in issues.into_iter().filter(|i| ns_ok(&i.4.1.0)).take(8).enumerate() {
-            let target = match id.0 {
-                "deployments" => Panel::Deployments,
-                "nodes" => Panel::Nodes,
-                "persistentvolumeclaims" => Panel::Storage,
-                "ingresses" => Panel::Ingresses,
-                _ => Panel::Issues,
-            };
+        for (i, g) in groups.iter().take(8).enumerate() {
+            let lead = g.lead();
+            let (sev, title) = (lead.severity.min(2), lead.title.clone());
+            let detail = if g.members.len() > 1 { format!("{} affected · {}", g.members.len(), lead.cause) } else { lead.cause.clone() };
+            // The subject's drawer, or the Issues page when it has none.
+            let open = crate::issues::store_kind(&lead.subject.kind).and_then(|k| crate::list_parity::panel_for(k).map(|p| (p, (k, (lead.subject.namespace.clone(), lead.subject.name.clone())))));
+            let id_label = lead.subject.label();
             issue_list = issue_list.child(
                 div()
                     .id(("iss", i))
@@ -2297,11 +2332,16 @@ impl RigelApp {
                     .hover(|s| s.bg(t::hover()))
                     .child(dot([t::bad(), t::warn(), t::accent()][sev], false))
                     .child(sans(13.).font_weight(FontWeight::SEMIBOLD).w(px(210.)).truncate().child(title))
-                    .child(mono(11.).text_color(t::fg2()).w(px(220.)).truncate().child(id.1.1.clone()))
+                    .child(mono(11.).text_color(t::fg2()).w(px(220.)).truncate().child(id_label))
                     .child(sans(12.).text_color(t::fg2()).flex_1().truncate().child(detail))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate(target);
-                        this.select(Some(id.clone()));
+                        match open.clone() {
+                            Some((p, id)) => {
+                                this.navigate(p);
+                                this.select(Some(id));
+                            }
+                            None => this.navigate(Panel::Issues),
+                        }
                         cx.notify();
                     })),
             );
@@ -2341,8 +2381,9 @@ impl RigelApp {
         let mut body = div().flex().flex_col();
         let mut buttons = div().flex().gap(px(8.));
         let mut raw: Option<&serde_json::Value> = None;
-        let mut labels: Vec<(String, String)> = Vec::new();
-        let mut spec = true;
+        let mut selector: Option<&serde_json::Value> = None;
+        // Kinds the drawer already shows above its Related section.
+        let mut related_skip: Option<&[&str]> = None;
 
         let link = |cx: &mut Context<Self>, i: &'static str, label: String, to: Panel, target: RowId| {
             div()
@@ -2379,10 +2420,12 @@ impl RigelApp {
                 let Some(p) = s.pods.get(key) else { return self.drawer_gone(cx) };
                 dot_color = panels::pod_color(p);
                 sub = format!("Created {} on {}", ago(p.created), if p.node.is_empty() { "no node yet" } else { &p.node });
-                labels = p.labels.clone();
+                raw = Some(&*p.raw);
+                related_skip = Some(&["deployments", "statefulsets", "daemonsets", "nodes"]);
                 let del = Action { pod: Some(p.name.clone()), ..Action::named("deletePod", &p.namespace, "") };
                 buttons = buttons
                     .child(ui::button("logs-btn", Some("scroll-text"), "Logs").on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))))
+                    .child(self.view_yaml_button("pods", key, cx))
                     .child(self.action_button("delete-pod", "trash-2", "Delete", Action { name: None, ..del }, cx))
                     .when(self.drawer_tab == DrawerTab::Logs, |d| {
                         d.child(ui::button("details-btn", Some("info"), "Details").on_click(cx.listener(|this, _, _, cx| {
@@ -2446,6 +2489,9 @@ impl RigelApp {
                 let (h, why) = s.health(d);
                 dot_color = panels::health_color(h);
                 sub = format!("Created {}", ago(d.created));
+                raw = Some(&*d.raw);
+                selector = Some(&d.raw["spec"]["selector"]["matchLabels"]);
+                related_skip = Some(&["pods"]);
                 let (ns, nm) = (d.namespace.as_str(), d.name.as_str());
                 buttons = buttons
                     .child(self.action_button("restart", "refresh-cw", "Restart", Action::named("restart", ns, nm), cx))
@@ -2497,6 +2543,7 @@ impl RigelApp {
                 let Some(n) = s.nodes.get(key) else { return self.drawer_gone(cx) };
                 dot_color = if n.ready { t::ok() } else { t::bad() };
                 sub = format!("Joined {} · {}", ago(n.created), n.version);
+                raw = Some(&*n.raw);
                 let node = |k: &str| Action { node: Some(n.name.clone()), ..Action::new(k) };
                 buttons = buttons
                     .child(if n.unschedulable {
@@ -2504,7 +2551,8 @@ impl RigelApp {
                     } else {
                         self.action_button("cordon", "lock", "Cordon", node("cordon"), cx)
                     })
-                    .child(self.action_button("drain", "arrow-down", "Drain", node("drain"), cx));
+                    .child(self.action_button("drain", "arrow-down", "Drain", node("drain"), cx))
+                    .child(self.view_yaml_button("nodes", key, cx));
                 let mut details = kv_list()
                     .child(kv_text("Roles", &if n.roles.is_empty() { "worker".into() } else { n.roles.join(", ") }))
                     .child(kv_text("Internal IP", &n.ip))
@@ -2554,8 +2602,10 @@ impl RigelApp {
                 buttons = p.buttons;
                 body = body.child(p.body);
                 raw = s.of(k).get(key);
-                // Electron's Secret drawer has no spec section.
-                spec = k != "secrets";
+                if k == "ingresses" {
+                    buttons = buttons.child(self.view_yaml_button(k, key, cx));
+                    related_skip = Some(&["services", "secrets"]);
+                }
             }
             other => {
                 let Some(v) = s.of(other).get(key) else { return self.drawer_gone(cx) };
@@ -2792,47 +2842,11 @@ impl RigelApp {
                 }
             }
         }
-        if let Some(m) = raw.and_then(|v| v["metadata"]["labels"].as_object()).filter(|_| labels.is_empty()) {
-            labels = m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
-        }
-        if !labels.is_empty() {
-            let open = self.open_sections.contains("labels");
-            let mut l = div().flex().flex_wrap().gap(px(6.));
-            if open {
-                for (k, v) in &labels {
-                    l = l.child(ns_pill(format!("{k}={v}")));
-                }
-            }
-            body = body.child(collapsible("labels", "Labels", Some(labels.len()), open, l, cx));
-        }
         if let Some(v) = raw {
-            let ann = v["metadata"]["annotations"].as_object().map_or(0, |m| m.len());
-            if ann > 0 {
-                let open = self.open_sections.contains("annotations");
-                let mut l = div().flex().flex_col().gap(px(4.));
-                if open {
-                    for (k, val) in v["metadata"]["annotations"].as_object().unwrap() {
-                        let val = val.as_str().unwrap_or_default();
-                        l = l.child(mono(11.).text_color(t::fg2()).child(format!("{k}: {}", if val.len() > 160 { &val[..160] } else { val })));
-                    }
-                }
-                body = body.child(collapsible("annotations", "Annotations", Some(ann), open, l, cx));
+            if let Some(skip) = related_skip {
+                body = body.children(self.related_section(kind, v, skip, cx));
             }
-            if spec {
-                let open = self.open_sections.contains("raw");
-                let mut l = div().flex().flex_col();
-                if open {
-                    let mut v = v.clone();
-                    if let Some(m) = v.get_mut("metadata").and_then(|m| m.as_object_mut()) {
-                        m.remove("managedFields");
-                    }
-                    let text = crate::ui::to_yaml(&v);
-                    for line in text.lines().take(400) {
-                        l = l.child(mono(11.).text_color(t::fg2()).child(line.to_string()));
-                    }
-                }
-                body = body.child(collapsible("raw", "Raw spec", None, open, l, cx));
-            }
+            body = body.children(self.meta_sections(kind, key, v, selector, cx));
         }
         let content = div().id(SharedString::from(format!("drawer-scroll-{}-{}", key.0, key.1))).flex_1().overflow_y_scroll().child(body.flex_none()).into_any_element();
         self.drawer_frame(dot_color, key, chip, sub, buttons, content, cx)

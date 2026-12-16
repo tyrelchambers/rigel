@@ -11,7 +11,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, EventEmitter, Focusable, FontWeight, MouseButton, Rgba, ScrollHandle, Subscription, Window, anchored, deferred, div,
+    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, MouseButton, Rgba, ScrollHandle, Subscription, Window, anchored, deferred, div,
     prelude::*, point, px, relative,
 };
 
@@ -27,6 +27,8 @@ use crate::{
 
 pub enum RbacEvent {
     Confirm(Action),
+    /// Open the shared YAML sheet (editYaml).
+    Yaml(crate::yaml_sheet::YamlTarget),
     AskRigel(String),
     /// Open a row on another page (a workload that runs as a service account).
     Open(Panel, RowId),
@@ -119,30 +121,6 @@ struct BindingEditor {
     _subs: Vec<Subscription>,
 }
 
-enum YamlState {
-    Loading,
-    Failed(String),
-    Ready(String),
-}
-
-/// ResourceYamlViewer in editable mode.
-struct YamlDialog {
-    kind: String,
-    name: String,
-    namespace: Option<String>,
-    state: YamlState,
-    editing: bool,
-    editor: Entity<TextInput>,
-    copied: bool,
-    _subs: Vec<Subscription>,
-}
-
-impl YamlDialog {
-    fn title(&self) -> String {
-        format!("{}/{}", self.kind, self.name)
-    }
-}
-
 struct Analyzed {
     s: ListSubject,
     grants: Vec<Grant>,
@@ -185,7 +163,6 @@ pub struct RbacPage {
     tests: HashMap<String, Test>,
     role_editor: Option<RoleEditor>,
     binding_editor: Option<BindingEditor>,
-    yaml: Option<YamlDialog>,
     api: Option<(String, ApiResources)>,
     api_loading: bool,
     context: String,
@@ -295,7 +272,6 @@ impl RbacPage {
             tests: HashMap::new(),
             role_editor: None,
             binding_editor: None,
-            yaml: None,
             api: None,
             api_loading: false,
             context: String::new(),
@@ -308,12 +284,12 @@ impl RbacPage {
     }
 
     pub fn has_overlay(&self) -> bool {
-        self.menu.is_some() || self.role_editor.is_some() || self.binding_editor.is_some() || self.yaml.is_some() || self.selected.is_some()
+        self.menu.is_some() || self.role_editor.is_some() || self.binding_editor.is_some() || self.selected.is_some()
     }
 
     /// Escape: the top-most thing closes first.
     pub fn escape(&mut self, cx: &mut Context<Self>) {
-        let closed = self.menu.take().is_some() || self.yaml.take().is_some() || self.role_editor.take().is_some() || self.binding_editor.take().is_some();
+        let closed = self.menu.take().is_some() || self.role_editor.take().is_some() || self.binding_editor.take().is_some();
         if !closed && self.view == View::Subjects {
             self.selected = None;
         }
@@ -392,38 +368,8 @@ impl RbacPage {
         .detach();
     }
 
-    fn open_yaml(&mut self, kind: &str, name: &str, namespace: Option<&str>, cx: &mut Context<Self>) {
-        let editor = cx.new(|cx| {
-            let mut i = TextInput::new("", cx);
-            i.set_multiline(28, 28);
-            i.set_enter_newline(true);
-            i
-        });
-        let subs = vec![cx.subscribe(&editor, |_: &mut Self, _, _: &InputEvent, cx| cx.notify())];
-        let ns = namespace.filter(|n| !n.is_empty()).map(str::to_string);
-        self.yaml = Some(YamlDialog { kind: kind.into(), name: name.into(), namespace: ns.clone(), state: YamlState::Loading, editing: false, editor, copied: false, _subs: subs });
-        let mut args = vec!["get".to_string(), kind.into(), name.into(), "-o".into(), "yaml".into(), "--show-managed-fields=false".into()];
-        if let Some(n) = &ns {
-            args.extend(["-n".into(), n.clone()]);
-        }
-        let ctx = self.context.clone();
-        let task = cx.background_spawn(async move {
-            let a: Vec<&str> = args.iter().map(String::as_str).collect();
-            let r = crate::rightsizing::kubectl(&ctx, &a);
-            if r.ok { YamlState::Ready(rb::strip_status_block(&r.output)) } else { YamlState::Failed(r.output) }
-        });
-        let (k, n) = (kind.to_string(), name.to_string());
-        cx.spawn(async move |this, cx| {
-            let state = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(y) = this.yaml.as_mut().filter(|y| y.kind == k && y.name == n) {
-                    y.state = state;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+    fn edit_yaml(&mut self, kind: &str, name: &str, namespace: Option<&str>, cx: &mut Context<Self>) {
+        cx.emit(RbacEvent::Yaml(crate::yaml_sheet::YamlTarget::edit(kind, name, namespace)));
     }
 
     // ── editors ────────────────────────────────────────────────────────────
@@ -780,9 +726,6 @@ impl RbacPage {
             page = page.child(o);
         }
         if let Some(o) = self.render_binding_editor(&data, store, cx) {
-            page = page.child(o);
-        }
-        if let Some(o) = self.render_yaml(cx) {
             page = page.child(o);
         }
         page.children(self.menu_scrim(window, cx)).into_any_element()
@@ -1161,7 +1104,7 @@ impl RbacPage {
                     .child(sans(11.).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(format!("{where_} to {}", g.role_ref.name)))
                     .child(ui::icon_button(("rbac-edit-b", i), "pencil", 24., t::fg2()).on_click(cx.listener(move |this, _, _, cx| this.open_binding_for_grant(&d1, &ge, cx))))
                     .child(ui::icon_button(("rbac-yaml-b", i), "code", 24., t::fg2()).on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_yaml(gy.binding_kind.resource(), &gy.binding_name, gy.namespace(), cx)
+                        this.edit_yaml(gy.binding_kind.resource(), &gy.binding_name, gy.namespace(), cx)
                     })))
                     .child(ui::icon_button(("rbac-del-b", i), "trash-2", 24., t::fg2()).on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(RbacEvent::Confirm(rb::delete_action(gd.binding_kind.resource(), &gd.binding_name, gd.namespace())));
@@ -1481,7 +1424,7 @@ impl RbacPage {
                     })),
                 )
                 .child(square_button("rbac-role-yaml", "code", t::fg2(), t::border_strong(), t::sunken()).on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_yaml(resource, &item2.name, item2.namespace.as_deref(), cx);
+                    this.edit_yaml(resource, &item2.name, item2.namespace.as_deref(), cx);
                 })))
                 .child({
                     let a = rb::delete_action(resource, &r.name, r.namespace.as_deref());
@@ -1923,7 +1866,8 @@ impl RbacPage {
         if let Some((kind, name, ns)) = yaml {
             f = f.child(ui::button("rbac-ed-yaml", Some("code"), "Edit YAML").on_click(cx.listener(move |this, _, _, cx| {
                 close(this);
-                this.open_yaml(kind, &name, ns.as_deref(), cx);
+                this.edit_yaml(kind, &name, ns.as_deref(), cx);
+                cx.notify();
             })));
         }
         f.child(div().flex_1())
@@ -1933,104 +1877,6 @@ impl RbacPage {
                 cx.notify();
             })))
             .child(primary("rbac-ed-apply", None, "Apply").when(!valid, |d| d.opacity(0.5)).when(valid, |d| d.on_click(cx.listener(move |this, _, _, cx| apply(this, cx)))))
-    }
-
-    // ── YAML ───────────────────────────────────────────────────────────────
-
-    fn render_yaml(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let y = self.yaml.as_ref()?;
-        let title = y.title();
-        let sub = format!("{}{}", y.namespace.as_ref().map_or("cluster-scoped".to_string(), |n| format!("namespace: {n}")), if y.editing { " · editing" } else { "" });
-        let ready = match &y.state {
-            YamlState::Ready(s) => Some(s.clone()),
-            _ => None,
-        };
-        let mut actions = div().flex().items_center().gap(px(8.));
-        if !y.editing {
-            if let Some(text) = ready.clone() {
-                let t2 = text.clone();
-                actions = actions
-                    .child(ui::button("rbac-y-edit", Some("pencil"), "Edit").on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(y) = this.yaml.as_mut() {
-                            y.editing = true;
-                            let ed = y.editor.clone();
-                            let text = t2.clone();
-                            ed.update(cx, |i, cx| i.set_text(text, cx));
-                            window.focus(&ed.focus_handle(cx), cx);
-                        }
-                        cx.notify();
-                    })))
-                    .child(ui::button("rbac-y-copy", Some(if y.copied { "check" } else { "copy" }), if y.copied { "Copied" } else { "Copy" }).on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                        if let Some(y) = this.yaml.as_mut() {
-                            y.copied = true;
-                        }
-                        cx.notify();
-                    })));
-            }
-        } else {
-            let draft = y.editor.read(cx).text().to_string();
-            let empty = draft.trim().is_empty();
-            let label = format!("Apply {title}");
-            actions = actions.child(primary("rbac-y-apply", Some("play"), "Apply…").when(empty, |d| d.opacity(0.5)).when(!empty, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| {
-                    let text = this.yaml.as_ref().map(|y| y.editor.read(cx).text().to_string()).unwrap_or_default();
-                    cx.emit(RbacEvent::Confirm(rb::apply_action(label.clone(), text)));
-                }))
-            }));
-        }
-        actions = actions.child(ui::icon_button("rbac-y-close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
-            this.yaml = None;
-            cx.notify();
-        })));
-        let content: AnyElement = match (&y.state, y.editing) {
-            (YamlState::Loading, _) => div().py(px(40.)).flex().justify_center().child(sans(13.).text_color(t::fg2()).child("Loading…")).into_any_element(),
-            (YamlState::Failed(e), _) => mono(11.).p(px(12.)).rounded(px(8.)).bg(t::bad().alpha(0.1)).text_color(t::bad()).child(e.clone()).into_any_element(),
-            (YamlState::Ready(_), true) => div()
-                .id("rbac-y-editor")
-                .h(px(520.))
-                .p(px(12.))
-                .rounded(px(8.))
-                .bg(t::sunken())
-                .border_1()
-                .border_color(t::border())
-                .font_family(t::MONO)
-                .text_size(px(12.))
-                .child(y.editor.clone())
-                .into_any_element(),
-            (YamlState::Ready(text), false) => {
-                let mut l = div().id("rbac-y-view").h(px(520.)).overflow_y_scroll().p(px(12.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border()).flex().flex_col();
-                for line in text.lines() {
-                    l = l.child(mono(12.).text_color(t::fg2()).whitespace_nowrap().child(if line.is_empty() { " ".to_string() } else { line.to_string() }));
-                }
-                l.into_any_element()
-            }
-        };
-        let card = div()
-            .w(px(896.))
-            .max_w(relative(0.94))
-            .flex()
-            .flex_col()
-            .rounded(px(12.))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border_strong())
-            .shadow_lg()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(20.))
-                    .py(px(14.))
-                    .border_b_1()
-                    .border_color(t::border())
-                    .child(icon("code", 18., t::accent()))
-                    .child(mono(15.).flex_1().min_w(px(0.)).truncate().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
-                    .child(actions),
-            )
-            .child(div().flex().flex_col().gap(px(12.)).p(px(20.)).child(sans(12.).text_color(t::fg3()).child(sub)).child(content));
-        Some(backdrop("rbac-y", card, cx))
     }
 }
 

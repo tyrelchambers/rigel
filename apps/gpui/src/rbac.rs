@@ -921,29 +921,6 @@ pub fn used_by(store: &Store) -> BTreeMap<String, Vec<(String, String)>> {
     m
 }
 
-// ── manifestClean.ts ───────────────────────────────────────────────────────
-
-/// Drop a top-level `status:` mapping from single-doc `kubectl get -o yaml` output.
-pub fn strip_status_block(yaml: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut skipping = false;
-    for line in yaml.split('\n') {
-        if skipping {
-            if line.is_empty() || line.starts_with(char::is_whitespace) {
-                continue;
-            }
-            skipping = false;
-        }
-        if line == "status:" || line.starts_with("status: ") || line.starts_with("status:\t") {
-            skipping = true;
-            continue;
-        }
-        out.push(line);
-    }
-    let result = out.join("\n");
-    if yaml.ends_with('\n') && !result.ends_with('\n') { result + "\n" } else { result }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1192,12 +1169,5 @@ garbage line with no namespaced column
         assert!(matches_search(&["rigel-agent", "ServiceAccount"], " AGENT "));
         assert!(matches_search(&["x"], ""));
         assert!(!matches_search(&["x"], "y"));
-    }
-
-    #[test]
-    fn strips_status() {
-        assert_eq!(strip_status_block("kind: Role\nstatus:\n  a: 1\n\nmetadata:\n  name: x\n"), "kind: Role\nmetadata:\n  name: x\n");
-        assert_eq!(strip_status_block("kind: Role\nstatus: {}\n"), "kind: Role\n");
-        assert_eq!(strip_status_block("spec:\n  status: keep\n"), "spec:\n  status: keep\n");
     }
 }

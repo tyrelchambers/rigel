@@ -63,6 +63,8 @@ mod store;
 mod terminal;
 mod theme;
 mod ui;
+mod related;
+mod yaml_sheet;
 
 use gpui::{
     App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px,

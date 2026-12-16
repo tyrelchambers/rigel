@@ -31,8 +31,8 @@ pub struct IssuesPage {
     expanded: HashSet<String>,
     menu: Option<String>,
     muted_open: bool,
-    /// Detected issues for (store generation, namespace filter).
-    cache: Option<(u64, Option<String>, Vec<Issue>)>,
+    /// Detected issues (every namespace) for a store generation.
+    cache: Option<(u64, Vec<Issue>)>,
     updated_at: DateTime<Utc>,
     mutes: Mutes,
     /// The context the mutes were read for, and whether its Secret exists
@@ -40,6 +40,12 @@ pub struct IssuesPage {
     mutes_for: Option<String>,
     secret_exists: Option<bool>,
     loading: bool,
+    /// GitOps sources (rigel-git-sources): the context and when they were read.
+    sources: Option<(String, std::time::Instant, Vec<crate::gitops::GitSource>)>,
+    sources_loading: bool,
+    /// "Fix in Git" actions by issue fingerprint, for leads whose Deployment
+    /// is linked to a repo.
+    git_fixes: std::collections::HashMap<String, Action>,
     _subs: Vec<Subscription>,
 }
 
@@ -66,6 +72,9 @@ impl IssuesPage {
             mutes_for: None,
             secret_exists: None,
             loading: false,
+            sources: None,
+            sources_loading: false,
+            git_fixes: Default::default(),
             _subs: subs,
         }
     }
@@ -106,20 +115,68 @@ impl IssuesPage {
         .detach();
     }
 
+    /// Read the GitOps sources for useRepoLink's lookup, again after a minute
+    /// so a repo linked meanwhile shows up.
+    fn ensure_sources(&mut self, context: &str, demo: bool, cx: &mut Context<Self>) {
+        let fresh = |(c, at, _): &(String, std::time::Instant, _)| c == context && at.elapsed() < std::time::Duration::from_secs(60);
+        if demo || self.sources_loading || self.sources.as_ref().is_some_and(fresh) {
+            return;
+        }
+        self.sources_loading = true;
+        let ctx = context.to_string();
+        cx.spawn(async move |this, cx| {
+            let c2 = ctx.clone();
+            let list = cx.background_spawn(async move { crate::gitops::parse_sources(&crate::repo_fix::load_sources(&c2)) }).await;
+            let _ = this.update(cx, |p, cx| {
+                p.sources_loading = false;
+                p.sources = Some((ctx, std::time::Instant::now(), list));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Fix in Git" for a Deployment scale fix whose Deployment carries a
+    /// provenance annotation naming a known source (IssueRow.tsx runFixInGit).
+    fn fix_in_git(&self, store: &Store, lead: &Issue) -> Option<Action> {
+        let replicas = issues::repo_scale_edit(lead)?;
+        let d = store.deployments.get(&(lead.subject.namespace.clone(), lead.subject.name.clone()))?;
+        let source = crate::gitops::linked_source(&d.annotations)?.trim();
+        let (_, _, sources) = self.sources.as_ref()?;
+        crate::gitops::find_by_deployment(sources, source)?;
+        Some(Action {
+            kind: "proposeRepoFix".into(),
+            label: Some("Fix in Git".into()),
+            name: Some(lead.subject.name.clone()),
+            namespace: Some(lead.subject.namespace.clone()),
+            resource_kind: Some("deployment".into()),
+            source: Some(source.to_string()),
+            title: Some(format!("{}: {}", lead.title, lead.subject.label())),
+            body: Some(format!("{}\n\n{}", lead.whats_wrong, lead.next_step)),
+            edit: Some(serde_json::json!({"op": "scale", "replicas": replicas})),
+            ..Default::default()
+        })
+    }
+
     fn detected(&mut self, store: &Store, ns: Option<&String>) -> Vec<Issue> {
-        if let Some((g, n, v)) = &self.cache {
-            if *g == store.generation && n.as_ref() == ns {
-                return v.clone();
+        if self.cache.as_ref().is_none_or(|(g, _)| *g != store.generation) {
+            let input = issues::Input::from_store(store);
+            let found = issues::merge_agent(issues::detect(&input, Utc::now()), issues::agent_state(store).as_ref());
+            if self.cache.as_ref().is_none_or(|c| c.1 != found) {
+                self.updated_at = Utc::now();
             }
+            self.cache = Some((store.generation, found));
         }
-        let input = issues::Input::from_store(store);
-        let found = issues::merge_agent(issues::detect(&input, Utc::now()), issues::agent_state(store).as_ref());
-        let scoped: Vec<Issue> = found.into_iter().filter(|i| ns.is_none_or(|n| i.subject.namespace.is_empty() || &i.subject.namespace == n)).collect();
-        if self.cache.as_ref().is_none_or(|c| c.2 != scoped) {
-            self.updated_at = Utc::now();
-        }
-        self.cache = Some((store.generation, ns.cloned(), scoped.clone()));
-        scoped
+        let all = self.cache.as_ref().map(|c| c.1.as_slice()).unwrap_or_default();
+        all.iter().filter(|i| ns.is_none_or(|n| i.subject.namespace.is_empty() || &i.subject.namespace == n)).cloned().collect()
+    }
+
+    /// Unmuted issues in `ns`, most urgent first: what the Overview and the
+    /// top bar read, from the same engine and mutes as this page.
+    pub fn live(&mut self, store: &Store, ns: Option<&String>, context: &str, demo: bool, cx: &mut Context<Self>) -> Vec<Issue> {
+        self.ensure_mutes(context, demo, cx);
+        let now = Utc::now();
+        self.detected(store, ns).into_iter().filter(|i| !issues::is_muted(&self.mutes, &i.fingerprint, now)).collect()
     }
 
     /// The whole map goes back on every edit, so a clear can't be resurrected.
@@ -162,6 +219,10 @@ impl IssuesPage {
         let scoped = self.detected(store, ns.as_ref());
         let (live, muted): (Vec<Issue>, Vec<Issue>) = scoped.into_iter().partition(|i| !issues::is_muted(&self.mutes, &i.fingerprint, now));
         let groups = issues::roll_up(&live);
+        if groups.iter().any(|g| issues::repo_scale_edit(g.lead()).is_some()) {
+            self.ensure_sources(&context, demo, cx);
+        }
+        self.git_fixes = groups.iter().filter_map(|g| self.fix_in_git(store, g.lead()).map(|a| (g.lead().fingerprint.clone(), a))).collect();
         let q = self.search.read(cx).text().trim().to_lowercase();
         let matches = |i: &Issue| {
             q.is_empty()
@@ -569,6 +630,9 @@ impl IssuesPage {
                 ..Action::new("command")
             };
             actions = actions.child(action_btn("iss-fix", key, &fix.label, true).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::Confirm(action.clone())))));
+        }
+        if let Some(action) = self.git_fixes.get(&lead.fingerprint).cloned() {
+            actions = actions.child(action_btn("iss-git", key, "Fix in Git", false).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::Confirm(action.clone())))));
         }
         body.child(actions)
     }

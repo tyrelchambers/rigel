@@ -342,6 +342,7 @@ impl HelmTools {
             let mut i = TextInput::new("# values", cx);
             i.set_multiline(14, 22);
             i.set_enter_newline(true);
+            i.set_highlighter(crate::yaml_sheet::highlight);
             i.set_text("# values\n", cx);
             i
         });
