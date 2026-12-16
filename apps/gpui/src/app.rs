@@ -13,6 +13,7 @@ use gpui::{
 };
 
 mod drawers;
+mod events_page;
 mod forward_dialog;
 mod list_controls;
 mod list_drawers;
@@ -1534,6 +1535,7 @@ impl RigelApp {
                         })),
                 )
             })
+            .when(self.panel == Panel::Events, |d| d.child(self.events_clear_button(cx)))
             .when(self.panel == Panel::Namespaces, |d| {
                 d.child(ui::button("ns-new", Some("plus"), "New").on_click(cx.listener(|this, _, window, cx| {
                     actions::open_confirm(this, Action::new("ui:newNamespace"), window, cx);
@@ -1588,6 +1590,10 @@ impl RigelApp {
             );
         }
 
+        if self.panel == Panel::Events {
+            tabs = tabs.child(div().flex_1()).child(sans(12.).text_color(t::fg2()).child(crate::events::TRAILING));
+        }
+
         let loading = self.panel.kinds().iter().chain(match self.panel {
             Panel::Deployments => ["deployments"].iter(),
             Panel::Pods => ["pods"].iter(),
@@ -1614,6 +1620,8 @@ impl RigelApp {
 
         let body: AnyElement = if self.items.is_empty() && self.panel == Panel::Databases && status.is_none() {
             self.databases_empty()
+        } else if self.items.is_empty() && self.panel == Panel::Events {
+            div().px(px(20.)).py(px(16.)).child(sans(13.).text_color(t::fg2()).child(self.events_empty_text(status.is_some()))).into_any_element()
         } else if self.items.is_empty() {
             div()
                 .p(px(20.))
@@ -1787,7 +1795,7 @@ impl RigelApp {
                     .items_center()
                     .gap(px(8.))
                     .min_w(px(0.))
-                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(v.name))
+                    .child(if self.panel == Panel::Events { sans(12.) } else { mono(12.) }.font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(v.name))
                     .children(badge),
             );
         if let Some((sub, c)) = v.sub {
@@ -2129,6 +2137,7 @@ fn render_cell(cell: Cell) -> AnyElement {
             .children(fraction.map(|f| databases_page::meter(f, Some(48.), 6.)))
             .child(if fraction.is_some() { mono(10.5) } else { sans(12.) }.text_color(t::fg2()).truncate().child(text))
             .into_any_element(),
+        Cell::Keep(inner) => render_cell(*inner),
         Cell::Usage { label, fraction, detail, missing } => drawers::nodes::usage_cell(label, fraction, detail, missing),
         Cell::Right(text, w) => mono(11.).w(px(w)).flex_none().flex().justify_end().text_color(t::fg2()).child(text).into_any_element(),
         Cell::Metric { values, text, color } => div()

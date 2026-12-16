@@ -36,6 +36,10 @@ impl RigelApp {
         let mut shut: Vec<&String> = self.collapsed_sections.get(&(self.panel, by)).into_iter().flatten().collect();
         shut.sort();
         shut.hash(&mut h);
+        if self.panel == Panel::Events {
+            // The time window moves with the clock.
+            (Utc::now().timestamp() / 30).hash(&mut h);
+        }
         h.finish()
     }
 
@@ -110,6 +114,9 @@ impl RigelApp {
     /// The header's kind/type filter and "Group:" select, where Electron has them.
     pub(super) fn list_selects(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
+        if self.panel == Panel::Events {
+            out.push(self.events_window_select(cx));
+        }
         if let Some((all, options)) = self.panel.pick_options(&self.store, self.ns.as_deref()) {
             let current = self.pick.get(&self.panel);
             let label = current.cloned().unwrap_or_else(|| all.to_string());
