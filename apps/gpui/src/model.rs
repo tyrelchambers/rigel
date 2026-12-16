@@ -53,6 +53,8 @@ pub struct Container {
     /// "running", or the waiting/terminated reason (CrashLoopBackOff, OOMKilled…)
     pub state: String,
     pub last_exit: Option<String>,
+    /// containerStatuses[].imageID (the digest the node pulled).
+    pub image_id: String,
 }
 
 #[derive(Clone, Debug)]
@@ -103,6 +105,7 @@ impl Pod {
         let mut containers = Vec::new();
         for (name, image) in &images {
             let st = statuses.iter().find(|c| c["name"].as_str() == Some(name));
+            let image_id = st.and_then(|c| c["imageID"].as_str()).unwrap_or_default().to_string();
             let (ready, restarts, state, last_exit) = match st {
                 Some(c) => {
                     let state = if c["state"]["running"].is_object() {
@@ -133,6 +136,7 @@ impl Pod {
                 restarts,
                 state,
                 last_exit,
+                image_id,
             });
         }
         let ready = (
@@ -299,6 +303,7 @@ pub struct Deployment {
     /// Pod template containers as JSON (right-sizing reads their resources).
     pub containers: Value,
     pub annotations: Value,
+    pub labels: Value,
 }
 
 impl Deployment {
@@ -344,6 +349,7 @@ impl Deployment {
             catalog_app: s(v, &["metadata", "annotations", "rigel.dev/catalog-app"]),
             containers: v["spec"]["template"]["spec"]["containers"].clone(),
             annotations: v["metadata"]["annotations"].clone(),
+            labels: v["metadata"]["labels"].clone(),
         }
     }
 }

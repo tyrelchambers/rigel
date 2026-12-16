@@ -21,6 +21,10 @@ fn icon_path(name: &'static str) -> &'static str {
     match name {
         "chart-column" => "icons/chart-column.svg",
         "text-wrap" => "icons/text-wrap.svg",
+        "circle-question-mark" => "icons/circle-question-mark.svg",
+        "unlink" => "icons/unlink.svg",
+        "circle-arrow-up" => "icons/circle-arrow-up.svg",
+        "loader-circle" => "icons/loader-circle.svg",
         "scale" => "icons/scale.svg",
         "badge-check" => "icons/badge-check.svg",
         "timer" => "icons/timer.svg",

@@ -228,6 +228,7 @@ impl RigelApp {
         subs.push(cx.subscribe_in(&catalog, window, |this, _, ev: &crate::catalog_page::CatalogEvent, window, cx| match ev {
             crate::catalog_page::CatalogEvent::Finished(cmd, ok, out) => this.action_finished(cmd, *ok, out, cx),
             crate::catalog_page::CatalogEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::catalog_page::CatalogEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
             crate::catalog_page::CatalogEvent::Purge(ns, name) => {
                 actions::open_confirm(this, crate::catalog_page::purge_action(ns, name), window, cx);
             }

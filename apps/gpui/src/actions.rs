@@ -81,6 +81,9 @@ pub struct Action {
     /// manifest carries a credential (set by pages, never by chat blocks).
     #[serde(skip)]
     pub manifest_preview: Option<String>,
+    /// ui:helmUpgrade only (Apps page [Update]): (repo URL, chart, version).
+    #[serde(skip)]
+    pub helm_chart: Option<(String, String, String)>,
 }
 
 const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall", "ui:deleteManifest"];
@@ -139,7 +142,7 @@ impl Action {
     pub fn program(&self) -> &'static str {
         match self.kind.as_str() {
             "sshCommand" => "ssh",
-            "ui:helmRollback" | "ui:helmUninstall" => "helm",
+            "ui:helmRollback" | "ui:helmUninstall" | "ui:helmUpgrade" => "helm",
             _ => "kubectl",
         }
     }
@@ -417,6 +420,10 @@ pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
             return crate::helm::rollback_argv(a.target(), rev, a.namespace.as_deref().unwrap_or(""), context);
         }
         "ui:helmUninstall" => return crate::helm::uninstall_argv(a.target(), a.namespace.as_deref().unwrap_or(""), context),
+        "ui:helmUpgrade" => {
+            let (repo_url, chart, version) = a.helm_chart.as_ref().ok_or("missing chart")?;
+            return crate::helm::upgrade_argv(a.target(), a.namespace.as_deref().unwrap_or(""), repo_url, chart, version, context);
+        }
         _ => {}
     }
     let args = build_args(a)?;
@@ -945,7 +952,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .bg(t::warn().alpha(0.1))
                 .border_1()
                 .border_color(t::warn().alpha(0.4))
-                .child(sans(12.).flex_1().text_color(t::warn()).child(n.clone())),
+                .child(sans(12.).flex_1().min_w(px(0.)).line_height(px(18.)).text_color(t::warn()).child(n.clone())),
         );
     }
     if let Some((target, mono_font)) = runs_on {
