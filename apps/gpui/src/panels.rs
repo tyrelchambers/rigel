@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use gpui::{Rgba, SharedString};
 use serde_json::Value;
 
+use crate::list_parity as lp;
 use crate::model::{Health, Key, Pod, PodState, split_image};
 use crate::source::Kind;
 use crate::store::Store;
@@ -136,23 +137,43 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Assistant | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::GitOps | Panel::Compose | Panel::RightSizing | Panel::Logs | Panel::Accounts | Panel::Settings | Panel::Access)
+        !matches!(self, Panel::Overview | Panel::Issues | Panel::Assistant | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::GitOps | Panel::Compose | Panel::RightSizing | Panel::Logs | Panel::Accounts | Panel::Settings | Panel::Access)
     }
 
     /// Kinds this page needs watched.
     pub fn kinds(self) -> &'static [Kind] {
         match self {
             Panel::Overview => &["clusters.postgresql.cnpg.io", "statefulsets"],
-            Panel::Issues => &["persistentvolumeclaims", "ingresses", "secrets"],
+            Panel::Issues => &[
+                "statefulsets",
+                "daemonsets",
+                "jobs",
+                "ingresses",
+                "services",
+                "endpoints",
+                "configmaps",
+                "secrets",
+                "serviceaccounts",
+                "validatingwebhookconfigurations",
+                "mutatingwebhookconfigurations",
+                "apiservices",
+                "persistentvolumeclaims",
+                "persistentvolumes",
+                "storageclasses",
+                "resourcequotas",
+                "certificates",
+                "orders",
+                "challenges",
+            ],
             Panel::Workloads => &["statefulsets", "daemonsets", "jobs", "cronjobs"],
-            Panel::Services => &["services", "endpoints"],
+            Panel::Services => &["services", "endpoints", "statefulsets", "daemonsets", "ingresses"],
             Panel::Ingresses => &["ingresses", "secrets", "services", "certificates"],
             Panel::ConfigMaps => &["configmaps", "statefulsets", "daemonsets", "jobs", "cronjobs"],
             Panel::Secrets => &["secrets", "ingresses", "statefulsets", "daemonsets", "jobs", "cronjobs"],
             Panel::Storage => &["persistentvolumeclaims", "persistentvolumes", "storageclasses"],
-            Panel::Namespaces => &["namespaces"],
+            Panel::Namespaces => &["namespaces", "resourcequotas", "statefulsets", "daemonsets", "services", "ingresses", "configmaps", "secrets"],
             Panel::Access => &["roles", "rolebindings", "clusterroles", "clusterrolebindings"],
-            Panel::Certificates => &["certificates"],
+            Panel::Certificates => &["certificates", "certificaterequests", "orders", "challenges", "ingresses"],
             Panel::Connectivity => &["services", "ingresses"],
             Panel::Orders => &["orders", "challenges", "certificaterequests"],
             Panel::Challenges => &["challenges"],
@@ -179,6 +200,11 @@ impl Panel {
             Panel::ConfigMaps => &["Name", "Namespace", "Largest", "Most keys"],
             Panel::Secrets => &["Name", "Namespace", "Expires soonest"],
             Panel::Ingresses => &["Name", "Namespace", "Host", "Age"],
+            Panel::Workloads => &["Name", "Namespace", "Kind", "Age"],
+            Panel::Services => &["Name", "Namespace", "Type", "Age"],
+            Panel::Storage => &["Most full", "Largest", "Name"],
+            Panel::Namespaces => &["Name", "Most pods", "Closest to quota", "Newest"],
+            Panel::Certificates => &["Expires soonest", "Name", "Namespace"],
             _ => &["Name", "Age"],
         }
     }
@@ -421,26 +447,6 @@ fn workload_state(kind: Kind, v: &Value) -> (usize, String, Rgba) {
     }
 }
 
-fn service_state(store: &Store, v: &Value, key: &Key) -> (usize, String, Rgba, (usize, usize)) {
-    let ep = store.of("endpoints").get(key);
-    let (mut ready, mut not_ready) = (0, 0);
-    for s in ep.and_then(|e| e["subsets"].as_array()).into_iter().flatten() {
-        ready += s["addresses"].as_array().map_or(0, |a| a.len());
-        not_ready += s["notReadyAddresses"].as_array().map_or(0, |a| a.len());
-    }
-    let has_selector = v["spec"]["selector"].as_object().is_some_and(|m| !m.is_empty());
-    let lb_pending = js(v, &["spec", "type"]) == "LoadBalancer"
-        && v["status"]["loadBalancer"]["ingress"].as_array().is_none_or(|a| a.is_empty());
-    if lb_pending {
-        (1, "Waiting for an external address".into(), t::accent(), (ready, ready + not_ready))
-    } else if has_selector && ready == 0 && not_ready > 0 {
-        (0, "No pod behind it is ready".into(), t::bad(), (ready, ready + not_ready))
-    } else if has_selector && ready + not_ready == 0 {
-        (2, "No pods match its selector".into(), t::fg3(), (0, 0))
-    } else {
-        (3, String::new(), t::ok(), (ready, ready + not_ready))
-    }
-}
 
 fn ingress_state(store: &Store, v: &Value, ns: &str) -> (usize, String, Rgba) {
     for tls in v["spec"]["tls"].as_array().into_iter().flatten() {
@@ -553,23 +559,31 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Workloads => {
-            for kind in ["statefulsets", "daemonsets", "jobs", "cronjobs"] {
+            let now = Utc::now();
+            for (rank, kind) in lp::WORKLOAD_KINDS.into_iter().enumerate() {
                 for (k, v) in store.of(kind) {
-                    if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, &first_image(v, kind != "cronjobs")]) {
-                        // Jobs a CronJob made show under the CronJob.
-                        if kind == "jobs" && v["metadata"]["ownerReferences"][0]["kind"] == "CronJob" {
-                            continue;
-                        }
-                        push(workload_state(kind, v).0, (kind, k.clone()), created(v), 0.0);
+                    // Jobs a CronJob made show under the CronJob.
+                    if kind == "jobs" && v["metadata"]["ownerReferences"].as_array().is_some_and(|o| o.iter().any(|o| o["kind"] == "CronJob")) {
+                        continue;
+                    }
+                    let mut fields: Vec<&str> = vec![&k.1, &k.0, lp::kind_singular(kind), js(v, &["spec", "schedule"])];
+                    fields.extend(lp::containers(kind, v).iter().filter_map(|c| c["image"].as_str()));
+                    if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                        push(lp::workload(store, kind, k, v, now).summary.group, (kind, k.clone()), created(v), rank as f64);
                     }
                 }
             }
         }
         Panel::Services => {
+            let now = Utc::now();
             for (k, v) in store.of("services") {
-                let ports = ports(v);
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, &ports]) {
-                    push(service_state(store, v, k).0, ("services", k.clone()), created(v), 0.0);
+                let mut fields: Vec<String> = vec![k.1.clone(), k.0.clone(), lp::type_label(v).into(), js(v, &["spec", "clusterIP"]).into()];
+                fields.extend(lp::port_summaries(v));
+                fields.extend(v["spec"]["selector"].as_object().into_iter().flatten().map(|(a, b)| format!("{a}={}", b.as_str().unwrap_or_default())));
+                let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
+                if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                    let rank = ["ClusterIP", "ExternalName", "LoadBalancer", "NodePort"].iter().position(|t| *t == lp::type_label(v)).unwrap_or(4);
+                    push(lp::service(store, k, v, now).summary.group, ("services", k.clone()), created(v), rank as f64);
                 }
             }
         }
@@ -627,47 +641,57 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Storage => {
-            let used = refs_index(store);
+            let now = Utc::now();
+            let ctx = lp::StorageCtx::new(store);
             for (k, v) in store.of("persistentvolumeclaims") {
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, js(v, &["spec", "storageClassName"])]) {
-                    let n = used.get(&(k.0.clone(), format!("pvc/{}", k.1))).copied().unwrap_or(0);
-                    push(pvc_state(v, n).0, ("persistentvolumeclaims", k.clone()), created(v), 0.0);
+                let mut fields: Vec<&str> = vec![&k.1, &k.0, js(v, &["spec", "storageClassName"]), js(v, &["spec", "volumeName"]), js(v, &["status", "phase"])];
+                fields.extend(ctx.mounts.get(k).into_iter().flatten().map(|m| m.pod.as_str()));
+                if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                    let metric = match f.sort {
+                        0 => lp::claim_fill(v, ctx.usage.get(k)).map_or(-1.0, |x| x.2),
+                        _ => lp::claim_size(v),
+                    };
+                    push(lp::storage(store, &ctx, "persistentvolumeclaims", k, v, now).group, ("persistentvolumeclaims", k.clone()), created(v), metric);
                 }
             }
             for (k, v) in store.of("persistentvolumes") {
-                if f.text_ok(&[&k.1, js(v, &["spec", "storageClassName"])]) {
-                    push(3, ("persistentvolumes", k.clone()), created(v), 0.0);
+                let claim = lp::claim_ref(v).unwrap_or_default();
+                if f.text_ok(&[&k.1, js(v, &["spec", "storageClassName"]), &claim, js(v, &["status", "phase"]), js(v, &["spec", "persistentVolumeReclaimPolicy"])]) {
+                    push(3, ("persistentvolumes", k.clone()), created(v), -1.0);
                 }
             }
             for (k, v) in store.of("storageclasses") {
-                if f.text_ok(&[&k.1, js(v, &["provisioner"])]) {
-                    push(4, ("storageclasses", k.clone()), created(v), 0.0);
+                if f.text_ok(&[&k.1, js(v, &["provisioner"]), js(v, &["reclaimPolicy"]), js(v, &["volumeBindingMode"])]) {
+                    push(4, ("storageclasses", k.clone()), created(v), -1.0);
                 }
             }
         }
         Panel::Namespaces => {
+            let now = Utc::now();
             for (k, v) in store.of("namespaces") {
-                if f.text_ok(&[&k.1]) {
-                    let g = if js(v, &["status", "phase"]) == "Terminating" {
-                        1
-                    } else if system_ns(&k.1) {
-                        3
-                    } else {
-                        2
+                let phase = v["status"]["phase"].as_str().unwrap_or("Active");
+                if f.text_ok(&[&k.1, phase]) {
+                    let (apps_pods, quota) = match f.sort {
+                        1 | 2 => {
+                            let (_, pods, quota) = lp::ns_counts(store, &k.1);
+                            (pods as f64, quota.unwrap_or(-1.0))
+                        }
+                        _ => (0.0, 0.0),
                     };
-                    push(g, ("namespaces", k.clone()), created(v), 0.0);
+                    let metric = if f.sort == 2 { quota } else { apps_pods };
+                    push(lp::namespace(store, v, now).0.group, ("namespaces", k.clone()), created(v), metric);
                 }
             }
         }
         Panel::Certificates => {
+            let now = Utc::now();
             for (k, v) in store.of("certificates") {
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, v["spec"]["dnsNames"][0].as_str().unwrap_or_default()]) {
-                    let g = match cond(v, "Ready") {
-                        Some((true, _)) => 2,
-                        Some((false, _)) if cond(v, "Issuing").is_some_and(|c| c.0) => 1,
-                        _ => 0,
-                    };
-                    push(g, ("certificates", k.clone()), created(v), 0.0);
+                let mut fields: Vec<&str> = vec![&k.1, &k.0];
+                fields.extend(v["spec"]["dnsNames"].as_array().into_iter().flatten().filter_map(|d| d.as_str()));
+                if f.ns_ok(&k.0) && f.text_ok(&fields) {
+                    let view = lp::cert_view(store, k, v);
+                    let expiry = view.not_after.map_or(f64::NEG_INFINITY, |n| n.timestamp() as f64);
+                    push(lp::certificate(&view, now).group, ("certificates", k.clone()), created(v), expiry);
                 }
             }
         }
@@ -744,8 +768,17 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
     }
     // Sort: 0 = name (or newest for events), 1 = age, 2+ = the panel's metric.
     let by_time = |a: &Entry, b: &Entry| b.created.cmp(&a.created);
+    let by_name = |a: &Entry, b: &Entry| a.id.1.1.cmp(&b.id.1.1).then(a.id.1.0.cmp(&b.id.1.0));
+    let by_ns = |a: &Entry, b: &Entry| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1));
     match (panel, f.sort) {
         (Panel::Events, 0) => rows.sort_by(by_time),
+        (Panel::Workloads | Panel::Services, 1) | (Panel::Certificates, 2) => rows.sort_by(by_ns),
+        (Panel::Workloads | Panel::Services, 2) => rows.sort_by(|a, b| a.metric.total_cmp(&b.metric).then(by_name(a, b))),
+        (Panel::Workloads | Panel::Services, 3) => rows.sort_by(|a, b| a.created.cmp(&b.created).then(by_name(a, b))),
+        (Panel::Storage, 0 | 1) | (Panel::Namespaces, 1 | 2) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric).then(by_name(a, b))),
+        (Panel::Storage, 2) | (Panel::Certificates, 1) => rows.sort_by(by_name),
+        (Panel::Namespaces, 3) => rows.sort_by(by_time),
+        (Panel::Certificates, 0) => rows.sort_by(|a, b| a.metric.total_cmp(&b.metric).then(by_name(a, b))),
         (Panel::Events, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric)),
         (_, 0) => rows.sort_by(|a, b| a.id.1.1.cmp(&b.id.1.1).then(a.id.1.0.cmp(&b.id.1.0))),
         (Panel::Databases, 1) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
@@ -765,27 +798,6 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
     }
     rows.sort_by_key(|e| e.group); // stable: keeps the order inside each group
     rows.into_iter().map(|e| (e.group, e.id)).collect()
-}
-
-fn ports(v: &Value) -> String {
-    v["spec"]["ports"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|p| {
-                    let port = ji(p, &["port"]);
-                    let target = p["targetPort"].as_i64().map(|t| t.to_string()).or(p["targetPort"].as_str().map(str::to_string));
-                    let node = p["nodePort"].as_i64();
-                    match (target, node) {
-                        (_, Some(n)) => format!("{port} (node {n})"),
-                        (Some(t), _) if t != port.to_string() => format!("{port} → {t}"),
-                        _ => port.to_string(),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default()
 }
 
 fn cnpg_state(v: &Value) -> (usize, String, Rgba) {
@@ -928,48 +940,45 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
         }
         "statefulsets" | "daemonsets" | "jobs" | "cronjobs" => {
             let v = store.of(kind).get(key)?;
-            let (g, sub, c) = workload_state(kind, v);
-            let label = crate::kinds::spec(kind).map_or("", |s| s.kind);
-            let (what, status) = match *kind {
-                "cronjobs" => (
-                    Cell::mono(js(v, &["spec", "schedule"]).to_string(), 220.),
-                    match js(v, &["status", "lastScheduleTime"]) {
-                        "" => "Never ran".to_string(),
-                        t => format!("Last ran {}", ago(DateTime::parse_from_rfc3339(t).ok().map(|d| d.with_timezone(&Utc)))),
-                    },
-                ),
-                "daemonsets" => (
-                    image_cell(&first_image(v, true), 220.),
-                    format!("{}/{} nodes", ji(v, &["status", "numberReady"]), ji(v, &["status", "desiredNumberScheduled"])),
-                ),
-                "jobs" => (
-                    image_cell(&first_image(v, true), 220.),
-                    format!("{} of {} succeeded", ji(v, &["status", "succeeded"]), v["spec"]["completions"].as_i64().unwrap_or(1)),
-                ),
-                _ => (
-                    image_cell(&first_image(v, true), 220.),
-                    format!("{}/{}", ji(v, &["status", "readyReplicas"]), v["spec"]["replicas"].as_i64().unwrap_or(1)),
-                ),
+            let now = Utc::now();
+            let sm = lp::workload(store, kind, key, v, now).summary;
+            let (detail, mono) = match *kind {
+                "cronjobs" => (lp::schedule_in_words(v["spec"]["schedule"].as_str()), false),
+                "jobs" => (format!("{} succeeded", lp::job_completions(v)), false),
+                _ => (lp::containers(kind, v).first().and_then(|c| c["image"].as_str()).unwrap_or("—").to_string(), true),
             };
-            let mut r = rv(c, &key.1, Some((sub, c)), vec![
-                Cell::text(label, 90.),
-                what,
-                Cell::text(status, 140.),
+            let progress = match *kind {
+                "statefulsets" => format!("{}/{}", lp::sts_ready(v), lp::sts_desired(v)),
+                "daemonsets" => format!("{}/{} nodes", lp::ds_ready(v), lp::ds_desired(v)),
+                "jobs" => lp::ts(v, &["status", "completionTime"])
+                    .or(lp::ts(v, &["status", "startTime"]))
+                    .or(created(v))
+                    .map_or("—".into(), |t| lp::strict_rel(t, now)),
+                _ => lp::next_run(v, now).map_or("Not scheduled".into(), |n| format!("Next {}", lp::strict_rel(n, now))),
+            };
+            summary_row(&key.1, &sm, vec![
+                Cell::text(lp::kind_singular(kind), 96.),
+                if mono { Cell::mono(detail, 192.) } else { Cell::text(detail, 192.) },
+                Cell::text(progress, 112.),
                 Cell::Ns(key.0.clone().into()),
-            ]);
-            r.hollow = g >= 3;
-            r
+            ])
         }
         "services" => {
             let v = store.of("services").get(key)?;
-            let (_, sub, c, (ready, total)) = service_state(store, v, key);
-            let has_selector = v["spec"]["selector"].as_object().is_some_and(|m| !m.is_empty());
-            rv(c, &key.1, Some((sub, c)), vec![
-                Cell::text(js(v, &["spec", "type"]).to_string(), 100.),
-                Cell::mono(ports(v), 150.),
-                Cell::mono(js(v, &["spec", "clusterIP"]).to_string(), 120.),
+            let view = lp::service(store, key, v, Utc::now());
+            let ports = lp::port_summaries(v);
+            let ip = js(v, &["spec", "clusterIP"]);
+            let address = lp::external_address(v).unwrap_or_else(|| if ip == "None" { "Headless".into() } else { ip.to_string() });
+            summary_row(&key.1, &view.summary, vec![
+                Cell::text(lp::type_label(v).to_string(), 96.),
+                Cell::mono(match ports.len() {
+                    0 => "No ports".to_string(),
+                    1 => ports[0].clone(),
+                    n => format!("{} +{}", ports[0], n - 1),
+                }, 144.),
+                Cell::mono(address, 144.),
                 Cell::Ns(key.0.clone().into()),
-                Cell::Ready(if has_selector { format!("{ready}/{total}") } else { "—".into() }.into()),
+                Cell::Ready(view.pods.as_ref().map_or("—".into(), |p| format!("{}/{}", view.ready, p.len())).into()),
             ])
         }
         "ingresses" => {
@@ -1041,64 +1050,68 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
             r.hollow = sm.tone == cu::Tone::Inactive;
             r
         }
-        "persistentvolumeclaims" => {
+        "persistentvolumeclaims" | "persistentvolumes" | "storageclasses" => {
             let v = store.of(kind).get(key)?;
-            let used = store.pods.values().filter(|p| p.namespace == key.0 && p.refs.iter().any(|r| r.strip_prefix("pvc/") == Some(&key.1))).count();
-            let (g, sub, c) = pvc_state(v, used);
-            let size = v["status"]["capacity"]["storage"].as_str().map(str::to_string).unwrap_or_else(|| {
-                format!("Asking for {}", js(v, &["spec", "resources", "requests", "storage"]))
-            });
-            let mut r = rv(c, &key.1, Some((sub, c)), vec![
-                Cell::mono(size, 130.),
-                Cell::mono(js(v, &["spec", "storageClassName"]).to_string(), 110.),
-                Cell::text(if used > 0 { format!("Used by {}", plural(used, "pod")) } else { "Not used".into() }, 110.),
-                Cell::Ns(key.0.clone().into()),
-            ]);
-            r.hollow = g == 2;
-            r
-        }
-        "persistentvolumes" => {
-            let v = store.of(kind).get(key)?;
-            let claim = &v["spec"]["claimRef"];
-            rv(t::ok(), &key.1, None, vec![
-                Cell::mono(js(v, &["spec", "capacity", "storage"]).to_string(), 130.),
-                Cell::mono(js(v, &["spec", "storageClassName"]).to_string(), 110.),
-                Cell::text(js(v, &["status", "phase"]).to_string(), 110.),
-                Cell::mono(format!("{}/{}", js(claim, &["namespace"]), js(claim, &["name"])), 180.),
-            ])
-        }
-        "storageclasses" => {
-            let v = store.of(kind).get(key)?;
-            let default = v["metadata"]["annotations"]["storageclass.kubernetes.io/is-default-class"] == "true";
-            rv(t::ok(), &key.1, Some((if default { "Default".into() } else { String::new() }, t::accent())), vec![
-                Cell::mono(js(v, &["provisioner"]).to_string(), 200.),
-                Cell::text(js(v, &["volumeBindingMode"]).to_string(), 160.),
-                Cell::text(js(v, &["reclaimPolicy"]).to_string(), 80.),
-            ])
+            let ctx = lp::StorageCtx::new(store);
+            let sm = lp::storage(store, &ctx, kind, key, v, Utc::now());
+            let mut cells = Vec::new();
+            match *kind {
+                "persistentvolumeclaims" => {
+                    let fill = lp::claim_fill(v, ctx.usage.get(key));
+                    if v["status"]["phase"].as_str().unwrap_or("Pending") == "Pending" {
+                        cells.push(Cell::text(format!("Asking for {}", lp::fmt_bytes(lp::claim_size(v))), 160.));
+                    } else if let Some((used, size, f)) = fill {
+                        cells.push(Cell::Bar { ready: (f * 100.).round() as i64, desired: 100, color: lp::meter_color(f) });
+                        let used_n = lp::fmt_bytes(used);
+                        let used_n = used_n.rsplit_once(' ').map_or(used_n.clone(), |(n, _)| n.to_string());
+                        cells.push(Cell::mono(format!("{used_n} of {}", lp::fmt_bytes(size)), 96.));
+                    } else {
+                        cells.push(Cell::text(lp::fmt_bytes(lp::claim_size(v)), 160.));
+                    }
+                    cells.push(Cell::mono(v["spec"]["storageClassName"].as_str().unwrap_or("—").to_string(), 112.));
+                    cells.push(Cell::text(lp::used_by_text(ctx.mounts.get(key).map(Vec::as_slice).unwrap_or(&[])), 160.));
+                    cells.push(Cell::Ns(key.0.clone().into()));
+                }
+                "persistentvolumes" => {
+                    cells.push(Cell::text(lp::fmt_bytes(lp::parse_bytes(js(v, &["spec", "capacity", "storage"]))), 160.));
+                    cells.push(Cell::mono(v["spec"]["storageClassName"].as_str().unwrap_or("—").to_string(), 112.));
+                    cells.push(Cell::text(lp::claim_ref(v).map_or("No claim".into(), |c| format!("Bound to {c}")), 160.));
+                    cells.push(Cell::text("", 110.));
+                }
+                _ => {
+                    let n = lp::claims_per_class(store).get(&key.1).copied().unwrap_or(0);
+                    cells.push(Cell::text(js(v, &["provisioner"]).to_string(), 160.));
+                    cells.push(Cell::mono(if v["allowVolumeExpansion"] == true { "Can expand" } else { "Fixed size" }, 112.));
+                    cells.push(Cell::text(format!("{}{}", plural(n, "claim"), if lp::is_default_class(v) { ", default" } else { "" }), 160.));
+                    cells.push(Cell::text("", 110.));
+                }
+            }
+            summary_row(&key.1, &sm, cells)
         }
         "namespaces" => {
             let v = store.of(kind).get(key)?;
-            let apps = store.deployments.keys().filter(|k| k.0 == key.1).count()
-                + store.of("statefulsets").keys().filter(|k| k.0 == key.1).count();
-            let pods = store.pods.keys().filter(|k| k.0 == key.1).count();
-            let deleting = js(v, &["status", "phase"]) == "Terminating";
-            rv(if deleting { t::warn() } else { t::ok() }, &key.1, Some((if deleting { "Deleting".into() } else { String::new() }, t::warn())), vec![
-                Cell::text(plural(apps, "app"), 70.),
-                Cell::text(plural(pods, "pod"), 70.),
-                Cell::text(ago(created(v)).replace(" ago", ""), 50.),
-            ])
+            let (sm, _) = lp::namespace(store, v, Utc::now());
+            let (apps, pods, quota) = lp::ns_counts(store, &key.1);
+            let mut cells = vec![Cell::text(plural(apps, "app"), 80.), Cell::text(plural(pods, "pod"), 80.)];
+            match quota {
+                Some(q) => {
+                    cells.push(Cell::Bar { ready: (q * 100.).round() as i64, desired: 100, color: lp::meter_color(q) });
+                    cells.push(Cell::text(format!("{}% of quota", (q * 100.).round() as i64), 96.));
+                }
+                None => cells.push(Cell::text("No quota", 160.)),
+            }
+            cells.push(Cell::text(crate::model::age(created(v)), 48.));
+            summary_row(&key.1, &sm, cells)
         }
         "certificates" => {
             let v = store.of(kind).get(key)?;
-            let (ok, msg) = cond(v, "Ready").unwrap_or((false, "Not issued yet".into()));
-            let c = if ok { t::ok() } else { t::bad() };
-            let expires = DateTime::parse_from_rfc3339(js(v, &["status", "notAfter"]))
-                .map(|d| format!("Expires in {}d", (d.with_timezone(&Utc) - Utc::now()).num_days()))
-                .unwrap_or_else(|_| "—".into());
-            rv(c, &key.1, Some((if ok { String::new() } else { msg }, c)), vec![
-                Cell::mono(v["spec"]["dnsNames"][0].as_str().unwrap_or_default().to_string(), 200.),
-                Cell::text(js(v, &["spec", "issuerRef", "name"]).to_string(), 140.),
-                Cell::text(expires, 110.),
+            let now = Utc::now();
+            let view = lp::cert_view(store, key, v);
+            let sm = lp::certificate(&view, now);
+            summary_row(&key.1, &sm, vec![
+                Cell::mono(lp::domains_text(&view), 176.),
+                Cell::text(v["spec"]["issuerRef"]["name"].as_str().unwrap_or("—").to_string(), 144.),
+                Cell::colored(lp::days_left_text(&view, now), 96., if sm.group == 0 { t::bad() } else { t::fg2() }),
                 Cell::Ns(key.0.clone().into()),
             ])
         }
@@ -1175,6 +1188,18 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
         }
         _ => rv(t::fg3(), &key.1, None, vec![]),
     })
+}
+
+/// A row whose dot, subtitle and colours come from a health summary
+/// (ResourceRow.tsx): the reason sits under the name in the tone's colour.
+fn summary_row(name: &str, sm: &lp::Summary, cells: Vec<Cell>) -> RowView {
+    RowView {
+        dot: sm.tone.color(),
+        hollow: sm.tone.hollow(),
+        name: name.to_string().into(),
+        sub: sm.reason.clone().filter(|r| !r.is_empty()).map(|r| (r.into(), sm.tone.text())),
+        cells,
+    }
 }
 
 /// Rows on the Issues page.
