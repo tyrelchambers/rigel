@@ -290,6 +290,23 @@ impl GitOps {
         self.open(Dialog::Edit(EditFiles { repo, dep, folder, file: None, file_state: None }), cx);
     }
 
+    /// The Sync sheet from elsewhere (Overview's Pending PRs), before this
+    /// page has rendered for the current context.
+    pub fn sync_now(&mut self, repo: GitSource, dep: GitDeployment, context: String, demo: bool, cx: &mut Context<Self>) {
+        self.set_context(context, demo);
+        self.open_sync(repo, dep, cx);
+    }
+
+    /// A new context drops what was loaded for the old one.
+    fn set_context(&mut self, context: String, demo: bool) {
+        if context != self.context {
+            self.repos = None;
+            self.trees.clear();
+            self.context = context;
+        }
+        self.demo = demo;
+    }
+
     fn open_sync(&mut self, repo: GitSource, dep: GitDeployment, cx: &mut Context<Self>) {
         self.dialog_subs.clear();
         if self.demo {
@@ -563,12 +580,7 @@ impl GitOps {
 
     #[allow(clippy::too_many_arguments)]
     pub fn render_page(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
-        if context != self.context {
-            self.repos = None;
-            self.trees.clear();
-            self.context = context;
-        }
-        self.demo = demo;
+        self.set_context(context, demo);
         let sources = g::sources(store).or_else(|| demo.then(Vec::new));
         let loading = sources.is_none();
         self.sources = sources.clone().unwrap_or_default();

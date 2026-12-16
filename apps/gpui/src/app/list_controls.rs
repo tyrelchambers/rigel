@@ -16,6 +16,8 @@ pub(super) enum ListMenu {
     Group,
     /// The kind or type filter dropdown.
     Pick,
+    /// The ACME pages' state filter dropdown.
+    State,
     /// A row's menu, opened at this window position; true for the drawer's
     /// "…" menu (omitToolbar).
     Row(RowId, Point<Pixels>, bool),
@@ -33,6 +35,7 @@ impl RigelApp {
         let by = self.group_by_of();
         by.hash(&mut h);
         self.pick.get(&self.panel).hash(&mut h);
+        self.state_pick.get(&self.panel).hash(&mut h);
         let mut shut: Vec<&String> = self.collapsed_sections.get(&(self.panel, by)).into_iter().flatten().collect();
         shut.sort();
         shut.hash(&mut h);
@@ -94,6 +97,7 @@ impl RigelApp {
             Act::ShowNamespace => self.ns = Some(key.1.clone()),
             Act::Deployment(d) => self.deployment_act(&key, d, window, cx),
             Act::OpenSite(url) => cx.open_url(&url),
+            Act::Open((kind, key)) => self.go_to(kind, key),
             Act::Edit => {
                 let ns = self.ns.clone();
                 self.pages.config_editors.update(cx, |e, cx| match kind {
@@ -128,6 +132,16 @@ impl RigelApp {
             }));
             out.push(self.dropdown(ListMenu::Pick, "list-pick", label, 176., choices, cx));
         }
+        if let Some((all, options)) = self.panel.state_options() {
+            let current = self.state_pick.get(&self.panel);
+            let label = current.cloned().unwrap_or_else(|| all.to_string());
+            let mut choices = vec![(all.to_string(), current.is_none())];
+            choices.extend(options.into_iter().map(|o| {
+                let on = current == Some(&o);
+                (o, on)
+            }));
+            out.push(self.dropdown(ListMenu::State, "list-state", label, 176., choices, cx));
+        }
         let bys = self.panel.group_bys();
         if bys.len() > 1 {
             let by = self.group_by_of();
@@ -160,6 +174,12 @@ impl RigelApp {
                         match which {
                             ListMenu::Group => {
                                 this.group_by.insert(this.panel, i);
+                            }
+                            ListMenu::State if i == 0 => {
+                                this.state_pick.remove(&this.panel);
+                            }
+                            ListMenu::State => {
+                                this.state_pick.insert(this.panel, value.clone());
                             }
                             _ if i == 0 => {
                                 this.pick.remove(&this.panel);

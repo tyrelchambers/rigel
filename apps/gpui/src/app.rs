@@ -103,6 +103,8 @@ pub struct RigelApp {
     group_by: HashMap<Panel, usize>,
     /// The page's kind or type filter (`Panel::pick_options`).
     pick: HashMap<Panel, String>,
+    /// The page's state filter (`Panel::state_options`).
+    state_pick: HashMap<Panel, String>,
     /// Section titles and row counts when grouped by something other than health.
     sections: Vec<(String, usize)>,
     collapsed_sections: HashMap<(Panel, usize), HashSet<String>>,
@@ -307,6 +309,7 @@ impl RigelApp {
             collapsed: HashMap::new(),
             group_by: HashMap::new(),
             pick: HashMap::new(),
+            state_pick: HashMap::new(),
             sections: Vec::new(),
             collapsed_sections: HashMap::new(),
             list_menu: None,
@@ -399,7 +402,7 @@ impl RigelApp {
         let rows = panels::build(
             self.panel,
             &self.store,
-            &Filter { ns: self.ns.as_deref(), query: &q, sort, desc, pick: self.pick.get(&self.panel).map(String::as_str), by_health: by == 0 },
+            &Filter { ns: self.ns.as_deref(), query: &q, sort, desc, pick: self.pick.get(&self.panel).map(String::as_str), state: self.state_pick.get(&self.panel).map(String::as_str), by_health: by == 0 },
         );
         let ngroups = self.panel.groups().len().max(1);
         let mut counts = vec![0; ngroups];
@@ -483,6 +486,7 @@ impl RigelApp {
         self.cursor = None;
         self.query.clear();
         self.pick.remove(&p);
+        self.state_pick.remove(&p);
         self.list_menu = None;
         self.launcher_open = false;
         self.ns_open = false;
@@ -1599,29 +1603,8 @@ impl RigelApp {
             tabs = tabs.child(div().flex_1()).child(sans(12.).text_color(t::fg2()).child(crate::events::TRAILING));
         }
 
-        let loading = self.panel.kinds().iter().chain(match self.panel {
-            Panel::Deployments => ["deployments"].iter(),
-            Panel::Pods => ["pods"].iter(),
-            Panel::Nodes => ["nodes"].iter(),
-            Panel::Events => ["events"].iter(),
-            _ => [].iter(),
-        });
-        let mut status: Option<String> = None;
-        for k in loading {
-            match self.store.status.get(k).map(String::as_str) {
-                Some("live") => {}
-                Some("not installed") if self.panel == Panel::Certificates => {
-                    status = Some("No certificates found. cert-manager may not be installed.".into())
-                }
-                Some("not installed") if self.panel == Panel::Databases => {}
-                Some("not installed") if self.panel == Panel::Backups => {}
-                Some(s) => status = Some(format!("{k}: {s}")),
-                _ if status.is_none() && !self.store.raw.contains_key(k) && !self.store.status.contains_key(k) && !self.source.demo => {
-                    status = Some("Loading…".into())
-                }
-                _ => {}
-            }
-        }
+        let status = crate::list_empty::status(self.panel, &self.store, self.source.demo);
+        let filtered = !self.query.is_empty() || self.pick.contains_key(&self.panel) || self.state_pick.contains_key(&self.panel) || self.tab.is_some();
 
         let body: AnyElement = if self.items.is_empty() && self.panel == Panel::Databases && status.is_none() {
             self.databases_empty()
@@ -1631,11 +1614,9 @@ impl RigelApp {
             div()
                 .p(px(20.))
                 .child(sans(12.).text_color(t::fg2()).child(match (self.panel, status) {
-                    (Panel::Pods, Some(s)) if s == "Loading…" => "Loading pods…".to_string(),
                     (_, Some(s)) => s,
                     (Panel::Pods, None) => crate::pods::empty_text(&self.store, self.ns.as_deref()).to_string(),
-                    _ if self.query.is_empty() => format!("No {} found.", info.title.to_lowercase()),
-                    _ => "Nothing matches.".into(),
+                    _ => crate::list_empty::empty_text(self.panel, filtered),
                 }))
                 .into_any_element()
         } else {
@@ -1922,18 +1903,8 @@ impl RigelApp {
         // Node overview: CPU and memory per node, or why it's empty.
         let mut nodes = div().flex().flex_col().gap(px(10.));
         if s.node_usage.is_empty() {
-            nodes = nodes.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.))
-                    .py(px(28.))
-                    .child(div().w(px(28.)).h(px(1.)).bg(t::border_strong()))
-                    .child(sans(12.).text_color(t::fg2()).child(
-                        if self.source.demo { "Waiting for the first metrics sample…" } else { "Live node metrics aren't available. Install metrics-server to see CPU and memory." },
-                    )),
-            );
+            let available = s.has_metrics || self.source.demo;
+            nodes = nodes.child(self.pages.overview.update(cx, |o, cx| o.metrics_empty(available, cx)));
         } else {
             for n in s.nodes.values().take(16) {
                 let (cpu, mem) = s.node_usage.get(&n.name).copied().unwrap_or_default();
@@ -1969,7 +1940,13 @@ impl RigelApp {
         if warnings.is_empty() {
             warn_list = warn_list.child(sans(12.).text_color(t::fg2()).child("No warning events."));
         }
-        for e in warnings.iter().take(8) {
+        let shown_warnings: Vec<&crate::model::Event> = warnings.iter().take(8).copied().collect();
+        let investigate_recent = (!shown_warnings.is_empty()).then(|| {
+            let prompt = crate::overview_tools::warning_prompt(&shown_warnings);
+            ui::button("ov-warn-recent", Some("sparkles"), "Investigate recent").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx))).into_any_element()
+        });
+        for (i, e) in shown_warnings.iter().enumerate() {
+            let prompt = crate::overview_tools::warning_prompt(&[e]);
             warn_list = warn_list.child(
                 div()
                     .flex()
@@ -1979,7 +1956,8 @@ impl RigelApp {
                     .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::warn()).w(px(130.)).truncate().child(e.reason.clone()))
                     .child(mono(11.).w(px(240.)).truncate().child(e.object.clone()))
                     .child(sans(12.).text_color(t::fg2()).flex_1().truncate().child(e.message.clone()))
-                    .child(sans(11.).text_color(t::fg3()).child(ago(e.last))),
+                    .child(sans(11.).text_color(t::fg3()).child(ago(e.last)))
+                    .child(ui::button(("ov-warn-inv", i), None, "Investigate").on_click(cx.listener(move |this, _, _, cx| this.ask_rigel(prompt.clone(), cx)))),
             );
         }
 
@@ -1988,6 +1966,9 @@ impl RigelApp {
             r.sync(&ctx, demo, cx);
             r.render_card(cx)
         });
+        let store = &self.store;
+        let prs_card = self.pages.overview.update(cx, |o, cx| o.prs_card(store, &ctx, demo, cx));
+        let header_actions = self.pages.overview.update(cx, |o, cx| o.header_actions(cx));
         let groups = crate::issues::roll_up(&self.pages.issues_page.update(cx, |p, cx| p.live(s, ns.as_ref(), &ctx, demo, cx)));
         let mut issue_list = div().flex().flex_col().gap(px(4.));
         if groups.is_empty() {
@@ -2032,7 +2013,7 @@ impl RigelApp {
             .flex()
             .flex_col()
             .size_full()
-            .child(self.page_header("Overview", None))
+            .child(self.page_header("Overview", None).child(header_actions))
             .child(
                 div().id("overview-scroll").flex_1().overflow_y_scroll().child(
                     div()
@@ -2043,10 +2024,11 @@ impl RigelApp {
                         .px(px(24.))
                         .pb(px(24.))
                         .child(strip)
-                        .child(card("server", "Needs attention", None, issue_list))
-                        .child(card("server", "Node overview", None, nodes))
-                        .child(card("triangle-alert", "Recent warnings", Some("Last hour"), warn_list))
-                        .child(recent_card),
+                        .child(card("server", "Needs attention", None, None, issue_list))
+                        .child(card("server", "Node overview", None, None, nodes))
+                        .child(card("triangle-alert", "Recent warnings", investigate_recent, Some("Last hour"), warn_list))
+                        .child(recent_card)
+                        .child(prs_card),
                 ),
             )
             .into_any_element()
@@ -2175,7 +2157,7 @@ fn render_cell(cell: Cell) -> AnyElement {
     }
 }
 
-fn card(ic: &'static str, title: &'static str, chip: Option<&'static str>, body: gpui::Div) -> gpui::Div {
+fn card(ic: &'static str, title: &'static str, action: Option<AnyElement>, chip: Option<&'static str>, body: gpui::Div) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -2202,6 +2184,7 @@ fn card(ic: &'static str, title: &'static str, chip: Option<&'static str>, body:
                 )
                 .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().flex_1())
+                .children(action)
                 .children(chip.map(|c| {
                     div()
                         .flex()

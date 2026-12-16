@@ -70,6 +70,8 @@ pub struct RightSizing {
     collapsed: HashSet<String>,
     pub selected: Option<String>,
     menu_open: bool,
+    /// A row's "…" menu: the workload's key and where it opened.
+    row_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     margins: Option<MarginsDialog>,
     install: Option<InstallDialog>,
     remove: Option<RemoveDialog>,
@@ -136,6 +138,7 @@ impl RightSizing {
             collapsed: HashSet::new(),
             selected: None,
             menu_open: false,
+            row_menu: None,
             margins: None,
             install: None,
             remove: None,
@@ -157,11 +160,11 @@ impl RightSizing {
     }
 
     pub fn has_overlay(&self) -> bool {
-        self.margins.is_some() || self.install.is_some() || self.remove.is_some() || self.menu_open
+        self.margins.is_some() || self.install.is_some() || self.remove.is_some() || self.menu_open || self.row_menu.is_some()
     }
 
     pub fn escape(&mut self, cx: &mut Context<Self>) {
-        if self.margins.take().is_none() && self.install.take().is_none() && self.remove.take().is_none() && !std::mem::take(&mut self.menu_open) {
+        if self.row_menu.take().is_none() && self.margins.take().is_none() && self.install.take().is_none() && self.remove.take().is_none() && !std::mem::take(&mut self.menu_open) {
             self.selected = None;
         }
         cx.notify();
@@ -337,7 +340,7 @@ impl RightSizing {
                 let warming = !all.is_empty() && all.iter().all(|w| w.containers.iter().all(|c| c.stats.hours < rs::MIN_HOURS));
                 let max_hours = all.iter().map(|w| w.hours()).max().unwrap_or(0);
                 let flavor = u.backend.as_ref().map(|b| b.flavor).unwrap_or("");
-                let list = self.render_list(&shown, all.is_empty(), warming, max_hours, flavor, cx);
+                let list = self.render_list(&shown, store, all.is_empty(), warming, max_hours, flavor, cx);
                 div()
                     .flex()
                     .flex_col()
@@ -355,6 +358,7 @@ impl RightSizing {
             }
         };
         let overlay = self.render_overlay(&context, cx);
+        let row_menu = self.render_row_menu(&all, store, cx);
         let drawer = selected.filter(|_| self.usage.as_ref().is_some_and(|u| u.available)).map(|w| self.render_drawer(&w, store, cx));
         let drawer = self.slide.wrap("rs", drawer);
         div()
@@ -366,7 +370,42 @@ impl RightSizing {
             .child(body)
             .children(drawer)
             .children(overlay)
+            .children(row_menu)
             .into_any_element()
+    }
+
+    fn run_row_act(&mut self, act: RowAct, cx: &mut Context<Self>) {
+        self.row_menu = None;
+        match act {
+            RowAct::Emit(ev) => cx.emit(ev),
+            RowAct::Margins(w) => self.open_margins(&w, cx),
+        }
+        cx.notify();
+    }
+
+    /// The open row "…" menu (rightSizingMenu), at the point it opened from.
+    fn render_row_menu(&self, all: &[Workload], store: &Store, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (key, at) = self.row_menu.as_ref()?;
+        let w = all.iter().find(|w| &w.key() == key)?;
+        let mut menu = ui::menu_box("rs-row-menu", 200.).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.row_menu = None;
+            cx.notify();
+        }));
+        for (gi, group) in row_menu(w, store).menu.into_iter().enumerate() {
+            if gi > 0 {
+                menu = menu.child(ui::menu_separator());
+            }
+            for (ei, (ic, label, act)) in group.into_iter().enumerate() {
+                menu = menu.child(ui::menu_item(("rs-mi", gi * 16 + ei), Some(ic), label, false, false).on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.run_row_act(act.clone(), cx);
+                    }),
+                ));
+            }
+        }
+        Some(gpui::deferred(gpui::anchored().position(*at).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(2).into_any_element())
     }
 
     fn render_header(&self, header: gpui::Div, count: usize, context: &str, cx: &mut Context<Self>) -> gpui::Div {
@@ -515,7 +554,7 @@ impl RightSizing {
             .into_any_element()
     }
 
-    fn render_list(&self, shown: &[&Workload], none_here: bool, warming: bool, max_hours: i64, flavor: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(&self, shown: &[&Workload], store: &Store, none_here: bool, warming: bool, max_hours: i64, flavor: &str, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().id("rs-list").flex_1().min_w(px(0.)).overflow_y_scroll().flex().flex_col().pb(px(20.));
         if warming {
             list = list.child(
@@ -590,7 +629,7 @@ impl RightSizing {
             if !collapsed {
                 let mut rows = div().flex().flex_col().px(px(7.)).py(px(4.)).border_x_1().border_b_1().border_color(t::border()).rounded_b(px(8.4));
                 for w in ws {
-                    rows = rows.child(self.render_row(w, narrow, cx));
+                    rows = rows.child(self.render_row(w, store, narrow, cx));
                 }
                 sec = sec.child(rows);
             }
@@ -599,8 +638,26 @@ impl RightSizing {
         list.into_any_element()
     }
 
-    fn render_row(&self, w: &Workload, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_row(&self, w: &Workload, store: &Store, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let key = w.key();
+        let group = gpui::SharedString::from(format!("rs-g-{key}"));
+        let menu = row_menu(w, store);
+        let menu_open = self.row_menu.as_ref().is_some_and(|(k, _)| *k == key);
+        let mut actions = div().flex().flex_none().items_center().opacity(if menu_open { 1. } else { 0. }).group_hover(group.clone(), |s| s.opacity(1.));
+        for (qi, (ic, _label, act)) in menu.quick.into_iter().enumerate() {
+            actions = actions.child(ui::icon_button(gpui::SharedString::from(format!("rs-q-{key}-{qi}")), ic, 24., t::fg2()).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.run_row_act(act.clone(), cx);
+            })));
+        }
+        let menu_key = key.clone();
+        actions = actions.child(ui::icon_button(gpui::SharedString::from(format!("rs-m-{key}")), "ellipsis", 24., t::fg2()).on_click(cx.listener(
+            move |this, ev: &gpui::ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.row_menu = if this.row_menu.as_ref().is_some_and(|(k, _)| *k == menu_key) { None } else { Some((menu_key.clone(), ev.position())) };
+                cx.notify();
+            },
+        )));
         let selected = self.selected.as_ref() == Some(&key);
         let color = verdict_color(w.worst);
         let (status, reason) = rs::summary(w);
@@ -651,6 +708,8 @@ impl RightSizing {
                     .child(sans(12.).w(px(80.)).flex_none().text_color(t::fg2()).child(w.kind_label()))
             })
             .child(div().w(px(100.)).flex_none().overflow_hidden().child(ns_pill(w.namespace.clone())))
+            .child(actions)
+            .group(group)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = if this.selected.as_ref() == Some(&key) { None } else { Some(key.clone()) };
                 this.raw_open = false;
@@ -1384,6 +1443,39 @@ impl RightSizing {
 }
 
 // ── small pieces ────────────────────────────────────────────────────────────
+
+/// What a row's quick action or menu entry does.
+#[derive(Clone)]
+enum RowAct {
+    Emit(RightSizingEvent),
+    Margins(Workload),
+}
+
+struct RowMenu {
+    quick: Vec<(&'static str, String, RowAct)>,
+    menu: Vec<Vec<(&'static str, String, RowAct)>>,
+}
+
+/// RightSizingRow's quick action (Apply suggestion, or Open pull request for a
+/// GitOps-linked workload, when its only container has a change) and
+/// rightSizingMenu: Ask Rigel, the same apply, then Safety margin, Edit YAML
+/// and View YAML.
+fn row_menu(w: &Workload, store: &Store) -> RowMenu {
+    let sole = (w.containers.len() == 1 && !w.containers[0].changes.is_empty()).then(|| &w.containers[0]);
+    let label = if w.linked_source.is_some() { "Open pull request" } else { "Apply suggestion" };
+    let apply = sole.map(|c| RowAct::Emit(RightSizingEvent::Confirm(rs::apply_action(w, c, store))));
+    let yaml = |editable: bool| crate::yaml_sheet::YamlTarget { editable, ..crate::yaml_sheet::YamlTarget::view(w.kind, &w.name, Some(&w.namespace)) };
+    let mut menu = vec![vec![("sparkles", "Ask Rigel".to_string(), RowAct::Emit(RightSizingEvent::AskRigel(rs::ask_prompt(w))))]];
+    if let Some(a) = apply.clone() {
+        menu.push(vec![("check", format!("{label}…"), a)]);
+    }
+    menu.push(vec![
+        ("sliders-horizontal", "Safety margin…".to_string(), RowAct::Margins(w.clone())),
+        ("file-code", "Edit YAML…".to_string(), RowAct::Emit(RightSizingEvent::Yaml(yaml(true)))),
+        ("eye", "View YAML…".to_string(), RowAct::Emit(RightSizingEvent::Yaml(yaml(false)))),
+    ]);
+    RowMenu { quick: apply.map(|a| ("check", label.to_string(), a)).into_iter().collect(), menu }
+}
 
 pub fn verdict_color(v: Verdict) -> Rgba {
     match v {

@@ -141,7 +141,8 @@ impl Panel {
     /// Kinds this page needs watched.
     pub fn kinds(self) -> &'static [Kind] {
         match self {
-            Panel::Overview => &["clusters.postgresql.cnpg.io", "statefulsets"],
+            // configmaps: the Pending PRs card's ledger and the agent's state.
+            Panel::Overview => &["clusters.postgresql.cnpg.io", "statefulsets", "configmaps"],
             Panel::Issues => &[
                 "statefulsets",
                 "daemonsets",
@@ -205,6 +206,9 @@ impl Panel {
             Panel::Storage => &["Most full", "Largest", "Name"],
             Panel::Namespaces => &["Name", "Most pods", "Closest to quota", "Newest"],
             Panel::Certificates => &["Expires soonest", "Name", "Namespace"],
+            Panel::Connectivity => &["Name", "Namespace"],
+            Panel::Orders => &["Namespace", "Name", "State", "Age"],
+            Panel::Challenges => &["Namespace", "Name", "State", "Type", "Age"],
             _ => &["Name", "Age"],
         }
     }
@@ -262,8 +266,14 @@ impl Panel {
                 types.dedup();
                 Some(("All types", types))
             }
+            Panel::Challenges => Some(("All types", vec!["HTTP-01".into(), "DNS-01".into()])),
             _ => None,
         }
+    }
+
+    /// The ACME pages' state filter, after `pick_options` in the header.
+    pub fn state_options(self) -> Option<(&'static str, Vec<String>)> {
+        matches!(self, Panel::Orders | Panel::Challenges).then(|| ("All states", ACME_STATES.iter().map(|s| s.to_string()).collect()))
     }
 
     /// The sort a page opens with (an index into `sorts`).
@@ -346,6 +356,8 @@ pub struct Filter<'a> {
     pub desc: bool,
     /// The page's pick_options choice (a workload kind, a secret type).
     pub pick: Option<&'a str>,
+    /// The page's `state_options` choice (an ACME state bucket).
+    pub state: Option<&'a str>,
     /// Order rows by health group first; off when sections group them instead.
     pub by_health: bool,
 }
@@ -688,32 +700,56 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Connectivity => {
-            for fl in crate::connectivity::flows(store).iter() {
+            // Pushed in sort order (Name: the flow's host or service; Namespace).
+            let flows = crate::connectivity::flows(store);
+            let mut shown: Vec<(String, &crate::connectivity::Flow)> = Vec::new();
+            for fl in flows.iter() {
                 let mut fields: Vec<&str> = vec![&fl.service, &fl.namespace];
                 fields.extend(fl.hosts.iter().map(String::as_str));
                 fields.extend(fl.ingresses.iter().map(String::as_str));
                 fields.extend(fl.pods.iter().map(|p| p.name.as_str()));
                 if f.ns_ok(&fl.namespace) && f.text_ok(&fields) {
-                    push(fl.group(), (crate::connectivity::KIND, (fl.namespace.clone(), fl.service.clone())), None, 0.0);
+                    shown.push((fl.name(), fl));
                 }
             }
-        }
-        Panel::Orders => {
-            for (k, v) in store.of("orders") {
-                let cert = order_certificate(store, v).unwrap_or_default();
-                let state = js(v, &["status", "state"]);
-                if f.ns_ok(&k.0) && f.text_ok(&[&k.1, &k.0, &cert, state, js(v, &["status", "reason"])]) {
-                    push(acme_group(state), ("orders", k.clone()), created(v), 0.0);
-                }
+            if f.sort == 1 {
+                shown.sort_by(|a, b| a.1.namespace.cmp(&b.1.namespace).then(a.0.cmp(&b.0)));
+            } else {
+                shown.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+            for (_, fl) in shown {
+                push(fl.group(), (crate::connectivity::KIND, (fl.namespace.clone(), fl.service.clone())), None, 0.0);
             }
         }
-        Panel::Challenges => {
-            for (k, v) in store.of("challenges") {
+        Panel::Orders | Panel::Challenges => {
+            // Pushed in sort order (orderSortOptions / challengeSortOptions).
+            let kind = if panel == Panel::Orders { "orders" } else { "challenges" };
+            let mut shown: Vec<(&Key, &Value)> = Vec::new();
+            for (k, v) in store.of(kind) {
                 let state = js(v, &["status", "state"]);
-                let fields = [k.1.as_str(), &k.0, js(v, &["spec", "dnsName"]), js(v, &["spec", "type"]), state, js(v, &["status", "reason"])];
-                if f.ns_ok(&k.0) && f.text_ok(&fields) {
-                    push(acme_group(state), ("challenges", k.clone()), created(v), 0.0);
+                let typ = js(v, &["spec", "type"]);
+                let ok = if panel == Panel::Orders {
+                    let cert = order_certificate(store, v).unwrap_or_default();
+                    f.text_ok(&[&k.1, &k.0, &cert, state, js(v, &["status", "reason"])])
+                } else {
+                    f.text_ok(&[k.1.as_str(), &k.0, js(v, &["spec", "dnsName"]), typ, state, js(v, &["status", "reason"])])
+                };
+                let type_ok = f.pick.is_none_or(|p| p.eq_ignore_ascii_case(typ));
+                if f.ns_ok(&k.0) && ok && type_ok && acme_state_ok(state, f.state) {
+                    shown.push((k, v));
                 }
+            }
+            let by_name = |a: &(&Key, &Value), b: &(&Key, &Value)| a.0.1.cmp(&b.0.1);
+            let sort = if panel == Panel::Orders && f.sort == 3 { 4 } else { f.sort };
+            match sort {
+                0 => shown.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(by_name(a, b))),
+                1 => shown.sort_by(by_name),
+                2 => shown.sort_by(|a, b| js(a.1, &["status", "state"]).cmp(js(b.1, &["status", "state"])).then(by_name(a, b))),
+                3 => shown.sort_by(|a, b| js(a.1, &["spec", "type"]).cmp(js(b.1, &["spec", "type"])).then(by_name(a, b))),
+                _ => shown.sort_by(|a, b| created(a.1).cmp(&created(b.1)).then(by_name(a, b))),
+            }
+            for (k, v) in shown {
+                push(acme_group(js(v, &["status", "state"])), (kind, k.clone()), created(v), 0.0);
             }
         }
         Panel::Backups => {
@@ -757,7 +793,7 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
     let by_ns = |a: &Entry, b: &Entry| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1));
     match (panel, f.sort) {
         // Already in order.
-        (Panel::Pods, _) => {}
+        (Panel::Pods | Panel::Connectivity | Panel::Orders | Panel::Challenges, _) => {}
         // deploymentSortOptions: Namespace, Name, then ascending metrics.
         (Panel::Deployments, 0) => rows.sort_by(by_ns),
         (Panel::Deployments, 1) => rows.sort_by(by_name),
@@ -1186,6 +1222,21 @@ pub fn human_bytes(n: usize) -> String {
 
 /// Failed (invalid, errored, expired), In progress (pending, processing,
 /// ready, or no state yet), Valid.
+/// The ACME pages' state filter choices and the raw states in each.
+pub const ACME_STATES: [&str; 3] = ["Active", "Failed", "Valid"];
+
+/// matchesAcmeState: a state is in the chosen bucket (None = all states).
+pub fn acme_state_ok(state: &str, filter: Option<&str>) -> bool {
+    let bucket: &[&str] = match filter {
+        None => return true,
+        Some("Active") => &["pending", "processing", "ready"],
+        Some("Failed") => &["invalid", "errored", "expired"],
+        Some("Valid") => &["valid"],
+        Some(_) => &[],
+    };
+    bucket.contains(&state.to_lowercase().as_str())
+}
+
 pub fn acme_group(state: &str) -> usize {
     match state.to_lowercase().as_str() {
         "invalid" | "errored" | "expired" => 0,
@@ -1259,5 +1310,28 @@ mod acme_tests {
         let child = serde_json::json!({"metadata": {"ownerReferences": [{"uid": "u1"}]}});
         assert!(owned_by(&child, &owner));
         assert!(!owned_by(&owner, &child));
+    }
+
+    #[test]
+    fn acme_filters_and_sorts() {
+        let mut store = Store::default();
+        let ch = |ns: &str, name: &str, typ: &str, state: &str, at: &str| {
+            serde_json::json!({"metadata": {"name": name, "namespace": ns, "creationTimestamp": at}, "spec": {"type": typ}, "status": {"state": state}})
+        };
+        let m = store.raw.entry("challenges").or_default();
+        m.insert(("b".into(), "c1".into()), ch("b", "c1", "HTTP-01", "pending", "2026-01-02T00:00:00Z"));
+        m.insert(("a".into(), "c2".into()), ch("a", "c2", "DNS-01", "invalid", "2026-01-01T00:00:00Z"));
+        m.insert(("a".into(), "c3".into()), ch("a", "c3", "HTTP-01", "valid", "2026-01-03T00:00:00Z"));
+        let names = |sort: usize, pick: Option<&str>, state: Option<&str>| -> Vec<String> {
+            let f = Filter { ns: None, query: "", sort, desc: false, pick, state, by_health: false };
+            build(Panel::Challenges, &store, &f).into_iter().map(|(_, id)| id.1.1).collect()
+        };
+        assert_eq!(names(0, None, None), ["c2", "c3", "c1"]);
+        assert_eq!(names(3, None, None), ["c2", "c1", "c3"]);
+        assert_eq!(names(4, None, None), ["c2", "c1", "c3"]);
+        assert_eq!(names(0, Some("HTTP-01"), None), ["c3", "c1"]);
+        assert_eq!(names(0, None, Some("Active")), ["c1"]);
+        assert_eq!(names(0, None, Some("Failed")), ["c2"]);
+        assert!(acme_state_ok("Ready", Some("Active")) && !acme_state_ok("", Some("Valid")) && acme_state_ok("", None));
     }
 }
