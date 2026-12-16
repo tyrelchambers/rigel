@@ -71,6 +71,9 @@ const READ_ONLY_ALLOWLIST: [&str; 25] = [
     "Bash(cat *)",
 ];
 
+/// Claude Code tools that schedule or wait outside the turn (see build_args).
+const SCHEDULER_TOOLS: [&str; 6] = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "Monitor"];
+
 /// One turn's options (`RunClaudeOpts`), shared by every runner.
 #[derive(Debug, Clone, Default)]
 pub struct TurnOpts {
@@ -264,6 +267,11 @@ pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
     argv.push("--append-system-prompt".into());
     argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts));
     argv.extend(["--disallowedTools".into(), "AskUserQuestion".into()]);
+    // Claude Code's own schedulers and background waits die with this run or
+    // stay invisible to Rigel; long waits go through a ```watch block instead.
+    for t in SCHEDULER_TOOLS {
+        argv.extend(["--disallowedTools".into(), t.into()]);
+    }
     argv.extend(["--settings".into(), hook_settings()]);
     // Load only the MCP servers Rigel passes (none), not the user's personal
     // Claude Code config: Rigel's assistant never uses them, and each turn
@@ -495,6 +503,11 @@ mod tests {
         assert!(a.iter().any(|x| x == "Bash(kubectl --context prod get *)"));
         assert!(a.iter().any(|x| x.contains("--pretooluse-hook")));
         assert!(a.iter().any(|x| x == "--strict-mcp-config"));
+        for t in ["CronCreate", "ScheduleWakeup"] {
+            assert!(a.windows(2).any(|w| w[0] == "--disallowedTools" && w[1] == t), "{t}");
+        }
+        let sys = &a[a.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
+        assert!(sys.contains("```watch") && sys.contains("WATCHING SOMETHING OVER TIME"));
         for t in ["Skill", "Bash(rigel-audit *)", "Bash(rigel-pr *)"] {
             assert!(a.windows(2).any(|w| w[0] == "--allowedTools" && w[1] == t), "{t}");
         }
