@@ -33,6 +33,8 @@ mod purge;
 mod rbac;
 mod rbac_page;
 mod rbac_policy;
+mod assistant_permissions;
+mod image_updates;
 mod repo_fix;
 mod settings_page;
 mod accounts;

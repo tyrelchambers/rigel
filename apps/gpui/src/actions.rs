@@ -88,6 +88,10 @@ pub struct Action {
     /// ui:expandClaim: the claim's current size in bytes (it can only grow).
     #[serde(skip)]
     pub current_bytes: Option<i64>,
+    /// Run against this kubeconfig context instead of the active one (set by
+    /// pages that write to several clusters, never by chat blocks).
+    #[serde(skip)]
+    pub target_context: Option<String>,
 }
 
 const ALWAYS_DESTRUCTIVE: &[&str] = &["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "ui:helmUninstall"];
@@ -434,6 +438,7 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
 
 /// The full argv that runs, program first.
 pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
+    let context = a.target_context.as_deref().unwrap_or(context);
     match a.kind.as_str() {
         "ui:helmRollback" => {
             let rev = a.revision.ok_or("missing revision")?;

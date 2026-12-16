@@ -269,6 +269,7 @@ impl RigelApp {
                 }
                 cx.notify();
             }
+            crate::assistant_page::AssistantEvent::GrantRole(ns) => this.rbac.update(cx, |r, cx| r.open_grant(ns, cx)),
         }));
         let rightsizing = cx.new(crate::rightsizing_page::RightSizing::new);
         subs.push(cx.observe(&rightsizing, |_, _, cx| cx.notify()));
@@ -301,6 +302,10 @@ impl RigelApp {
                 this.navigate(*p);
                 this.select(Some(id.clone()));
                 cx.notify();
+            }
+            crate::rbac_page::RbacEvent::ManageAssistant => {
+                this.navigate(Panel::Assistant);
+                this.assistant.update(cx, |a, cx| a.open_permissions(cx));
             }
         }));
         let config_editors = cx.new(crate::config_editors::ConfigEditors::new);
@@ -987,7 +992,13 @@ impl Render for RigelApp {
                 let header = self.page_header("Assistant", None);
                 let (ctx, demo) = (self.kube_context(), self.is_demo());
                 let store = &self.store;
-                self.assistant.update(cx, |a, cx| a.render_page(store, ctx, demo, header, cx))
+                let page = self.assistant.update(cx, |a, cx| a.render_page(store, ctx, demo, header, cx));
+                // "Grant a role" opens the Access page's binding editor over this page.
+                let ctx = self.kube_context();
+                match self.rbac.update(cx, |r, cx| r.render_binding_overlay(store, ctx, window, cx)) {
+                    Some(o) => div().relative().size_full().child(page).child(o).into_any_element(),
+                    None => page,
+                }
             }
             Panel::Compose => {
                 let header = self.page_title("Migrate from Compose", None);

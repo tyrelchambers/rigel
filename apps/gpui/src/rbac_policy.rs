@@ -3,7 +3,6 @@
 //! capabilities that toggle groups of cells, and the ClusterRole rules the
 //! policy renders to. Roles/bindings are deliberately not representable, so
 //! the assistant can never be granted the ability to escalate itself.
-#![allow(dead_code)]
 
 use std::collections::BTreeSet;
 
