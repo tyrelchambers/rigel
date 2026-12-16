@@ -61,15 +61,6 @@ impl RigelApp {
         self.navigate(Panel::Logs);
     }
 
-    /// Whether a running port-forward targets this service (the row's badge).
-    pub(super) fn forwarding(&self, key: &Key, cx: &App) -> bool {
-        let Some(v) = self.store.of("services").get(key) else { return false };
-        let fw = self.forwards.read(cx);
-        v["spec"]["ports"].as_array().into_iter().flatten().filter_map(|p| p["port"].as_u64()).any(|port| {
-            fw.find(&key.0, "svc", &key.1, port as u16).is_some_and(|f| f.status == FwdStatus::Running)
-        })
-    }
-
     fn run_row_act(&mut self, id: RowId, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         self.list_menu = None;
         let (kind, key) = id.clone();

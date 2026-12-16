@@ -24,9 +24,9 @@ use crate::actions::{self, Action};
 use crate::chat::{ChatPane, ChatPaneEvent, MentionCandidate, MentionKind};
 use crate::input::{InputEvent, TextInput};
 use crate::logs_page::LogsPage;
-use crate::forwards::{Forwards, Status as FwdStatus};
+use crate::forwards::Forwards;
 use crate::model::{Key, age, split_image};
-use crate::panels::{self, Cell, Filter, Panel, RowId, RowView, js};
+use crate::panels::{self, Cell, Filter, Panel, RowId, RowView};
 use crate::source::{LogTail, Source, Tx, Update};
 use crate::store::Store;
 use crate::theme::{self as t};
@@ -656,7 +656,7 @@ impl RigelApp {
         if self.page_keys(key, cx) {
             return;
         }
-        if self.confirm.is_none() && self.forwards.read(cx).dialog.is_some() {
+        if self.confirm.is_none() && self.forwards.read(cx).dialog_open() {
             if key == "escape" {
                 self.close_forward_dialog(window, cx);
             }
@@ -901,7 +901,7 @@ impl Render for RigelApp {
         if let Some(o) = self.pages.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
             root = root.child(o);
         }
-        if let Some(o) = self.render_forward_dialog(cx) {
+        if let Some(o) = self.render_forward_dialog(window, cx) {
             root = root.child(o);
         }
         if let Some(c) = &self.confirm {
@@ -1664,12 +1664,14 @@ impl RigelApp {
             .pb(px(20.))
             .into_any_element()
         };
+        let forwards_card = if self.panel == Panel::Services { self.forwards.update(cx, |f, cx| f.render_card(cx)) } else { None };
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(header)
             .child(tabs)
+            .children(forwards_card.map(|c| div().flex_none().px(px(20.)).pt(px(20.)).pb(px(2.)).child(c)))
             .child(body)
             .children(self.render_row_menu(cx))
             .into_any_element()
@@ -1740,7 +1742,7 @@ impl RigelApp {
                 let cursor = self.cursor == Some(ix);
                 let group = SharedString::from(format!("list-row-{ix}"));
                 let quick = self.row_quick_actions(ix, &id, group.clone(), cx);
-                let badge = (id.0 == "services" && self.forwarding(&id.1, cx)).then(|| icon("arrow-right-left", 12., t::accent()).into_any_element());
+                let badge = (id.0 == "services" && self.forwards.read(cx).forwarding(&id.1.0, &id.1.1)).then(|| crate::forwards::badge().into_any_element());
                 let menu_id = id.clone();
                 let inner = div()
                     .id(("r", ix))

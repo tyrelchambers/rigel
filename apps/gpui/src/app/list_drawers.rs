@@ -920,7 +920,8 @@ impl RigelApp {
             .child(self.view_yaml_button("services", key, cx))
             .child(self.confirm_button("svc-delete", "trash-2", "Delete", delete, cx));
 
-        let mut body: Vec<AnyElement> = vec![self.render_forward_ports(key, v, cx)];
+        let (ctx, demo) = (self.kube_context(), self.is_demo());
+        let mut body: Vec<AnyElement> = self.forwards.update(cx, |f, cx| f.render_drawer_sections(v, ns, name, &ctx, demo, cx));
         if let Some(pods) = view.pods.as_ref().filter(|p| !p.is_empty()) {
             let header = div()
                 .flex()

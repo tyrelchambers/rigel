@@ -91,53 +91,9 @@ impl RigelApp {
             parts.body = parts.body.child(section("Details", details));
         }
         if other == "services" {
-            parts.body = parts.body.child(self.render_forward_ports(key, v, cx));
+            let (ctx, demo) = (self.kube_context(), self.is_demo());
+            parts.body = parts.body.children(self.forwards.update(cx, |f, cx| f.render_drawer_sections(v, &key.0, &key.1, &ctx, demo, cx)));
         }
         self.finish_drawer(other, key, parts, cx)
-    }
-
-    pub(in crate::app) fn render_forward_ports(&self, key: &Key, v: &serde_json::Value, cx: &mut Context<Self>) -> AnyElement {
-        let fw = self.forwards.read(cx);
-        let mut rows = div().flex().flex_col().gap(px(8.));
-        let ports = v["spec"]["ports"].as_array().cloned().unwrap_or_default();
-        if ports.is_empty() || js(v, &["spec", "type"]) == "ExternalName" {
-            rows = rows.child(sans(12.).text_color(t::fg3()).child("No ports to forward."));
-        }
-        for (i, p) in ports.iter().enumerate() {
-            let Some(port) = p["port"].as_u64().map(|x| x as u16) else { continue };
-            let label = format!("{}{}/{}", p["name"].as_str().map(|n| format!("{n} · ")).unwrap_or_default(), port, p["protocol"].as_str().unwrap_or("TCP"));
-            let active = fw.find(&key.0, "svc", &key.1, port);
-            let mut row = div().flex().items_center().gap(px(10.)).min_h(px(30.)).child(mono(12.).flex_1().truncate().child(label));
-            match active {
-                Some(f) => {
-                    let (id, url) = (f.id, f.url());
-                    let (color, text) = match &f.status {
-                        FwdStatus::Starting => (t::warn(), format!("starting on :{}", f.local)),
-                        FwdStatus::Running => (t::ok(), format!("localhost:{}", f.local)),
-                        FwdStatus::Failed(e) => (t::bad(), e.clone()),
-                    };
-                    row = row
-                        .child(dot(color, false).size(px(6.)))
-                        .child(mono(11.5).max_w(px(180.)).truncate().text_color(color).child(text))
-                        .when(f.status == FwdStatus::Running, |d| {
-                            d.child(ui::button(SharedString::from(format!("open-{i}")), Some("globe"), "Open").on_click(move |_, _, cx| cx.open_url(&url)))
-                        })
-                        .child(ui::button(SharedString::from(format!("stop-{i}")), None, if matches!(f.status, FwdStatus::Failed(_)) { "Dismiss" } else { "Stop" }).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.forwards.update(cx, |f, cx| f.stop(id, cx));
-                            },
-                        )));
-                }
-                None => {
-                    let target = crate::forwards::Target { namespace: key.0.clone(), kind: "svc", name: key.1.clone(), remote: port };
-                    row = row.child(
-                        ui::button(SharedString::from(format!("fwd-{i}")), Some("arrow-right-left"), "Forward")
-                            .on_click(cx.listener(move |this, _, window, cx| this.open_forward_dialog(target.clone(), window, cx))),
-                    );
-                }
-            }
-            rows = rows.child(row);
-        }
-        section("Port-forward", rows).into_any_element()
     }
 }

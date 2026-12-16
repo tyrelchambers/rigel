@@ -203,7 +203,11 @@ impl RigelApp {
                 if let (Some(c), false) = (conn, self.source.demo) {
                     let ctx = self.kube_context();
                     let (ns, kind, name, port) = (c.namespace.clone(), c.target_kind, c.target.clone(), c.port);
-                    self.forwards.update(cx, |f, cx| f.start(&ctx, &ns, kind, &name, port, None, cx));
+                    let target = crate::forwards::Target { namespace: ns, kind, name, remote: port };
+                    // A failure to spawn kubectl shows nowhere here; the row stays "Port-forward".
+                    self.forwards.update(cx, |f, cx| {
+                        let _ = f.start(&ctx, false, &target, None, cx);
+                    });
                 }
             }
             DbAction::CopyDsn => {
