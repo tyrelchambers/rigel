@@ -23,6 +23,8 @@ use crate::{
 pub enum RightSizingEvent {
     Confirm(Action),
     AskRigel(String),
+    /// Open a row on another page (the workload itself).
+    Open(crate::panels::Panel, crate::panels::RowId),
 }
 
 const REFRESH: Duration = Duration::from_secs(120);
@@ -67,6 +69,12 @@ pub struct RightSizing {
     margins: Option<MarginsDialog>,
     install: Option<InstallDialog>,
     copied: Option<String>,
+    /// The drawer's Raw spec section is expanded.
+    raw_open: bool,
+    /// The workload's object from the API server, for Raw spec: (key, json or error).
+    raw_spec: Option<(String, Result<serde_json::Value, String>)>,
+    last_context: String,
+    drawer_scroll: gpui::ScrollHandle,
     // data
     choice: Option<Backend>,
     backends: Vec<Backend>,
@@ -125,6 +133,10 @@ impl RightSizing {
             margins: None,
             install: None,
             copied: None,
+            raw_open: false,
+            raw_spec: None,
+            last_context: String::new(),
+            drawer_scroll: gpui::ScrollHandle::new(),
             choice: None,
             backends: Vec::new(),
             usage: None,
@@ -284,6 +296,7 @@ impl RightSizing {
 
     pub fn render_page(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_loaded(&context, ns.as_ref(), demo, cx);
+        self.last_context = context.clone();
         let all = self.workloads(store, ns.as_ref());
         let q = self.search.read(cx).text().trim().to_lowercase();
         let mut matched: Vec<&Workload> = all.iter().filter(|w| q.is_empty() || w.name.to_lowercase().contains(&q) || w.namespace.to_lowercase().contains(&q)).collect();
@@ -346,7 +359,7 @@ impl RightSizing {
             .into_any_element()
     }
 
-    fn render_header(&self, header: gpui::Div, _count: usize, context: &str, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_header(&self, header: gpui::Div, count: usize, context: &str, cx: &mut Context<Self>) -> gpui::Div {
         let search = div()
             .flex()
             .items_center()
@@ -367,6 +380,7 @@ impl RightSizing {
         };
         let ctx = context.to_string();
         header
+            .child(ui::count_pill(count))
             .child(div().flex_1())
             .child(search)
             .child(ui::select("rs-source", source, 190., 36.).on_click(cx.listener(|this, _, _, cx| {
@@ -633,6 +647,40 @@ impl RightSizing {
             }))
     }
 
+    /// Fetch the workload's object for Raw spec when the store doesn't hold it.
+    fn load_raw(&mut self, target: &(&'static str, String, String), cx: &mut Context<Self>) {
+        let (kind, ns, name) = target.clone();
+        let key = format!("{kind}/{ns}/{name}");
+        if self.raw_spec.as_ref().is_some_and(|(k, r)| *k == key && r.is_ok()) {
+            return;
+        }
+        let mut argv = vec!["kubectl".to_string()];
+        if !self.last_context.is_empty() {
+            argv.extend(["--context".into(), self.last_context.clone()]);
+        }
+        argv.extend(["get".into(), kind.into(), name, "-n".into(), ns, "-o".into(), "json".into()]);
+        let task = cx.background_spawn(async move {
+            let r = crate::actions::execute(&argv, None);
+            if r.ok {
+                let mut v: serde_json::Value = serde_json::from_str(&r.output).map_err(|e| e.to_string())?;
+                if let Some(m) = v["metadata"].as_object_mut() {
+                    m.remove("managedFields");
+                }
+                Ok(v)
+            } else {
+                Err(r.output)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.raw_spec = Some((key, res));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn render_drawer(&self, w: &Workload, store: &Store, cx: &mut Context<Self>) -> AnyElement {
         let color = verdict_color(w.worst);
         let (status, reason) = rs::summary(w);
@@ -641,35 +689,62 @@ impl RightSizing {
         let sole = (w.containers.len() == 1 && !w.containers[0].changes.is_empty()).then(|| w.containers[0].clone());
         let apply_label = if w.linked_source.is_some() { "Open pull request" } else { "Apply suggestion" };
         let prompt = rs::ask_prompt(w);
-        let mut toolbar = div().flex().gap(px(8.)).child(ui::button("rs-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| {
-            cx.emit(RightSizingEvent::AskRigel(prompt.clone()));
-        })));
-        if let Some(f) = sole.clone() {
-            let a = rs::apply_action(w, &f, store);
-            toolbar = toolbar.child(ui::button("rs-apply-sole", Some("check"), apply_label).on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(RightSizingEvent::Confirm(a.clone()));
+        let raw_kind = match w.kind {
+            "deployment" => "deployments",
+            "statefulset" => "statefulsets",
+            _ => "daemonsets",
+        };
+        let raw_target = (raw_kind, w.namespace.clone(), w.name.clone());
+        let raw_target2 = raw_target.clone();
+        let toolbar = div()
+            .flex()
+            .gap(px(8.))
+            .child(ui::button("rs-ask", Some("sparkles"), "Ask Rigel").on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(RightSizingEvent::AskRigel(prompt.clone()));
+            })))
+            .child(ui::button("rs-yaml", Some("eye"), "View YAML").on_click(cx.listener(move |this, _, _, cx| {
+                this.raw_open = true;
+                this.load_raw(&raw_target, cx);
+                cx.notify();
+                // Scroll once the expanded spec has been laid out.
+                cx.spawn(async move |this, cx| {
+                    // Once for a spec already here, again once a fetched one lands.
+                    for ms in [60, 700] {
+                        cx.background_executor().timer(Duration::from_millis(ms)).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.drawer_scroll.scroll_to_bottom();
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
             })));
-        }
+        let apply_btn = sole.clone().map(|f| {
+            let a = rs::apply_action(w, &f, store);
+            ui::button("rs-apply-sole", Some(if w.linked_source.is_some() { "git-pull-request" } else { "check" }), apply_label).on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(RightSizingEvent::Confirm(a.clone()));
+            }))
+        });
         let mut body = div().flex().flex_col();
-        // Problem box (at risk).
-        if w.worst == Verdict::AtRisk {
-            if let (Some(lead), Some(r)) = (w.containers.iter().find(|c| c.verdict == Verdict::AtRisk), reason.clone()) {
-                body = body.child(
-                    div()
-                        .m(px(20.))
-                        .mb(px(0.))
-                        .p(px(12.))
-                        .rounded(px(8.))
-                        .bg(t::bad().alpha(0.08))
-                        .border_1()
-                        .border_color(t::bad().alpha(0.3))
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::bad()).child(r))
-                        .child(sans(12.).text_color(t::fg2()).child(rs::risk_detail(lead))),
-                );
-            }
+        // Summary box: what's wrong, and the one-click fix when there is one.
+        if let (true, Some(r)) = (w.worst != Verdict::Ok, reason.clone()) {
+            let lead = w.containers.iter().find(|c| c.verdict == Verdict::AtRisk);
+            body = body.child(
+                div()
+                    .m(px(20.))
+                    .mb(px(0.))
+                    .p(px(12.))
+                    .rounded(px(8.))
+                    .bg(color.alpha(0.08))
+                    .border_1()
+                    .border_color(color.alpha(0.3))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(color).child(r))
+                    .children(lead.filter(|_| w.worst == Verdict::AtRisk).map(|l| sans(12.).text_color(t::fg2()).child(rs::risk_detail(l))))
+                    .children(apply_btn.map(|b| div().flex().pt(px(4.)).child(b))),
+            );
         }
         let several = w.containers.len() > 1;
         for (ci, c) in w.containers.iter().enumerate() {
@@ -699,7 +774,30 @@ impl RightSizing {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(fact(w.kind_label(), mono(12.).font_weight(FontWeight::SEMIBOLD).child(w.name.clone())))
+            .child(fact(w.kind_label(), {
+                let (panel, kind) = match w.kind {
+                    "deployment" => (crate::panels::Panel::Deployments, "deployments"),
+                    "statefulset" => (crate::panels::Panel::Workloads, "statefulsets"),
+                    _ => (crate::panels::Panel::Workloads, "daemonsets"),
+                };
+                let key = (w.namespace.clone(), w.name.clone());
+                div().flex().child(div()
+                    .id("rs-workload-link")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t::border())
+                    .bg(t::white_a(0x08))
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(t::accent_line()))
+                    .child(icon("layers", 12., t::accent()))
+                    .child(mono(12.).font_weight(FontWeight::MEDIUM).child(w.name.clone()))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(RightSizingEvent::Open(panel, (kind, key.clone()))))))
+            }))
             .child(fact(if w.kind == "daemonset" { "Nodes" } else { "Pods" }, sans(12.).font_weight(FontWeight::MEDIUM).child(w.replicas.to_string())));
         if let Some(f) = free {
             details = details.child(fact("Could free", sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::warn()).child(format!("{} across all pods", f.trim_end_matches(" to free")))));
@@ -719,6 +817,46 @@ impl RightSizing {
             details = details.child(fact("Changes go to", sans(12.).font_weight(FontWeight::MEDIUM).child(format!("A pull request on {src}"))));
         }
         body = body.child(section("Details".to_string()).child(details));
+        // Raw spec, like the workload drawers: the live object from the API server.
+        let raw_key = format!("{raw_kind}/{}/{}", w.namespace, w.name);
+        let raw = store.raw.get(raw_kind).and_then(|m| m.get(&(w.namespace.clone(), w.name.clone()))).cloned().map(Ok).or_else(|| {
+            self.raw_spec.as_ref().filter(|(k, _)| *k == raw_key).map(|(_, r)| r.clone())
+        });
+        {
+            let open = self.raw_open;
+            let mut sec = div().flex().flex_col().px(px(20.)).pt(px(16.)).child(
+                div()
+                    .id("rs-raw-toggle")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3()))
+                    .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child("Raw spec"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.raw_open = !this.raw_open;
+                        if this.raw_open {
+                            this.load_raw(&raw_target2, cx);
+                        }
+                        cx.notify();
+                    })),
+            );
+            if open && raw.is_none() {
+                sec = sec.child(sans(12.).mt(px(8.)).text_color(t::fg2()).child("Loading…"));
+            }
+            if let (true, Some(Err(e))) = (open, &raw) {
+                sec = sec.child(sans(12.).mt(px(8.)).text_color(t::bad()).child(e.clone()));
+            }
+            if let (true, Some(Ok(v))) = (open, &raw) {
+                let text = serde_json::to_string_pretty(v).unwrap_or_default();
+                let mut l = div().flex().flex_col().mt(px(8.)).p(px(12.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
+                for line in text.lines().take(400) {
+                    l = l.child(mono(11.).text_color(t::fg2()).child(line.to_string()));
+                }
+                sec = sec.child(l);
+            }
+            body = body.child(sec);
+        }
 
         div()
             .flex()
@@ -744,6 +882,7 @@ impl RightSizing {
                             .gap(px(8.))
                             .child(dot(color, false))
                             .child(mono(15.).font_weight(FontWeight::BOLD).truncate().child(w.name.clone()))
+                            .children(status.clone().map(|st| chip(st, color)))
                             .child(ns_pill(w.namespace.clone()))
                             .child(div().flex_1())
                             .child(ui::icon_button("rs-close", "x", 14., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
@@ -756,12 +895,11 @@ impl RightSizing {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .children(status.map(|s| chip(s, color)))
                             .child(sans(12.).text_color(t::fg2()).child(format!("{}, {basis}", w.kind_label()))),
                     )
                     .child(toolbar),
             )
-            .child(div().id("rs-drawer-scroll").flex_1().overflow_y_scroll().child(body.pb(px(20.))))
+            .child(div().id("rs-drawer-scroll").flex_1().overflow_y_scroll().track_scroll(&self.drawer_scroll).child(body.pb(px(20.))))
             .into_any_element()
     }
 

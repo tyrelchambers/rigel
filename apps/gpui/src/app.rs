@@ -234,6 +234,11 @@ impl RigelApp {
         subs.push(cx.subscribe_in(&rightsizing, window, |this, _, ev: &crate::rightsizing_page::RightSizingEvent, window, cx| match ev {
             crate::rightsizing_page::RightSizingEvent::Confirm(action) => actions::open_confirm(this, action.clone(), window, cx),
             crate::rightsizing_page::RightSizingEvent::AskRigel(prompt) => this.ask_rigel(prompt.clone(), cx),
+            crate::rightsizing_page::RightSizingEvent::Open(p, id) => {
+                this.navigate(*p);
+                this.select(Some(id.clone()));
+                cx.notify();
+            }
         }));
         let apply = cx.new(crate::apply_page::ApplyYaml::new);
         subs.push(cx.observe(&apply, |_, _, cx| cx.notify()));
@@ -799,7 +804,7 @@ impl Render for RigelApp {
                 self.catalog.update(cx, |c, cx| c.render_page(store, header, cx))
             }
             Panel::RightSizing => {
-                let header = self.page_header("Right-sizing", None);
+                let header = self.page_title("Right-sizing", None);
                 let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
                 let store = &self.store;
                 self.rightsizing.update(cx, |r, cx| r.render_page(store, ns, ctx, demo, header, cx))
@@ -1455,6 +1460,11 @@ impl RigelApp {
     // ── pages ──────────────────────────────────────────────────────────────
 
     fn page_header(&self, title: &'static str, count: Option<usize>) -> gpui::Div {
+        self.page_title(title, count).child(div().flex_1())
+    }
+
+    /// The header without its trailing spacer, for pages that add more after the count.
+    fn page_title(&self, title: &'static str, count: Option<usize>) -> gpui::Div {
         div()
             .flex()
             .flex_none()
@@ -1465,7 +1475,6 @@ impl RigelApp {
             .child(sans(18.).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(icon("info", 16., t::fg3()))
             .children(count.map(ui::count_pill))
-            .child(div().flex_1())
     }
 
     fn render_list_page(&self, cx: &mut Context<Self>) -> AnyElement {
