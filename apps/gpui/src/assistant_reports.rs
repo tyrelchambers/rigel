@@ -11,7 +11,7 @@ use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
 use crate::assistant_forms::{input_box, segmented};
 use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, eid, primary_button};
 use crate::assistant_rules::{self as r, ListOp};
-use crate::assistant_tabs::{caption, close_x, dialog_title, ghost, number, pro_pill, read, set_text, switch};
+use crate::assistant_tabs::{caption, close_x, dialog_title, ghost, number, read, set_text, switch};
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
@@ -409,18 +409,13 @@ impl AssistantPage {
 
     pub fn render_audits(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().flex().flex_col().gap(px(10.));
-        let ent = r::entitlement();
         for (kind, title, ic, desc, display) in r::AUDIT_SKILLS {
-            let gate = r::can_run_audit(kind, ent.as_ref());
-            let action = match &gate {
-                Ok(()) => div()
+            let action = div()
                     .flex_none()
                     .child(primary_button(eid(format!("as-audit-{kind}")), "Run audit", true).on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(AssistantEvent::Ask(r::audit_command(kind), Some(display.to_string())));
                     })))
-                    .into_any_element(),
-                Err(_) => pro_pill().into_any_element(),
-            };
+                    .into_any_element();
             list = list.child(
                 div()
                     .flex()
@@ -430,7 +425,6 @@ impl AssistantPage {
                     .bg(t::elevated())
                     .border_1()
                     .border_color(t::border())
-                    .when(gate.is_err(), |d| d.opacity(0.6))
                     .child(
                 div()
                     .flex()
@@ -447,7 +441,6 @@ impl AssistantPage {
                     )
                     .child(action),
                     )
-                    .when_some(gate.err(), |d, reason| d.child(sans(12.).mt(px(12.)).pt(px(12.)).border_t_1().border_color(t::border()).text_color(t::fg3()).child(reason))),
             );
         }
         div()

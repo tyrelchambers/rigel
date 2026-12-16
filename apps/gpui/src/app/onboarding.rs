@@ -1,10 +1,7 @@
 //! First-run setup (OnboardingWizard.tsx + shell/onboarding/*): connect a
-//! cluster, connect an AI agent, leave an email. No step is required: Next
+//! cluster and an AI agent. No step is required: Next
 //! moves on without doing the step and Done always finishes. It opens on its
 //! own while the kubeconfig has no contexts, and from Settings → Setup guide.
-//!
-//! Not ported here: the Email step's sign-in link, which needs Rigel accounts
-//! the native app doesn't have yet.
 
 use super::*;
 use crate::assistant_tabs::close_x;
@@ -42,10 +39,9 @@ impl Render for TextTip {
     }
 }
 
-const STEPS: [(&str, &str, &str); 3] = [
+const STEPS: [(&str, &str, &str); 2] = [
     ("Cluster", "Connect a cluster", "Rigel works with any Kubernetes cluster. Pick how you want to connect, and you can add more later from the cluster rail."),
     ("AI agent", "Connect your AI agent", "Pick which provider Rigel uses and connect it with an existing subscription or an API key. Your credentials never leave your machine."),
-    ("Email", "Sign in to Rigel", "Enter your email and we'll send you a sign-in link. Open it whenever you like and Rigel signs itself in, even if you're already busy in the app."),
 ];
 
 fn ghost_btn(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -100,7 +96,7 @@ fn ok_pill(label: String) -> gpui::Div {
 
 /// The progress rail: "Installed" is banked, the real steps follow.
 fn stepper(current: usize) -> gpui::Div {
-    let labels = ["Installed", STEPS[0].0, STEPS[1].0, STEPS[2].0];
+    let labels = ["Installed", STEPS[0].0, STEPS[1].0];
     let mut rail = div().flex().items_center().gap(px(16.)).w_full().px(px(26.)).py(px(20.)).bg(t::sunken()).border_t_1().border_b_1().border_color(t::border());
     for (i, label) in labels.iter().enumerate() {
         let (done, cur) = (i < current, i == current);
@@ -184,8 +180,7 @@ impl RigelApp {
 
         let (body, hoisted) = match step {
             0 => self.render_cluster_step(subflow, cx),
-            1 => (self.render_agent_step(cx), None),
-            _ => (self.render_email_step(), None),
+            _ => (self.render_agent_step(cx), None),
         };
         let head = subflow.is_none().then(|| {
             let (_, title, desc) = STEPS[step];
@@ -432,21 +427,4 @@ impl RigelApp {
             .child(div().flex().flex_col().gap(px(8.)).child(mono(10.).text_color(t::fg3()).child("OPTIONAL")).child(installs))
     }
 
-    /// SignInFlow needs Rigel accounts, which the native app doesn't have yet.
-    fn render_email_step(&self) -> gpui::Div {
-        div().flex().flex_col().gap(px(8.)).child(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(10.))
-                .px(px(14.))
-                .py(px(12.))
-                .rounded(px(10.))
-                .bg(t::sunken())
-                .border_1()
-                .border_color(t::border())
-                .child(div().mt(px(1.)).child(icon("info", 15., t::fg3())))
-                .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("Signing in to a Rigel account isn't available in this build yet. Everything else works without it; press Done to finish.")),
-        )
-    }
 }

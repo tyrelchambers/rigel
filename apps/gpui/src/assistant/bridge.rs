@@ -358,8 +358,8 @@ fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Tu
         env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
     }
     env.extend(agents::auth_env("claude", config));
-    // Native build unlocks every audit until account sign-in is ported.
-    let unlocked = crate::assistant_rules::entitlement().map(|e| e.audits.join(",")).unwrap_or_default();
+    // No paid tiers: every audit skill is available.
+    let unlocked = crate::assistant_rules::AUDIT_SKILLS.map(|a| a.0).join(",");
     env.push(("RIGEL_UNLOCKED_AUDITS".into(), unlocked));
     env.push(("RIGEL_SSH_HOSTS".into(), opts.ssh_hosts.join(",")));
     if let Some(dir) = std::env::var("RIGEL_AUDIT_BIN_DIR").ok().filter(|d| !d.is_empty()) {

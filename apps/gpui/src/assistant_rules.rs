@@ -1,6 +1,6 @@
 //! Pure logic behind the Assistant page's Alerts, Auto Fix, Reports and
 //! Audits tabs. Ports packages/k8s/src/alerts.ts, digest.ts, actionLevels.ts,
-//! auditEntitlement.ts, channels.ts (connected set), the autofix keys in
+//! channels.ts (connected set), the autofix keys in
 //! assistant.ts, and the assistant-config updates apps/server/src/assistant.ts
 //! builds for setMode / silence / setActionLevels / setAutofix / saveAlert /
 //! saveDigest / sendDigestNow. Every function returns the keys to merge into
@@ -854,7 +854,7 @@ pub fn local_timezone() -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
-// ── audits (AuditSkillsTab, auditEntitlement.ts) ──────────────────────────
+// ── audits (AuditSkillsTab) ──────────────────────────
 
 /// (kind, title, icon, description, the text shown in chat when it runs)
 pub const AUDIT_SKILLS: [(&str, &str, &str, &str, &str); 4] = [
@@ -888,29 +888,6 @@ pub const AUDIT_SKILLS: [(&str, &str, &str, &str, &str); 4] = [
     ),
 ];
 
-/// The account entitlement (`useEntitlement().payload`): autonomous modes
-/// allowed, and the audit kinds unlocked. The native build has no account
-/// session yet, so there is no payload, which the web app treats as the free
-/// tier (autonomy and every audit locked), as the chat bridge already does.
-pub struct Entitlement {
-    pub agent_autonomy: bool,
-    pub audits: Vec<String>,
-}
-
-/// Until account sign-in is ported, the native build unlocks everything
-/// (owner decision, Dec 2026): autonomy and all four audits.
-pub fn entitlement() -> Option<Entitlement> {
-    Some(Entitlement { agent_autonomy: true, audits: AUDIT_SKILLS.iter().map(|a| a.0.to_string()).collect() })
-}
-
-/// `canRunAudit` over `useAuditEntitlement` (no payload → nothing unlocked).
-pub fn can_run_audit(kind: &str, ent: Option<&Entitlement>) -> Result<(), String> {
-    if ent.is_some_and(|e| e.audits.iter().any(|a| a == kind)) {
-        Ok(())
-    } else {
-        Err(format!("The {kind} audit is a premium skill. Upgrade to unlock it."))
-    }
-}
 
 /// Modes that act on their own, gated behind agentAutonomy ("advisory" stays free).
 pub fn is_autonomous_mode(mode: &str) -> bool {
@@ -1138,10 +1115,6 @@ mod tests {
     fn audits_hand_off_their_skill() {
         assert_eq!(audit_command("ha"), "/rigel-ha-audit");
         assert_eq!(AUDIT_SKILLS.map(|s| s.0), ["reliability", "security", "performance", "ha"]);
-        let ent = Entitlement { agent_autonomy: true, audits: vec!["security".into()] };
-        assert!(can_run_audit("security", Some(&ent)).is_ok());
-        assert_eq!(can_run_audit("ha", Some(&ent)).unwrap_err(), "The ha audit is a premium skill. Upgrade to unlock it.");
-        assert!(can_run_audit("reliability", None).is_err());
         assert!(is_autonomous_mode("window") && !is_autonomous_mode("advisory"));
     }
 }

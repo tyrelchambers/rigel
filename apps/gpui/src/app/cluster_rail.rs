@@ -818,7 +818,7 @@ impl RigelApp {
 
     /// ConnectClusterBody's grid: the cloud providers and Import a kubeconfig.
     /// The native build has no account session, and every paid feature is
-    /// unlocked until it does (assistant_rules::entitlement), so no tile is locked.
+    /// unlocked (there are no paid tiers), so no tile is locked.
     pub(super) fn render_provider_grid(&self, cx: &mut Context<Self>) -> gpui::Div {
         let tile = |id: gpui::ElementId, ic: &'static str, label: &'static str| {
             div()

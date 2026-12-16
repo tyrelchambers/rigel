@@ -320,31 +320,4 @@ pub fn dialog_title(ic: &'static str, title: String, desc: Option<String>, close
         .child(close)
 }
 
-/// ProPill: accent-tinted lock + "PRO".
-pub fn pro_pill() -> gpui::Div {
-    div().flex().flex_none().items_center().gap(px(4.)).px(px(6.)).py(px(2.)).rounded(px(6.)).bg(t::accent().alpha(0.08)).child(icon("lock", 12., t::accent())).child(mono(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child("PRO"))
-}
 
-/// ProGateCard (no account session, so Upgrade is disabled as when the web
-/// app has no personal org).
-pub fn pro_gate(ic: &'static str, title: &str, body: &str) -> gpui::Div {
-    div().flex().justify_center().child(
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(16.))
-            .w_full()
-            .max_w(px(440.))
-            .px(px(32.))
-            .py(px(36.))
-            .rounded(px(16.))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border())
-            .child(div().size(px(56.)).rounded_full().flex().items_center().justify_center().border_1().border_color(t::accent().alpha(0.18)).bg(t::accent().alpha(0.08)).child(icon(ic, 24., t::accent())))
-            .child(div().flex().items_center().gap(px(6.)).px(px(10.)).py(px(4.)).rounded_full().bg(t::accent().alpha(0.08)).child(icon("sparkles", 12., t::accent())).child(mono(10.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child("PRO FEATURE")))
-            .child(div().flex().flex_col().items_center().gap(px(8.)).child(sans(20.).font_weight(FontWeight::BOLD).child(title.to_string())).child(sans(14.).line_height(px(21.)).text_color(t::fg2()).text_center().child(body.to_string())))
-            .child(div().mt(px(4.)).flex().items_center().gap(px(8.)).h(px(40.)).px(px(20.)).rounded(px(6.)).bg(t::white_a(0x0d)).child(icon("zap", 16., t::fg3())).child(sans(14.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child("Upgrade to Pro"))),
-    )
-}

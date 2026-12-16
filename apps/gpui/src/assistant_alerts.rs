@@ -10,7 +10,7 @@ use gpui::{AnyElement, Context, FontWeight, Rgba, div, prelude::*, px};
 use crate::assistant_forms::{input_box, segmented};
 use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, Tab, eid, primary_button};
 use crate::assistant_rules::{self as r, ListOp};
-use crate::assistant_tabs::{caption, close_x, dialog_title, form_field, ghost, heading, info_line, number, panel, pro_gate, read, set_text, switch};
+use crate::assistant_tabs::{caption, close_x, dialog_title, form_field, ghost, heading, info_line, number, panel, read, set_text, switch};
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
@@ -274,10 +274,8 @@ impl AssistantPage {
         let mode = r::autonomy_mode(&d.config).to_string();
         let ns = d.ns();
         let mut grid = div().grid().grid_cols(3).gap(px(12.));
-        let locked = !r::entitlement().is_some_and(|e| e.agent_autonomy);
         for (value, label, ic, desc) in MODES {
             let on = mode == value;
-            let disabled = locked && r::is_autonomous_mode(value);
             let ns = ns.clone();
             grid = grid.child(
                 div()
@@ -290,9 +288,8 @@ impl AssistantPage {
                     .border_1()
                     .border_color(if on { t::accent() } else { t::border() })
                     .bg(if on { t::accent_dim() } else { t::sunken() })
-                    .when(!disabled, |d| d.cursor_pointer())
-                    .when(disabled, |d| d.opacity(0.6))
-                    .when(!on && !disabled, |d| d.hover(|s| s.border_color(t::border_strong())))
+                    .cursor_pointer()
+                    .when(!on, |d| d.hover(|s| s.border_color(t::border_strong())))
                     .child(
                         div()
                             .flex()
@@ -305,22 +302,12 @@ impl AssistantPage {
                     )
                     .child(sans(12.).line_height(px(17.)).text_color(t::fg2()).child(desc))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if disabled {
-                            return;
-                        }
                         let window = read(&this.tabs.quiet, cx);
                         this.patch_config(&ns, &format!("Set autonomy to {label}"), r::mode_updates(value, &window), None, cx);
                     })),
             );
         }
         let mut card = panel().gap(px(18.)).child(heading("Autonomy", "How the agent acts on safe fixes.")).child(grid);
-        if locked {
-            card = card.child(pro_gate(
-                "bot",
-                "Unlock the in-cluster agent",
-                "Rigel watches your cluster around the clock and applies the fixes you approve. Autonomous remediation, autofix PRs, and scheduled digests.",
-            ));
-        }
         if mode == "window" {
             let current = read(&self.tabs.quiet, cx);
             let dirty = current != saved_window;
