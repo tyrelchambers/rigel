@@ -187,6 +187,7 @@ pub struct RbacPage {
     next_id: u64,
     cache: Option<(CacheKey, Rc<Data>)>,
     drawer_scroll: ScrollHandle,
+    slide: crate::ui::DrawerSlide,
     _subs: Vec<Subscription>,
 }
 
@@ -296,6 +297,7 @@ impl RbacPage {
             next_id: 0,
             cache: None,
             drawer_scroll: ScrollHandle::new(),
+            slide: Default::default(),
             _subs: subs,
         }
     }
@@ -705,6 +707,11 @@ impl RbacPage {
             .child(header)
             .children((!errors.is_empty()).then(|| mono(11.).flex_none().px(px(16.)).py(px(8.)).bg(t::bad().alpha(0.1)).text_color(t::bad()).child(errors.join("\n"))))
             .child(body);
+        // The subject drawer slides over the page instead of squeezing the list.
+        let drawer = (self.view == View::Subjects)
+            .then(|| self.selected.as_ref().and_then(|k| data.subjects.iter().find(|a| &a.s.key == k)).map(|a| self.render_drawer(&data, a, cx)))
+            .flatten();
+        page = page.children(self.slide.wrap("rbac", drawer));
         if let Some(o) = self.render_role_editor(&data, store, window, cx) {
             page = page.child(o);
         }
@@ -946,14 +953,13 @@ impl RbacPage {
             }
             list = list.child(sec);
         }
-        let drawer = self.selected.as_ref().and_then(|k| data.subjects.iter().find(|a| &a.s.key == k)).map(|a| self.render_drawer(data, a, cx));
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h(px(0.))
             .child(tabs)
-            .child(div().flex().flex_1().min_h(px(0.)).child(list).children(drawer))
+            .child(div().flex().flex_1().min_h(px(0.)).child(list))
             .into_any_element()
     }
 

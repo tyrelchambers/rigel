@@ -71,8 +71,7 @@ pub struct RightSizing {
     copied: Option<String>,
     /// The drawer's Raw spec section is expanded.
     raw_open: bool,
-    drawer_opened: bool,
-    drawer_seq: u64,
+    slide: crate::ui::DrawerSlide,
     /// The workload's object from the API server, for Raw spec: (key, json or error).
     raw_spec: Option<(String, Result<serde_json::Value, String>)>,
     last_context: String,
@@ -136,8 +135,7 @@ impl RightSizing {
             install: None,
             copied: None,
             raw_open: false,
-            drawer_opened: false,
-            drawer_seq: 0,
+            slide: Default::default(),
             raw_spec: None,
             last_context: String::new(),
             drawer_scroll: gpui::ScrollHandle::new(),
@@ -351,17 +349,8 @@ impl RightSizing {
             }
         };
         let overlay = self.render_overlay(&context, cx);
-        if self.selected.is_none() {
-            self.drawer_opened = false;
-        }
-        let drawer = selected.filter(|_| self.usage.as_ref().is_some_and(|u| u.available)).map(|w| {
-            if !self.drawer_opened {
-                self.drawer_opened = true;
-                self.drawer_seq += 1;
-            }
-            let d = self.render_drawer(&w, store, cx);
-            crate::ui::slide_drawer(gpui::SharedString::from(format!("rs-drawer-slide-{}", self.drawer_seq)), d)
-        });
+        let drawer = selected.filter(|_| self.usage.as_ref().is_some_and(|u| u.available)).map(|w| self.render_drawer(&w, store, cx));
+        let drawer = self.slide.wrap("rs", drawer);
         div()
             .relative()
             .flex()

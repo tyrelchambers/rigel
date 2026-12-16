@@ -429,6 +429,28 @@ mod yaml_tests {
 
 /// A detail drawer laid over the page's right edge (next to the assistant
 /// pane) instead of squeezing the list: slides in when `id` first appears.
+/// Replays the drawer's slide-in only when it opens from closed, not when the
+/// selection moves between rows while it is open.
+#[derive(Default)]
+pub struct DrawerSlide {
+    open: bool,
+    seq: u64,
+}
+
+impl DrawerSlide {
+    pub fn wrap(&mut self, prefix: &str, drawer: Option<gpui::AnyElement>) -> Option<gpui::AnyElement> {
+        let Some(d) = drawer else {
+            self.open = false;
+            return None;
+        };
+        if !self.open {
+            self.open = true;
+            self.seq += 1;
+        }
+        Some(slide_drawer(gpui::SharedString::from(format!("{prefix}-drawer-slide-{}", self.seq)), d))
+    }
+}
+
 pub fn slide_drawer(id: impl Into<gpui::ElementId>, content: gpui::AnyElement) -> gpui::AnyElement {
     use gpui::{Animation, AnimationExt, IntoElement, ParentElement, Styled, div, ease_out_quint, px};
     div()

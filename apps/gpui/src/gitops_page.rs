@@ -106,6 +106,7 @@ enum Act {
 pub struct GitOps {
     search: Entity<TextInput>,
     sort_synced: bool,
+    slide: crate::ui::DrawerSlide,
     desc: bool,
     filter: Option<usize>,
     collapsed: HashSet<usize>,
@@ -178,6 +179,7 @@ impl GitOps {
         GitOps {
             search,
             sort_synced: false,
+            slide: Default::default(),
             desc: false,
             filter: None,
             collapsed: HashSet::from([g::UNLINKED]),
@@ -623,9 +625,12 @@ impl GitOps {
             .flex_1()
             .min_h(px(0.))
             .child(self.render_tabs(counts, cx))
-            .child(div().flex().flex_1().min_h(px(0.)).child(list).children(selected.map(|i| self.render_drawer(&i, store, ns.as_deref(), cx))));
+            .child(div().flex().flex_1().min_h(px(0.)).child(list));
+        // The drawer slides over the page instead of squeezing the list.
+        let drawer = selected.map(|i| self.render_drawer(&i, store, ns.as_deref(), cx));
+        let drawer = self.slide.wrap("gitops", drawer);
         let overlay = self.render_dialog(store, ns.as_deref(), account, cx);
-        div().relative().flex().flex_col().size_full().child(header).child(body).children(overlay).into_any_element()
+        div().relative().flex().flex_col().size_full().child(header).child(body).children(drawer).children(overlay).into_any_element()
     }
 
     fn render_header(&self, header: gpui::Div, count: usize, cx: &mut Context<Self>) -> gpui::Div {
