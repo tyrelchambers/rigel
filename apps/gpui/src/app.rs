@@ -2156,6 +2156,8 @@ fn render_cell(cell: Cell) -> AnyElement {
             .children(fraction.map(|f| databases_page::meter(f, Some(48.), 6.)))
             .child(if fraction.is_some() { mono(10.5) } else { sans(12.) }.text_color(t::fg2()).truncate().child(text))
             .into_any_element(),
+        Cell::Usage { label, fraction, detail, missing } => drawers::nodes::usage_cell(label, fraction, detail, missing),
+        Cell::Right(text, w) => mono(11.).w(px(w)).flex_none().flex().justify_end().text_color(t::fg2()).child(text).into_any_element(),
         Cell::Restarts(n) => div()
             .w(px(44.))
             .flex_none()

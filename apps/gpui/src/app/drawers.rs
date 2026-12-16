@@ -11,6 +11,7 @@ mod backups;
 mod cluster;
 mod flow;
 mod helm;
+pub(super) mod nodes;
 mod resource;
 
 /// What a drawer shows above the shared sections.
