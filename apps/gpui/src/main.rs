@@ -92,6 +92,7 @@ mod theme;
 mod ui;
 mod related;
 mod yaml_sheet;
+mod yaml_schema;
 
 use gpui::{
     App, AppContext, Bounds, Global, KeyBinding, Menu, MenuItem, OsAction, PromptLevel, SystemMenuType, TitlebarOptions, WindowBounds,

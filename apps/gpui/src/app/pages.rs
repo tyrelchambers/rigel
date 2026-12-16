@@ -172,6 +172,7 @@ impl RigelApp {
         if self.panel == Panel::Databases {
             self.databases_poll(cx);
         }
+        crate::yaml_schema::set_active((!self.is_demo()).then(|| self.kube_context()));
         let pages = &self.pages;
         match self.panel {
             Panel::Overview => self.render_overview(cx),
