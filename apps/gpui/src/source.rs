@@ -763,7 +763,11 @@ mod demo {
     }
 
     fn fake_event(deps: &[Dep], k: usize, secs_ago: i64) -> Event {
-        let d = &deps[k * 13 % deps.len()];
+        let p = k * 13 % deps.len();
+        let d = &deps[p];
+        // The first pod of this deployment, so the event's object exists.
+        let first: i64 = deps[..p].iter().map(|d| d.replicas).sum();
+        let pod = format!("{}-{}-{:05x}", d.name, d.hash, first as usize * 7919 % 0xfffff);
         let (warning, reason, message) = match k % 9 {
             0 => (
                 true,
@@ -812,7 +816,9 @@ mod demo {
             "metadata": {"namespace": d.ns, "name": format!("{}.{:x}", d.name, k), "creationTimestamp": ts(secs_ago)},
             "type": if warning {"Warning"} else {"Normal"},
             "reason": reason, "message": message, "count": 1 + k % 5,
-            "involvedObject": {"kind": "Pod", "name": format!("{}-{}", d.name, d.hash)},
+            "involvedObject": {"kind": "Pod", "name": pod, "namespace": d.ns},
+            "source": {"component": "kubelet"},
+            "firstTimestamp": ts(secs_ago + 60 * (k % 5) as i64),
             "lastTimestamp": ts(secs_ago)
         }))
     }

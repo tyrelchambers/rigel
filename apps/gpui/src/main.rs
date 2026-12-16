@@ -61,6 +61,7 @@ mod config_logic;
 mod config_usage;
 mod config_editors;
 mod connectivity;
+mod events;
 mod manifest_edit;
 mod metrics_install;
 mod rightsizing;

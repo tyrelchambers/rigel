@@ -9,6 +9,7 @@ use super::*;
 
 mod backups;
 mod cluster;
+mod events;
 mod flow;
 mod helm;
 mod resource;
@@ -57,7 +58,7 @@ impl RigelApp {
             "pods" => self.pod_drawer(key, cx),
             "deployments" => self.deployment_drawer(key, cx),
             "nodes" => self.node_drawer(key, cx),
-            "events" => self.event_drawer(key, cx),
+            "events" => self.events_drawer(key, cx),
             crate::connectivity::KIND => self.render_flow_drawer(key, cx),
             k if crate::config_editors::KINDS.contains(&k) => self.config_drawer(&id, cx),
             k if k == crate::backups::BACKUPS || k == crate::backups::SNAPSHOTS => self.backup_drawer(k, key, cx),

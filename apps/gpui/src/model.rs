@@ -421,16 +421,35 @@ pub struct Event {
     pub warning: bool,
     pub reason: String,
     pub message: String,
+    /// "pod/web-1": the involved object, for the overview's warning list.
     pub object: String,
     pub count: i64,
+    /// When it last happened (Electron's `when`): lastTimestamp, then
+    /// firstTimestamp, then creationTimestamp.
     pub last: Option<DateTime<Utc>>,
+    /// firstTimestamp, else creationTimestamp ("First seen").
+    pub first: Option<DateTime<Utc>>,
+    /// The involved object: kind ("Pod"), name, namespace and uid.
+    pub obj_kind: String,
+    pub obj_name: String,
+    pub obj_namespace: String,
+    pub obj_uid: String,
+    /// Who reported it: "kubelet on node-a".
+    pub reporter: Option<String>,
+    pub raw: Arc<Value>,
 }
 
 impl Event {
     pub fn from_json(v: &Value) -> Self {
-        let last = ts(v, &["lastTimestamp"])
-            .or_else(|| ts(v, &["eventTime"]))
-            .or_else(|| ts(v, &["metadata", "creationTimestamp"]));
+        let first = ts(v, &["firstTimestamp"]).or_else(|| ts(v, &["metadata", "creationTimestamp"]));
+        let last = ts(v, &["lastTimestamp"]).or(first);
+        let nonempty = |p: &[&str]| Some(s(v, p)).filter(|x| !x.is_empty());
+        let who = nonempty(&["source", "component"]).or_else(|| nonempty(&["reportingComponent"]));
+        let at = nonempty(&["source", "host"]).or_else(|| nonempty(&["reportingInstance"]));
+        let reporter = who.map(|who| match at {
+            Some(at) if at != who => format!("{who} on {at}"),
+            _ => who,
+        });
         Event {
             namespace: s(v, &["metadata", "namespace"]),
             name: s(v, &["metadata", "name"]),
@@ -444,6 +463,13 @@ impl Event {
             ),
             count: v["count"].as_i64().unwrap_or(1),
             last,
+            first,
+            obj_kind: s(v, &["involvedObject", "kind"]),
+            obj_name: s(v, &["involvedObject", "name"]),
+            obj_namespace: s(v, &["involvedObject", "namespace"]),
+            obj_uid: s(v, &["involvedObject", "uid"]),
+            reporter,
+            raw: raw_of(v),
         }
     }
 }

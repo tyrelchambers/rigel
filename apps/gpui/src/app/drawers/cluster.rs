@@ -1,5 +1,5 @@
 //! Drawers for the core kinds: pods (with their logs tab), deployments,
-//! nodes and events.
+//! and nodes.
 
 use super::*;
 
@@ -178,22 +178,6 @@ impl RigelApp {
         }
         parts.body = parts.body.child(section("Details", details)).child(section(if pods.len() > 200 { "Pods (first 200)" } else { "Pods" }, list));
         self.finish_drawer("nodes", key, parts, cx)
-    }
-
-    pub(super) fn event_drawer(&self, key: &Key, cx: &mut Context<Self>) -> AnyElement {
-        let s = &self.store;
-        let mut parts = Parts::new();
-        let Some(e) = s.events.get(key) else { return self.drawer_gone(cx) };
-        parts.color = if e.warning { t::warn() } else { t::fg3() };
-        parts.sub = format!("{} · {}", e.reason, ago(e.last));
-        parts.body = parts.body.child(section(
-            "Details",
-            kv_list()
-                .child(kv_text("Object", &e.object))
-                .child(kv_text("Count", &e.count.to_string()))
-                .child(kv_text("Message", &e.message)),
-        ));
-        self.finish_drawer("events", key, parts, cx)
     }
 
     fn render_logs(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -201,6 +201,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
     let (ns, name) = (key.0.as_str(), key.1.as_str());
     let mut m = RowMenu::default();
     match *kind {
+        "events" => return crate::events::menu(store, key, drawer),
         "deployments" => {
             let d = store.deployments.get(key)?;
             let failing = store.health(d).0 as usize == 0;

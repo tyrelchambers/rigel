@@ -71,7 +71,7 @@ fn meter_row(label: impl Into<SharedString>, value: String, fraction: f64) -> gp
         .child(meter(fraction, 8.))
 }
 
-fn pill(id: impl Into<SharedString>, ic: &'static str, label: String, trailing: Option<&'static str>) -> gpui::Stateful<gpui::Div> {
+pub(super) fn pill(id: impl Into<SharedString>, ic: &'static str, label: String, trailing: Option<&'static str>) -> gpui::Stateful<gpui::Div> {
     div()
         .id(gpui::ElementId::Name(id.into()))
         .flex()
@@ -139,7 +139,7 @@ impl RigelApp {
         })
     }
 
-    fn go_to(&mut self, kind: &'static str, key: Key) {
+    pub(super) fn go_to(&mut self, kind: &'static str, key: Key) {
         if let Some(p) = panel_for(kind) {
             self.navigate(p);
             self.select(Some((kind, key)));
@@ -352,7 +352,7 @@ impl RigelApp {
 
     /// SpecBlock: the object's `spec:` with line numbers, the first 12 lines
     /// until "Show all", Copy, and Edit YAML where Electron offers it.
-    fn spec_block(&self, kind: &str, key: &Key, v: &Value, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn spec_block(&self, kind: &str, key: &Key, v: &Value, cx: &mut Context<Self>) -> gpui::Div {
         const PREVIEW: usize = 12;
         let lines = crate::yaml_sheet::spec_lines(&crate::ui::to_yaml(v));
         let all = self.open_sections.contains("raw-all");

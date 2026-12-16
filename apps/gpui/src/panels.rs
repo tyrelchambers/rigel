@@ -192,7 +192,7 @@ impl Panel {
         match self {
             Panel::Pods => &["Name", "Age", "Restarts", "CPU"],
             Panel::Nodes => &["Name", "Age", "CPU"],
-            Panel::Events => &["Newest", "Count"],
+            Panel::Events => &crate::events::SORTS,
             Panel::Helm => &["Name", "Recently changed", "Namespace"],
             Panel::Databases => crate::databases::SORTS,
             Panel::ConfigMaps => &["Name", "Namespace", "Largest", "Most keys"],
@@ -219,7 +219,7 @@ impl Panel {
             Panel::Storage => &["Needs attention", "In use", "Not attached", "Volumes", "Storage classes"],
             Panel::Namespaces => &["Needs attention", "Deleting", "Healthy", "System"],
             Panel::Nodes => &["Needs attention", "Cordoned", "Healthy"],
-            Panel::Events => &["Warnings", "Normal"],
+            Panel::Events => &crate::events::GROUPS,
             Panel::Certificates => &["Needs attention", "Renewing", "Valid"],
             Panel::Orders | Panel::Challenges => &["Failed", "In progress", "Valid"],
             Panel::Connectivity => &crate::connectivity::GROUPS,
@@ -240,6 +240,7 @@ impl Panel {
             Panel::Services => &["Health", "Namespace", "Type"],
             Panel::Ingresses => &["Health", "Namespace", "Class"],
             Panel::ConfigMaps | Panel::Secrets => &["Health"],
+            Panel::Events => &["Health"],
             _ => &[],
         }
     }
@@ -264,6 +265,7 @@ impl Panel {
         match self {
             Panel::ConfigMaps | Panel::Secrets | Panel::Namespaces => &[3],
             Panel::Storage => &[3, 4],
+            Panel::Events => &[2],
             _ => &[],
         }
     }
@@ -287,6 +289,8 @@ pub enum Cell {
     Restarts(i64),
     /// A fill meter and its caption ("4.2 of 20 GiB"); no meter when `fraction` is None.
     Meter { fraction: Option<f32>, text: SharedString, w: f32 },
+    /// A cell kept when the drawer squeezes the list (an event's age).
+    Keep(Box<Cell>),
 }
 
 impl Cell {
@@ -301,7 +305,7 @@ impl Cell {
     }
     /// Cells kept when the drawer squeezes the list.
     pub fn keep_narrow(&self) -> bool {
-        matches!(self, Cell::Ns(_) | Cell::Ready(_))
+        matches!(self, Cell::Ns(_) | Cell::Ready(_) | Cell::Keep(_))
     }
 }
 
@@ -520,10 +524,12 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Events => {
-            for (k, e) in &store.events {
-                if f.ns_ok(&e.namespace) && f.text_ok(&[&e.reason, &e.object, &e.message]) {
+            use crate::events as ev;
+            let (now, minutes) = (Utc::now(), ev::window_minutes(f.pick));
+            for (k, e) in ev::scoped(store, f.ns) {
+                if ev::matches(e, f.query) && ev::in_window(e, minutes, now) {
                     let metric = if f.sort == 1 { e.count as f64 } else { 0.0 };
-                    push(if e.warning { 0 } else { 1 }, ("events", k.clone()), e.last, metric);
+                    push(ev::group(e), ("events", k.clone()), e.last, metric);
                 }
             }
         }
@@ -741,7 +747,7 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
         (Panel::Storage, 2) | (Panel::Certificates, 1) => rows.sort_by(by_name),
         (Panel::Namespaces, 3) => rows.sort_by(by_time),
         (Panel::Certificates, 0) => rows.sort_by(|a, b| a.metric.total_cmp(&b.metric).then(by_name(a, b))),
-        (Panel::Events, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric)),
+        (Panel::Events, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric).then(b.created.cmp(&a.created))),
         (_, 0) => rows.sort_by(|a, b| a.id.1.1.cmp(&b.id.1.1).then(a.id.1.0.cmp(&b.id.1.0))),
         (Panel::Databases, 1) => rows.sort_by(|a, b| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1))),
         (Panel::Databases, _) => rows.sort_by(|a, b| b.metric.total_cmp(&a.metric).then(a.id.1.1.cmp(&b.id.1.1))),
@@ -885,23 +891,7 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
             cells.push(Cell::text(ago(n.created), 76.));
             rv(c, &n.name, Some((sub, c)), cells)
         }
-        "events" => {
-            let e = store.events.get(key)?;
-            let c = if e.warning { t::warn() } else { t::fg3() };
-            let mut r = rv(
-                c,
-                &e.object,
-                Some((e.message.clone(), t::fg2())),
-                vec![
-                    Cell::colored(e.reason.clone(), 150., if e.warning { t::warn() } else { t::fg2() }),
-                    Cell::mono(if e.count > 1 { format!("×{}", e.count) } else { String::new() }, 40.),
-                    Cell::text(ago(e.last), 76.),
-                    Cell::Ns(e.namespace.clone().into()),
-                ],
-            );
-            r.hollow = !e.warning;
-            r
-        }
+        "events" => crate::events::row(store, key)?,
         "statefulsets" | "daemonsets" | "jobs" | "cronjobs" => {
             let v = store.of(kind).get(key)?;
             let now = Utc::now();
