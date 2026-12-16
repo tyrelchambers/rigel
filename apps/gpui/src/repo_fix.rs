@@ -22,7 +22,7 @@ pub const GITHUB_SECRET: &str = "rigel-github";
 pub const PULL_REQUESTS_CONFIGMAP: &str = "rigel-pull-requests";
 pub const PULL_REQUESTS_DATA_KEY: &str = "pull-requests.json";
 
-fn state_namespace() -> String {
+pub fn state_namespace() -> String {
     std::env::var("HELMSMAN_NAMESPACE").unwrap_or_else(|_| "default".into())
 }
 
@@ -36,22 +36,9 @@ pub struct Target {
 
 /// The repo and deployment a provenance id (rigel.dev/source-repo) names.
 pub fn find_target(sources_json: &str, source: &str) -> Option<(String, Target)> {
-    let v: Value = serde_json::from_str(sources_json).ok()?;
-    for repo in v.as_array()? {
-        let (Some(name), Some(url)) = (repo["name"].as_str(), repo["repoURL"].as_str()) else { continue };
-        let branch = repo["branch"].as_str().unwrap_or("main");
-        // Legacy shape: the source itself is the one deployment.
-        let deps: Vec<&Value> = match repo["deployments"].as_array() {
-            Some(d) => d.iter().collect(),
-            None => vec![repo],
-        };
-        for d in deps {
-            if d["name"].as_str() == Some(source) {
-                return Some((name.to_string(), Target { name: source.into(), repo_url: url.into(), branch: branch.into(), path: d["path"].as_str().unwrap_or(".").into() }));
-            }
-        }
-    }
-    None
+    let sources = crate::gitops::parse_sources(sources_json);
+    let (repo, dep) = crate::gitops::find_by_deployment(&sources, source)?;
+    Some((repo.name.clone(), Target { name: dep.name.clone(), repo_url: repo.repo_url.clone(), branch: repo.branch.clone(), path: dep.path.clone() }))
 }
 
 pub fn parse_repo_slug(url: &str) -> Option<(String, String)> {
@@ -125,7 +112,7 @@ fn random_suffix() -> String {
     (0..6).map(|_| char::from_digit(r.gen_range(0..36), 36).unwrap()).collect()
 }
 
-fn kubectl(context: &str, args: &[&str]) -> RunResult {
+pub fn kubectl(context: &str, args: &[&str]) -> RunResult {
     let mut v = vec!["kubectl".to_string()];
     if !context.is_empty() {
         v.extend(["--context".into(), context.into()]);
@@ -158,13 +145,13 @@ fn repo_dir(name: &str) -> PathBuf {
     std::env::temp_dir().join("rigel-repos").join(name)
 }
 
-fn git(args: &[&str]) -> RunResult {
+pub fn git(args: &[&str]) -> RunResult {
     let mut v = vec!["git".to_string()];
     v.extend(args.iter().map(|s| s.to_string()));
     execute(&v, None)
 }
 
-fn checkout(t: &Target, token: Option<&str>, shallow: bool) -> Result<PathBuf, String> {
+pub fn checkout(t: &Target, token: Option<&str>, shallow: bool) -> Result<PathBuf, String> {
     let dir = repo_dir(&t.name);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(dir.parent().unwrap());
@@ -263,17 +250,24 @@ pub struct Opened {
     pub branch: String,
 }
 
-/// POST to the GitHub API with curl. The token goes in on stdin, never argv.
-fn github(token: &str, method: &str, path: &str, body: &Value) -> Result<Value, String> {
+/// Call the GitHub API with curl. The token goes in on stdin, never argv.
+pub fn github(token: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+    let url = format!("https://api.github.com{path}");
+    let body = body.map(|b| b.to_string());
+    let mut args = vec!["-sS", "-X", method, "-H", "@-", "-w", "\n%{http_code}"];
+    if let Some(b) = &body {
+        args.extend(["--data-binary", b.as_str()]);
+    }
+    args.push(&url);
     let mut child = Command::new(find_program("curl"))
-        .args(["-sS", "-X", method, "-H", "@-", "-w", "\n%{http_code}", "--data-binary", &body.to_string(), &format!("https://api.github.com{path}")])
+        .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not start curl: {e}"))?;
     if let Some(mut si) = child.stdin.take() {
-        let _ = write!(si, "Authorization: Bearer {token}\nAccept: application/vnd.github+json\nContent-Type: application/json\nUser-Agent: rigel\n");
+        let _ = write!(si, "Authorization: Bearer {token}\nAccept: application/vnd.github+json\nContent-Type: application/json\nUser-Agent: rigel\nX-GitHub-Api-Version: 2022-11-28\n");
     }
     let o = child.wait_with_output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&o.stdout);
@@ -282,7 +276,7 @@ fn github(token: &str, method: &str, path: &str, body: &Value) -> Result<Value, 
     if code.trim().starts_with('2') {
         Ok(v)
     } else {
-        Err(v["message"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {} {}", code.trim(), String::from_utf8_lossy(&o.stderr))))
+        Err(v["message"].as_str().map(String::from).unwrap_or_else(|| format!("GitHub {} {}", code.trim(), String::from_utf8_lossy(&o.stderr)).trim().to_string()))
     }
 }
 
@@ -310,7 +304,7 @@ pub fn propose(context: &str, fix: &Fix) -> Result<Opened, String> {
     if !p.ok {
         return Err(redact(if p.output.is_empty() { "git push failed" } else { &p.output }));
     }
-    let pr = match github(&token, "POST", &format!("/repos/{owner}/{repo}/pulls"), &json!({"title": fix.title, "head": branch, "base": target.branch, "body": fix.body})) {
+    let pr = match github(&token, "POST", &format!("/repos/{owner}/{repo}/pulls"), Some(&json!({"title": fix.title, "head": branch, "base": target.branch, "body": fix.body}))) {
         Ok(v) => v,
         Err(e) => {
             git(&["-C", &d, "push", &authed, "--delete", &branch]);
@@ -322,9 +316,9 @@ pub fn propose(context: &str, fix: &Fix) -> Result<Opened, String> {
     // Labels are best-effort, like labelPullRequest.
     if number > 0 {
         for (name, color, desc) in [("rigel", "38BDF8", "Opened by Rigel"), ("rigel:chat", "22D3EE", "Opened by Rigel from chat")] {
-            let _ = github(&token, "POST", &format!("/repos/{owner}/{repo}/labels"), &json!({"name": name, "color": color, "description": desc}));
+            let _ = github(&token, "POST", &format!("/repos/{owner}/{repo}/labels"), Some(&json!({"name": name, "color": color, "description": desc})));
         }
-        let _ = github(&token, "POST", &format!("/repos/{owner}/{repo}/issues/{number}/labels"), &json!({"labels": ["rigel", "rigel:chat"]}));
+        let _ = github(&token, "POST", &format!("/repos/{owner}/{repo}/issues/{number}/labels"), Some(&json!({"labels": ["rigel", "rigel:chat"]})));
     }
     record(context, &json!({
         "id": uuid_like(),

@@ -9,6 +9,8 @@ mod actions;
 mod app;
 mod assets;
 mod forwards;
+mod gitops;
+mod gitops_page;
 mod assistant;
 mod catalog_page;
 mod chat;

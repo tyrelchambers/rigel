@@ -41,6 +41,7 @@ pub enum Panel {
     Apps,
     Helm,
     Apply,
+    GitOps,
     Logs,
     Settings,
 }
@@ -53,7 +54,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 26] = [
+    pub const ALL: [Panel; 27] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -78,6 +79,7 @@ impl Panel {
         Panel::Apps,
         Panel::Helm,
         Panel::Apply,
+        Panel::GitOps,
         Panel::Logs,
         Panel::Settings,
     ];
@@ -109,6 +111,7 @@ impl Panel {
             Panel::Apps => i("Apps", "package", "Tools", ""),
             Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
             Panel::Apply => i("Apply YAML", "file-plus", "Tools", ""),
+            Panel::GitOps => i("GitOps", "git-branch", "Tools", "Search repo or app"),
             Panel::Logs => i("Logs", "scroll-text", "Tools", ""),
             Panel::Settings => i("Settings", "settings", "Tools", ""),
         }
@@ -119,7 +122,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::RightSizing | Panel::Logs | Panel::Settings)
+        !matches!(self, Panel::Overview | Panel::Apps | Panel::Apply | Panel::GitOps | Panel::RightSizing | Panel::Logs | Panel::Settings)
     }
 
     /// Kinds this page needs watched.
@@ -142,6 +145,7 @@ impl Panel {
             Panel::Databases => &["clusters.postgresql.cnpg.io", "statefulsets"],
             Panel::Backups => &[crate::backups::CLUSTERS, crate::backups::BACKUPS, crate::backups::SCHEDULED, crate::backups::SNAPSHOTS],
             Panel::Helm => &["secrets"],
+            Panel::GitOps => &["configmaps", "secrets"],
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
             _ => &[],
