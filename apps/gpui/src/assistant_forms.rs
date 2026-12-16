@@ -494,7 +494,7 @@ impl AssistantPage {
         };
         // Reinstall keeps the operator's stored RBAC policy.
         if let Some(p) = d.config.get("rbacPolicy") {
-            c.rbac_policy = Some(m::parse_policy(p));
+            c.rbac_policy = Some(crate::rbac_policy::parse_policy(Some(p)));
         }
         c
     }

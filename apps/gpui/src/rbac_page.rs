@@ -30,6 +30,8 @@ pub enum RbacEvent {
     AskRigel(String),
     /// Open a row on another page (a workload that runs as a service account).
     Open(Panel, RowId),
+    /// The assistant's own ClusterRole: edit it on Assistant → Permissions.
+    ManageAssistant,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -111,6 +113,9 @@ struct BindingEditor {
     subjects: Vec<SubjectDraft>,
     labels: std::collections::BTreeMap<String, String>,
     annotations: std::collections::BTreeMap<String, String>,
+    /// The name the binding was last given from its role (`nameSuggestion`):
+    /// picking a role renames it until the name is edited by hand.
+    suggested: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -498,6 +503,7 @@ impl RbacPage {
                     subjects,
                     labels: b.meta.labels.clone(),
                     annotations: b.meta.annotations.clone(),
+                    suggested: None,
                     _subs: subs,
                 }
             }
@@ -513,6 +519,7 @@ impl RbacPage {
                 subjects: Vec::new(),
                 labels: Default::default(),
                 annotations: Default::default(),
+                suggested: None,
                 _subs: subs,
             },
         };
@@ -521,6 +528,55 @@ impl RbacPage {
         self.binding_editor = Some(editor);
         self.menu = None;
         cx.notify();
+    }
+
+    /// GrantRoleButton: a new ClusterRoleBinding for the assistant's
+    /// ServiceAccount, named after the role picked.
+    pub fn open_grant(&mut self, ns: &str, cx: &mut Context<Self>) {
+        self.open_binding_editor(None, cx);
+        let mut subs = Vec::new();
+        let sa = self.new_subject_draft(&SubjectRef { kind: "ServiceAccount".into(), name: "rigel-assistant".into(), namespace: Some(ns.to_string()) }, &mut subs, cx);
+        if let Some(e) = self.binding_editor.as_mut() {
+            e.kind = BindingKind::ClusterRoleBinding;
+            e.role_kind = "ClusterRole".into();
+            e.subjects.push(sa);
+            e._subs.extend(subs);
+            e.suggested = Some(String::new());
+        }
+        cx.notify();
+    }
+
+    /// The binding editor (and its dropdown scrim) drawn over another page.
+    pub fn render_binding_overlay(&mut self, store: &Store, context: String, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.binding_editor.as_ref()?;
+        if self.context != context {
+            self.tests.clear();
+            self.context = context;
+        }
+        let data = self.data(store, None, cx);
+        let editor = self.render_binding_editor(&data, store, cx)?;
+        Some(div().absolute().inset_0().child(editor).children(self.menu_scrim(window, cx)).into_any_element())
+    }
+
+    /// Clicking anywhere outside an open dropdown closes it.
+    fn menu_scrim(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.menu.as_ref()?;
+        let size = window.viewport_size();
+        Some(
+            deferred(
+                anchored().position(point(px(0.), px(0.))).child(
+                    div().id("rbac-scrim").w(size.width).h(size.height).occlude().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            cx.notify();
+                        }),
+                    ),
+                ),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 
     fn open_binding_for_grant(&mut self, data: &Data, g: &Grant, cx: &mut Context<Self>) {
@@ -625,7 +681,15 @@ impl RbacPage {
             Menu::RoleRefName => {
                 if let Some(e) = self.binding_editor.as_mut() {
                     e.role_name = value.clone();
-                    e.role_input.update(cx, |i, cx| i.set_text(value, cx));
+                    e.role_input.update(cx, |i, cx| i.set_text(value.clone(), cx));
+                    let current = e.name.read(cx).text().to_string();
+                    if let Some(prev) = e.suggested.as_mut()
+                        && *prev == current
+                    {
+                        *prev = crate::assistant_permissions::grant_name_suggestion(&value);
+                        let next = prev.clone();
+                        e.name.update(cx, |i, cx| i.set_text(next, cx));
+                    }
                 }
             }
             Menu::SubjectKind(i) => {
@@ -721,25 +785,7 @@ impl RbacPage {
         if let Some(o) = self.render_yaml(cx) {
             page = page.child(o);
         }
-        if self.menu.is_some() {
-            // Clicking anywhere outside an open dropdown closes it.
-            let size = window.viewport_size();
-            page = page.child(
-                deferred(
-                    anchored().position(point(px(0.), px(0.))).child(
-                        div().id("rbac-scrim").w(size.width).h(size.height).occlude().on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.menu = None;
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-                )
-                .with_priority(1),
-            );
-        }
-        page.into_any_element()
+        page.children(self.menu_scrim(window, cx)).into_any_element()
     }
 
     fn sorted(&self, data: &Data) -> Vec<usize> {
@@ -1404,7 +1450,26 @@ impl RbacPage {
         let resource = if r.kind == "ClusterRole" { "clusterrole" } else { "role" };
 
         let mut buttons = div().flex().flex_none().items_center().gap(px(6.));
-        if !managed {
+        if managed {
+            buttons = buttons.child(
+                div()
+                    .id("rbac-manage-assistant")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t::accent().alpha(0.4))
+                    .bg(t::accent_dim())
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.85))
+                    .child(icon("shield-half", 13., t::accent()))
+                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child("Manage in Assistant"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RbacEvent::ManageAssistant))),
+            );
+        } else {
             let (role, kind) = (obj.cloned(), r.kind);
             let item = r.clone();
             let item2 = r.clone();

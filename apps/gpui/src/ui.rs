@@ -158,6 +158,10 @@ fn icon_path(name: &'static str) -> &'static str {
         "funnel" => "icons/funnel.svg",
         "maximize-2" => "icons/maximize-2.svg",
         "bell-off" => "icons/bell-off.svg",
+        "shield-plus" => "icons/shield-plus.svg",
+        "shield-half" => "icons/shield-half.svg",
+        "circle-arrow-up" => "icons/circle-arrow-up.svg",
+        "cloud-off" => "icons/cloud-off.svg",
         _ => "icons/x.svg",
     }
 }

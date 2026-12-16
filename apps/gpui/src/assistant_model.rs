@@ -305,12 +305,7 @@ pub fn credentials_secret_yaml(creds: &Creds, ns: &str, redact: bool) -> String 
     )
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Rule {
-    pub api_groups: Vec<String>,
-    pub resources: Vec<String>,
-    pub verbs: Vec<String>,
-}
+pub use crate::rbac::Rule;
 
 fn rule(groups: &[&str], resources: &[&str], verbs: &[&str]) -> Rule {
     Rule { api_groups: strs(groups), resources: strs(resources), verbs: strs(verbs) }
@@ -705,135 +700,34 @@ pub fn cleared_state_args(ns: &str, state_json: &str, patch: Value) -> Option<Ve
     Some(strs(&["patch", "configmap", "assistant-state", "-n", ns, "--type=merge", "-p", &p]))
 }
 
-// ── RBAC policy (rbacPolicy.ts) ──────────────────────────────────────────
+// ── RBAC policy: rbac_policy.rs (rbacPolicy.ts) ──────────────────────────
 
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct Policy {
-    pub cells: Vec<String>,
-}
+pub use crate::rbac_policy::{RbacPolicy as Policy, default_policy, serialize_policy};
+use crate::rbac_policy::{policy_to_cluster_role_rules as policy_rules, subtract_baseline};
 
-const VERBS: [&str; 7] = ["get", "list", "watch", "create", "update", "patch", "delete"];
-const READ_VERBS: [&str; 3] = ["get", "list", "watch"];
-const WRITE_VERBS: [&str; 3] = ["create", "update", "patch"];
-
-/// (apiGroup, resource, secret, only verbs)
-const MATRIX: [(&str, &str, bool, &[&str]); 18] = [
-    ("", "pods", false, &[]),
-    ("", "pods/exec", false, &["create"]),
-    ("", "pods/eviction", false, &["create"]),
-    ("", "services", false, &[]),
-    ("", "configmaps", false, &[]),
-    ("", "persistentvolumeclaims", false, &[]),
-    ("", "secrets", true, &[]),
-    ("", "nodes", false, &["get", "list", "watch", "patch"]),
-    ("apps", "deployments", false, &[]),
-    ("apps", "statefulsets", false, &[]),
-    ("apps", "daemonsets", false, &[]),
-    ("apps", "replicasets", false, &[]),
-    ("apps", "deployments/scale", false, &["create", "update", "patch"]),
-    ("apps", "statefulsets/scale", false, &["create", "update", "patch"]),
-    ("batch", "jobs", false, &[]),
-    ("batch", "cronjobs", false, &[]),
-    ("networking.k8s.io", "ingresses", false, &[]),
-    ("postgresql.cnpg.io", "clusters", false, &["patch"]),
-];
-
-fn cell(g: &str, r: &str, v: &str) -> String {
-    format!("{g}|{r}|{v}")
-}
-
-fn representable(c: &str) -> bool {
-    MATRIX.iter().any(|(g, r, _, only)| {
-        let verbs: &[&str] = if only.is_empty() { &VERBS } else { only };
-        verbs.iter().any(|v| cell(g, r, v) == c)
-    })
-}
-
-fn read_cells() -> Vec<String> {
-    MATRIX
-        .iter()
-        .filter(|(_, r, secret, _)| !secret && !["pods/eviction", "pods/exec", "clusters", "deployments/scale", "statefulsets/scale"].contains(r))
-        .flat_map(|(g, r, ..)| READ_VERBS.iter().map(move |v| cell(g, r, v)))
-        .collect()
-}
-
-fn is_baseline_read(c: &str) -> bool {
-    read_cells().iter().any(|x| x == c)
-}
-
-/// Capability (id, cells) pairs used by the default policy.
-fn capability_cells(id: &str) -> Vec<String> {
-    match id {
-        "reversible" => MATRIX
-            .iter()
-            .filter(|(_, r, secret, _)| !secret && !["pods/eviction", "pods/exec", "nodes", "clusters"].contains(r))
-            .flat_map(|(g, r, ..)| WRITE_VERBS.iter().map(move |v| cell(g, r, v)))
-            .collect(),
-        "deletePods" => vec![cell("", "pods", "delete")],
-        "cordon" => vec![cell("", "nodes", "patch")],
-        "repairDatabase" => vec![cell("postgresql.cnpg.io", "clusters", "patch")],
-        _ => Vec::new(),
-    }
-}
-
-pub fn default_policy() -> Policy {
-    let set: BTreeSet<String> = ["reversible", "deletePods", "cordon", "repairDatabase"].iter().flat_map(|id| capability_cells(id)).collect();
-    Policy { cells: set.into_iter().collect() }
-}
-
-fn clean(cells: impl IntoIterator<Item = String>) -> Vec<String> {
-    let set: BTreeSet<String> = cells.into_iter().filter(|c| representable(c) && !is_baseline_read(c)).collect();
-    set.into_iter().collect()
-}
-
-pub fn serialize_policy(p: &Policy) -> String {
-    json!({ "cells": clean(p.cells.iter().cloned()) }).to_string()
-}
-
-pub fn parse_policy(s: &str) -> Policy {
-    let cells = serde_json::from_str::<Value>(s)
-        .ok()
-        .and_then(|v| v["cells"].as_array().cloned())
-        .map(|a| a.into_iter().filter_map(|c| c.as_str().map(String::from)).collect::<Vec<_>>())
-        .unwrap_or_default();
-    Policy { cells: clean(cells) }
-}
-
-fn subtract_baseline(p: &Policy) -> Policy {
-    Policy { cells: p.cells.iter().filter(|c| !is_baseline_read(c)).cloned().collect() }
-}
-
-/// `policyToClusterRoleRules`: one rule per (apiGroup, verb set), resources merged.
-pub fn policy_rules(p: &Policy) -> Vec<Rule> {
-    let mut by_gr: Vec<((String, String), BTreeSet<String>)> = Vec::new();
-    for c in &p.cells {
-        let mut parts = c.splitn(3, '|');
-        let (g, r, v) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-        match by_gr.iter_mut().find(|(k, _)| k.0 == g && k.1 == r) {
-            Some((_, set)) => {
-                set.insert(v.into());
+/// `liveMatchesPolicy`: the live ClusterRole rules grant exactly what the
+/// stored policy renders (baseline + policy), order and grouping aside.
+pub fn live_matches_policy(applied_rules: &[Value], p: &Policy) -> bool {
+    fn tuples<'a>(groups: impl Iterator<Item = &'a str> + Clone, resources: impl Iterator<Item = &'a str> + Clone, verbs: impl Iterator<Item = &'a str> + Clone, out: &mut BTreeSet<String>) {
+        for g in groups {
+            for r in resources.clone() {
+                for v in verbs.clone() {
+                    out.insert(format!("{g}|{r}|{v}"));
+                }
             }
-            None => by_gr.push(((g.into(), r.into()), BTreeSet::from([v.to_string()]))),
         }
     }
-    let mut merged: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
-    for ((g, r), verbs) in by_gr {
-        let verbs: Vec<String> = verbs.into_iter().collect();
-        match merged.iter_mut().find(|(mg, _, mv)| *mg == g && *mv == verbs) {
-            Some((_, res, _)) => res.push(r),
-            None => merged.push((g, vec![r], verbs)),
-        }
+    let mut live = BTreeSet::new();
+    for r in applied_rules {
+        let list = |k: &str| r[k].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>()).unwrap_or_default();
+        let (g, res, v) = (list("apiGroups"), list("resources"), list("verbs"));
+        tuples(g.iter().copied(), res.iter().copied(), v.iter().copied(), &mut live);
     }
-    let mut rules: Vec<Rule> = merged
-        .into_iter()
-        .map(|(g, mut res, verbs)| {
-            res.sort();
-            Rule { api_groups: vec![g], resources: res, verbs }
-        })
-        .collect();
-    // `localeCompare` on these lowercase ASCII names orders like a byte compare.
-    rules.sort_by_key(|r| format!("{}{}", r.api_groups[0], r.resources[0]));
-    rules
+    let mut expected = BTreeSet::new();
+    for r in cluster_role_rules(p) {
+        tuples(r.api_groups.iter().map(String::as_str), r.resources.iter().map(String::as_str), r.verbs.iter().map(String::as_str), &mut expected);
+    }
+    live == expected
 }
 
 // ── action levels (actionLevels.ts) ──────────────────────────────────────
@@ -861,6 +755,9 @@ pub struct AuditEntry {
     pub detail: String,
     pub analysis: Option<String>,
     pub actor: Option<String>,
+    pub command: Option<String>,
+    /// Key into the assistant-backups ConfigMap (the pre-mutation snapshot).
+    pub backup_ref: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -914,6 +811,8 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
                 detail: req_str(e, "detail"),
                 analysis: opt_str(e, "analysis"),
                 actor: opt_str(e, "actor"),
+                command: opt_str(e, "command"),
+                backup_ref: opt_str(e, "backupRef"),
             })
             .collect(),
         queue: arr("queue")
@@ -1143,6 +1042,7 @@ pub fn validate_install(ns: &str, has_cred: bool, image: &str) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rbac_policy::{cell, set_capability};
 
     #[test]
     fn rbac_matches_generated_snapshot() {
@@ -1279,5 +1179,17 @@ mod tests {
         assert!(validate_install("default", false, "ghcr.io/x/y:1").is_err());
         assert!(validate_install("default", true, "ghcr.io/X/y:1").is_err());
         assert!(validate_install("Default", true, "ghcr.io/x/y:1").is_err());
+    }
+
+    #[test]
+    fn live_matches_policy_cases() {
+        let as_json = |p: &Policy| cluster_role_rules(p).iter().map(|r| json!({"apiGroups": r.api_groups, "resources": r.resources, "verbs": r.verbs})).collect::<Vec<_>>();
+        let d = default_policy();
+        assert!(live_matches_policy(&as_json(&d), &d));
+        let drifted = set_capability(&d, "deleteWorkloads", true);
+        assert!(!live_matches_policy(&as_json(&drifted), &d));
+        let mut rev = as_json(&d);
+        rev.reverse();
+        assert!(live_matches_policy(&rev, &d));
     }
 }

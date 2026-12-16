@@ -29,6 +29,8 @@ pub enum AssistantEvent {
     Batch(Vec<Action>),
     /// Open another page scoped to a namespace, optionally selecting a row.
     Open(Panel, Option<String>, Option<RowId>),
+    /// Bind the assistant's ServiceAccount (in this namespace) to a role.
+    GrantRole(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -128,6 +130,7 @@ pub struct Derived {
     /// Owned-object presence by (kind, key): Some(true) present, Some(false)
     /// missing (the kind loaded without it), None still loading.
     pub present: HashMap<(&'static str, crate::model::Key), Option<bool>>,
+    pub extra: crate::assistant_permissions::Extra,
 }
 
 impl Derived {
@@ -241,6 +244,7 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         check("secrets", n(m::CREDENTIALS_SECRET_NAME));
     }
     let foreign_deployment = store.deployments.get(&(hint.to_string(), m::DEPLOYMENT_NAME.to_string())).is_some_and(|d| !m::is_managed(&d.labels));
+    let extra = crate::assistant_permissions::extra(store, &state_ns);
     Derived {
         deployments_ready: !store.deployments.is_empty(),
         pods_ready: !store.pods.is_empty(),
@@ -260,6 +264,7 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         needs_reconcile,
         foreign_deployment,
         present,
+        extra,
     }
 }
 
@@ -306,6 +311,7 @@ pub struct AssistantPage {
     copied: bool,
     activity_page: usize,
     clear_armed: Option<Instant>,
+    pub perms: crate::assistant_permissions::PermsState,
     _subs: Vec<Subscription>,
 }
 
@@ -374,6 +380,7 @@ impl AssistantPage {
             copied: false,
             activity_page: 0,
             clear_armed: None,
+            perms: Default::default(),
             _subs: subs,
         }
     }
@@ -518,7 +525,7 @@ impl AssistantPage {
         if let Some(e) = &self.error {
             body = body.child(mono(12.).px(px(12.)).py(px(8.)).rounded(px(6.)).bg(t::bad().alpha(0.1)).text_color(t::bad()).child(e.clone()));
         }
-        body = body.child(self.render_strip(&d, phase)).child(self.render_tabs(&d, phase, cx)).child(self.render_content(&d, phase, cx));
+        body = body.child(self.render_strip(&d, phase, cx)).child(self.render_tabs(&d, phase, cx)).child(self.render_content(&d, phase, cx));
 
         let mut root = div()
             .relative()
@@ -527,13 +534,13 @@ impl AssistantPage {
             .size_full()
             .child(header.border_b_1().border_color(t::border()))
             .child(div().id("assistant-scroll").flex_1().min_h(px(0.)).overflow_y_scroll().child(body));
-        if let Some(o) = self.render_dialogs(&d, cx) {
+        if let Some(o) = self.render_dialogs(&d, cx).or_else(|| self.perms_dialogs(&d, cx)) {
             root = root.child(o);
         }
         root.into_any_element()
     }
 
-    fn render_strip(&self, d: &Derived, phase: Phase) -> AnyElement {
+    fn render_strip(&mut self, d: &Derived, phase: Phase, cx: &mut Context<Self>) -> AnyElement {
         let skel = || bar(32., 14.);
         let stat = |label: &'static str, value: AnyElement| {
             div().flex().items_center().gap(px(6.)).child(mono(10.).text_color(t::fg3()).child(label.to_uppercase())).child(value)
@@ -605,7 +612,7 @@ impl AssistantPage {
                             .child(stat("Fixed", st(fixed, t::ok())))
                             .child(stat("Failed", st(failed, if failed == 0 { t::fg() } else { t::bad() }))),
                     )
-                    .child(token_group(token))
+                    .child(div().flex().flex_wrap().items_center().gap(px(12.)).children(self.agent_update(d, cx)).child(token_group(token)))
                     .into_any_element()
             }
         }
@@ -674,6 +681,7 @@ impl AssistantPage {
                     Tab::Activity => self.render_activity(d, cx),
                     Tab::Agents => self.render_agents(d, cx),
                     Tab::Settings => self.render_settings(d, cx),
+                    Tab::Permissions => self.render_permissions(d, cx),
                     other => not_ported(TABS.iter().find(|(t, _)| *t == other).map_or("", |(_, l)| l)),
                 }
             }
@@ -1110,7 +1118,7 @@ impl AssistantPage {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(section_header("boxes", "".into(), Some(title.into_any_element()), format!("Kubernetes objects this assistant owns in {ns}."), None))
+            .child(section_header("boxes", "".into(), Some(title.into_any_element()), format!("Kubernetes objects this assistant owns in {ns}."), Some(self.grant_role_button(&ns, cx))))
             .child(div().flex().gap(px(16.)).child(left).child(right))
             .into_any_element()
     }
@@ -1229,14 +1237,14 @@ impl AssistantPage {
                 .items_center()
                 .justify_between()
                 .child(div().flex().items_center().gap(px(8.)).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Activity")).child(mono(12.).text_color(t::fg3()).child(audit.len().to_string())))
-                .child(clear),
+                .child(div().flex().items_center().gap(px(16.)).children(self.see_all_link(audit.len(), cx)).child(clear)),
         );
         if audit.is_empty() {
             col = col.child(div().px(px(24.)).py(px(32.)).rounded(px(8.)).bg(t::elevated()).border_1().border_color(t::border()).flex().justify_center().child(sans(13.).text_color(t::fg3()).child("No activity yet.")));
         } else {
             let mut list = div().flex().flex_col().gap(px(12.));
             for e in audit.iter().skip(start).take(PAGE) {
-                list = list.child(self.activity_card(e, &ns, cx));
+                list = list.child(self.audit_card(e, d, cx));
             }
             col = col.child(list);
         }
