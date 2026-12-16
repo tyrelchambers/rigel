@@ -415,12 +415,27 @@ pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
         return Ok(args);
     }
     let mut v = vec![a.program().to_string()];
-    if a.program() == "kubectl" && !context.is_empty() {
-        v.push("--context".into());
-        v.push(context.into());
+    let ctx = (a.program() == "kubectl" && !context.is_empty()).then(|| ["--context".to_string(), context.to_string()]);
+    // kubectl refuses global flags before a plugin name ("flags cannot be placed
+    // before plugin name"), so a plugin like `cnpg` gets --context after its args.
+    let plugin = args.first().is_some_and(|w| is_kubectl_plugin(w));
+    match ctx {
+        Some(c) if plugin => {
+            v.extend(args);
+            v.extend(c);
+        }
+        Some(c) => {
+            v.extend(c);
+            v.extend(args);
+        }
+        None => v.extend(args),
     }
-    v.extend(args);
     Ok(v)
+}
+
+/// Whether `word` names a kubectl plugin (a `kubectl-<word>` binary on the search path).
+fn is_kubectl_plugin(word: &str) -> bool {
+    !word.starts_with('-') && search_path().iter().any(|d| d.join(format!("kubectl-{word}")).is_file())
 }
 
 /// Shell-style rendering for the sheet, so the command can be copied as is.
