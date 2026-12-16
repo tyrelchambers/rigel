@@ -255,6 +255,10 @@ pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
     argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts));
     argv.extend(["--disallowedTools".into(), "AskUserQuestion".into()]);
     argv.extend(["--settings".into(), hook_settings()]);
+    // Load only the MCP servers Rigel passes (none), not the user's personal
+    // Claude Code config: Rigel's assistant never uses them, and each turn
+    // would otherwise start every one of them.
+    argv.push("--strict-mcp-config".into());
     if let Some(m) = opts.model.as_deref().filter(|m| agents::is_claude_model(m)) {
         argv.extend(["--model".into(), m.into()]);
     }
@@ -479,6 +483,7 @@ mod tests {
         assert!(!a.iter().any(|x| x == "--model"));
         assert!(a.iter().any(|x| x == "Bash(kubectl --context prod get *)"));
         assert!(a.iter().any(|x| x.contains("--pretooluse-hook")));
+        assert!(a.iter().any(|x| x == "--strict-mcp-config"));
         for t in ["Skill", "Bash(rigel-audit *)", "Bash(rigel-pr *)"] {
             assert!(a.windows(2).any(|w| w[0] == "--allowedTools" && w[1] == t), "{t}");
         }
