@@ -131,6 +131,9 @@ pub struct LogsPage {
     errors_only: bool,
     hide_probes: bool,
     follow: bool,
+    /// Wrap long lines instead of truncating (logs.toggleWrap).
+    wrap: bool,
+    wrap_scroll: gpui::ScrollHandle,
     scroll: UniformListScrollHandle,
 }
 
@@ -198,6 +201,8 @@ impl LogsPage {
             errors_only: false,
             hide_probes: false,
             follow: true,
+            wrap: false,
+            wrap_scroll: gpui::ScrollHandle::new(),
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -552,6 +557,7 @@ impl LogsPage {
                 }
                 cx.notify();
             })))
+            .child(Self::toggle("wrap-logs", "text-wrap", "Wrap", self.wrap).on_click(cx.listener(|this, _, _, cx| this.toggle_wrap(cx))))
             .child(Self::toggle("clear-logs", "trash-2", "Clear", false).on_click(cx.listener(|this, _, _, cx| {
                 this.lines.clear();
                 this.visible_key = None;
@@ -591,6 +597,38 @@ impl LogsPage {
         )
         .track_scroll(&self.scroll)
         .flex_1();
+        // Wrapped lines have no fixed height, so they leave the uniform list
+        // for a plain scroll view over the newest lines.
+        let list = if self.wrap {
+            const WRAP_MAX: usize = 2000;
+            let start = self.visible.len().saturating_sub(WRAP_MAX);
+            let mut col = div().id("log-lines-wrap").flex().flex_col().flex_1().min_h(px(0.)).py(px(2.)).overflow_y_scroll().track_scroll(&self.wrap_scroll);
+            for &ix in &self.visible[start..] {
+                let Some(l) = self.lines.get(ix as usize) else { continue };
+                let color = match l.level {
+                    2 => t::bad(),
+                    1 => t::warn(),
+                    _ => t::fg2(),
+                };
+                let pod = self.pods.get(l.pod as usize).map(String::as_str).unwrap_or("");
+                col = col.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .gap(px(10.))
+                        .px(px(16.))
+                        .when(multi, |d| d.child(mono(11.).w(px(56.)).flex_none().truncate().text_color(pod_color(pod)).child(short_id(pod).to_string())))
+                        .child(mono(11.5).flex_1().min_w(px(0.)).line_height(px(18.)).text_color(color).child(l.text.clone())),
+                );
+            }
+            if self.follow {
+                self.wrap_scroll.scroll_to_bottom();
+            }
+            col.into_any_element()
+        } else {
+            list.into_any_element()
+        };
         let empty = self.visible.is_empty();
         div()
             .id("log-stream")
@@ -627,6 +665,11 @@ fn dot_live(live: bool) -> gpui::Div {
 /// The app owns the store, so a click only records the pick; the app resolves
 /// it against the pods it has and calls back.
 impl LogsPage {
+    pub fn toggle_wrap(&mut self, cx: &mut Context<Self>) {
+        self.wrap = !self.wrap;
+        cx.notify();
+    }
+
     pub fn take_pending(&mut self, store: &Store) {
         if let Some(src) = self.pending.take() {
             let pods: Vec<Pod> = store.pods.values().filter(|p| src.matches(p) && !p.containers.is_empty()).cloned().collect();

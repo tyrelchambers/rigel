@@ -24,6 +24,7 @@ mod plugins_page;
 mod purge;
 mod repo_fix;
 mod settings_page;
+mod shortcuts;
 mod accounts;
 mod accounts_page;
 mod apply_page;

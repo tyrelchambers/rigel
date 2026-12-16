@@ -4,13 +4,14 @@
 
 use std::{collections::HashMap, path::PathBuf};
 
-use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, Subscription, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, Subscription, div, prelude::*, px};
 use serde_json::Value;
 
 use crate::{
     actions::ssh,
     assistant::agents::{self, AgentStatus, Connection},
     input::{InputEvent, TextInput},
+    shortcuts::{self as sc, Cmd},
     theme as t,
     ui::{self, icon, mono, sans},
 };
@@ -267,6 +268,10 @@ pub struct Settings {
     ssh_err: Option<String>,
     fields: [Entity<TextInput>; 4],
     saved: bool,
+    /// Keyboard tab: the command being recorded and the last capture problem.
+    recording: Option<Cmd>,
+    problem: Option<(Cmd, String)>,
+    rec_focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -306,6 +311,9 @@ impl Settings {
             ssh_err: None,
             fields,
             saved: false,
+            recording: None,
+            problem: None,
+            rec_focus: cx.focus_handle(),
             _subs: subs,
         }
     }
@@ -478,7 +486,7 @@ impl Settings {
             Tab::Agents => self.render_agents(cx),
             Tab::Channels => self.render_channels(),
             Tab::Defaults => self.render_defaults(cx),
-            Tab::Keyboard => self.render_keyboard(),
+            Tab::Keyboard => self.render_keyboard(cx),
         };
         div()
             .flex()
@@ -831,17 +839,110 @@ impl Settings {
             .into_any_element()
     }
 
-    fn render_keyboard(&self) -> AnyElement {
-        let groups: [(&str, &[(&str, &str)]); 3] = [
-            ("General", &[("Command palette", "Ctrl+K"), ("Search this page", "/ or Ctrl+F"), ("Toggle the assistant", "Ctrl+J"), ("Toggle the terminal", "Ctrl+`"), ("Back / forward", "Ctrl+[ / Ctrl+]")]),
-            ("Navigate", &[("Overview", "1"), ("Deployments", "2"), ("Pods", "3"), ("Nodes", "4"), ("Events", "5")]),
-            ("Lists", &[("Next / previous row", "J / K or ↓ / ↑"), ("Open the row", "Enter"), ("Logs for the row", "L"), ("Close", "Esc")]),
-        ];
-        let mut page = div().flex().flex_col().gap(px(24.)).child(sans(13.).text_color(t::fg2()).child("Shortcuts in the native app. On a Mac, Cmd works wherever Ctrl is shown. Rebinding comes later."));
-        for (title, rows) in groups {
-            let mut g = div().flex().flex_col().child(div().pb(px(6.)).child(mono(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(title.to_uppercase())));
-            for (label, keys) in rows {
-                g = g.child(div().flex().items_center().py(px(9.)).border_b_1().border_color(t::border()).child(sans(13.).child(*label)).child(div().flex_1()).child(mono(11.5).text_color(t::fg2()).px(px(8.)).py(px(3.)).rounded(px(4.)).bg(t::sunken()).border_1().border_color(t::border_strong()).child(*keys)));
+    /// KeyboardTab.capture: record, refuse a clash, warn about inert bindings.
+    fn capture(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(id) = self.recording else { return };
+        cx.stop_propagation();
+        if ev.keystroke.key == "escape" {
+            self.recording = None;
+            cx.notify();
+            return;
+        }
+        let Some(spec) = sc::spec_from_keystroke(&ev.keystroke) else { return };
+        self.recording = None;
+        if let Some(clash) = sc::find_conflict(&spec, id, &sc::overrides()) {
+            self.problem = Some((id, format!("{} is already {}.", sc::format(&spec), sc::def(clash).label)));
+            cx.notify();
+            return;
+        }
+        let inert = !spec.has_modifier();
+        sc::set_override(id, Some(spec));
+        self.problem = inert.then(|| (id, "This binding will not fire while you are typing in a text field.".to_string()));
+        cx.notify();
+    }
+
+    fn render_keyboard(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ov = sc::overrides();
+        let ghost = |id: String, label: &'static str, enabled: bool| {
+            sans(12.8)
+                .id(gpui::SharedString::from(id))
+                .flex()
+                .items_center()
+                .h(px(30.))
+                .px(px(10.))
+                .rounded(px(4.8))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t::fg())
+                .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(t::white_a(0x0d))))
+                .when(!enabled, |d| d.opacity(0.5))
+                .child(label)
+        };
+        let mut page = div()
+            .id("keyboard-tab")
+            .track_focus(&self.rec_focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.capture(ev, cx)))
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(sans(13.).flex_1().text_color(t::fg2()).line_height(px(20.)).child("Rebind any shortcut. Recording replaces the current binding once you press a combination no other command uses."))
+                    .child(ui::button("shortcuts-reset-all", None, "Reset all").flex_none().on_click(cx.listener(|this, _, _, cx| {
+                        sc::reset_all();
+                        this.problem = None;
+                        this.recording = None;
+                        cx.notify();
+                    }))),
+            );
+        for group in sc::GROUPS {
+            let mut g = div().flex().flex_col().gap(px(2.)).child(div().pb(px(6.)).child(mono(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(group.to_uppercase())));
+            for c in sc::COMMANDS.iter().filter(|c| c.group == group) {
+                let id = c.id;
+                let spec = sc::resolve_spec(id, &ov);
+                let overridden = ov.contains_key(c.key);
+                let recording = self.recording == Some(id);
+                let binding = if recording {
+                    sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child("Press a key combination, Escape to cancel").into_any_element()
+                } else if let Some(spec) = &spec {
+                    mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).px(px(6.)).py(px(4.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border()).child(sc::format(spec)).into_any_element()
+                } else {
+                    sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child("Not bound").into_any_element()
+                };
+                let problem = self.problem.as_ref().filter(|p| p.0 == id).map(|p| p.1.clone());
+                g = g.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .border_b_1()
+                        .border_color(t::border())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .py(px(10.))
+                                .child(sans(13.).child(c.label))
+                                .child(div().flex_1())
+                                .child(binding)
+                                .child(ui::button(gpui::SharedString::from(format!("record-{}", c.key)), None, "Record").on_click(cx.listener(move |this, _, window, cx| {
+                                    this.problem = None;
+                                    this.recording = Some(id);
+                                    window.focus(&this.rec_focus, cx);
+                                    cx.notify();
+                                })))
+                                .child(ghost(format!("reset-{}", c.key), "Reset", overridden).when(overridden, |d| {
+                                    d.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.problem = None;
+                                        sc::reset(id);
+                                        cx.notify();
+                                    }))
+                                })),
+                        )
+                        .children(problem.map(|p| div().pb(px(10.)).child(sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::warn()).child(p)))),
+                );
             }
             page = page.child(g);
         }

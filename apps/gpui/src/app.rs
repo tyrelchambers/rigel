@@ -705,21 +705,19 @@ impl RigelApp {
             }
             return;
         }
+        // Rebindable commands (Settings → Keyboard) come first.
+        if let Some(cmd) = crate::shortcuts::resolve(ks, !self.focus.is_focused(window))
+            && self.run_command(cmd, window, cx)
+        {
+            if self.panel != before {
+                self.after_navigate(window, cx);
+            }
+            cx.notify();
+            return;
+        }
         if m.platform || m.control {
             match key {
-                "k" => {
-                    if self.palette.is_some() {
-                        self.palette = None;
-                        window.focus(&self.focus, cx);
-                    } else {
-                        self.open_palette(window, cx);
-                    }
-                }
-                "j" => self.chat_open = !self.chat_open,
-                "`" if m.control => self.toggle_terminal(window, cx),
                 "f" => self.focus_search(window, cx),
-                "[" => self.go_back(),
-                "]" => self.go_forward(),
                 _ => return,
             }
             if self.panel != before {
@@ -764,6 +762,40 @@ impl RigelApp {
             self.after_navigate(window, cx);
         }
         cx.notify();
+    }
+
+    /// Run a rebindable command; false when nothing handles it here.
+    fn run_command(&mut self, cmd: crate::shortcuts::Cmd, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use crate::shortcuts::Cmd;
+        match cmd {
+            Cmd::PaletteOpen => {
+                if self.palette.is_some() {
+                    self.palette = None;
+                    window.focus(&self.focus, cx);
+                } else {
+                    self.open_palette(window, cx);
+                }
+            }
+            Cmd::NavLauncher => {
+                self.launcher_open = !self.launcher_open;
+                self.ns_open = false;
+            }
+            Cmd::NavBack => self.go_back(),
+            Cmd::NavForward => self.go_forward(),
+            Cmd::ChatToggle => self.chat_open = !self.chat_open,
+            Cmd::ChatFocusComposer => {
+                self.chat_open = true;
+                self.chat.update(cx, |c, cx| c.focus_composer(window, cx));
+            }
+            Cmd::TerminalToggle => self.toggle_terminal(window, cx),
+            Cmd::LogsToggleWrap => {
+                if self.panel != Panel::Logs {
+                    return false;
+                }
+                self.logs_page.update(cx, |l, cx| l.toggle_wrap(cx));
+            }
+        }
+        true
     }
 
     fn go_back(&mut self) {
@@ -1112,7 +1144,7 @@ impl RigelApp {
                     .cursor_pointer()
                     .child(icon("search", 14., t::fg3()))
                     .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child("Search…"))
-                    .child(ui::kbd("Ctrl+K"))
+                    .child(ui::kbd(crate::shortcuts::label(crate::shortcuts::Cmd::PaletteOpen)))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_palette(window, cx);
                         cx.notify();
@@ -1264,9 +1296,9 @@ impl RigelApp {
             .filter(|(k, _)| matches!(**k, "pods" | "deployments" | "nodes" | "events"))
             .find_map(|(_, s)| (s != "live").then(|| s.clone()));
         let sep = || div().text_color(t::fg3()).child("·");
-        let chip = |k: &'static str, label: &'static str| {
+        let chip = |k: String, label: &'static str| {
             div()
-                .id(k)
+                .id(label)
                 .flex()
                 .items_center()
                 .gap(px(5.))
@@ -1310,13 +1342,13 @@ impl RigelApp {
                     self.last_build.as_secs_f64() * 1000.,
                 )),
             )
-            .child(chip("Ctrl+K", "Commands").on_click(cx.listener(|this, _, window, cx| {
+            .child(chip(crate::shortcuts::label(crate::shortcuts::Cmd::PaletteOpen), "Commands").on_click(cx.listener(|this, _, window, cx| {
                 this.open_palette(window, cx);
                 cx.notify();
             })))
-            .child(chip("/", "Search").on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))))
-            .child(chip("Ctrl+`", if self.terminal_open { "Hide terminal" } else { "Terminal" }).on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))))
-            .child(chip("Ctrl+J", if self.chat_open { "Hide chat" } else { "Show chat" }).on_click(cx.listener(|this, _, _, cx| {
+            .child(chip("/".into(), "Search").on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))))
+            .child(chip(crate::shortcuts::label(crate::shortcuts::Cmd::TerminalToggle), if self.terminal_open { "Hide terminal" } else { "Terminal" }).on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))))
+            .child(chip(crate::shortcuts::label(crate::shortcuts::Cmd::ChatToggle), if self.chat_open { "Hide chat" } else { "Show chat" }).on_click(cx.listener(|this, _, _, cx| {
                 this.chat_open = !this.chat_open;
                 cx.notify();
             })))

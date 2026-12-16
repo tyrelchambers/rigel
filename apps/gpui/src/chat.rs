@@ -306,6 +306,12 @@ pub struct ChatPane {
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
 
 impl ChatPane {
+    /// chat.focusComposer: put the caret in the composer.
+    pub fn focus_composer(&self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let f = self.input.focus_handle(cx);
+        window.focus(&f, cx);
+    }
+
     /// `context` is the kubectl context the app is showing; `None` means the
     /// kubeconfig's current context, resolved when a turn starts.
     pub fn new(context: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {

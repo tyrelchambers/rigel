@@ -20,6 +20,7 @@ fn icon_path(name: &'static str) -> &'static str {
     // The asset source answers "icons/<name>.svg"; keep the strings static.
     match name {
         "chart-column" => "icons/chart-column.svg",
+        "text-wrap" => "icons/text-wrap.svg",
         "scale" => "icons/scale.svg",
         "badge-check" => "icons/badge-check.svg",
         "timer" => "icons/timer.svg",
@@ -189,7 +190,7 @@ pub fn count_pill(n: usize) -> Div {
         .child(n.to_string())
 }
 
-pub fn kbd(text: &'static str) -> Div {
+pub fn kbd(text: impl Into<SharedString>) -> Div {
     mono(10.)
         .text_color(t::fg3())
         .px(px(4.))
@@ -198,7 +199,7 @@ pub fn kbd(text: &'static str) -> Div {
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
-        .child(text)
+        .child(text.into())
 }
 
 /// Secondary button: white 5% fill, strong border.

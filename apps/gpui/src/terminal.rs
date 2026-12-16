@@ -309,8 +309,9 @@ impl Terminal {
     fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let m = ks.modifiers;
-        // Ctrl+` toggles the drawer; Cmd shortcuts (palette, chat…) belong to the app.
-        if m.control && ks.key == "`" {
+        // The terminal-toggle binding (Ctrl+` unless rebound) belongs to the
+        // app, as do Cmd shortcuts (palette, chat…).
+        if crate::shortcuts::resolve(ks, true) == Some(crate::shortcuts::Cmd::TerminalToggle) {
             return;
         }
         let copy_combo = (m.platform && ks.key == "c") || (m.control && m.shift && ks.key == "c");
