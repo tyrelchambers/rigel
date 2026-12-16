@@ -966,6 +966,23 @@ impl RigelApp {
         if host == Host::Dialog {
             col = col.child(sans(14.).text_color(t::fg2()).line_height(px(22.)).child("kind and k3d run the cluster as Docker containers on this machine. It shows up in Rigel once it's ready."));
         }
+        if let Some(host) = &tools.remote_docker {
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .p(px(12.))
+                    .rounded(px(8.))
+                    .bg(t::warn().alpha(0.1))
+                    .border_1()
+                    .border_color(t::warn().alpha(0.35))
+                    .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(t::warn()).child(format!("Docker runs on {host}, not this computer")))
+                    .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child(
+                        "The cluster would be created on that machine, and its kubeconfig points at that machine's 127.0.0.1, so Rigel here couldn't reach it. Switch Docker to a local engine (docker context use default) to create a cluster you can use from this computer.",
+                    )),
+            );
+        }
         // Tool: both always listed and selectable.
         let mut seg = div().flex().w_full().gap(px(4.)).p(px(4.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border());
         for tool in [Tool::Kind, Tool::K3d] {

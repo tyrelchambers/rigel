@@ -627,6 +627,10 @@ pub struct ClusterTools {
     pub kind: bool,
     pub k3d: bool,
     pub docker_running: bool,
+    /// The Docker engine's host when it isn't on this machine (a remote Docker
+    /// context or DOCKER_HOST): kind/k3d would build the cluster there, and the
+    /// kubeconfig they write points at that machine's 127.0.0.1.
+    pub remote_docker: Option<String>,
     pub os: Os,
     /// The OS package manager the probe looked for, and whether it's there
     /// (None on Linux, whose recommended path is the binary download).
@@ -654,14 +658,36 @@ pub fn detect_tools(os: Os, run: &(dyn Fn(&str, &[String]) -> Out + Sync)) -> Cl
         Os::Linux => None,
     };
     let v = |b: &str, a: &[&str]| run(b, &strs(a)).ok;
-    let (kind, k3d, docker, inst) = std::thread::scope(|sc| {
+    let (kind, k3d, docker, inst, endpoint) = std::thread::scope(|sc| {
         let k = sc.spawn(|| v("kind", &["version"]));
         let k3 = sc.spawn(|| v("k3d", &["version"]));
         let d = sc.spawn(|| v("docker", &["info"]));
+        // DOCKER_HOST wins over the active context, as in the docker CLI.
+        let e = sc.spawn(|| {
+            std::env::var("DOCKER_HOST").ok().filter(|h| !h.is_empty()).or_else(|| {
+                let o = run("docker", &strs(&["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]));
+                o.ok.then(|| o.stdout.trim().to_string())
+            })
+        });
         let i = installer.map(|m| v(m.bin(), &["--version"]));
-        (k.join().unwrap_or(false), k3.join().unwrap_or(false), d.join().unwrap_or(false), i)
+        (k.join().unwrap_or(false), k3.join().unwrap_or(false), d.join().unwrap_or(false), i, e.join().ok().flatten())
     });
-    ClusterTools { kind, k3d, docker_running: docker, os, installer: installer.map(|m| (m, inst.unwrap_or(false))) }
+    let remote_docker = endpoint.as_deref().and_then(remote_docker_host);
+    ClusterTools { kind, k3d, docker_running: docker, remote_docker, os, installer: installer.map(|m| (m, inst.unwrap_or(false))) }
+}
+
+/// The host of a Docker endpoint that isn't on this machine (ssh:// or tcp://
+/// to anything but localhost), without any user name; None for local sockets.
+pub fn remote_docker_host(endpoint: &str) -> Option<String> {
+    let (scheme, rest) = endpoint.split_once("://")?;
+    if !matches!(scheme, "ssh" | "tcp" | "http" | "https") {
+        return None;
+    }
+    let host = rest.rsplit_once('@').map_or(rest, |(_, h)| h);
+    let host = host.split(['/', '?']).next().unwrap_or_default();
+    let name = host.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h);
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    (!name.is_empty() && !matches!(name, "localhost" | "127.0.0.1" | "::1")).then(|| name.to_string())
 }
 
 /// Run a create, handing each output line to `on_line` and killing it when
@@ -887,7 +913,7 @@ mod tests {
     fn tool_detection() {
         let run = fake(&[("kind version", true, "kind v0.32"), ("docker info", false, "Cannot connect"), ("brew --version", true, "Homebrew")]);
         let t = detect_tools(Os::Mac, &run);
-        assert_eq!(t, ClusterTools { kind: true, k3d: false, docker_running: false, os: Os::Mac, installer: Some((Manager::Brew, true)) });
+        assert_eq!(t, ClusterTools { kind: true, k3d: false, docker_running: false, remote_docker: None, os: Os::Mac, installer: Some((Manager::Brew, true)) });
         assert!(!t.ready());
         let run = fake(&[("k3d version", true, ""), ("docker info", true, "")]);
         let t = detect_tools(Os::Linux, &run);
@@ -896,6 +922,17 @@ mod tests {
         assert_eq!(t.installer, Some((Manager::Winget, false)));
         assert_eq!(tool_install(Tool::K3d, Os::Windows), ("choco install k3d", Some(Manager::Choco)));
         assert_eq!(docker_start(Os::Linux), Ok("sudo systemctl start docker"));
+    }
+
+    #[test]
+    fn remote_docker_endpoints() {
+        assert_eq!(remote_docker_host("unix:///var/run/docker.sock"), None);
+        assert_eq!(remote_docker_host("npipe:////./pipe/docker_engine"), None);
+        assert_eq!(remote_docker_host("tcp://127.0.0.1:2375"), None);
+        assert_eq!(remote_docker_host("tcp://localhost:2375"), None);
+        assert_eq!(remote_docker_host("ssh://builder"), Some("builder".into()));
+        assert_eq!(remote_docker_host("ssh://me@10.0.0.5:22"), Some("10.0.0.5".into()));
+        assert_eq!(remote_docker_host("tcp://docker.internal:2376/"), Some("docker.internal".into()));
         assert!(docker_start(Os::Windows).is_err());
     }
 
