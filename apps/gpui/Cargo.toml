@@ -37,6 +37,8 @@ yaml-rust2 = { version = "0.13.2", default-features = false }
 # The code/YAML editor (tree-sitter highlighting, line numbers, folding, search).
 gpui-component = { version = "1.0.0", features = ["tree-sitter-yaml"] }
 sha2 = "0.11"
+# CompletionItem / Hover / Diagnostic for the editor's schema features (gpui-component's own version).
+lsp-types = "0.97"
 
 [profile.dev]
 # GPUI is painfully slow unoptimised; keep our crate debuggable but optimise deps.

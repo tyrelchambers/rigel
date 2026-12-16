@@ -5495,6 +5495,7 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "log",
+ "lsp-types",
  "pulldown-cmark",
  "rand 0.9.5",
  "regex",

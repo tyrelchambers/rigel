@@ -77,6 +77,7 @@ mod theme;
 mod ui;
 mod related;
 mod yaml_sheet;
+mod yaml_schema;
 
 use gpui::{
     App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px,
