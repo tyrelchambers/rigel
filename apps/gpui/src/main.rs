@@ -26,6 +26,7 @@ mod channels;
 mod channels_page;
 mod catalog_updates;
 mod chat;
+mod clusters;
 mod code_editor;
 mod kinds;
 mod logs_page;
@@ -106,7 +107,8 @@ fn main() {
     let source = source::Source::new(
         args.iter().any(|a| a == "--demo"),
         flag("--pods").and_then(|n| n.parse().ok()).unwrap_or(5000),
-        flag("--context"),
+        // The rail's last pick (Electron's rigel.activeContext) when no --context.
+        flag("--context").or_else(|| clusters::initial_context(&clusters::list_contexts(), clusters::Prefs::load().active.as_deref())),
     );
 
     gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {

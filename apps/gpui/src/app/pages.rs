@@ -247,7 +247,9 @@ impl RigelApp {
                 pages.accounts.update(cx, |a, cx| a.render_page(store, ns, ctx, demo, header, window, cx))
             }
             Panel::Settings => {
-                let header = self.page_header("Settings", None);
+                let header = self.page_header("Settings", None).child(
+                    ui::button("settings-setup", Some("sparkles"), "Setup guide").on_click(cx.listener(|this, _, _, cx| this.open_onboarding(cx))),
+                );
                 let ctx = self.kube_context();
                 pages.settings.update(cx, |s, cx| s.render_page(&ctx, header, cx))
             }

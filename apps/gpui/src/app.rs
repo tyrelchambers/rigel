@@ -12,12 +12,14 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+pub(crate) mod cluster_rail;
 mod deployment_drawer;
 mod drawers;
 mod events_page;
 mod forward_dialog;
 mod list_controls;
 mod list_drawers;
+pub(crate) mod onboarding;
 mod pages;
 
 pub use pages::PageEvent;
@@ -82,6 +84,8 @@ pub struct RigelApp {
     pub(crate) fix: Option<crate::repo_fix::FixSheet>,
     pub(crate) pages: pages::Pages,
     databases: crate::databases::State,
+    /// The cluster rail: contexts, switching, add/remove, onboarding, tool issues.
+    pub(crate) clusters: cluster_rail::Clusters,
     /// Overview's Recent deployments card (the apply ledger).
     pub(crate) recent: Entity<crate::ledger::RecentDeploys>,
     /// The header's app update chip.
@@ -288,6 +292,7 @@ impl RigelApp {
             fix: None,
             pages,
             databases: Default::default(),
+            clusters: cluster_rail::Clusters::new(cx),
             recent,
             update_chip,
             forwards,
@@ -325,6 +330,7 @@ impl RigelApp {
             frames: VecDeque::new(),
         };
         app.ensure_kinds();
+        app.start_clusters(cx);
         app
     }
 
@@ -622,6 +628,9 @@ impl RigelApp {
             cx.notify();
             return;
         }
+        if self.cluster_keys(key, window, cx) {
+            return;
+        }
         if self.page_keys(key, cx) {
             return;
         }
@@ -813,7 +822,7 @@ impl Render for RigelApp {
             self.after_navigate(window, cx);
         }
         self.refresh_items();
-        let page = self.render_page(window, cx);
+        let page = if self.no_clusters() { self.render_no_clusters(cx) } else { self.render_page(window, cx) };
         let fps = self.fps();
         let drawer = self.selected.clone().map(|s| {
             let d = self.render_drawer(s, cx);
@@ -885,7 +894,8 @@ impl Render for RigelApp {
         if let Some(f) = &self.fix {
             root = root.child(crate::repo_fix::render(f, cx));
         }
-        root.children(self.page_overlays(cx))
+        let clusters = self.cluster_overlays(window, cx);
+        root.children(self.page_overlays(cx)).children(clusters)
     }
 }
 
@@ -1005,6 +1015,7 @@ impl RigelApp {
             )
             .child(drag_area("topbar-drag").flex_1())
             .child(self.update_chip.clone())
+            .children(self.render_tool_button(cx))
             .when(alarm, |d| {
                 d.child(
                     div()
@@ -1050,87 +1061,6 @@ impl RigelApp {
             .into_any_element()
     }
 
-    fn render_rail(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tile = |id: &'static str| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(38.))
-                .rounded(px(10.))
-                .cursor_pointer()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .w(px(56.))
-            .bg(t::sunken())
-            .border_r_1()
-            .border_color(t::border())
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .pt(px(10.))
-                    .child(div().absolute().left_0().top(px(19.)).w(px(4.)).h(px(20.)).rounded_r(px(2.)).bg(t::accent()))
-                    .child(
-                        tile("cluster")
-                            .bg(t::elevated())
-                            .border_1()
-                            .border_color(t::border())
-                            .child(icon("monitor", 18., t::fg()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.navigate(Panel::Overview);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                div().pt(px(10.)).child(
-                    tile("add")
-                        .border_1()
-                        .border_dashed()
-                        .border_color(t::border_strong())
-                        .child(icon("plus", 18., t::fg2())),
-                ),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .py(px(10.))
-                    .border_t_1()
-                    .border_color(t::border())
-                    .child(
-                        div()
-                            .id("launcher")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(38.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if self.launcher_open { t::accent() } else { t::border_strong() })
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t::hover()))
-                            .child(icon("layout-grid", 16., if self.launcher_open { t::accent() } else { t::fg2() }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.launcher_open = !this.launcher_open;
-                                this.ns_open = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .into_any_element()
-    }
-
     fn render_status(&self, fps: usize, cx: &mut Context<Self>) -> AnyElement {
         let live = ["pods", "deployments", "nodes", "events"]
             .iter()
@@ -1165,12 +1095,12 @@ impl RigelApp {
             .font_family(t::MONO)
             .text_size(px(11.))
             .text_color(t::fg2())
-            .child(if self.store.context.is_empty() { "connecting…".to_string() } else { self.store.context.clone() })
+            .child(if self.no_clusters() { "no cluster".to_string() } else if self.store.context.is_empty() { "connecting…".to_string() } else { self.store.context.clone() })
             .child(sep())
             .child(format!("pods {}", self.store.pods.len()))
             .child(sep())
             .child(format!("nodes {}", self.store.nodes.len()))
-            .children(err.map(|e| div().text_color(t::warn()).truncate().max_w(px(520.)).child(e)))
+            .children(err.filter(|_| !self.no_clusters()).map(|e| div().text_color(t::warn()).truncate().max_w(px(520.)).child(e)))
             .child(div().flex_1())
             .child(
                 div()
