@@ -75,6 +75,8 @@ pub struct RigelApp {
     pub(crate) fix: Option<crate::repo_fix::FixSheet>,
     logs_page: Entity<LogsPage>,
     forwards: Entity<Forwards>,
+    terminal: Option<Entity<crate::terminal::Terminal>>,
+    terminal_open: bool,
 
     query: String,
     search_active: bool,
@@ -262,6 +264,8 @@ impl RigelApp {
             fix: None,
             logs_page,
             forwards,
+            terminal: None,
+            terminal_open: false,
             chat_open: true,
             chat,
             chat_action: None,
@@ -601,6 +605,7 @@ impl RigelApp {
                     }
                 }
                 "j" => self.chat_open = !self.chat_open,
+                "`" if m.control => self.toggle_terminal(window, cx),
                 "f" => self.focus_search(window, cx),
                 "[" => self.go_back(),
                 "]" => self.go_forward(),
@@ -746,7 +751,15 @@ impl Render for RigelApp {
                             .flex()
                             .flex_1()
                             .min_w(px(0.))
-                            .child(div().flex().flex_col().flex_1().min_w(px(0.)).child(page))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .child(div().flex().flex_col().flex_1().min_h(px(0.)).child(page))
+                                    .when_some(self.terminal.clone().filter(|_| self.terminal_open), |d, t| d.child(t)),
+                            )
                             .children(drawer),
                     )
                     .when(self.chat_open, |d| d.child(self.render_chat(cx))),
@@ -778,6 +791,44 @@ impl Render for RigelApp {
 }
 
 impl RigelApp {
+    /// Show or hide the terminal drawer (Ctrl+`). The shell starts on first
+    /// open and keeps running while hidden, like Electron's drawer.
+    pub(crate) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_open {
+            self.terminal_open = false;
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return;
+        }
+        let term = match &self.terminal {
+            Some(t) => t.clone(),
+            None => {
+                let t = cx.new(crate::terminal::Terminal::new);
+                self._subs.push(cx.observe(&t, |_, _, cx| cx.notify()));
+                self._subs.push(cx.subscribe_in(&t, window, |this, _, ev: &crate::terminal::TerminalEvent, window, cx| match ev {
+                    crate::terminal::TerminalEvent::Close => {
+                        this.terminal_open = false;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }
+                }));
+                self._subs.push(cx.on_app_quit(|this: &mut Self, cx| {
+                    if let Some(t) = &this.terminal {
+                        t.update(cx, |t, _| t.stop());
+                    }
+                    async {}
+                }));
+                self.terminal = Some(t.clone());
+                t
+            }
+        };
+        term.update(cx, |t, cx| t.start(cx));
+        self.terminal_open = true;
+        let fh = term.read(cx).focus_handle(cx);
+        window.focus(&fh, cx);
+        cx.notify();
+    }
+
     pub(crate) fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }
@@ -1074,6 +1125,7 @@ impl RigelApp {
             )
             .child(chip("Ctrl+K", "Commands"))
             .child(chip("/", "Search"))
+            .child(chip("Ctrl+`", if self.terminal_open { "Hide terminal" } else { "Terminal" }))
             .child(chip("Ctrl+J", if self.chat_open { "Hide chat" } else { "Show chat" }))
             .into_any_element()
     }

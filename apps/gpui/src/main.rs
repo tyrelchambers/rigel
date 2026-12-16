@@ -20,6 +20,7 @@ mod purge;
 mod repo_fix;
 mod source;
 mod store;
+mod terminal;
 mod theme;
 mod ui;
 
