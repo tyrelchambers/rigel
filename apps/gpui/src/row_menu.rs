@@ -1,7 +1,8 @@
 //! Row quick actions, right-click menus and drawer "…" menus for the list
 //! pages (ResourceRow.tsx and DetailDrawer.tsx with deploymentMenu, podMenu,
 //! nodeMenu, namespaceMenu, storageMenu, workloadMenu, serviceMenu,
-//! ingressMenu, configMapMenu and secretMenu), and the action builders the
+//! ingressMenu, configMapMenu, secretMenu, certificateMenu, the ACME order and
+//! challenge menus and FlowRow's), and the action builders the
 //! drawers share with them so a row and its drawer confirm the same command.
 
 use chrono::{DateTime, Utc};
@@ -35,6 +36,8 @@ pub enum Act {
     ShowNamespace,
     /// One of a Deployment's own dialogs (Scale, Edit config, Move to namespace).
     Deployment(crate::deployment_dialogs::Dialog),
+    /// Opens another row on its own page ("Open service").
+    Open(RowId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +177,44 @@ pub fn expand_claim(store: &Store, kind: &str, key: &Key, v: &Value) -> Option<A
             ..Action::named("ui:expandClaim", &key.0, &key.1)
         }
     })
+}
+
+/// What a certificate offers (actionsFor in CertificatesPanel.tsx): Retry
+/// when cmctl is installed, Cancel order while one is open, and deleting the
+/// saved Secret so cert-manager issues afresh.
+pub struct CertificateActions {
+    pub retry: Option<Action>,
+    pub cancel_order: Option<Action>,
+    pub delete_secret: Option<Action>,
+}
+
+pub fn certificate_actions(view: &lp::CertView, key: &Key, cmctl: bool) -> CertificateActions {
+    let (ns, name) = (key.0.as_str(), key.1.as_str());
+    CertificateActions {
+        retry: cmctl.then(|| Action {
+            args: Some(vec!["cert-manager".into(), "renew".into(), name.into(), "-n".into(), ns.into()]),
+            label: Some(format!("Issue {name} again now")),
+            ..Action::named("command", ns, "")
+        }),
+        cancel_order: lp::open_order(view).map(|o| Action {
+            resource_kind: Some("order".into()),
+            destructive: Some(true),
+            label: Some(format!("Cancel order {}", o.name)),
+            ..Action::named("deleteResource", &o.namespace, &o.name)
+        }),
+        delete_secret: (!view.secret.is_empty()).then(|| Action {
+            resource_kind: Some("secret".into()),
+            destructive: Some(true),
+            label: Some(format!("Delete {} so cert-manager issues a fresh certificate", view.secret)),
+            ..Action::named("deleteResource", ns, &view.secret)
+        }),
+    }
+}
+
+/// Delete for an ACME order or challenge (OrdersPanel / ChallengesPanel).
+pub fn delete_acme(kind: &str, key: &Key) -> Action {
+    let what = if kind == "orders" { "order" } else { "challenge" };
+    Action { resource_kind: Some(what.into()), destructive: Some(true), label: Some(format!("Delete {what} {}", key.1)), ..Action::named("deleteResource", &key.0, &key.1) }
 }
 
 fn view_yaml() -> Entry {
@@ -341,6 +382,44 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             m.menu.push(group);
             m.menu.push(delete_entry(delete_action(store, kind, key)));
         }
+        "certificates" => {
+            let v = store.of(kind).get(key)?;
+            let view = lp::cert_view(store, key, v);
+            let health = lp::certificate(&view, now).group;
+            let a = certificate_actions(&view, key, lp::cert_manager_plugin(&store.context));
+            m.quick.extend(a.retry.clone().filter(|_| health == 0).map(|r| e("refresh-cw", "Retry", Act::Confirm(r))));
+            m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("certificate", name, Some(ns), health != 2)))]);
+            let mut group = Vec::new();
+            if !drawer {
+                group.extend(a.retry.map(|r| e("refresh-cw", "Retry now", Act::Confirm(r))));
+                group.push(view_yaml());
+            }
+            group.extend(a.cancel_order.map(|o| e("x", "Cancel order…", Act::Confirm(o))));
+            if !group.is_empty() {
+                m.menu.push(group);
+            }
+            if let Some(d) = a.delete_secret {
+                m.menu.push(vec![Entry { icon: "trash-2", label: "Delete saved certificate…".into(), act: Act::Confirm(d), destructive: true }]);
+            }
+        }
+        "orders" | "challenges" => {
+            store.of(kind).get(key)?;
+            m.menu.push(vec![view_yaml()]);
+            // The drawer shows Delete as a button.
+            if !drawer {
+                m.menu.push(delete_entry(delete_acme(kind, key)));
+            }
+        }
+        crate::connectivity::KIND => {
+            let f = crate::connectivity::find(store, key)?;
+            let ask = e("arrow-right-left", "Ask Rigel", Act::Ask(crate::connectivity::ask_prompt(&f)));
+            m.menu.push(vec![ask]);
+            if f.service_exists && !drawer {
+                let open = e("arrow-right", "Open service", Act::Open(("services", key.clone())));
+                m.quick.push(open.clone());
+                m.menu.push(vec![open]);
+            }
+        }
         "configmaps-missing" | "secrets-missing" => {
             m.quick.push(e("plus", "Create", Act::Edit));
             m.menu.push(vec![e("plus", "Create it…", Act::Edit)]);
@@ -449,6 +528,35 @@ mod tests {
         assert_eq!(m.quick[0].act, Act::ShowNamespace);
         let m = for_row(&store, &id, Utc::now(), true).unwrap();
         assert_eq!(labels(&m.menu)[1], ["View YAML…", "Edit YAML…"]);
+    }
+
+    #[test]
+    fn certificate_menu_matches_electron() {
+        let mut store = Store::default();
+        let cert = json!({"metadata": {"name": "site", "namespace": "apps"}, "spec": {"secretName": "site-tls", "dnsNames": ["a.example"]}});
+        store.raw.entry("certificates").or_default().insert(key("site"), cert.clone());
+        let id: RowId = ("certificates", key("site"));
+        let m = for_row(&store, &id, Utc::now(), false).unwrap();
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["View YAML…"], vec!["Delete saved certificate…"]]);
+        assert!(m.menu[2][0].destructive);
+        let m = for_row(&store, &id, Utc::now(), true).unwrap();
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Delete saved certificate…"]]);
+        let view = lp::cert_view(&store, &key("site"), &cert);
+        let a = certificate_actions(&view, &key("site"), true);
+        assert_eq!(a.retry.unwrap().args.unwrap(), ["cert-manager", "renew", "site", "-n", "apps"]);
+        assert_eq!(a.delete_secret.unwrap().label.as_deref(), Some("Delete site-tls so cert-manager issues a fresh certificate"));
+        assert!(a.cancel_order.is_none());
+    }
+
+    #[test]
+    fn acme_menus() {
+        let mut store = Store::default();
+        store.raw.entry("challenges").or_default().insert(key("c1"), json!({"metadata": {"name": "c1"}}));
+        let m = for_row(&store, &("challenges", key("c1")), Utc::now(), false).unwrap();
+        assert_eq!(labels(&m.menu), vec![vec!["View YAML…"], vec!["Delete…"]]);
+        let a = delete_acme("orders", &key("o1"));
+        assert_eq!((a.resource_kind.as_deref(), a.label.as_deref()), (Some("order"), Some("Delete order o1")));
+        assert_eq!(crate::actions::build_args(&a).unwrap()[..3], ["delete", "orders.acme.cert-manager.io", "o1"]);
     }
 
     #[test]

@@ -40,8 +40,7 @@ impl RigelApp {
             if !reason.is_empty() {
                 details = details.child(kv("Reason", sans(12.).flex_1().text_color(parts.color).child(reason.to_string()).into_any_element()));
             }
-            let what = if other == "orders" { "order" } else { "challenge" };
-            let del = Action { resource_kind: Some(what.into()), ..Action::named("deleteResource", &key.0, &key.1) };
+            let del = crate::row_menu::delete_acme(other, key);
             parts.buttons = parts.buttons.child(self.action_button("acme-delete", "trash-2", "Delete", del, cx));
         }
         if other == "orders" {

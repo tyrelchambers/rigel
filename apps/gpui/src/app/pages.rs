@@ -49,6 +49,8 @@ pub enum PageEvent {
     GrantRole(String),
     /// The assistant's own ClusterRole: edit it on Assistant → Permissions.
     ManageAssistant,
+    /// Open the GitOps sync sheet for the deployment this slug names.
+    SyncSource(String),
 }
 
 pub(crate) struct Pages {
@@ -70,6 +72,8 @@ pub(crate) struct Pages {
     pub(crate) accounts: Entity<Accounts>,
     /// The Deployments page's Scale, Edit config and Move to namespace dialogs.
     pub(crate) deployments: Entity<crate::deployment_dialogs::DeploymentDialogs>,
+    /// Overview's purge picker, Pending PRs and metrics-server install.
+    pub(crate) overview: Entity<crate::overview_tools::OverviewTools>,
 }
 
 impl Pages {
@@ -98,6 +102,7 @@ impl Pages {
             apply: page(cx.new(|cx| ApplyYaml::new(window, cx)), subs, window, cx),
             compose: page(cx.new(|cx| ComposeMigrate::new(window, cx)), subs, window, cx),
             accounts: page(cx.new(Accounts::new), subs, window, cx),
+            overview: page(cx.new(crate::overview_tools::OverviewTools::new), subs, window, cx),
         }
     }
 }
@@ -150,6 +155,14 @@ impl RigelApp {
             PageEvent::ManageAssistant => {
                 self.navigate(Panel::Assistant);
                 self.pages.assistant.update(cx, |a, cx| a.open_permissions(cx));
+            }
+            PageEvent::SyncSource(source) => {
+                let sources = crate::gitops::sources(&self.store).unwrap_or_default();
+                if let Some((repo, dep)) = crate::gitops::find_by_deployment(&sources, source) {
+                    let (repo, dep, ctx, demo) = (repo.clone(), dep.clone(), self.kube_context(), self.is_demo());
+                    self.navigate(Panel::GitOps);
+                    self.pages.gitops.update(cx, |g, cx| g.sync_now(repo, dep, ctx, demo, cx));
+                }
             }
         }
     }
@@ -276,6 +289,8 @@ impl RigelApp {
             Some(esc.then(|| p.plugins.update(cx, |p, cx| p.escape(cx))))
         } else if !purge && !confirm && !batch && self.recent.read(cx).has_overlay() {
             Some(esc.then(|| self.recent.update(cx, |r, cx| r.escape(cx))))
+        } else if !purge && !confirm && p.overview.read(cx).has_overlay() {
+            Some(esc.then(|| p.overview.update(cx, |o, cx| o.escape(cx))))
         } else {
             None
         };
@@ -319,6 +334,7 @@ impl RigelApp {
                 out.extend(self.recent.update(cx, |r, cx| r.render_overlay(cx)));
                 out.extend(p.plugins.update(cx, |p, cx| p.render_overlay(cx)));
             }
+            out.extend(p.overview.update(cx, |o, cx| o.render_picker(store, cx)));
         }
         out
     }

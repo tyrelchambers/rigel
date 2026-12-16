@@ -990,32 +990,12 @@ impl RigelApp {
         sub.extend(issuer.map(|i| format!("from {i}")));
         sub.extend(view.requests.first().and_then(|r| r.created).map(|c| format!("requested {}", lp::fuzzy_rel(c, now))));
 
-        let retry = lp::cert_manager_plugin(&self.kube_context()).then(|| Action {
-            args: Some(vec!["cert-manager".into(), "renew".into(), name.into(), "-n".into(), ns.into()]),
-            label: Some(format!("Issue {name} again now")),
-            ..Action::named("command", ns, "")
-        });
+        // Retry and View YAML are buttons; Cancel order and Delete saved
+        // certificate live in the "…" menu (certificateMenu, omitToolbar).
+        let retry = crate::row_menu::certificate_actions(&view, key, lp::cert_manager_plugin(&self.kube_context())).retry;
         let mut toolbar = div().flex().items_center().gap(px(8.));
         if let Some(a) = retry.clone() {
             toolbar = toolbar.child(self.confirm_button("cert-retry", "refresh-cw", "Retry", a, cx));
-        }
-        if let Some(o) = lp::open_order(&view) {
-            let a = Action {
-                resource_kind: Some("order".into()),
-                destructive: Some(true),
-                label: Some(format!("Cancel order {}", o.name)),
-                ..Action::named("deleteResource", &o.namespace, &o.name)
-            };
-            toolbar = toolbar.child(self.confirm_button("cert-cancel", "x", "Cancel order", a, cx));
-        }
-        if !view.secret.is_empty() {
-            let a = Action {
-                resource_kind: Some("secret".into()),
-                destructive: Some(true),
-                label: Some(format!("Delete {} so cert-manager issues a fresh certificate", view.secret)),
-                ..Action::named("deleteResource", ns, &view.secret)
-            };
-            toolbar = toolbar.child(self.confirm_button("cert-del-secret", "trash-2", "Delete saved certificate", a, cx));
         }
         toolbar = toolbar.child(self.view_yaml_button("certificates", key, cx));
         let problem_action = retry.map(|a| self.confirm_button("cert-retry-problem", "refresh-cw", "Retry", a, cx).into_any_element());
