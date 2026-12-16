@@ -174,17 +174,6 @@ pub fn expand_claim(store: &Store, kind: &str, key: &Key, v: &Value) -> Option<A
     })
 }
 
-/// The first TCP port a pod's containers declare.
-pub fn pod_forward_port(pod: &Value) -> Option<u16> {
-    pod["spec"]["containers"]
-        .as_array()?
-        .iter()
-        .flat_map(|c| c["ports"].as_array().into_iter().flatten())
-        .find(|p| p["protocol"].as_str().unwrap_or("TCP") == "TCP")
-        .and_then(|p| p["containerPort"].as_u64())
-        .map(|p| p as u16)
-}
-
 fn view_yaml() -> Entry {
     e("eye", "View YAML…", Act::Yaml { editable: false })
 }
@@ -225,18 +214,15 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
         }
         "pods" => {
             let p = store.pods.get(key)?;
-            let failing = crate::panels::pod_group(p) == 0;
+            let failing = lp::pod_summary(&p.raw, now).group == 0;
             let del = delete_pod(ns, name);
             m.quick.push(e("scroll-text", "View logs", Act::Logs));
             m.quick.push(Entry { icon: "trash-2", label: "Delete".into(), act: Act::Confirm(del.clone()), destructive: false });
             m.menu.push(vec![e("sparkles", "Ask Rigel", Act::Ask(lp::handoff_prompt("pod", name, Some(ns), failing)))]);
-            let mut group = Vec::new();
+            // podMenu: the toolbar group is View logs and View YAML, both drawer buttons.
             if !drawer {
-                group.push(e("scroll-text", "View logs", Act::Logs));
+                m.menu.push(vec![e("scroll-text", "View logs", Act::Logs), view_yaml()]);
             }
-            group.extend(pod_forward_port(&p.raw).map(|port| e("arrow-right-left", "Forward port…", Act::Forward(port))));
-            group.extend([view_yaml(), edit_yaml()]);
-            m.menu.push(group);
             m.menu.push(delete_entry(del));
         }
         "nodes" => {
@@ -434,9 +420,6 @@ mod tests {
         assert_eq!(delete_namespace("shop").label.as_deref(), Some("Delete namespace shop"));
         let p = delete_pod("shop", "web-1");
         assert_eq!((p.pod.as_deref(), p.name.as_deref()), (Some("web-1"), None));
-        let pod = json!({"spec": {"containers": [{"ports": [{"containerPort": 53, "protocol": "UDP"}]}, {"ports": [{"containerPort": 8080}]}]}});
-        assert_eq!(pod_forward_port(&pod), Some(8080));
-        assert_eq!(pod_forward_port(&json!({"spec": {"containers": [{}]}})), None);
     }
 
     #[test]

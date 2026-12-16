@@ -101,7 +101,7 @@ impl Panel {
             Panel::Assistant => i("Assistant", "sparkles", "Cluster", ""),
             Panel::Workloads => i("Workloads", "boxes", "Workloads", "Search name, namespace, image"),
             Panel::Deployments => i("Deployments", "layers", "Workloads", "Search name, image, namespace"),
-            Panel::Pods => i("Pods", "box", "Workloads", "Search name, namespace, node"),
+            Panel::Pods => i("Pods", "box", "Workloads", "Search name, namespace, label"),
             Panel::Services => i("Services", "network", "Network", "Search name, port, selector"),
             Panel::Ingresses => i("Ingresses", "globe", "Network", "Search name, host, service"),
             Panel::ConfigMaps => i("ConfigMaps", "file-text", "Config", "Search name, key"),
@@ -190,7 +190,7 @@ impl Panel {
 
     pub fn sorts(self) -> &'static [&'static str] {
         match self {
-            Panel::Pods => &["Name", "Age", "Restarts", "CPU"],
+            Panel::Pods => &crate::pods::SORTS,
             Panel::Nodes => &["Name", "Age", "CPU"],
             Panel::Events => &["Newest", "Count"],
             Panel::Helm => &["Name", "Recently changed", "Namespace"],
@@ -237,6 +237,7 @@ impl Panel {
     pub fn group_bys(self) -> &'static [&'static str] {
         match self {
             Panel::Workloads => &["Health", "Namespace", "Kind"],
+            Panel::Pods => &["Health", "Namespace", "Node"],
             Panel::Services => &["Health", "Namespace", "Type"],
             Panel::Ingresses => &["Health", "Namespace", "Class"],
             Panel::ConfigMaps | Panel::Secrets => &["Health"],
@@ -247,6 +248,7 @@ impl Panel {
     /// A header filter select ("All kinds", "All types") and its choices.
     pub fn pick_options(self, store: &Store, ns: Option<&str>) -> Option<(&'static str, Vec<String>)> {
         match self {
+            Panel::Pods => Some(crate::pods::node_names(store, ns)).filter(|n| !n.is_empty()).map(|n| ("All nodes", n)),
             Panel::Workloads => Some(("All kinds", lp::WORKLOAD_KINDS.iter().map(|k| format!("{}s", lp::kind_singular(k))).collect())),
             Panel::Secrets => {
                 let mut types: Vec<String> =
@@ -283,10 +285,11 @@ pub enum Cell {
     Bar { ready: i64, desired: i64, color: Rgba },
     /// right-aligned "3 / 3"
     Ready(SharedString),
-    Spark(Vec<f32>),
     Restarts(i64),
     /// A fill meter and its caption ("4.2 of 20 GiB"); no meter when `fraction` is None.
     Meter { fraction: Option<f32>, text: SharedString, w: f32 },
+    /// A line sparkline and its current value ("12m"); blank without samples.
+    Metric { values: Vec<f32>, text: Option<SharedString>, color: Rgba },
 }
 
 impl Cell {
@@ -500,14 +503,14 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Pods => {
-            for (k, p) in &store.pods {
-                if f.ns_ok(&p.namespace) && f.text_ok(&[&p.name, &p.namespace, &p.node, &p.status]) {
-                    let metric = match f.sort {
-                        2 => p.restarts as f64,
-                        _ => p.cpu.last().copied().unwrap_or(0.0) as f64,
-                    };
-                    push(pod_group(p), ("pods", k.clone()), p.created, metric);
-                }
+            // PodsPanel.tsx: search and node filter, applySort, then health groups.
+            let now = Utc::now();
+            let mut pods: Vec<(&Key, &Pod)> =
+                store.pods.iter().filter(|(_, p)| f.ns_ok(&p.namespace) && crate::pods::matches_search(p, f.query) && f.pick_ok(Some(&p.node))).collect();
+            let sort = crate::pods::effective_sort(store, f.sort);
+            pods.sort_by(|a, b| crate::pods::compare(sort, a.1, b.1));
+            for (k, p) in pods {
+                push(lp::pod_summary(&p.raw, now).group, ("pods", k.clone()), p.created, 0.0);
             }
         }
         Panel::Nodes => {
@@ -733,6 +736,8 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
     let by_name = |a: &Entry, b: &Entry| a.id.1.1.cmp(&b.id.1.1).then(a.id.1.0.cmp(&b.id.1.0));
     let by_ns = |a: &Entry, b: &Entry| a.id.1.0.cmp(&b.id.1.0).then(a.id.1.1.cmp(&b.id.1.1));
     match (panel, f.sort) {
+        // Already in order.
+        (Panel::Pods, _) => {}
         (Panel::Events, 0) => rows.sort_by(by_time),
         (Panel::Workloads | Panel::Services, 1) | (Panel::Certificates, 2) => rows.sort_by(by_ns),
         (Panel::Workloads | Panel::Services, 2) => rows.sort_by(|a, b| a.metric.total_cmp(&b.metric).then(by_name(a, b))),
@@ -834,28 +839,7 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
             }
             r
         }
-        "pods" => {
-            let p = store.pods.get(key)?;
-            let c = pod_color(p);
-            let sub = (pod_group(p) != 2).then(|| (p.status.clone(), c));
-            let mut cells = vec![Cell::Restarts(p.restarts)];
-            if store.has_metrics {
-                cells.push(Cell::Spark(p.cpu.clone()));
-                cells.push(Cell::mono(
-                    p.cpu.last().map_or("—".into(), |v| format!("{v:.0}m")),
-                    44.,
-                ));
-            }
-            cells.extend([
-                Cell::mono(p.node.clone(), 150.),
-                Cell::text(ago(p.created), 76.),
-                Cell::Ns(p.namespace.clone().into()),
-                Cell::Ready(format!("{}/{}", p.ready.0, p.ready.1).into()),
-            ]);
-            let mut r = rv(c, &p.name, sub, cells);
-            r.hollow = p.phase == PodState::Succeeded;
-            r
-        }
+        "pods" => crate::pods::row(store, key, Utc::now())?,
         "nodes" => {
             let n = store.nodes.get(key)?;
             let (c, sub) = if !n.ready {
@@ -1160,6 +1144,9 @@ pub fn section_of(store: &Store, by: usize, id: &RowId) -> String {
     let (kind, key) = id;
     if by == 1 {
         return if key.0.is_empty() { "default".into() } else { key.0.clone() };
+    }
+    if *kind == "pods" {
+        return crate::pods::node_section(store.pods.get(key));
     }
     let v = store.of(kind).get(key);
     match *kind {

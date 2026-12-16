@@ -1,0 +1,160 @@
+//! The pod drawer (PodDrawer.tsx in DetailDrawer.tsx): status chip and
+//! problem card, Logs (the Logs page) and View YAML, the "…" menu (Ask Rigel,
+//! Delete), then Usage, Containers, Details (owner, node, pod IP), Related,
+//! Labels, Annotations and Raw spec.
+
+use chrono::Utc;
+
+use super::*;
+use crate::list_parity as lp;
+
+/// Owner kinds shown as Details facts instead of under Related.
+const OWNER_KINDS: [&str; 3] = ["deployments", "statefulsets", "daemonsets"];
+
+impl RigelApp {
+    pub(super) fn pod_drawer(&self, key: &Key, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.store;
+        let Some(p) = s.pods.get(key) else { return self.drawer_gone(cx) };
+        let now = Utc::now();
+        let raw = &*p.raw;
+        let sm = lp::pod_summary(raw, now);
+        let subtitle = [
+            p.created.map(|c| format!("Created {}", lp::fuzzy_rel(c, now))),
+            (!p.node.is_empty()).then(|| format!("on {}", p.node)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+        let (lkey, lraw) = (key.clone(), raw.clone());
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(ui::button("pod-logs", Some("scroll-text"), "Logs").on_click(cx.listener(move |this, _, _, cx| {
+                this.open_workload_logs("pods", &lkey, &lraw, cx);
+                cx.notify();
+            })))
+            .child(self.view_yaml_button("pods", key, cx));
+
+        let mut body: Vec<AnyElement> = Vec::new();
+
+        // Usage: CPU and memory now, over their recent history.
+        if s.has_metrics && !p.cpu.is_empty() {
+            let cpu = p.cpu.last().copied().unwrap_or(0.);
+            let mem = p.mem.last().copied().unwrap_or(p.mem_mi);
+            let mem_text = match crate::pods::memory_limit_mi(raw) {
+                Some(limit) if limit > 0 => format!("{mem:.0}Mi of {limit}Mi"),
+                _ => format!("{mem:.0}Mi"),
+            };
+            let usage = |label: &'static str, value: String, series: &[f32], color: Rgba| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(sans(11.).text_color(t::fg2()).child(label))
+                            .child(mono(11.).font_weight(FontWeight::SEMIBOLD).child(value)),
+                    )
+                    .child(crate::pods::line_sparkline(series, color, None, 28.))
+            };
+            body.push(
+                section(
+                    "Usage",
+                    div()
+                        .flex()
+                        .gap(px(24.))
+                        .child(usage("CPU", format!("{cpu:.0}m"), &p.cpu, crate::pods::cpu_color()))
+                        .child(usage("Memory", mem_text, &p.mem, crate::pods::mem_color())),
+                )
+                .into_any_element(),
+            );
+        }
+
+        // Containers: a dot for each one's state, its image and restarts.
+        let containers = raw["spec"]["containers"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let statuses = raw["status"]["containerStatuses"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let mut list = div().flex().flex_col().gap(px(10.));
+        for c in containers {
+            let name = c["name"].as_str().unwrap_or_default();
+            let status = statuses.iter().find(|st| st["name"].as_str() == Some(name));
+            let (tone, label) = crate::pods::container_state(status);
+            let restarts = status.and_then(|st| st["restartCount"].as_i64()).unwrap_or(0);
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(dot(tone.color(), tone.hollow()).size(px(6.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(mono(11.).font_weight(FontWeight::MEDIUM).truncate().child(name.to_string()))
+                            .children(label.map(|l| sans(10.).text_color(tone.text()).child(l)))
+                            .child(mono(10.).text_color(t::fg2()).child(c["image"].as_str().unwrap_or_default().to_string())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(icon("rotate-cw", 10., if restarts > 0 { t::warn() } else { t::fg3() }))
+                            .child(mono(11.).text_color(if restarts > 0 { t::warn() } else { t::fg3() }).child(restarts.to_string())),
+                    ),
+            );
+        }
+        body.push(section(if containers.len() > 1 { "Containers" } else { "Container" }, list).into_any_element());
+
+        // Details: the owning workload, the node and the pod IP.
+        for k in crate::related::kinds_for("pods") {
+            self.source.ensure(k);
+        }
+        let groups = crate::related::groups(s, "pods", raw);
+        let mut facts = kv_list();
+        for g in groups.iter().filter(|g| OWNER_KINDS.contains(&g.kind)) {
+            for (i, r) in g.items.iter().enumerate() {
+                facts = facts.child(kv(
+                    g.singular,
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(self.row_link(SharedString::from(format!("pod-owner-{}-{i}", g.kind)), "layers", r.name.clone(), g.kind, r.key(), cx))
+                        .into_any_element(),
+                ));
+            }
+        }
+        if let Some(node) = groups.iter().find(|g| g.kind == "nodes").and_then(|g| g.items.first()) {
+            facts = facts.child(kv(
+                "Node",
+                div().flex().flex_1().min_w(px(0.)).child(self.row_link("pod-node", "server", node.name.clone(), "nodes", node.key(), cx)).into_any_element(),
+            ));
+        }
+        facts = facts.child(kv(
+            "Pod IP",
+            mono(11.).font_weight(FontWeight::MEDIUM).child(if p.ip.is_empty() { "Not assigned".to_string() } else { p.ip.clone() }).into_any_element(),
+        ));
+        body.push(section("Details", facts).into_any_element());
+
+        let mut skip: Vec<&str> = OWNER_KINDS.to_vec();
+        skip.push("nodes");
+        body.extend(self.related_section("pods", raw, &skip, cx));
+        body.extend(self.meta_sections("pods", key, raw, None, cx));
+
+        let ask = lp::handoff_prompt("pod", &p.name, Some(&p.namespace), sm.group == 0);
+        let ns = if p.namespace.is_empty() { "default" } else { p.namespace.as_str() };
+        self.list_frame(&p.name, ns, &sm, subtitle, toolbar, None, ask, body, cx)
+    }
+}

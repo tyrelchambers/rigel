@@ -33,10 +33,10 @@ impl Store {
         match u {
             Update::Snapshot(kind, items) => {
                 // Keep CPU history across resyncs so sparklines don't blank.
-                let old_cpu: HashMap<Key, (Vec<f32>, f32)> = if kind == "pods" {
+                let old_cpu: HashMap<Key, (Vec<f32>, f32, Vec<f32>)> = if kind == "pods" {
                     std::mem::take(&mut self.pods)
                         .into_iter()
-                        .map(|(k, p)| (k, (p.cpu, p.mem_mi)))
+                        .map(|(k, p)| (k, (p.cpu, p.mem_mi, p.mem)))
                         .collect()
                 } else {
                     HashMap::new()
@@ -53,10 +53,11 @@ impl Store {
                 for o in items {
                     self.upsert(kind, o);
                 }
-                for (k, (cpu, mem)) in old_cpu {
+                for (k, (cpu, mem, mem_hist)) in old_cpu {
                     if let Some(p) = self.pods.get_mut(&k) {
                         p.cpu = cpu;
                         p.mem_mi = mem;
+                        p.mem = mem_hist;
                     }
                 }
             }
@@ -79,6 +80,10 @@ impl Store {
                         }
                         p.cpu.push(cpu);
                         p.mem_mi = mem;
+                        if p.mem.len() >= CPU_HISTORY {
+                            p.mem.remove(0);
+                        }
+                        p.mem.push(mem);
                     }
                 }
             }
@@ -100,6 +105,7 @@ impl Store {
                 if let Some(old) = self.pods.get_mut(&k) {
                     p.cpu = std::mem::take(&mut old.cpu);
                     p.mem_mi = old.mem_mi;
+                    p.mem = std::mem::take(&mut old.mem);
                 }
                 self.pods.insert(k, p);
             }

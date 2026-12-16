@@ -37,6 +37,7 @@ mod issues_page;
 mod list_parity;
 mod model;
 mod panels;
+mod pods;
 mod plugins;
 mod plugins_page;
 mod purge;
