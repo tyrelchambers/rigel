@@ -897,8 +897,10 @@ pub struct Entitlement {
     pub audits: Vec<String>,
 }
 
+/// Until account sign-in is ported, the native build unlocks everything
+/// (owner decision, Dec 2026): autonomy and all four audits.
 pub fn entitlement() -> Option<Entitlement> {
-    None
+    Some(Entitlement { agent_autonomy: true, audits: AUDIT_SKILLS.iter().map(|a| a.0.to_string()).collect() })
 }
 
 /// `canRunAudit` over `useAuditEntitlement` (no payload → nothing unlocked).
