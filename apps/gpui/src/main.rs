@@ -24,6 +24,8 @@ mod plugins_page;
 mod purge;
 mod repo_fix;
 mod settings_page;
+mod accounts;
+mod accounts_page;
 mod apply_page;
 mod compose;
 mod compose_page;

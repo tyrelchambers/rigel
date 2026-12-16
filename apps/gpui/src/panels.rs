@@ -44,6 +44,7 @@ pub enum Panel {
     Apply,
     Compose,
     Logs,
+    Accounts,
     Settings,
 }
 
@@ -55,7 +56,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 28] = [
+    pub const ALL: [Panel; 29] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Workloads,
@@ -83,6 +84,7 @@ impl Panel {
         Panel::Apply,
         Panel::Compose,
         Panel::Logs,
+        Panel::Accounts,
         Panel::Settings,
     ];
 
@@ -116,6 +118,7 @@ impl Panel {
             Panel::Apply => i("Apply YAML", "file-plus", "Tools", ""),
             Panel::Compose => i("Migrate from Compose", "file-input", "Tools", ""),
             Panel::Logs => i("Logs", "scroll-text", "Tools", ""),
+            Panel::Accounts => i("Accounts", "user-round-key", "Tools", ""),
             Panel::Settings => i("Settings", "settings", "Tools", ""),
         }
     }
@@ -125,7 +128,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::Compose | Panel::RightSizing | Panel::Logs | Panel::Settings)
+        !matches!(self, Panel::Overview | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::Compose | Panel::RightSizing | Panel::Logs | Panel::Accounts | Panel::Settings)
     }
 
     /// Kinds this page needs watched.
@@ -149,6 +152,7 @@ impl Panel {
             Panel::Backups => &[crate::backups::CLUSTERS, crate::backups::BACKUPS, crate::backups::SCHEDULED, crate::backups::SNAPSHOTS],
             Panel::Helm => &["secrets"],
             Panel::Plugins => crate::plugins_page::KINDS,
+            Panel::Accounts => &["secrets"],
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
             _ => &[],
