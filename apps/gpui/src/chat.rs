@@ -173,6 +173,13 @@ pub struct ChatMessage {
     pub notice: Option<String>,
 }
 
+/// Which "watching" chip the watch list popover hangs from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WatchListAt {
+    Header,
+    StatusBar,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatHistoryEntry {
@@ -334,9 +341,11 @@ pub struct ChatPane {
     watches: Vec<Watch>,
     watch_inflight: HashSet<String>,
     open_watch_checks: HashSet<String>,
-    /// The Watching rows list every chat's watches and reminders, not just
-    /// this one's (the "N watching" chips open it).
-    all_watches: bool,
+    /// Where the list of every chat's watches is open as a popover.
+    pub watch_list_at: Option<WatchListAt>,
+    /// When the list last closed from a click outside it, so the click on
+    /// its own chip that caused it doesn't reopen it.
+    watch_list_closed: Option<Instant>,
     /// Where the running turn's messages start, to find its watch blocks.
     turn_start: usize,
     /// The automatic retry after a reply promised to watch but started no
@@ -440,7 +449,8 @@ impl ChatPane {
             watches: load_watches(),
             watch_inflight: HashSet::new(),
             open_watch_checks: HashSet::new(),
-            all_watches: false,
+            watch_list_at: None,
+            watch_list_closed: None,
             turn_start: 0,
             watch_nudge: 0,
         };
@@ -1194,7 +1204,6 @@ impl Render for ChatPane {
             .when(running, |d| d.child(self.render_thinking_pane(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
-            .children(self.watching_rows(cx))
             .child(self.render_composer(running, not_configured, cx))
     }
 }

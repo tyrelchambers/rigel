@@ -243,81 +243,6 @@ impl ChatPane {
         true
     }
 
-    /// One "Watching" row per watch running in this conversation, whatever
-    /// the agent, with Cancel; every chat's when the full list is open (each
-    /// row then says which chat it belongs to).
-    pub(super) fn watching_rows(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let now = now_ms();
-        let all = self.all_watches;
-        let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running() && (all || w.conversation_id == self.conversation_id)).collect();
-        let mut col = div().flex().flex_col().flex_none().gap(px(4.)).px(px(12.)).py(px(6.)).border_t_1().border_color(t::border());
-        if all {
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(sans(11.).flex_1().font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(if running.is_empty() {
-                        "Nothing is being watched".to_string()
-                    } else {
-                        format!("All watches and reminders ({})", running.len())
-                    }))
-                    .child(icon_button("watch-list-close", "x", 18., t::fg3()).on_click(cx.listener(|this, _, _, cx| this.show_all_watches(false, cx)))),
-            );
-        } else if running.is_empty() {
-            return None;
-        }
-        let titles: std::collections::HashMap<String, String> =
-            if all { super::load_sessions().into_iter().map(|e| (e.id, e.title)).collect() } else { Default::default() };
-        for (i, w) in running.into_iter().enumerate() {
-            let late = w.overdue(now);
-            let text = match (w.spec.is_reminder(), late) {
-                (true, _) => format!("Reminder at {}: {}", clock(w.next_ms), w.spec.label),
-                (false, true) => format!("Watching: {} · no check lately, may be stuck", w.spec.label),
-                (false, false) => format!("Watching: {}", w.spec.label),
-            };
-            let (ic, color) = if late { ("triangle-alert", t::warn()) } else if w.spec.is_reminder() { ("bell", t::accent()) } else { ("eye", t::accent()) };
-            let id = w.id.clone();
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon(ic, 12., color))
-                    .child(
-                        div()
-                            .id(("watch-row", i))
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .cursor_pointer()
-                            // Clicking a row opens the list of every chat's watches.
-                            .on_click(cx.listener(|this, _, _, cx| this.show_all_watches(true, cx)))
-                            .child(sans(12.).text_color(t::fg2()).child(text))
-                            .children((all && w.conversation_id != self.conversation_id).then(|| {
-                                let chat = titles.get(&w.conversation_id).cloned().unwrap_or_else(|| "another chat".into());
-                                sans(11.).text_color(t::fg3()).child(format!("in {chat}"))
-                            })),
-                    )
-                    .child(
-                        sans(11.)
-                            .id(("watch-cancel", i))
-                            .px(px(8.))
-                            .py(px(2.))
-                            .rounded(px(5.))
-                            .border_1()
-                            .border_color(t::border())
-                            .text_color(t::fg2())
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(t::fg()))
-                            .child("Cancel")
-                            .on_click(cx.listener(move |this, _, _, cx| this.stop_watch(&id, cx))),
-                    ),
-            );
-        }
-        Some(col.into_any_element())
-    }
-
     pub(super) fn stop_watch(&mut self, id: &str, cx: &mut Context<Self>) {
         let now = now_ms();
         let Some(w) = self.watches.iter_mut().find(|w| w.id == id && w.running()) else { return };
@@ -343,39 +268,133 @@ impl ChatPane {
         cx.notify();
     }
 
-    /// Show every chat's watches and reminders in the Watching rows (or just
-    /// this chat's).
-    pub fn show_all_watches(&mut self, all: bool, cx: &mut Context<Self>) {
-        self.all_watches = all;
+    /// Open the list of every chat's watches and reminders as a popover from
+    /// `at` (the chat header chip or the status bar chip), or close it.
+    pub fn show_watch_list(&mut self, at: Option<WatchListAt>, cx: &mut Context<Self>) {
+        self.watch_list_at = at;
         cx.notify();
     }
 
-    /// "N watching" in the pane header while any watch runs; opens the list
-    /// of all of them.
+    /// A chip click: open the list there, or close it if it's open (or just
+    /// closed by this same click landing outside it).
+    pub fn toggle_watch_list(&mut self, at: WatchListAt, cx: &mut Context<Self>) {
+        let just_closed = self.watch_list_closed.is_some_and(|t| t.elapsed().as_millis() < 300);
+        let open = self.watch_list_at == Some(at) || just_closed;
+        self.show_watch_list((!open).then_some(at), cx);
+    }
+
+    /// "N watching" in the pane header while any watch runs; opens the list.
     pub(super) fn watch_header_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (n, late) = self.watch_status()?;
         let color = if late { t::warn() } else { t::accent() };
+        let chip = sans(11.)
+            .id("watch-header-chip")
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(7.))
+            .py(px(2.))
+            .rounded_full()
+            .bg(with_alpha(color, 0x1f))
+            .text_color(color)
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .child(icon(if late { "triangle-alert" } else { "radar" }, 11., color))
+            .child(format!("{n} watching"))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_watch_list(WatchListAt::Header, cx)));
+        let open = self.watch_list_at == Some(WatchListAt::Header);
         Some(
-            sans(11.)
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .px(px(7.))
-                .py(px(2.))
-                .rounded_full()
-                .bg(with_alpha(color, 0x1f))
-                .text_color(color)
-                .font_weight(FontWeight::MEDIUM)
-                .child(icon(if late { "triangle-alert" } else { "radar" }, 11., color))
-                .child(format!("{n} watching"))
-                .id("watch-header-chip")
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let all = !this.all_watches;
-                    this.show_all_watches(all, cx);
-                }))
+            div()
+                .relative()
+                .child(chip)
+                .when(open, |d| {
+                    d.child(
+                        div().absolute().top(gpui::relative(1.)).right_0().child(
+                            gpui::deferred(gpui::anchored().anchor(gpui::Anchor::TopRight).snap_to_window_with_margin(px(8.)).child(div().pt(px(6.)).child(self.watch_list(cx))))
+                                .with_priority(2),
+                        ),
+                    )
+                })
                 .into_any_element(),
         )
+    }
+
+    /// Every chat's running watches and reminders, each with the chat it
+    /// belongs to and Cancel: the popover the "watching" chips open.
+    pub fn watch_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let now = now_ms();
+        let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running()).collect();
+        let titles: HashMap<String, String> = load_sessions().into_iter().map(|e| (e.id, e.title)).collect();
+        let mut col = div()
+            .id("watch-list")
+            .flex()
+            .flex_col()
+            .w(px(360.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .gap(px(8.))
+            .p(px(10.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(t::border_strong())
+            .bg(t::elevated())
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.watch_list_closed = Some(Instant::now());
+                this.show_watch_list(None, cx);
+            }))
+            .child(sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(if running.is_empty() {
+                "Nothing is being watched".to_string()
+            } else {
+                format!("Watches and reminders ({})", running.len())
+            }));
+        for (i, w) in running.into_iter().enumerate() {
+            let late = w.overdue(now);
+            let text = match (w.spec.is_reminder(), late) {
+                (true, _) => format!("Reminder at {}: {}", clock(w.next_ms), w.spec.label),
+                (false, true) => format!("Watching: {} · no check lately, may be stuck", w.spec.label),
+                (false, false) => format!("Watching: {}", w.spec.label),
+            };
+            let (ic, color) = if late { ("triangle-alert", t::warn()) } else if w.spec.is_reminder() { ("bell", t::accent()) } else { ("eye", t::accent()) };
+            let chat = if w.conversation_id == self.conversation_id {
+                "this chat".to_string()
+            } else {
+                titles.get(&w.conversation_id).cloned().unwrap_or_else(|| "another chat".into())
+            };
+            let id = w.id.clone();
+            col = col.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(icon(ic, 12., color).mt(px(2.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(sans(12.).text_color(t::fg2()).child(text))
+                            .child(sans(11.).text_color(t::fg3()).child(format!("in {chat}"))),
+                    )
+                    .child(
+                        sans(11.)
+                            .id(("watch-cancel", i))
+                            .flex_none()
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(t::border())
+                            .text_color(t::fg2())
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(t::fg()))
+                            .child("Cancel")
+                            .on_click(cx.listener(move |this, _, _, cx| this.stop_watch(&id, cx))),
+                    ),
+            );
+        }
+        col.into_any_element()
     }
 
     /// The card for one ```watch block: its live state, the last and next

@@ -1239,7 +1239,16 @@ impl RigelApp {
             .children(self.chat.read(cx).watch_status().map(|(n, late)| {
                 // Assistant watches run in the app, so they show here even with the chat closed.
                 let color = if late { t::warn() } else { t::accent() };
+                let open = self.chat.read(cx).watch_list_at == Some(crate::chat::WatchListAt::StatusBar);
+                let list = open.then(|| self.chat.update(cx, |c, cx| c.watch_list(cx)));
                 div()
+                    .relative()
+                    .children(list.map(|l| {
+                        div().absolute().bottom(gpui::relative(1.)).left_0().child(
+                            gpui::deferred(gpui::anchored().anchor(gpui::Anchor::BottomLeft).snap_to_window_with_margin(px(8.)).child(div().pb(px(6.)).child(l))).with_priority(2),
+                        )
+                    }))
+                    .child(div()
                     .id("status-watching")
                     .flex()
                     .items_center()
@@ -1249,10 +1258,9 @@ impl RigelApp {
                     .child(icon(if late { "triangle-alert" } else { "radar" }, 11., color))
                     .child(if late { format!("watching {n} · stalled") } else { format!("watching {n}") })
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.chat_open = true;
-                        this.chat.update(cx, |c, cx| c.show_all_watches(true, cx));
+                        this.chat.update(cx, |c, cx| c.toggle_watch_list(crate::chat::WatchListAt::StatusBar, cx));
                         cx.notify();
-                    }))
+                    })))
             }))
             .child(chip(crate::shortcuts::label(crate::shortcuts::Cmd::PaletteOpen), "Commands").on_click(cx.listener(|this, _, window, cx| {
                 this.open_palette(window, cx);
