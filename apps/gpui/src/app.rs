@@ -2201,12 +2201,15 @@ pub(crate) fn kv_list() -> gpui::Div {
 }
 
 pub(crate) fn kv(label: &'static str, value: AnyElement) -> gpui::Div {
+    // Long values (reasons, tokens, hostnames) wrap inside the drawer rather
+    // than running off its edge, so the label sits at the top of the row.
     div()
         .flex()
-        .items_center()
+        .items_start()
         .gap(px(12.))
-        .child(sans(11.).text_color(t::fg3()).w(px(110.)).flex_none().child(label))
-        .child(value)
+        .w_full()
+        .child(sans(11.).text_color(t::fg3()).w(px(110.)).flex_none().pt(px(2.)).child(label))
+        .child(div().flex_1().min_w(px(0.)).child(value))
 }
 
 pub(crate) fn kv_text(label: &'static str, value: &str) -> gpui::Div {
