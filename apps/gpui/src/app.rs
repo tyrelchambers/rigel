@@ -1845,41 +1845,43 @@ impl RigelApp {
             .child(vsep())
             .child(stat("s5", "activity", s.events.len().to_string(), "Events", None, Panel::Events));
 
-        // Node overview: CPU and memory per node, or why it's empty.
-        let mut nodes = div().flex().flex_col().gap(px(10.));
+        // Nodes card: cluster capacity on one line, then one row per node.
+        let (totals, node_rows) = crate::overview_nodes::build(s);
+        let mut nodes = div().flex().flex_col().gap(px(14.)).child(node_status_bar(&totals));
+        let mut table = div().flex().flex_col().gap(px(2.)).child(node_table_labels());
+        for (i, r) in node_rows.iter().take(12).enumerate() {
+            let key = (String::new(), r.name.clone());
+            table = table.child(node_table_row(r).id(("ov-node", i)).on_click(cx.listener(move |this, _, _, cx| {
+                this.navigate(Panel::Nodes);
+                this.select(Some(("nodes", key.clone())));
+                cx.notify();
+            })));
+        }
+        nodes = nodes.child(table);
         if s.node_usage.is_empty() {
             let available = s.has_metrics || self.source.demo;
             nodes = nodes.child(self.pages.overview.update(cx, |o, cx| o.metrics_empty(available, cx)));
-        } else {
-            for n in s.nodes.values().take(16) {
-                let (cpu, mem) = s.node_usage.get(&n.name).copied().unwrap_or_default();
-                let cpu_pct = cpu / crate::source::cpu_milli(&n.cpu).max(1.) * 100.;
-                let mem_pct = mem / crate::source::mem_mi(&n.memory).max(1.) * 100.;
-                let bar = |pct: f32| {
-                    div()
-                        .flex_1()
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(t::border())
-                        .child(div().h_full().rounded_full().w(gpui::relative(pct.clamp(0., 100.) / 100.)).bg(crate::list_parity::meter_color(pct.clamp(0., 100.) as f64 / 100.)))
-                };
-                nodes = nodes.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(14.))
-                        .child(dot(if n.ready { t::ok() } else { t::bad() }, false))
-                        .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(180.)).truncate().child(n.name.clone()))
-                        // Memory first, like the Nodes page's meters.
-                        .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).w(px(28.)).child("MEM"))
-                        .child(bar(mem_pct))
-                        .child(mono(11.).text_color(t::fg2()).w(px(40.)).child(format!("{mem_pct:.0}%")))
-                        .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).w(px(28.)).child("CPU"))
-                        .child(bar(cpu_pct))
-                        .child(mono(11.).text_color(t::fg2()).w(px(40.)).child(format!("{cpu_pct:.0}%"))),
-                );
-            }
         }
+        let more = node_rows.len().saturating_sub(12);
+        nodes = nodes.child(node_table_footer(more));
+        let ready_pill = {
+            let all = totals.ready == totals.nodes;
+            let c = if all { t::ok() } else { t::bad_soft() };
+            div()
+                .px(px(10.))
+                .py(px(3.))
+                .rounded_full()
+                .bg(if all { t::ok_a(0x26) } else { t::bad_a(0x26) })
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(c).child(format!("{} of {} ready", totals.ready, totals.nodes)))
+                .into_any_element()
+        };
+        let view_all = ui::button("ov-nodes-all", None, "View all nodes")
+            .child(icon("arrow-right", 13., t::fg2()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.navigate(Panel::Nodes);
+                cx.notify();
+            }))
+            .into_any_element();
 
         let warnings = self.warnings_last_hour();
         let mut warn_list = div().flex().flex_col().gap(px(8.));
@@ -1971,7 +1973,7 @@ impl RigelApp {
                         .pb(px(24.))
                         .child(strip)
                         .child(card("circle-alert", "Needs attention", None, None, issue_list))
-                        .child(card("server", "Node overview", None, None, nodes))
+                        .child(card_badged("server", "Nodes", Some(ready_pill), Some(view_all), None, nodes))
                         .child(card("triangle-alert", "Recent warnings", investigate_recent, Some("Last hour"), warn_list))
                         .child(recent_card)
                         .child(prs_card),
@@ -2131,6 +2133,11 @@ fn render_cell(cell: Cell) -> AnyElement {
 }
 
 fn card(ic: &'static str, title: &'static str, action: Option<AnyElement>, chip: Option<&'static str>, body: gpui::Div) -> gpui::Div {
+    card_badged(ic, title, None, action, chip, body)
+}
+
+/// A card with a pill beside its title.
+fn card_badged(ic: &'static str, title: &'static str, badge: Option<AnyElement>, action: Option<AnyElement>, chip: Option<&'static str>, body: gpui::Div) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -2156,6 +2163,7 @@ fn card(ic: &'static str, title: &'static str, action: Option<AnyElement>, chip:
                         .child(icon(ic, 16., t::fg())),
                 )
                 .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child(title))
+                .children(badge)
                 .child(div().flex_1())
                 .children(action)
                 .children(chip.map(|c| {
@@ -2173,6 +2181,126 @@ fn card(ic: &'static str, title: &'static str, action: Option<AnyElement>, chip:
                 })),
         )
         .child(body)
+}
+
+// ── Overview nodes card ────────────────────────────────────────────────────
+
+/// Used over requested over allocatable, in one track.
+fn usage_meter(used: Option<f64>, req: Option<f64>, w: f32, h: f32) -> gpui::Div {
+    let seg = |f: f64| div().absolute().top_0().left_0().h_full().rounded_full().w(px(w * f.clamp(0., 1.) as f32));
+    div()
+        .relative()
+        .flex_none()
+        .w(px(w))
+        .h(px(h))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(t::border())
+        .children(req.map(|r| seg(r).bg(t::accent_a(0x40))))
+        .children(used.map(|u| seg(u).bg(crate::list_parity::meter_color(u))))
+}
+
+fn node_status_bar(tl: &crate::overview_nodes::Totals) -> gpui::Div {
+    let label = |l: &'static str| sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(l);
+    let value = |v: String| mono(11.).text_color(t::fg2()).child(v);
+    let group = |l, used, req, v| div().flex().flex_none().items_center().gap(px(10.)).child(label(l)).child(usage_meter(used, req, 56., 6.)).child(value(v));
+    let sep = || div().flex_none().w(px(1.)).h(px(16.)).bg(t::border());
+    let (cu, mu) = (tl.cpu_fraction(), tl.mem_fraction());
+    let mut versions = div().flex().flex_1().justify_end().items_center().gap(px(8.)).overflow_hidden().child(label("Kubelet"));
+    for (i, (v, n)) in tl.versions.iter().take(3).enumerate() {
+        versions = versions.child(mono(11.).text_color(if i == 0 { t::fg2() } else { t::warn() }).child(format!("{v} ×{n}")));
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(8.))
+        .bg(t::white_a(0x05))
+        .border_1()
+        .border_color(t::white_a(0x0f))
+        .child(group("CPU", cu, Some(tl.cpu_req_fraction()), tl.cpu_text()))
+        .child(sep())
+        .child(group("Memory", mu, Some(tl.mem_req_fraction()), tl.mem_text()))
+        .child(sep())
+        .child(group("Pods", Some(tl.pods_fraction()), None, tl.pods_text()))
+        .child(sep())
+        .child(versions)
+}
+
+const NODE_COLS: [(&str, f32); 5] = [("CPU", 150.), ("MEMORY", 150.), ("PODS", 96.), ("VERSION", 64.), ("AGE", 40.)];
+
+fn col_label(l: &'static str) -> gpui::Div {
+    sans(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(l)
+}
+
+fn node_table_labels() -> gpui::Div {
+    let mut d = div().flex().gap(px(16.)).pl(px(32.)).pr(px(12.)).pb(px(6.)).child(div().flex_1().child(col_label("NODE")));
+    for (l, w) in NODE_COLS {
+        d = d.child(div().flex_none().w(px(w)).child(col_label(l)));
+    }
+    d
+}
+
+fn node_table_row(r: &crate::overview_nodes::Row) -> gpui::Div {
+    let tone = [t::bad(), t::warn(), t::ok()][r.tone];
+    let meter = |used: Option<f64>, req: f64| {
+        let cell = div().flex_none().w(px(150.)).flex().items_center().gap(px(10.));
+        if !r.ready {
+            return cell.child(sans(11.).text_color(t::fg3()).child("no data"));
+        }
+        let pct = used.map_or("—".to_string(), |u| format!("{:.0}%", u * 100.));
+        let hot = used.is_some_and(|u| u >= 0.9);
+        cell.child(usage_meter(used, Some(req), 100., 6.)).child(mono(11.).text_color(if hot { t::bad() } else { t::fg2() }).child(pct))
+    };
+    let pods_frac = if r.max_pods > 0 { Some(r.pods as f64 / r.max_pods as f64) } else { None };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(r.tone == 0, |d| d.bg(t::bad_a(0x0d)))
+        .hover(|s| s.bg(t::hover()))
+        .child(dot(tone, false))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(mono(12.).font_weight(FontWeight::SEMIBOLD).truncate().child(r.name.clone()))
+                .child(sans(11.).truncate().text_color(if r.reason.is_some() { tone } else { t::fg3() }).child(r.reason.clone().unwrap_or_else(|| r.role.to_string()))),
+        )
+        .child(meter(r.cpu, r.cpu_req))
+        .child(meter(r.mem, r.mem_req))
+        .child(
+            div()
+                .flex_none()
+                .w(px(96.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(mono(11.).text_color(t::fg2()).child(format!("{} / {}", r.pods, r.max_pods)))
+                .child(usage_meter(pods_frac, None, 72., 3.)),
+        )
+        .child(div().flex_none().w(px(64.)).child(mono(11.).text_color(if r.version_skew { t::warn() } else { t::fg2() }).child(r.version.clone())))
+        .child(div().flex_none().w(px(40.)).child(mono(11.).text_color(t::fg3()).child(r.age.clone())))
+}
+
+fn node_table_footer(more: usize) -> gpui::Div {
+    let swatch = |c: Rgba, l: &'static str| div().flex().items_center().gap(px(6.)).child(div().w(px(14.)).h(px(6.)).rounded_full().bg(c)).child(sans(11.).text_color(t::fg3()).child(l));
+    let note = if more > 0 { format!("{more} more on the Nodes page · click a node to open it") } else { "Sorted by what needs attention · click a node to open it".into() };
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div().flex().items_center().gap(px(14.)).child(swatch(t::accent(), "Used")).child(swatch(t::accent_a(0x40), "Requested")).child(swatch(t::border(), "Allocatable")))
+        .child(sans(11.).text_color(t::fg3()).child(note))
 }
 
 pub(crate) fn section(title: &'static str, body: impl IntoElement) -> gpui::Div {
