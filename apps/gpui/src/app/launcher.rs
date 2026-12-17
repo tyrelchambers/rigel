@@ -177,7 +177,7 @@ impl RigelApp {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div().flex().flex_none().items_center().px(px(14.)).pt(px(14.)).pb(px(12.)).border_b_1().border_color(t::border()).child(
@@ -325,7 +325,7 @@ impl RigelApp {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().px(px(10.)).py(px(8.)).border_b_1().border_color(t::border()).text_size(px(12.)).child(self.pickers.ns_input.clone()))
             .child(list);
@@ -461,7 +461,7 @@ impl RigelApp {
                     .bg(t::elevated())
                     .border_1()
                     .border_color(gpui::rgb(0x2a2a2e))
-                    .shadow_lg()
+                    .shadow(crate::theme::popover_shadow())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()

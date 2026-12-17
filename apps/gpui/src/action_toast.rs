@@ -200,7 +200,7 @@ fn card(id: u64) -> gpui::Stateful<gpui::Div> {
         .bg(t::elevated())
         .border_1()
         .border_color(t::border())
-        .shadow_lg()
+        .shadow(crate::theme::popover_shadow())
         .flex()
         .flex_col()
 }

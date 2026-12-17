@@ -1368,7 +1368,7 @@ impl RightSizing {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .flex()
             .flex_col()
             .occlude();
@@ -1584,7 +1584,7 @@ fn modal_card(title: &'static str) -> gpui::Div {
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
-        .shadow_lg()
+        .shadow(crate::theme::popover_shadow())
         .child(sans(16.).font_weight(FontWeight::BOLD).child(title))
 }
 

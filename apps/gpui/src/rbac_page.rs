@@ -818,7 +818,7 @@ impl RbacPage {
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())
-                .shadow_lg()
+                .shadow(crate::theme::popover_shadow())
                 .flex()
                 .flex_col();
             for (i, (value, label)) in options.into_iter().enumerate() {
@@ -1695,7 +1695,7 @@ impl RbacPage {
             .child(div().w(px(88.)).font_family(t::MONO).text_size(px(12.)).child(input.clone()));
         let filtered: Vec<String> = suggestions.iter().filter(|s| !tokens.contains(s)).filter(|s| typed.is_empty() || s.to_lowercase().contains(&typed)).take(8).cloned().collect();
         if focused && !filtered.is_empty() {
-            let mut list = div().id("rbac-suggest").occlude().min_w(px(160.)).max_h(px(180.)).overflow_y_scroll().py(px(4.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border()).shadow_lg().flex().flex_col();
+            let mut list = div().id("rbac-suggest").occlude().min_w(px(160.)).max_h(px(180.)).overflow_y_scroll().py(px(4.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border()).shadow(crate::theme::popover_shadow()).flex().flex_col();
             for (i, s) in filtered.into_iter().enumerate() {
                 let fh = input.focus_handle(cx);
                 list = list.child(
@@ -2068,7 +2068,7 @@ fn dialog(ic: &'static str, title: String, desc: String, body: gpui::Div, footer
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
-        .shadow_lg()
+        .shadow(crate::theme::popover_shadow())
         .child(
             div()
                 .flex()

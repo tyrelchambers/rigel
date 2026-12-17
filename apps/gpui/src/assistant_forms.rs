@@ -950,7 +950,7 @@ impl AssistantPage {
                     .bg(t::elevated())
                     .border_1()
                     .border_color(t::border_strong())
-                    .shadow_lg()
+                    .shadow(crate::theme::popover_shadow())
                     .flex()
                     .flex_col()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

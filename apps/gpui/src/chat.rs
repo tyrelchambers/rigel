@@ -1168,7 +1168,7 @@ impl Render for ChatPane {
                             .border_1()
                             .border_color(t::border_strong())
                             .bg(t::elevated())
-                            .shadow_md()
+                            .shadow(crate::theme::popover_shadow())
                             .cursor_pointer()
                             .hover(|s| s.bg(gpui::rgb(0x232428)))
                             .child(icon("arrow-down", 16., t::fg()))
@@ -2036,7 +2036,7 @@ impl ChatPane {
             .bg(crate::theme::raised())
             .border_1()
             .border_color(t::white_a(0x14))
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .occlude()
     }
 

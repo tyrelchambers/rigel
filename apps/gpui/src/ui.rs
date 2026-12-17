@@ -320,7 +320,7 @@ pub fn slide_drawer(id: impl Into<gpui::ElementId>, content: gpui::AnyElement) -
         .bottom_0()
         .right_0()
         .flex()
-        .shadow_2xl()
+        .shadow(crate::theme::popover_shadow())
         .occlude()
         .child(content)
         .with_animation(id, Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()), |d, delta| {
@@ -359,7 +359,7 @@ pub fn menu_box(id: impl Into<gpui::ElementId>, min_w: f32) -> Stateful<Div> {
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
-        .shadow_lg()
+        .shadow(crate::theme::popover_shadow())
         .flex()
         .flex_col()
 }

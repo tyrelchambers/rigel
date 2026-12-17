@@ -35,7 +35,7 @@ pub(crate) struct TextTip(pub SharedString);
 
 impl Render for TextTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().px(px(8.)).py(px(4.)).rounded(px(6.)).bg(t::elevated()).border_1().border_color(t::border_strong()).shadow_md().child(sans(11.).text_color(t::fg()).child(self.0.clone()))
+        div().px(px(8.)).py(px(4.)).rounded(px(6.)).bg(t::elevated()).border_1().border_color(t::border_strong()).shadow(crate::theme::popover_shadow()).child(sans(11.).text_color(t::fg()).child(self.0.clone()))
     }
 }
 
@@ -229,7 +229,7 @@ impl RigelApp {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()

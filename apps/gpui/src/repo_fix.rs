@@ -654,7 +654,7 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::accent().alpha(0.25))
-                .shadow_lg()
+                .shadow(crate::theme::popover_shadow())
                 .flex()
                 .flex_col()
                 .overflow_hidden()

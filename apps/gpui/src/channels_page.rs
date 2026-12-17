@@ -1581,7 +1581,7 @@ fn modal_frame(id: &'static str, width: f32, content: gpui::Div, cx: &mut Contex
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::white_a(0x1a))
-                .shadow_2xl()
+                .shadow(crate::theme::popover_shadow())
                 .overflow_hidden()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(content),

@@ -768,7 +768,7 @@ impl GitOps {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .flex()
             .flex_col()
             .occlude()
@@ -1574,7 +1574,7 @@ impl GitOps {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .child(head)
             .child(div().flex().flex_col().gap(px(12.)).px(px(22.)).pt(px(16.)).pb(px(18.)).child(search).child(panel))
             .child(foot)
@@ -1767,7 +1767,7 @@ fn dialog_card_owned(title: String, w: f32) -> gpui::Div {
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
-        .shadow_lg()
+        .shadow(crate::theme::popover_shadow())
         .child(div().px(px(22.)).pt(px(20.)).pb(px(4.)).child(sans(16.).font_weight(FontWeight::BOLD).child(title)))
 }
 

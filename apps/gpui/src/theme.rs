@@ -57,3 +57,17 @@ pub fn raised() -> Rgba { rgb(0x18181b) }
 pub fn violet() -> Rgba { rgb(0xa855f7) }
 /// zinc-500: quiet link text.
 pub fn fg_muted() -> Rgba { rgb(0x71717a) }
+
+/// The drop shadow under everything that floats over the app (popovers,
+/// menus, dialogs, toasts): a wide soft shadow plus a tight one that lifts
+/// the edge, dark enough to read on the midnight surfaces.
+pub fn popover_shadow() -> Vec<gpui::BoxShadow> {
+    let s = |y: f32, blur: f32, a: u8| gpui::BoxShadow {
+        color: black_a(a).into(),
+        offset: gpui::point(gpui::px(0.), gpui::px(y)),
+        blur_radius: gpui::px(blur),
+        spread_radius: gpui::px(0.),
+        inset: false,
+    };
+    vec![s(16., 40., 0xb3), s(2., 6., 0x66)]
+}

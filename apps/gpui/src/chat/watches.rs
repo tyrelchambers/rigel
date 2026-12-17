@@ -338,7 +338,7 @@ impl ChatPane {
             .border_1()
             .border_color(t::border_strong())
             .bg(t::elevated())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.watch_list_closed = Some(Instant::now());
                 this.show_watch_list(None, cx);

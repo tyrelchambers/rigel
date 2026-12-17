@@ -724,7 +724,7 @@ impl ComposeMigrate {
             .border_1()
             .border_color(t::border_strong())
             .bg(t::elevated())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {

@@ -781,7 +781,7 @@ fn modal(id: &'static str, width: f32, content: gpui::Div, cx: &mut Context<Acco
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())
-                .shadow_lg()
+                .shadow(crate::theme::popover_shadow())
                 .flex()
                 .flex_col()
                 .overflow_hidden()

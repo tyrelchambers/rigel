@@ -708,7 +708,7 @@ fn frame(id: &'static str, width: f32, title: String, body: AnyElement, footer: 
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::white_a(0x1a))
-                .shadow_lg()
+                .shadow(crate::theme::popover_shadow())
                 .flex()
                 .flex_col()
                 .overflow_hidden()
