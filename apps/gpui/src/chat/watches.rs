@@ -1,0 +1,427 @@
+//! The chat side of `assistant::watch`: starting the watches a turn wrote,
+//! the once-a-second clock that runs their checks, handing an ended watch
+//! back to the assistant, and the cards that show the user it is really
+//! running.
+
+use super::*;
+use crate::assistant::blocks::SuggestedWatch;
+
+const WATCHES_FILE: &str = "gpui-watches.json";
+const KEEP_ENDED_MS: u64 = 7 * 24 * 3_600_000;
+/// An ended watch older than this isn't reported when its chat is reopened.
+const REPORT_WITHIN_MS: u64 = 24 * 3_600_000;
+
+pub(super) fn load_watches() -> Vec<Watch> {
+    let now = now_ms();
+    let mut list: Vec<Watch> = load_json(WATCHES_FILE).unwrap_or_default();
+    list.retain(|w| w.running() || w.ended_ms.is_some_and(|e| now.saturating_sub(e) < KEEP_ENDED_MS));
+    for w in &mut list {
+        if w.running() {
+            // Rigel restarted: pick it back up, checking right away. A
+            // reminder keeps its time (and fires at once if that has passed).
+            w.resumed = true;
+            if !w.spec.is_reminder() {
+                w.next_ms = now;
+            }
+        } else if !w.reported && w.ended_ms.is_some_and(|e| now.saturating_sub(e) > REPORT_WITHIN_MS) {
+            w.reported = true;
+        }
+    }
+    list
+}
+
+/// Local wall-clock time, e.g. 19:41:10.
+pub(super) fn clock(ms: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms as i64)
+        .map(|d| d.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
+        .unwrap_or_default()
+}
+
+fn minutes(ms: u64) -> String {
+    let m = ms / 60_000;
+    if m < 1 { format!("{}s", ms / 1000) } else if m < 120 { format!("{m} min") } else { format!("{}h {}m", m / 60, m % 60) }
+}
+
+fn state_look(w: &Watch, now: u64) -> (&'static str, Rgba) {
+    match w.state {
+        WatchState::Running if w.overdue(now) => ("triangle-alert", t::warn()),
+        WatchState::Running if w.spec.is_reminder() => ("bell", t::accent()),
+        WatchState::Running => ("radar", t::accent()),
+        WatchState::Done if w.spec.is_reminder() => ("bell", t::ok()),
+        WatchState::Done => ("circle-check", t::ok()),
+        WatchState::Failed => ("circle-x", t::bad()),
+        WatchState::TimedOut => ("timer", t::warn()),
+        WatchState::Stopped => ("square", t::fg3()),
+    }
+}
+
+impl ChatPane {
+    pub(super) fn save_watches(&self) {
+        save_json(WATCHES_FILE, &self.watches);
+    }
+
+    /// Running watches, and whether any of them has stalled (status bar).
+    pub fn watch_status(&self) -> Option<(usize, bool)> {
+        let now = now_ms();
+        let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running()).collect();
+        (!running.is_empty()).then(|| (running.len(), running.iter().any(|w| w.overdue(now))))
+    }
+
+    /// At the end of a turn: start every watch block it wrote, and say so
+    /// when the reply promised to keep watching but started none.
+    pub(super) fn start_turn_watches(&mut self) {
+        let now = now_ms();
+        let start = self.turn_start.min(self.messages.len());
+        let context = self.context.clone().or_else(|| kube::config::Kubeconfig::read().ok().and_then(|k| k.current_context));
+        let (mut blocks_seen, mut claims) = (false, false);
+        let mut new = Vec::new();
+        for m in self.messages[start..].iter().filter(|m| m.role == "assistant") {
+            let parsed = blocks::parse(&m.text);
+            claims |= watch::claims_watching(&parsed.display);
+            for (i, sw) in parsed.watches.iter().enumerate() {
+                blocks_seen = true;
+                let id = format!("{}#{i}", m.id);
+                let Some(spec) = sw.spec.clone() else { continue };
+                if self.watches.iter().any(|w| w.id == id) {
+                    continue;
+                }
+                let mut w = Watch::new(id, self.conversation_id.clone(), spec, context.clone(), now);
+                if let Err(e) = watch::check_allowed(&w.spec, context.as_deref()) {
+                    w.end(WatchState::Failed, e, now);
+                }
+                new.push(w);
+            }
+        }
+        if !new.is_empty() {
+            self.watches.extend(new);
+            self.save_watches();
+        }
+        let retried = self.watch_nudge == 2;
+        self.watch_nudge = 0;
+        if claims && !blocks_seen {
+            if retried {
+                let mut m = make_message("system", "The assistant said it would keep watching but still didn't start a watch, so nothing is checking and it won't report back on its own.");
+                m.notice = Some("noWatch".into());
+                self.messages.push(m);
+            } else {
+                // Ask it once, right away, to start the watch it promised.
+                self.watch_nudge = 1;
+            }
+        }
+    }
+
+    /// Once a second: run due checks, hand an ended watch back to its
+    /// conversation, and repaint countdowns.
+    pub(super) fn tick_watches(&mut self, cx: &mut Context<Self>) {
+        let now = now_ms();
+        // Reminders that are due fire now; they have nothing to run.
+        let fired: Vec<String> = self.watches.iter().filter(|w| w.running() && w.spec.is_reminder() && w.next_ms <= now).map(|w| w.id.clone()).collect();
+        for id in fired {
+            if let Some(w) = self.watches.iter_mut().find(|w| w.id == id) {
+                w.end(WatchState::Done, "reminder due", now);
+            }
+            self.watch_ended(&id);
+            self.save_watches();
+        }
+        let due: Vec<(String, String)> = self
+            .watches
+            .iter()
+            .filter(|w| w.running() && !w.spec.is_reminder() && w.next_ms <= now && !self.watch_inflight.contains(&w.id))
+            .map(|w| (w.id.clone(), w.spec.command.clone()))
+            .collect();
+        for (id, command) in due {
+            self.watch_inflight.insert(id.clone());
+            cx.spawn(async move |this, cx| {
+                let result = cx.background_spawn(async move { watch::run_check(&command) }).await;
+                let _ = this.update(cx, |p, cx| {
+                    p.watch_inflight.remove(&id);
+                    let Some(w) = p.watches.iter_mut().find(|w| w.id == id) else { return };
+                    let was_running = w.running();
+                    w.record(result, now_ms());
+                    let ended = was_running && !w.running();
+                    if ended {
+                        p.watch_ended(&id);
+                    }
+                    p.save_watches();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        if self.watch_nudge == 1 && self.turn.is_none() && !self.not_configured() {
+            self.watch_nudge = 2;
+            self.messages.push(make_message("system", "No watch was started yet, so Rigel asked the assistant to start the one it promised."));
+            let session = self.session_by_agent.get(&self.active_agent).cloned();
+            self.run(watch::NUDGE_PROMPT.into(), session, cx);
+        }
+        // An ended watch goes back to the assistant once its conversation is
+        // open and idle, so it can report in its own words.
+        if self.turn.is_none() && !self.not_configured() {
+            if let Some(w) = self.watches.iter_mut().find(|w| !w.running() && !w.reported && w.conversation_id == self.conversation_id) {
+                w.reported = true;
+                let prompt = watch::report_prompt(w, &clock);
+                self.save_watches();
+                let session = self.session_by_agent.get(&self.active_agent).cloned();
+                self.run(prompt, session, cx);
+            }
+        }
+        if self.watches.iter().any(|w| w.running()) {
+            cx.notify();
+        }
+    }
+
+    /// A watch just ended on its own: a line in its conversation and a
+    /// desktop notification.
+    fn watch_ended(&mut self, id: &str) {
+        let Some(w) = self.watches.iter().find(|w| w.id == id) else { return };
+        let (text, title, body) = if w.spec.is_reminder() {
+            (
+                format!("⏰ Reminder due at {}: {}. Rigel is checking now.", clock(w.ended_ms.unwrap_or(0)), w.spec.label),
+                "Rigel reminder".to_string(),
+                w.spec.label.clone(),
+            )
+        } else {
+            self.watch_end_text(w)
+        };
+        watch::os_notify(&title, &body);
+        let mut m = make_message("system", text);
+        m.notice = Some("watchEnded".into());
+        if w.conversation_id == self.conversation_id {
+            self.messages.push(m);
+            self.scroll.scroll_to_bottom();
+            self.persist();
+        } else {
+            let mut list = load_sessions();
+            if let Some(e) = list.iter_mut().find(|e| e.id == w.conversation_id) {
+                e.messages.push(m);
+                e.updated_at = now_ms();
+                save_sessions(&list);
+            }
+        }
+    }
+
+    fn watch_end_text(&self, w: &Watch) -> (String, String, String) {
+        let mark = match w.state {
+            WatchState::Done => "✓",
+            WatchState::Failed => "✗",
+            _ => "⏱",
+        };
+        (
+            format!("{mark} Watch {}: {} ({}) at {}.", w.state.word().to_lowercase(), w.spec.label, w.reason, clock(w.ended_ms.unwrap_or(0))),
+            format!("Rigel watch {}", w.state.word().to_lowercase()),
+            format!("{}: {}", w.spec.label, w.reason),
+        )
+    }
+
+    fn stop_watch(&mut self, id: &str, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let Some(w) = self.watches.iter_mut().find(|w| w.id == id && w.running()) else { return };
+        w.end(WatchState::Stopped, "stopped by you", now);
+        // The user stopped it; nothing to report back.
+        w.reported = true;
+        let what = if w.spec.is_reminder() { "Cancelled the reminder" } else { "Stopped watching" };
+        let mut m = make_message("system", format!("⏹ {what} {}.", w.spec.label));
+        m.notice = Some("watchEnded".into());
+        self.messages.push(m);
+        self.save_watches();
+        self.persist();
+        cx.notify();
+    }
+
+    /// "N watching" in the pane header while any watch runs.
+    pub(super) fn watch_header_chip(&self) -> Option<AnyElement> {
+        let (n, late) = self.watch_status()?;
+        let color = if late { t::warn() } else { t::accent() };
+        Some(
+            sans(11.)
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(7.))
+                .py(px(2.))
+                .rounded_full()
+                .bg(with_alpha(color, 0x1f))
+                .text_color(color)
+                .font_weight(FontWeight::MEDIUM)
+                .child(icon(if late { "triangle-alert" } else { "radar" }, 11., color))
+                .child(format!("{n} watching"))
+                .into_any_element(),
+        )
+    }
+
+    /// The card for one ```watch block: its live state, the last and next
+    /// check, Stop, and the check history.
+    pub(super) fn watch_card(&self, msg_id: &str, i: usize, sw: &SuggestedWatch, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = format!("{msg_id}#{i}");
+        let now = now_ms();
+        let shell = |color: Rgba| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .mt(px(4.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(with_alpha(color, 0x66))
+                .bg(with_alpha(color, 0x14))
+        };
+        let title = |name: &'static str, color: Rgba, label: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .child(icon(name, 13., color))
+                .child(sans(12.).flex_1().min_w(px(0.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(label))
+        };
+        let line = |text: String, color: Rgba| sans(11.).line_height(px(15.)).text_color(color).child(text);
+        let Some(w) = self.watches.iter().find(|w| w.id == id) else {
+            let (name, color, msg) = match (&sw.spec, streaming) {
+                (None, _) => ("circle-x", t::bad(), "Couldn't start this watch: it needs a label and either a command with done values, or a time and a note.".to_string()),
+                (Some(_), true) => ("radar", t::fg3(), "Starts when this reply finishes.".to_string()),
+                (Some(_), false) => ("square", t::fg3(), "Not started.".to_string()),
+            };
+            return shell(color).child(title(name, color, sw.label.clone())).child(line(msg, t::fg2())).into_any_element();
+        };
+        let (name, color) = state_look(w, now);
+        let last = w.last_check();
+        let status = match w.state {
+            WatchState::Running if w.spec.is_reminder() => {
+                let mut s = String::new();
+                if w.resumed {
+                    s.push_str("Resumed after Rigel restarted · ");
+                }
+                if w.overdue(now) {
+                    s.push_str(&format!("Was due at {}. The reminder may be stuck", clock(w.next_ms)));
+                } else {
+                    let left = w.next_ms.saturating_sub(now);
+                    s.push_str(&format!("Reminder · wakes the assistant at {} (in {})", clock(w.next_ms), minutes(left)));
+                }
+                s
+            }
+            _ if w.spec.is_reminder() => match w.state {
+                WatchState::Stopped => format!("Stopped · was due at {}", clock(w.next_ms)),
+                _ => format!("Woke the assistant at {}", clock(w.ended_ms.unwrap_or(w.next_ms))),
+            },
+            WatchState::Running => {
+                let mut parts = Vec::new();
+                if w.resumed {
+                    parts.push("Resumed after Rigel restarted".to_string());
+                }
+                if w.overdue(now) {
+                    parts.push(format!("No check since {}. The watch may be stuck", clock(last.map_or(w.started_ms, |c| c.at_ms))));
+                } else {
+                    parts.push(match last {
+                        Some(c) if c.ok => format!("Watching · checked {} → {}", clock(c.at_ms), watch::short(&c.output)),
+                        Some(c) => format!("Watching · check at {} failed ({} in a row)", clock(c.at_ms), w.errors_in_row),
+                        None => "Watching · first check now".to_string(),
+                    });
+                    parts.push(if self.watch_inflight.contains(&w.id) || w.next_ms <= now {
+                        "checking…".to_string()
+                    } else {
+                        format!("next in {}s", w.next_ms.saturating_sub(now).div_ceil(1000))
+                    });
+                }
+                parts.push(format!("gives up at {}", clock(w.deadline_ms())));
+                parts.join(" · ")
+            }
+            _ => {
+                let ended = w.ended_ms.unwrap_or(w.started_ms);
+                format!(
+                    "{} · {} at {} · {} check{} over {}",
+                    w.state.word(),
+                    w.reason,
+                    clock(ended),
+                    w.check_count,
+                    if w.check_count == 1 { "" } else { "s" },
+                    minutes(ended.saturating_sub(w.started_ms))
+                )
+            }
+        };
+        let mut head = title(name, color, w.spec.label.clone());
+        if w.running() {
+            let wid = w.id.clone();
+            head = head.child(
+                sans(11.)
+                    .id(SharedString::from(format!("watch-stop-{id}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(7.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(t::border_strong())
+                    .text_color(t::fg2())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t::white_a(0x12)))
+                    .child(icon("square", 9., t::fg2()))
+                    .child("Stop")
+                    .on_click(cx.listener(move |this, _, _, cx| this.stop_watch(&wid, cx))),
+            );
+        }
+        let open = self.open_watch_checks.contains(&w.id);
+        let toggle_id = w.id.clone();
+        let mut card = shell(color)
+            .child(head)
+            .child(line(status, if w.overdue(now) { t::warn() } else { t::fg2() }))
+            .child(if w.spec.is_reminder() {
+                sans(11.).line_height(px(15.)).text_color(t::fg3()).child(format!("Note: {}", w.spec.note))
+            } else {
+                mono(10.5).text_color(t::fg3()).truncate().child(format!("$ {}", w.spec.command))
+            });
+        if !w.checks.is_empty() {
+            card = card.child(
+                sans(11.)
+                    .id(SharedString::from(format!("watch-checks-{id}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_color(t::fg3())
+                    .cursor_pointer()
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 11., t::fg3()))
+                    .child(format!("Checks ({})", w.check_count))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.open_watch_checks.remove(&toggle_id) {
+                            this.open_watch_checks.insert(toggle_id.clone());
+                        }
+                        cx.notify();
+                    })),
+            );
+            if open {
+                let mut list = div().flex().flex_col().pl(px(15.)).gap(px(1.));
+                for c in w.checks.iter().rev().take(12) {
+                    list = list.child(
+                        mono(10.5)
+                            .flex()
+                            .gap(px(8.))
+                            .child(div().text_color(t::fg3()).child(clock(c.at_ms)))
+                            .child(div().truncate().text_color(if c.ok { t::fg2() } else { t::bad() }).child(c.output.lines().next().unwrap_or("").to_string())),
+                    );
+                }
+                card = card.child(list);
+            }
+        }
+        card.into_any_element()
+    }
+
+    /// The warning when a reply promised to watch, was asked to start the
+    /// watch, and still didn't.
+    pub(super) fn no_watch_notice(&self, m: &ChatMessage) -> AnyElement {
+        div()
+            .flex()
+            .w_full()
+            .min_w(px(0.))
+            .gap(px(7.))
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(with_alpha(t::warn(), 0x66))
+            .bg(with_alpha(t::warn(), 0x14))
+            .child(icon("triangle-alert", 13., t::warn()).mt(px(1.)))
+            .child(sans(11.5).flex_1().min_w(px(0.)).line_height(px(16.)).text_color(t::fg()).child(m.text.clone()))
+            .into_any_element()
+    }
+}

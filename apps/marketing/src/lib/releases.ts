@@ -90,7 +90,7 @@ export function mapAssets(release: GitHubRelease): ResolvedRelease {
     ?.browser_download_url;
 
   const tag = release.tag_name ?? null;
-  const version = tag ? tag.replace(/^v/, "") : null;
+  const version = tag ? tag.replace(/^(native-)?v/, "") : null;
 
   return {
     version,
@@ -98,7 +98,8 @@ export function mapAssets(release: GitHubRelease): ResolvedRelease {
     assets: {
       macArm,
       macIntel,
-      win: find(isExt(".exe")),
+      // Electron ships a Setup .exe; the native app ships a zipped .exe.
+      win: find(isExt(".exe")) ?? find((a) => isExt(".zip")(a) && a.name.toLowerCase().includes("windows")),
       linuxAppImage: find(isExt(".appimage")),
       linuxDeb: find(isExt(".deb")),
     },
@@ -122,7 +123,7 @@ export interface ChangelogEntry {
   notes: string[];
 }
 
-interface GitHubReleaseListItem extends GitHubRelease {
+export interface GitHubReleaseListItem extends GitHubRelease {
   name?: string;
   body?: string;
   draft?: boolean;
@@ -185,6 +186,21 @@ export async function getReleases(): Promise<ChangelogEntry[]> {
  * builds green with zero releases — every download link then points at the
  * GitHub releases page.
  */
+/** Tag prefix of the native (GPUI) app's releases, which replace Electron's. */
+export const NATIVE_TAG_PREFIX = "native-v";
+
+/**
+ * Pure: the release the download page offers. The newest published native
+ * release wins; with none yet, the given Electron release (if any).
+ */
+export function pickDownloadRelease(
+  releases: GitHubReleaseListItem[],
+): GitHubReleaseListItem | undefined {
+  return releases.find(
+    (r) => !r.draft && (r.tag_name ?? "").startsWith(NATIVE_TAG_PREFIX),
+  );
+}
+
 export async function getLatestRelease(): Promise<ResolvedRelease> {
   const token = import.meta.env.GITHUB_TOKEN;
   const headers: Record<string, string> = {
@@ -193,8 +209,25 @@ export async function getLatestRelease(): Promise<ResolvedRelease> {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
+  // Prefer the native app. A rebuild for a just-published native tag fetches
+  // that tag directly (the list can lag a publish); otherwise the newest
+  // published native release from the list. Electron's release is the
+  // fallback until the first native one is published.
+  const tag: string | undefined = import.meta.env.RIGEL_RELEASE_TAG;
   try {
-    const res = await fetch(releaseApiUrl(import.meta.env.RIGEL_RELEASE_TAG), {
+    if (!tag?.startsWith(NATIVE_TAG_PREFIX)) {
+      const list = await fetch(
+        `https://api.github.com/repos/${REPO}/releases?per_page=30`,
+        { headers },
+      );
+      if (list.ok) {
+        const native = pickDownloadRelease(
+          (await list.json()) as GitHubReleaseListItem[],
+        );
+        if (native) return mapAssets(native);
+      }
+    }
+    const res = await fetch(releaseApiUrl(tag), {
       headers,
     });
     if (!res.ok) return FALLBACK;

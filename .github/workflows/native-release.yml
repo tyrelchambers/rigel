@@ -1,0 +1,237 @@
+name: Release Rigel native (GPUI)
+
+# Builds the native GPUI app (apps/gpui) on each OS's own runner:
+#   macOS   -> Rigel.app in a .dmg (Apple Silicon)
+#   Linux   -> tar.gz + .AppImage (x64)
+#   Windows -> zip with rigel-gpui.exe (x64)
+# Manual runs (workflow_dispatch) upload the packages as workflow artifacts,
+# unsigned. Tag pushes sign + notarize the macOS build (same 1Password items as
+# desktop-release.yml) and attach everything, plus a SHA256SUMS file the in-app
+# updater checks downloads against, to a DRAFT GitHub Release:
+#   bump apps/gpui/Cargo.toml "version", then
+#   git tag native-v0.1.0 && git push origin native-v0.1.0
+# The tag prefix is native-v so it never triggers (or collides with) the
+# Electron release, which uses plain v* tags.
+on:
+  push:
+    tags:
+      - "native-v*"
+  workflow_dispatch:
+  # Build (unsigned, no release) on PRs that touch the native app.
+  pull_request:
+    paths:
+      - "apps/gpui/**"
+      - ".github/workflows/native-release.yml"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: ubuntu-latest, name: linux-x64 }
+          - { os: windows-latest, name: windows-x64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/gpui
+    env:
+      SIGN: ${{ startsWith(github.ref, 'refs/tags/native-v') && matrix.os == 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # rust-toolchain.toml pins the channel; rustup installs it on first use.
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/gpui -> target
+          key: ${{ matrix.name }}
+
+      - name: Version
+        id: version
+        run: |
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/native-v* && "$GITHUB_REF_NAME" != "native-v$VERSION" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME != apps/gpui/Cargo.toml version native-v$VERSION. Bump the version and re-tag."
+            exit 1
+          fi
+
+      # GPUI's Linux backends (X11 + Wayland, wgpu/Vulkan renderer) and font stack.
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang cmake pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libxcb-randr0-dev libxcb-xfixes0-dev \
+            libfontconfig1-dev libfreetype-dev libzstd-dev libasound2-dev libssl-dev \
+            desktop-file-utils file
+
+      # runtime_shaders compiles the Metal shaders at launch, so no Metal
+      # toolchain (xcrun metal) is needed on the runner.
+      - name: Build
+        run: cargo build --release --locked
+
+      # Informational off macOS until the suite has run there once.
+      - name: Test
+        continue-on-error: ${{ runner.os != 'macOS' }}
+        run: cargo test --release --locked
+
+      # ── macOS: .app bundle + .dmg ─────────────────────────────────────────
+      - name: Bundle Rigel.app
+        if: runner.os == 'macOS'
+        run: |
+          scripts/bundle-macos.sh dist/Rigel.app "${{ steps.version.outputs.version }}"
+
+      - name: Load macOS signing secrets from 1Password
+        if: env.SIGN == 'true'
+        uses: 1password/load-secrets-action@v3
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          MAC_CERT_P12_B64: op://App Secrets/Rigel macOS signing/csc_link
+          MAC_CERT_PASSWORD: op://App Secrets/Rigel macOS signing/csc_password
+          APPLE_API_KEY_B64: op://App Secrets/Rigel macOS signing/apple_api_key
+          APPLE_API_KEY_ID: op://App Secrets/Rigel macOS signing/apple_api_key_id
+          APPLE_API_ISSUER: op://App Secrets/Rigel macOS signing/apple_api_issuer
+          APPLE_TEAM_ID: op://App Secrets/Rigel macOS signing/apple_team_id
+
+      - name: Import signing certificate into a build keychain
+        if: env.SIGN == 'true'
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/rigel-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+          CERT_PATH="$RUNNER_TEMP/rigel-signing.p12"
+          printf '%s' "$MAC_CERT_P12_B64" | openssl base64 -A -d > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT_PATH" -k "$KEYCHAIN" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | xargs)
+          rm "$CERT_PATH"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::No Developer ID Application identity in the imported certificate."
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "SIGN_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Sign Rigel.app
+        if: env.SIGN == 'true'
+        run: |
+          codesign --force --timestamp --options runtime --keychain "$SIGN_KEYCHAIN" --sign "$SIGN_IDENTITY" dist/Rigel.app/Contents/MacOS/rigel-gpui
+          codesign --force --timestamp --options runtime --keychain "$SIGN_KEYCHAIN" --sign "$SIGN_IDENTITY" dist/Rigel.app
+          codesign --verify --deep --strict --verbose=2 dist/Rigel.app
+
+      - name: Build .dmg
+        if: runner.os == 'macOS'
+        run: |
+          DMG="dist/Rigel-native-${{ steps.version.outputs.version }}-arm64.dmg"
+          STAGE="$RUNNER_TEMP/dmg"
+          mkdir -p "$STAGE"
+          cp -R dist/Rigel.app "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname Rigel -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+          echo "PACKAGE_GLOB=apps/gpui/dist/*.dmg" >> "$GITHUB_ENV"
+
+      - name: Sign + notarize .dmg
+        if: env.SIGN == 'true'
+        run: |
+          DMG="$(ls dist/*.dmg)"
+          codesign --force --timestamp --keychain "$SIGN_KEYCHAIN" --sign "$SIGN_IDENTITY" "$DMG"
+          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_B64" | openssl base64 -A -d > "$KEY_PATH"
+          xcrun notarytool submit "$DMG" --key "$KEY_PATH" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          rm "$KEY_PATH"
+
+      # ── Linux: tar.gz + AppImage ─────────────────────────────────────────
+      - name: Package tar.gz + AppImage
+        if: runner.os == 'Linux'
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          mkdir -p dist
+          STAGE="$RUNNER_TEMP/rigel-gpui-$VERSION-linux-x64"
+          mkdir -p "$STAGE"
+          cp target/release/rigel-gpui "$STAGE/"
+          cp ../desktop/build/icon.png "$STAGE/rigel.png"
+          tar -C "$RUNNER_TEMP" -czf "dist/rigel-gpui-$VERSION-linux-x64.tar.gz" "$(basename "$STAGE")"
+
+          APPDIR="$RUNNER_TEMP/Rigel.AppDir"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/1024x1024/apps"
+          cp target/release/rigel-gpui "$APPDIR/usr/bin/"
+          cp ../desktop/build/icon.png "$APPDIR/rigel.png"
+          cp ../desktop/build/icon.png "$APPDIR/usr/share/icons/hicolor/1024x1024/apps/rigel.png"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Rigel' 'Comment=Kubernetes desktop' \
+            'Exec=rigel-gpui' 'Icon=rigel' 'Categories=Development;' 'StartupWMClass=rigel' > "$APPDIR/rigel.desktop"
+          desktop-file-validate "$APPDIR/rigel.desktop"
+          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/rigel-gpui" "$@"' > "$APPDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          # Fetch the runtime ourselves (with retries); appimagetool's own download has no retry.
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/runtime-x86_64" \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$RUNNER_TEMP/appimagetool" --runtime-file "$RUNNER_TEMP/runtime-x86_64" \
+            "$APPDIR" "dist/Rigel-native-$VERSION-x86_64.AppImage"
+          echo "PACKAGE_GLOB=apps/gpui/dist/*" >> "$GITHUB_ENV"
+
+      # ── Windows: zip ─────────────────────────────────────────────────────
+      - name: Package zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path target/release/rigel-gpui.exe -DestinationPath "dist/rigel-gpui-$version-windows-x64.zip"
+          "PACKAGE_GLOB=apps/gpui/dist/*.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: rigel-native-${{ matrix.name }}
+          path: ${{ env.PACKAGE_GLOB }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/native-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the draft GitHub Release and upload the packages
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: packages
+          merge-multiple: true
+
+      # The in-app updater (apps/gpui/src/updater.rs) refuses a package that
+      # isn't listed here with a matching hash.
+      - name: Write SHA256SUMS
+        working-directory: packages
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          # Electron's update check reads /releases/latest; keep that on the Electron line.
+          make_latest: false
+          name: Rigel native ${{ github.ref_name }}
+          files: packages/*
