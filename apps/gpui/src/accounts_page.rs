@@ -726,7 +726,7 @@ fn input_box(e: &Entity<TextInput>, mono_font: bool, ok: bool) -> gpui::Div {
         .min_h(px(32.))
         .px(px(10.))
         .rounded(px(6.))
-        .bg(t::sunken())
+        .bg(t::input_bg())
         .border_1()
         .border_color(if ok { t::border_strong() } else { t::bad() })
         .font_family(if mono_font { t::MONO } else { t::SANS })

@@ -2180,7 +2180,7 @@ impl Catalog {
             let required = s.spec.required.unwrap_or(true);
             let random = s.spec.kind == "random";
             let input = s.input.clone();
-            let mut controls = div().flex().items_center().gap(px(6.)).child(div().flex_1().min_w(px(0.)).child(input_box(&s.input, true)));
+            let mut controls = div().flex().items_center().gap(px(6.)).child(div().flex_1().min_w(px(0.)).child(crate::ui::input_box(&s.input, true)));
             if random {
                 let spec = s.spec.clone();
                 let inp = s.input.clone();
@@ -2412,25 +2412,9 @@ fn kv(label: &'static str, value: gpui::Div) -> gpui::Div {
     div().flex().flex_col().gap(px(3.)).min_w(px(0.)).child(sans(11.).text_color(t::fg3()).child(label)).child(value)
 }
 
-pub(crate) fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .min_h(px(32.))
-        .px(px(10.))
-        .rounded(px(6.))
-        .bg(t::sunken())
-        .border_1()
-        .border_color(t::border_strong())
-        .font_family(if mono_font { t::MONO } else { t::SANS })
-        .text_size(px(12.5))
-        .line_height(px(18.))
-        .cursor_text()
-        .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
-}
 
 pub(crate) fn field(label: &'static str, e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
-    div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(sans(11.).text_color(t::fg2()).child(label)).child(input_box(e, mono_font))
+    div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(sans(11.).text_color(t::fg2()).child(label)).child(crate::ui::input_box(e, mono_font))
 }
 
 pub(crate) fn primary(id: &'static str, label: String, enabled: bool) -> gpui::Stateful<gpui::Div> {

@@ -14,7 +14,8 @@ use serde_json::Value;
 
 use crate::actions::Action;
 use crate::app::{kv, kv_list, kv_text, section, section_aside};
-use crate::catalog_page::{input_box, modal, primary, wiz_footer};
+use crate::catalog_page::{modal, primary, wiz_footer};
+use crate::ui::input_box;
 use crate::code_editor::CodeEditor;
 use crate::config_logic::{self as cl, DockerCreds, KvRow, ValueKind};
 use crate::config_usage::{self as cu, Consumer, Tone};
@@ -1100,6 +1101,16 @@ impl ConfigEditors {
     fn kv_rows(&self, id: &'static str, rows: &[KvEdit], pinned: &[&str], fixed: bool, cx: &mut Context<Self>, remove: fn(&mut Form, usize), add: fn(&mut Self, &mut Form, &mut Context<Self>)) -> gpui::Div {
         let mut out = div().flex().flex_col().gap(px(8.));
         let n = rows.len();
+        if n > 0 {
+            let head = |w: Option<f32>, s: &'static str| {
+                let d = sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(s);
+                match w {
+                    Some(w) => d.w(px(w)).flex_none(),
+                    None => d.flex_1(),
+                }
+            };
+            out = out.child(div().flex().gap(px(8.)).child(head(Some(200.), "Key")).child(div().w(px(9.)).flex_none()).child(head(None, "Value")).child(div().w(px(26.)).flex_none()));
+        }
         for (i, r) in rows.iter().enumerate() {
             let key = r.key.read(cx).text().to_string();
             let key_locked = pinned.contains(&key.as_str());
@@ -1122,22 +1133,19 @@ impl ConfigEditors {
                     .child(sans(10.).text_color(t::fg3()).child("READ-ONLY")),
                 None => input_box(&r.value, true),
             };
+            // One line per pair: key = value, then remove.
+            // Top-aligned, so a multi-line value grows down beside its key.
             out = out.child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .p(px(8.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(t::border())
-                    .bg(t::white_a(0x05))
-                    .child(
-                        div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w(px(0.)).child(key_el)).when(can_remove, |d| {
-                            d.child(ui::icon_button(SharedString::from(format!("{id}-del-{i}")), "minus", 26., t::bad()).on_click(cx.listener(move |this, _, _, cx| this.with_form(cx, |_, f, _| remove(f, i)))))
-                        }),
-                    )
-                    .child(value_el),
+                    .items_start()
+                    .gap(px(8.))
+                    .child(div().w(px(200.)).flex_none().child(key_el))
+                    .child(mono(13.).flex_none().mt(px(7.)).text_color(t::fg3()).child("="))
+                    .child(div().flex_1().min_w(px(0.)).child(value_el))
+                    .child(div().w(px(26.)).flex_none().when(can_remove, |d| {
+                        d.child(ui::icon_button(SharedString::from(format!("{id}-del-{i}")), "x", 26., t::fg3()).on_click(cx.listener(move |this, _, _, cx| this.with_form(cx, |_, f, _| remove(f, i)))))
+                    })),
             );
         }
         if !fixed {
@@ -1509,7 +1517,7 @@ fn locked_value(text: String) -> gpui::Div {
         .min_h(px(32.))
         .px(px(10.))
         .rounded(px(6.))
-        .bg(t::sunken())
+        .bg(t::input_bg())
         .border_1()
         .border_color(t::border())
         .child(mono(13.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).flex_1().min_w(px(0.)).truncate().child(text))

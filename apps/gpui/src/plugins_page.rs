@@ -711,7 +711,7 @@ impl Plugins {
                 .flex_col()
                 .gap(px(5.))
                 .child(sans(12.).text_color(t::fg2()).child(f.label))
-                .children(s.texts.get(key).map(|e| input_box(e, f.ty == FieldType::Namespace)))
+                .children(s.texts.get(key).map(|e| crate::ui::input_box(e, f.ty == FieldType::Namespace)))
                 .children(f.help.map(|h| sans(11.).text_color(t::fg3()).child(h)))
                 .into_any_element(),
         }
@@ -906,18 +906,3 @@ fn switch(id: String, on: bool) -> gpui::Stateful<gpui::Div> {
         .child(div().size(px(16.)).rounded_full().bg(t::fg()))
 }
 
-fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .min_h(px(32.))
-        .px(px(10.))
-        .rounded(px(6.))
-        .bg(t::sunken())
-        .border_1()
-        .border_color(t::border_strong())
-        .font_family(if mono_font { t::MONO } else { t::SANS })
-        .text_size(px(12.5))
-        .cursor_text()
-        .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
-}

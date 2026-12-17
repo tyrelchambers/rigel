@@ -434,3 +434,22 @@ pub fn window_controls(window: &gpui::Window) -> Option<gpui::AnyElement> {
             .into_any_element(),
     )
 }
+
+/// A single text field's box (the app's one input style): a slightly
+/// recessed fill, a border, and the input inside.
+pub fn input_box(e: &gpui::Entity<crate::input::TextInput>, mono_font: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_h(px(32.))
+        .px(px(10.))
+        .rounded(px(6.))
+        .bg(t::input_bg())
+        .border_1()
+        .border_color(t::border_strong())
+        .font_family(if mono_font { MONO } else { SANS })
+        .text_size(px(12.5))
+        .line_height(px(18.))
+        .cursor_text()
+        .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
+}

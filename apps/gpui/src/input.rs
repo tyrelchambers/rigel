@@ -296,10 +296,18 @@ impl TextInput {
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
+        let ix = self.index_for_mouse_position(event.position);
         if event.modifiers.shift {
-            self.select_to(self.index_for_mouse_position(event.position), window, cx);
+            self.select_to(ix, window, cx);
+        } else if event.click_count >= 2 {
+            // Double-click selects the word under the pointer, triple-click
+            // its line (the whole field when it's single-line).
+            let range = if event.click_count == 2 { word_range(&self.content, ix) } else { line_range(&self.content, ix) };
+            self.move_to(range.start, window, cx);
+            self.select_to(range.end, window, cx);
+            self.is_selecting = false;
         } else {
-            self.move_to(self.index_for_mouse_position(event.position), window, cx)
+            self.move_to(ix, window, cx)
         }
     }
 
@@ -1075,5 +1083,42 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+/// The word around byte offset `ix`: a run of letters, digits and `_`, or else
+/// the run of the same kind of character (spaces, punctuation) there.
+fn word_range(text: &str, ix: usize) -> Range<usize> {
+    let ix = ix.min(text.len());
+    let kind = |c: char| if c.is_alphanumeric() || c == '_' { 0 } else if c.is_whitespace() { 1 } else { 2 };
+    let at = text[ix..].chars().next().or_else(|| text[..ix].chars().next_back());
+    let Some(k) = at.map(kind) else { return ix..ix };
+    let start = text[..ix].char_indices().rev().take_while(|(_, c)| kind(*c) == k).last().map_or(ix, |(i, _)| i);
+    let end = text[ix..].char_indices().find(|(_, c)| kind(*c) != k).map_or(text.len(), |(i, _)| ix + i);
+    start..end
+}
+
+/// The line around byte offset `ix`, without its newline.
+fn line_range(text: &str, ix: usize) -> Range<usize> {
+    let ix = ix.min(text.len());
+    let start = text[..ix].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[ix..].find('\n').map_or(text.len(), |i| ix + i);
+    start..end
+}
+
+#[cfg(test)]
+mod click_tests {
+    use super::*;
+
+    #[test]
+    fn double_and_triple_click_ranges() {
+        let t = "DB_HOST postgres.data.svc";
+        assert_eq!(&t[word_range(t, 3)], "DB_HOST");
+        assert_eq!(&t[word_range(t, 10)], "postgres");
+        assert_eq!(&t[word_range(t, 16)], ".");
+        assert_eq!(&t[word_range(t, t.len())], "svc");
+        let m = "one two\nthree four";
+        assert_eq!(&m[line_range(m, 10)], "three four");
+        assert_eq!(&m[line_range(m, 2)], "one two");
     }
 }

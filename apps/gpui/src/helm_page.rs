@@ -648,22 +648,6 @@ impl HelmTools {
         }
     }
 
-    fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
-        div()
-            .flex()
-            .items_center()
-            .min_h(px(32.))
-            .px(px(10.))
-            .rounded(px(6.))
-            .bg(t::sunken())
-            .border_1()
-            .border_color(t::border_strong())
-            .font_family(if mono_font { t::MONO } else { t::SANS })
-            .text_size(px(12.5))
-            .line_height(px(18.))
-            .cursor_text()
-            .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
-    }
 
     fn toggle(id: &'static str, ic: &'static str, label: &'static str, active: bool) -> gpui::Stateful<gpui::Div> {
         div()
@@ -687,7 +671,7 @@ impl HelmTools {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(Self::input_box(&self.query, false).flex_1().min_w(px(220.)))
+            .child(crate::ui::input_box(&self.query, false).flex_1().min_w(px(220.)))
             .child(Self::toggle("hb-official", "circle-check", "Official", self.official).on_click(cx.listener(|this, _, _, cx| {
                 this.official = !this.official;
                 this.search(false, cx);
@@ -779,7 +763,7 @@ impl HelmTools {
     }
 
     fn field(label: &'static str, e: &Entity<TextInput>) -> gpui::Div {
-        div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(sans(11.).text_color(t::fg2()).child(label)).child(Self::input_box(e, false))
+        div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(sans(11.).text_color(t::fg2()).child(label)).child(crate::ui::input_box(e, false))
     }
 
     fn render_install(&mut self, context: String, demo: bool, cx: &mut Context<Self>) -> AnyElement {

@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, Mou
 use serde_json::Value;
 
 use crate::actions::Action;
-use crate::catalog_page::input_box;
+use crate::ui::input_box;
 use crate::deployments::{self as dp, ContainerEdit, DeploymentEdit, EnvRefEdit};
 use crate::input::{InputEvent, TextInput};
 use crate::model::Key;

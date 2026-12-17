@@ -1534,7 +1534,7 @@ fn input_box(input: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
         .py(px(8.))
         .min_h(px(38.))
         .rounded(px(4.8))
-        .bg(t::sunken())
+        .bg(t::input_bg())
         .border_1()
         .border_color(t::border())
         .text_size(px(14.))

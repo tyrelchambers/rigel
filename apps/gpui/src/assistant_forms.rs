@@ -190,7 +190,7 @@ pub(crate) fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
         .px(px(8.))
         .py(px(4.))
         .rounded(px(6.))
-        .bg(t::sunken())
+        .bg(t::input_bg())
         .border_1()
         .border_color(t::border_strong())
         .font_family(if mono_font { t::MONO } else { t::SANS })
