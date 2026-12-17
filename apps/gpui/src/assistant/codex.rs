@@ -14,7 +14,7 @@ use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
     // No append-system-prompt flag, so the system prompt is prepended.
-    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts));
+    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts, false));
     let mut flags: Vec<String> = [
         "--json",
         "-c",
@@ -153,7 +153,7 @@ mod tests {
             assert!(!a.iter().any(|x| x == f), "{f}");
         }
         let last = a.last().unwrap();
-        assert!(last.starts_with(&prompt::system_prompt(Some("prod"), &[], &[])) && last.ends_with("\n\n# User request\nlist pods"));
+        assert!(last.starts_with(&prompt::system_prompt(Some("prod"), &[], &[], false)) && last.ends_with("\n\n# User request\nlist pods"));
 
         let a = build_args("hi", &TurnOpts { model: Some("gpt-5-codex".into()), ..opts() });
         assert!(a.windows(2).any(|w| w[0] == "-m" && w[1] == "gpt-5-codex"));

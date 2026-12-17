@@ -532,7 +532,7 @@ const PATH_TOOL_HINT: &str = "Call `kubectl`, `k` and `helm` by their bare name,
 const BLOCKED_HINT: &str = "kubectl port-forward / proxy can't run in this chat — they block with no terminal. Do NOT retry it. Tell the user to use Rigel's built-in port-forward feature instead.";
 /// A long foreground sleep stalls the reply; waiting belongs in a background
 /// command (this conversation) or a watch (beyond quitting Rigel).
-pub const WAIT_HINT: &str = "denied: a sleep of 10 seconds or more stalls your reply. To wait on something in this conversation, run the wait loop with run_in_background: true and end your reply; you'll get its result here when it finishes. To follow something that must keep going even if Rigel quits, end your reply with a ```watch block instead.";
+pub const WAIT_HINT: &str = "denied: a sleep of 10 seconds or more stalls your reply. To wait on something in this conversation, run the wait loop with run_in_background: true and end your reply; you'll get its result here when it finishes.";
 
 /// Whether a command waits on a timer: any `sleep` of 10 seconds or more
 /// (which is how wait loops look). Polling belongs in a ```watch block.

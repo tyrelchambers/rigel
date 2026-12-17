@@ -14,7 +14,7 @@
 const BASE: &str = include_str!("../../assets/prompts/system.txt");
 const NO_CONTEXT: &str = "No specific kubectl context is selected — use the user's current-context.";
 
-pub fn system_prompt(context: Option<&str>, read_contexts: &[String], ssh_hosts: &[String]) -> String {
+pub fn system_prompt(context: Option<&str>, read_contexts: &[String], ssh_hosts: &[String], live: bool) -> String {
     let ctx_line = match context {
         Some(ctx) => format!("Active kubectl context: `{ctx}`. Always pass `--context {ctx}` to kubectl so commands hit the right cluster."),
         None => NO_CONTEXT.to_string(),
@@ -42,16 +42,19 @@ pub fn system_prompt(context: Option<&str>, read_contexts: &[String], ssh_hosts:
         )
     };
 
-    BASE.replacen(NO_CONTEXT, &format!("{ctx_line}{fanout_line}{ssh_line}"), 1) + WATCH_TEXT
+    // Claude in chat keeps its session between replies and waits with its own
+    // background commands; the other agents hand waits to Rigel's watches.
+    BASE.replacen(NO_CONTEXT, &format!("{ctx_line}{fanout_line}{ssh_line}"), 1) + if live { LIVE_TEXT } else { WATCH_TEXT }
 }
+
+/// Claude in chat, whose session stays running between replies: how to wait
+/// with its own background commands. Replaces WATCH_TEXT.
+const LIVE_TEXT: &str = r#"
+
+WATCHING SOMETHING OVER TIME. Your session keeps running between replies. To wait on something (a backup, rollout, job, upgrade, migration, or a node coming back), run a READ-ONLY wait loop as a Bash command with run_in_background: true, then end your reply: check the status, sleep about 30 seconds between checks, and exit when it reaches a done or failed state or a time limit that covers the expected duration with margin, printing the final state. Give the command a short description of what it watches (e.g. "Twenty upgrade job"): Rigel shows it to the user as "Watching: <description>" with a Cancel button. When it finishes you get its result in this conversation; report back to the user then. For a multi-step job, wait on the one thing that ends when the whole job ends (the Job's Complete or Failed condition, or its pod's phase). Never sleep 10 seconds or more in the foreground; that stalls your reply. Only say you're watching or will report back when such a background command is running. Background commands stop if the user quits Rigel; say so when a wait may outlast that. Don't use scheduler or cron tools, and don't write ```watch blocks."#;
 
 /// Native-only: how to hand a long wait to the app (`watch.rs`). Appended
 /// after the shared prompt so the part generated from TypeScript stays equal.
-/// Added for Claude in chat, whose session stays running between replies.
-pub const LIVE_TEXT: &str = r#"
-
-BACKGROUND COMMANDS (this overrides the watch rules above where they differ). In this chat your session keeps running between replies, so a Bash command with run_in_background: true keeps going after your reply ends, and when it finishes you get its result in this conversation and should report back to the user. Use that to wait on something within this conversation: a wait loop (check the status, sleep between checks, stop at a done or failed state or a time limit) for a job, rollout, upgrade or migration. Never sleep 10 seconds or more in the foreground; that stalls your reply. Background commands stop if Rigel quits or the chat sits idle with nothing running for 15 minutes, so for anything that must outlast Rigel being closed, use a ```watch block instead. Only say you'll report back when a background command or a watch is actually running. Don't use scheduler or cron tools."#;
-
 const WATCH_TEXT: &str = r#"
 
 WATCHING SOMETHING OVER TIME. Your turn ends when your reply ends, and nothing you run keeps going after that. So never say you are watching, monitoring, or will report back unless you start a watch, and don't wait with background commands, sleep loops, or any scheduler or cron tool of your own: they stop when your reply ends or Rigel can't show them. The ```watch block is the only timer Rigel shows the user. When the user wants to know how something long-running turns out (a backup, a rollout, a job, a migration, a node coming back), append a fenced ```watch block. The app runs it, not you: it repeats one READ-ONLY command on an interval and shows the user a live status card. When the output matches a done or failed value, or the time limit passes, it notifies the user and sends you the result in this conversation so you can report back. Fields: `label` (short, e.g. "Backup app-db-manual"), `command` (one read-only command, with --context, whose output is a single status word, typically `kubectl get <kind> <name> -n <ns> -o jsonpath={.status.phase}`), `done` (array of outputs that mean success), `failed` (array of outputs that mean failure), `everySeconds` (10 to 600, default 30) and `timeoutMinutes` (1 to 720, default 60; cover the expected duration with margin). Matching ignores case and compares the whole trimmed output. Run the command once yourself first so the values match what it really prints. For a multi-step job (a queue of upgrades, a pipeline), watch the one thing that ends when the whole job ends, such as the Job (`kubectl get job <name> -n <ns> -o jsonpath={.status.conditions[0].type}` prints Complete or Failed) or the pod running it (`{.status.phase}`: Succeeded or Failed), with a timeoutMinutes that covers every step. If no single status fits, set a reminder for when you expect it to be done. Example:
@@ -78,7 +81,7 @@ mod tests {
     #[test]
     fn matches_typescript_fixtures() {
         let tail = &super::BASE[super::BASE.find("\n\nINVESTIGATE BEFORE ANSWERING").unwrap()..];
-        assert_eq!(system_prompt(None, &[], &[]), format!("{}{}", super::BASE, super::WATCH_TEXT));
+        assert_eq!(system_prompt(None, &[], &[], false), format!("{}{}", super::BASE, super::WATCH_TEXT));
         let cases: [(&str, Option<&str>, Vec<String>, Vec<String>); 4] = [
             ("ctx", Some("prod"), v(&["prod"]), v(&[])),
             ("fanout", Some("dev"), v(&["dev", "prod", "stage"]), v(&[])),
@@ -88,17 +91,17 @@ mod tests {
         for (name, ctx, reads, hosts) in cases {
             let path = format!("{}/assets/prompts/fixtures/{name}.txt", env!("CARGO_MANIFEST_DIR"));
             let want = std::fs::read_to_string(&path).unwrap() + tail + super::WATCH_TEXT;
-            assert!(system_prompt(ctx, &reads, &hosts) == want, "{name} differs from {path}");
+            assert!(system_prompt(ctx, &reads, &hosts, false) == want, "{name} differs from {path}");
         }
     }
 
     #[test]
     fn sections() {
-        let p = system_prompt(Some("dev"), &v(&["dev", "prod", "stage"]), &[]);
+        let p = system_prompt(Some("dev"), &v(&["dev", "prod", "stage"]), &[], false);
         assert!(p.contains("READ-ONLY FAN-OUT") && p.contains("`prod`") && p.contains("`stage`") && !p.contains("`dev`, `prod`"));
-        assert!(!system_prompt(Some("dev"), &v(&["dev"]), &[]).contains("READ-ONLY FAN-OUT"));
-        let p = system_prompt(Some("ctx"), &v(&["ctx"]), &v(&["web-1", "nas"]));
+        assert!(!system_prompt(Some("dev"), &v(&["dev"]), &[], false).contains("READ-ONLY FAN-OUT"));
+        let p = system_prompt(Some("ctx"), &v(&["ctx"]), &v(&["web-1", "nas"]), false);
         assert!(p.contains("SSH HOSTS") && p.contains("`web-1`, `nas`") && p.contains("--no-block"));
-        assert!(!system_prompt(Some("ctx"), &v(&["ctx"]), &[]).contains("SSH HOSTS"));
+        assert!(!system_prompt(Some("ctx"), &v(&["ctx"]), &[], false).contains("SSH HOSTS"));
     }
 }

@@ -792,6 +792,10 @@ impl ChatPane {
     }
 
     fn apply_idle(&mut self, conv: &str, e: AgentEvent, away: &mut String, cx: &mut Context<Self>) {
+        if matches!(e, AgentEvent::Background) {
+            cx.notify();
+            return;
+        }
         if self.conversation_id != conv {
             match e {
                 AgentEvent::Text(t) => {
@@ -871,6 +875,7 @@ impl ChatPane {
                 self.start_turn_watches();
                 self.finish();
             }
+            AgentEvent::Background => {}
             AgentEvent::Error(text) => {
                 self.messages.push(make_message("system", format!("⚠︎ {text}")));
                 self.start_turn_watches();
@@ -1243,6 +1248,7 @@ impl Render for ChatPane {
             .when(running, |d| d.child(self.render_thinking_pane(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
+            .children(self.render_background(cx))
             .child(self.render_composer(running, not_configured, cx))
     }
 }
@@ -1900,6 +1906,46 @@ impl ChatPane {
             None => {}
         }
         list.into_any_element()
+    }
+
+    /// "Watching: <what>" for each background command the assistant left
+    /// running in this conversation, with Cancel.
+    fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tasks = crate::assistant::live::tasks(Some(&self.conversation_id));
+        if tasks.is_empty() {
+            return None;
+        }
+        let mut col = div().flex().flex_col().flex_none().gap(px(4.)).px(px(12.)).py(px(6.)).border_t_1().border_color(t::border());
+        for (i, (id, desc)) in tasks.into_iter().enumerate() {
+            let conv = self.conversation_id.clone();
+            let what = if desc.trim().is_empty() { "a background command".to_string() } else { desc };
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("eye", 12., t::accent()))
+                    .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(format!("Watching: {what}")))
+                    .child(
+                        sans(11.)
+                            .id(("bg-cancel", i))
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(t::border())
+                            .text_color(t::fg2())
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(t::fg()))
+                            .child("Cancel")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                crate::assistant::live::control(&conv, serde_json::json!({"subtype": "stop_task", "task_id": id}));
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        Some(col.into_any_element())
     }
 
     fn render_chips(&self, cx: &mut Context<Self>) -> AnyElement {

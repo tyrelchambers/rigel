@@ -3,7 +3,10 @@
 //! user turn is a JSON line on stdin, and the process stays up between turns,
 //! so background commands keep running and, when they finish, the CLI starts a
 //! turn of its own; that output reaches the chat through the conversation's
-//! idle sink. Other agents still run one process per reply (bridge::start).
+//! idle sink. A process lives only while it has a background command running:
+//! a reply that leaves nothing running ends it, and the next message resumes
+//! the session in a new one. Other agents run one process per reply
+//! (bridge::start).
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,9 +21,9 @@ use serde_json::{Value, json};
 
 use super::bridge::{AgentEvent, TurnOpts, map_event};
 
-/// A process that has been idle this long is closed; the next message resumes
-/// the conversation in a fresh one.
-const IDLE_CLOSE: Duration = Duration::from_secs(15 * 60);
+/// At most this many processes at once (each holds a few hundred MB). A new
+/// one closes the oldest that isn't busy and has nothing running.
+const MAX_LIVE: usize = 3;
 
 /// What a process was started with; a change means a new process (the flags
 /// and the hook's environment are fixed at spawn).
@@ -61,8 +64,9 @@ struct Route {
     turn: Option<UnboundedSender<AgentEvent>>,
     /// The CLI is mid-turn (ours or one it started for a background task).
     busy: bool,
-    /// Background commands still running; the process isn't idle while any are.
-    tasks: usize,
+    /// Background commands still running (id, description); the process isn't
+    /// idle while any are.
+    tasks: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -74,28 +78,19 @@ struct Registry {
 
 fn registry() -> &'static Mutex<Registry> {
     static R: OnceLock<Mutex<Registry>> = OnceLock::new();
-    R.get_or_init(|| {
-        // Close processes that sat idle too long.
-        thread::spawn(|| loop {
-            thread::sleep(Duration::from_secs(60));
-            let mut r = registry().lock().unwrap();
-            let stale: Vec<String> = r
-                .lives
-                .iter()
-                .filter(|(_, l)| {
-                    let route = l.route.lock().unwrap();
-                    !route.busy && route.tasks == 0 && l.last_used.elapsed() > IDLE_CLOSE
-                })
-                .map(|(k, _)| k.clone())
-                .collect();
-            for k in stale {
-                if let Some(mut l) = r.lives.remove(&k) {
-                    let _ = l.child.kill();
-                }
-            }
-        });
-        Mutex::new(Registry::default())
-    })
+    R.get_or_init(|| Mutex::new(Registry::default()))
+}
+
+/// End a process: closing stdin lets the CLI finish and exit (`kill` ends it
+/// now), and a thread reaps it.
+fn retire(mut l: Live, kill: bool) {
+    if kill {
+        let _ = l.child.kill();
+    }
+    drop(l.stdin);
+    thread::spawn(move || {
+        let _ = l.child.wait();
+    });
 }
 
 /// Where output the CLI starts by itself (a background command finishing) goes
@@ -108,20 +103,28 @@ pub fn set_idle_sink(conversation: &str, tx: UnboundedSender<AgentEvent>) {
 pub fn close(conversation: &str) {
     let mut r = registry().lock().unwrap();
     r.idle.remove(conversation);
-    if let Some(mut l) = r.lives.remove(conversation) {
-        let _ = l.child.kill();
+    if let Some(l) = r.lives.remove(conversation) {
+        retire(l, true);
     }
 }
 
-/// Interrupt the turn running in `conversation`'s process without ending the
-/// session (the CLI's `interrupt` control request).
-pub fn interrupt(conversation: &str) {
+/// Send a control request to `conversation`'s process, e.g. `{"subtype":
+/// "interrupt"}` (end the running turn, keep the session) or `{"subtype":
+/// "stop_task", "task_id": ..}` (cancel a background command).
+pub fn control(conversation: &str, request: Value) {
     let mut r = registry().lock().unwrap();
     if let Some(l) = r.lives.get_mut(conversation) {
-        let req = json!({"type": "control_request", "request_id": format!("int-{}", now_ms()), "request": {"subtype": "interrupt"}});
+        let req = json!({"type": "control_request", "request_id": format!("rigel-{}", now_ms()), "request": request});
         let _ = writeln!(l.stdin, "{req}");
         let _ = l.stdin.flush();
     }
+}
+
+/// Background commands running in `conversation`'s process, or in every
+/// conversation's when `None`: (task id, description).
+pub fn tasks(conversation: Option<&str>) -> Vec<(String, String)> {
+    let r = registry().lock().unwrap();
+    r.lives.iter().filter(|(k, _)| conversation.is_none_or(|c| c == k.as_str())).flat_map(|(_, l)| l.route.lock().unwrap().tasks.clone()).collect()
 }
 
 /// Whether `conversation`'s process is in the middle of a turn.
@@ -144,8 +147,18 @@ pub fn turn(conversation: &str, prompt: &str, key: Key, argv: Vec<String>, cwd: 
         let mut r = registry().lock().unwrap();
         let alive = r.lives.get_mut(conversation).is_some_and(|l| l.key == key && l.child.try_wait().ok().flatten().is_none());
         if !alive {
-            if let Some(mut old) = r.lives.remove(conversation) {
-                let _ = old.child.kill();
+            if let Some(old) = r.lives.remove(conversation) {
+                retire(old, true);
+            }
+            if r.lives.len() >= MAX_LIVE {
+                let free = |l: &Live| {
+                    let route = l.route.lock().unwrap();
+                    !route.busy && route.tasks.is_empty()
+                };
+                let oldest = r.lives.iter().filter(|(_, l)| free(l)).min_by_key(|(_, l)| l.last_used).map(|(k, _)| k.clone());
+                if let Some(l) = oldest.and_then(|k| r.lives.remove(&k)) {
+                    retire(l, false);
+                }
             }
             let live = spawn(conversation, key, &argv, cwd)?;
             r.lives.insert(conversation.into(), live);
@@ -225,7 +238,15 @@ fn spawn(conversation: &str, key: Key, argv: &[String], cwd: Option<PathBuf>) ->
             let line = String::from_utf8_lossy(&buf).into_owned();
             buf.clear();
             let Ok(ev) = serde_json::from_str::<Value>(line.trim()) else { continue };
-            deliver(&conv, &r2, &ev);
+            if deliver(&conv, &r2, &ev) {
+                // The reply ended with nothing running in the background.
+                let mut r = registry().lock().unwrap();
+                if r.lives.get(&conv).is_some_and(|l| Arc::ptr_eq(&l.route, &r2)) {
+                    if let Some(l) = r.lives.remove(&conv) {
+                        retire(l, false);
+                    }
+                }
+            }
         }
         // The process ended: finish any open turn and forget it.
         let open = {
@@ -247,20 +268,29 @@ fn spawn(conversation: &str, key: Key, argv: &[String], cwd: Option<PathBuf>) ->
 }
 
 /// Route one stream-json event to the running turn, or to the idle sink when
-/// the CLI started the turn itself.
-fn deliver(conversation: &str, route: &Mutex<Route>, ev: &Value) {
+/// the CLI started the turn itself. True when a turn just ended and no
+/// background command is running, so the process can go.
+fn deliver(conversation: &str, route: &Mutex<Route>, ev: &Value) -> bool {
     let ty = ev["type"].as_str().unwrap_or("");
     if ty == "system" && ev["subtype"] == "background_tasks_changed" {
-        route.lock().unwrap().tasks = ev["tasks"].as_array().map_or(0, Vec::len);
-        return;
+        let tasks = ev["tasks"].as_array().into_iter().flatten();
+        let tasks = tasks.map(|t| (t["task_id"].as_str().unwrap_or("").to_string(), t["description"].as_str().unwrap_or("").to_string())).collect();
+        let idle = registry().lock().unwrap().idle.get(conversation).cloned();
+        let mut r = route.lock().unwrap();
+        r.tasks = tasks;
+        // Not part of a turn: the chat repaints its "Watching" row.
+        if let Some(tx) = idle {
+            let _ = tx.unbounded_send(AgentEvent::Background);
+        }
+        return false;
     }
     // A resume id the CLI can't find: say so once; the process carries on fresh.
     if ty == "result" && ev["startup_failure_reason"] == "resume_target_not_found" {
-        return;
+        return false;
     }
     let events = map_event(ev);
     if events.is_empty() && !(ty == "system" && ev["subtype"] == "init") {
-        return;
+        return false;
     }
     // Lock order is registry, then route (as in `turn`): read the idle sink first.
     let idle = registry().lock().unwrap().idle.get(conversation).cloned();
@@ -275,7 +305,7 @@ fn deliver(conversation: &str, route: &Mutex<Route>, ev: &Value) {
         if ty == "result" {
             r.busy = false;
         }
-        return;
+        return ty == "result" && r.tasks.is_empty();
     };
     for e in events {
         let e = if interrupted && matches!(e, AgentEvent::Error(_)) { AgentEvent::Done } else { e };
@@ -285,6 +315,7 @@ fn deliver(conversation: &str, route: &Mutex<Route>, ev: &Value) {
         r.busy = false;
         r.turn = None;
     }
+    ty == "result" && r.tasks.is_empty()
 }
 
 fn now_ms() -> u128 {

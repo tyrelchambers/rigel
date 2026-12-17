@@ -32,6 +32,8 @@ pub enum AgentEvent {
     ToolResult { id: String, error: bool, output: String },
     Done,
     Error(String),
+    /// The conversation's running background commands changed (live Claude).
+    Background,
 }
 
 /// Claude models the picker offers (`ALLOWED_MODELS` in claudeBridge.ts).
@@ -105,7 +107,7 @@ impl Turn {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         if let Some(conv) = self.live.lock().unwrap().as_deref() {
-            super::live::interrupt(conv);
+            super::live::control(conv, serde_json::json!({"subtype": "interrupt"}));
             return;
         }
         if let Some(c) = self.child.lock().unwrap().as_mut() {
@@ -289,8 +291,7 @@ fn claude_flags(opts: &TurnOpts) -> Vec<String> {
     let reads = read_contexts(opts);
     let mut argv: Vec<String> = ["--output-format", "stream-json", "--verbose"].map(String::from).into();
     argv.push("--append-system-prompt".into());
-    let live = if opts.conversation.is_some() { prompt::LIVE_TEXT } else { "" };
-    argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts) + live);
+    argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts, opts.conversation.is_some()));
     argv.extend(["--disallowedTools".into(), "AskUserQuestion".into()]);
     // Claude Code's own schedulers and background waits die with this run or
     // stay invisible to Rigel; long waits go through a ```watch block instead.

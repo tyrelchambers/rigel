@@ -60,11 +60,13 @@ impl ChatPane {
         save_json(WATCHES_FILE, &self.watches);
     }
 
-    /// Running watches, and whether any of them has stalled (status bar).
+    /// Running watches and the assistant's own background waits, and whether
+    /// any watch has stalled (status bar).
     pub fn watch_status(&self) -> Option<(usize, bool)> {
         let now = now_ms();
         let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running()).collect();
-        (!running.is_empty()).then(|| (running.len(), running.iter().any(|w| w.overdue(now))))
+        let n = running.len() + crate::assistant::live::tasks(None).len();
+        (n > 0).then(|| (n, running.iter().any(|w| w.overdue(now))))
     }
 
     /// At the end of a turn: start every watch block it wrote, and say so
@@ -98,9 +100,12 @@ impl ChatPane {
         }
         let retried = self.watch_nudge == 2;
         self.watch_nudge = 0;
+        // Claude watches with its own background commands (see live.rs), so
+        // a promise to watch needs no watch block from it.
+        let own_watching = self.active_agent == "claude";
         // The retry turn must start the watch: an empty or evasive answer
         // to it gets the warning too, not silence.
-        if (claims || retried) && !blocks_seen {
+        if !own_watching && (claims || retried) && !blocks_seen {
             if retried {
                 let mut m = make_message("system", "The assistant said it would keep watching but still didn't start a watch, so nothing is checking and it won't report back on its own.");
                 m.notice = Some("noWatch".into());
