@@ -210,6 +210,12 @@ impl RigelApp {
             .into_any_element()
     }
 
+    /// Whether a window point is on the cluster switcher (sidebar) or its rail tile.
+    fn over_switcher(&self, x: f32, y: f32) -> bool {
+        let (x0, x1, y0, y1) = if self.ui.sidebar_collapsed { (8., 48., 52., 92.) } else { (10., SIDEBAR_W - 10., 52., 102.) };
+        (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
+    }
+
     pub(super) fn toggle_cluster_popover(&mut self, cx: &mut Context<Self>) {
         self.sidebar.cluster_open = !self.sidebar.cluster_open;
         self.sidebar.row_menu = None;
@@ -765,7 +771,11 @@ impl RigelApp {
             .inset_0()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    // A press on the switcher itself is left to its click, which toggles the popover shut.
+                    if this.over_switcher(f32::from(e.position.x), f32::from(e.position.y)) {
+                        return;
+                    }
                     this.sidebar.cluster_open = false;
                     this.sidebar.row_menu = None;
                     cx.notify();
