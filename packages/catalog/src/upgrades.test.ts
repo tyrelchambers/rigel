@@ -31,7 +31,7 @@ describe("install.upgrade", () => {
     expect(staleUpgrades([app], new Date("2026-04-02T00:00:00Z")).map((s) => s.age)).toEqual([91]);
   });
 
-  test("docs/catalog/upgrades.md matches the catalog", () => {
+  test("packages/catalog/UPGRADES.md matches the catalog", () => {
     expect(readFileSync(UPGRADE_DOCS_PATH, "utf8")).toBe(renderUpgradeDocs(CATALOG));
   });
 });

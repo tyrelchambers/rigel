@@ -1,4 +1,4 @@
-// CLI: regenerate docs/catalog/upgrades.md from every app's install.upgrade.
+// CLI: regenerate packages/catalog/UPGRADES.md from every app's install.upgrade.
 //
 //   bun run packages/catalog/src/generateUpgradeDocs.ts           # write
 //   bun run packages/catalog/src/generateUpgradeDocs.ts --check   # exit 1 if out of date
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { CATALOG } from "./loader";
 import { renderUpgradeDocs } from "./upgrades";
 
-export const UPGRADE_DOCS_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../../../docs/catalog/upgrades.md");
+export const UPGRADE_DOCS_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../UPGRADES.md");
 
 function main(): void {
   const want = renderUpgradeDocs(CATALOG);
@@ -19,7 +19,7 @@ function main(): void {
       have = readFileSync(UPGRADE_DOCS_PATH, "utf8");
     } catch {}
     if (have !== want) {
-      console.error("docs/catalog/upgrades.md is out of date; run packages/catalog/src/generateUpgradeDocs.ts");
+      console.error("packages/catalog/UPGRADES.md is out of date; run packages/catalog/src/generateUpgradeDocs.ts");
       process.exit(1);
     }
     return;

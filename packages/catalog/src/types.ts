@@ -87,7 +87,7 @@ export type InstallMode = "manifest" | "helm";
 /**
  * How an installed app moves to a newer version. Only rules that rarely change
  * live here; notes for a specific jump come from upstream release notes at
- * update time. See docs/catalog/upgrades.md (generated from these blocks).
+ * update time. See packages/catalog/UPGRADES.md (generated from these blocks).
  *
  * - image: change the tag; migrations run on start.
  * - image+job: change the tag and run a migrate step (`jobs` / `commands`).

@@ -122,7 +122,7 @@ schema.
   that preserves the file's existing formatting (do NOT `json.load`/`json.dump` the whole
   file — that reformats unrelated entries; insert the new object text before the closing
   `]`). Regenerate the upgrade docs with
-  `bun run packages/catalog/src/generateUpgradeDocs.ts` (docs/catalog/upgrades.md). Then run
+  `bun run packages/catalog/src/generateUpgradeDocs.ts` (packages/catalog/UPGRADES.md). Then run
   `pnpm --filter @rigel/catalog test` to confirm the bundled catalog still decodes, every
   entry has a valid upgrade block, and the upgrade docs are in sync. Report what each check
   returned.

@@ -1,5 +1,5 @@
 // Per-app upgrade rules (`install.upgrade` in catalog.json): validation, the
-// staleness check, and the generated docs/catalog/upgrades.md.
+// staleness check, and the generated packages/catalog/UPGRADES.md.
 //
 // The block holds only rules that rarely change (strategy, lockstep images,
 // version stops, migrate steps, upstream docs link). Notes for a specific jump
@@ -95,7 +95,7 @@ function stepsText(u: AppUpgrade): string {
 
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 
-/** docs/catalog/upgrades.md, generated from every app's upgrade block. */
+/** packages/catalog/UPGRADES.md, generated from every app's upgrade block. */
 export function renderUpgradeDocs(apps: CatalogApp[]): string {
   const sorted = [...apps].sort((a, b) => a.name.localeCompare(b.name));
   const L: string[] = [];
