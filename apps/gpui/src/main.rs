@@ -52,6 +52,7 @@ mod list_parity;
 mod model;
 mod nav;
 mod nodes;
+mod overview_nodes;
 mod panels;
 mod pods;
 mod plugins;
