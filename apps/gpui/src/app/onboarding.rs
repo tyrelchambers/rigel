@@ -40,7 +40,7 @@ impl Render for TextTip {
 }
 
 const STEPS: [(&str, &str, &str); 2] = [
-    ("Cluster", "Connect a cluster", "Rigel works with any Kubernetes cluster. Pick how you want to connect, and you can add more later from the cluster rail."),
+    ("Cluster", "Connect a cluster", "Rigel works with any Kubernetes cluster. Pick how you want to connect, and you can add more later from the cluster switcher."),
     ("AI agent", "Connect your AI agent", "Pick which provider Rigel uses and connect it with an existing subscription or an API key. Your credentials never leave your machine."),
 ];
 

@@ -122,33 +122,6 @@ impl Clusters {
     }
 }
 
-/// A tile's hover card (the Electron Tooltip): name, provider, server.
-struct ClusterTip {
-    name: SharedString,
-    provider: &'static str,
-    server: SharedString,
-}
-
-impl Render for ClusterTip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(px(6.))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border_strong())
-            .shadow(crate::theme::popover_shadow())
-            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(self.name.clone()))
-            .child(sans(11.).text_color(t::accent()).child(self.provider))
-            .when(!self.server.is_empty(), |d| d.child(sans(11.).text_color(t::fg2()).child(self.server.clone())))
-            .child(sans(10.).mt(px(2.)).text_color(t::fg3()).child("Right-click to change icon"))
-    }
-}
-
 fn eid(prefix: &str, name: &str) -> gpui::ElementId {
     gpui::ElementId::Name(format!("{prefix}-{name}").into())
 }
@@ -394,130 +367,6 @@ impl RigelApp {
 
     // ── rail ────────────────────────────────────────────────────────────────
 
-    pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut tiles = div()
-            .id("rail-tiles")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .items_center()
-            .gap(px(8.))
-            .py(px(10.));
-        let demo_tile;
-        let list: &[ClusterContext] = if self.is_demo() {
-            demo_tile = [ClusterContext { name: "demo".into(), cluster: String::new(), server: String::new(), active: true }];
-            &demo_tile
-        } else {
-            &self.clusters.list
-        };
-        for c in list {
-            let active = c.name == self.store.context;
-            let provider = cl::classify(&c.name, &c.server);
-            let asset = cl::icon_asset(self.clusters.prefs.icon_for(c));
-            let (name, name2, server) = (c.name.clone(), c.name.clone(), c.server.clone());
-            let tip_name = c.name.clone();
-            tiles = tiles.child(
-                div()
-                    .relative()
-                    .w_full()
-                    .flex()
-                    .flex_none()
-                    .justify_center()
-                    .when(active, |d| d.child(div().absolute().left_0().top(px(9.)).w(px(4.)).h(px(20.)).rounded_r(px(3.6)).bg(t::accent())))
-                    .child(
-                        div()
-                            .id(eid("rail-tile", &c.name))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(38.))
-                            .rounded(px(10.8))
-                            .cursor_pointer()
-                            .bg(if active { t::elevated() } else { t::surface() })
-                            .border_1()
-                            .border_color(t::border())
-                            .child(icon(asset, 18., if active { t::fg() } else { t::fg2() }))
-                            .tooltip(move |_, cx| cx.new(|_| ClusterTip { name: tip_name.clone().into(), provider: provider.label(), server: server.clone().into() }).into())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.switch_cluster(name.clone(), cx);
-                            }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, _, window, cx| {
-                                    if this.is_demo() {
-                                        return;
-                                    }
-                                    this.clusters.picker = Some(name2.clone());
-                                    this.clusters.icon_search.update(cx, |i, cx| i.set_text("", cx));
-                                    let fh = this.clusters.icon_search.read(cx).focus_handle(cx);
-                                    window.focus(&fh, cx);
-                                    cx.notify();
-                                }),
-                            ),
-                    ),
-            );
-        }
-        tiles = tiles.child(
-            div()
-                .id("rail-add")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .mt(px(2.))
-                .size(px(38.))
-                .rounded(px(10.8))
-                .bg(t::surface())
-                .border_1()
-                .border_dashed()
-                .border_color(t::border_strong())
-                .cursor_pointer()
-                .child(icon("plus", 18., t::fg2()))
-                .on_click(cx.listener(|this, _, _, cx| this.open_add_cluster(cx))),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(56.))
-            .bg(t::sunken())
-            .border_r_1()
-            .border_color(t::border())
-            .child(tiles)
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_none()
-                    .justify_center()
-                    .py(px(10.))
-                    .border_t_1()
-                    .border_color(t::border())
-                    .child(
-                        div()
-                            .id("launcher")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(38.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if self.launcher_open { t::accent() } else { t::border_strong() })
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t::hover()))
-                            .child(icon("layout-grid", 16., if self.launcher_open { t::accent() } else { t::fg2() }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.launcher_open = !this.launcher_open;
-                                this.ns_open = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .into_any_element()
-    }
-
     pub(crate) fn open_add_cluster(&mut self, cx: &mut Context<Self>) {
         self.clusters.dialog = Some(Dialog::Chooser);
         cx.notify();
@@ -650,7 +499,7 @@ impl RigelApp {
 
     // ── remove (RemoveClusterDialog) ────────────────────────────────────────
 
-    fn open_remove(&mut self, context: ClusterContext, cx: &mut Context<Self>) {
+    pub(super) fn open_remove(&mut self, context: ClusterContext, cx: &mut Context<Self>) {
         let plan = cl::plan_disconnect(&cl::kubeconfig_path(), &context.name);
         self.clusters.remove = Some(Remove { context, plan, state: RemoveState::Ready });
         cx.notify();

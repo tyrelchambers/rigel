@@ -45,6 +45,10 @@ pub struct UiState {
     pub terminal_height: Option<f32>,
     /// Launcher favorites, by Electron's panel keys (navModel.ts).
     pub nav_favorites: Vec<String>,
+    /// The sidebar is collapsed to its icon rail.
+    pub sidebar_collapsed: bool,
+    /// Nav groups open in the sidebar, by title.
+    pub nav_open_groups: Vec<String>,
 }
 
 impl UiState {

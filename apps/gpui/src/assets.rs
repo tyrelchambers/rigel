@@ -225,6 +225,11 @@ icons![
     "close",
     "replace",
     "whole-word",
+    "chevrons-up-down",
+    "panel-left-close",
+    "panel-left-open",
+    "pin",
+    "pin-off",
 ];
 
 fn icon(name: &str) -> Option<&'static [u8]> {

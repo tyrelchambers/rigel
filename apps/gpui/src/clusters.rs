@@ -86,7 +86,7 @@ impl Provider {
     }
 }
 
-fn server_host(server: &str) -> String {
+pub fn server_host(server: &str) -> String {
     let rest = match server.split_once("://") {
         Some((_, r)) => r,
         None => return String::new(),

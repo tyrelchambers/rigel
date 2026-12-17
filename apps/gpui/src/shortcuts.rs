@@ -49,6 +49,8 @@ pub enum Cmd {
     ChatFocusComposer,
     TerminalToggle,
     LogsToggleWrap,
+    SidebarToggle,
+    ClusterSwitcher,
 }
 
 pub struct CommandDef {
@@ -68,11 +70,13 @@ fn none() -> Vec<Spec> {
 
 pub const GROUPS: [&str; 3] = ["Navigation", "Chat", "Panels"];
 
-pub static COMMANDS: [CommandDef; 8] = [
+pub static COMMANDS: [CommandDef; 10] = [
     CommandDef { id: Cmd::PaletteOpen, key: "palette.open", label: "Open the command palette", group: "Navigation", default: || Spec::new(true, false, false, "K"), aliases: none, block_in_input: false },
     CommandDef { id: Cmd::NavLauncher, key: "nav.launcher", label: "Open the navigation launcher", group: "Navigation", default: || Spec::new(true, false, false, "/"), aliases: none, block_in_input: false },
     CommandDef { id: Cmd::NavBack, key: "nav.back", label: "Go back", group: "Navigation", default: || Spec::new(true, false, false, "["), aliases: || vec![Spec::new(true, false, false, "ArrowLeft")], block_in_input: true },
     CommandDef { id: Cmd::NavForward, key: "nav.forward", label: "Go forward", group: "Navigation", default: || Spec::new(true, false, false, "]"), aliases: || vec![Spec::new(true, false, false, "ArrowRight")], block_in_input: true },
+    CommandDef { id: Cmd::SidebarToggle, key: "sidebar.toggle", label: "Collapse or expand the sidebar", group: "Navigation", default: || Spec::new(true, false, false, "B"), aliases: none, block_in_input: false },
+    CommandDef { id: Cmd::ClusterSwitcher, key: "cluster.switcher", label: "Switch cluster", group: "Navigation", default: || Spec { shift: true, ..Spec::new(true, false, false, "C") }, aliases: none, block_in_input: false },
     CommandDef { id: Cmd::ChatToggle, key: "chat.toggle", label: "Show or hide the chat pane", group: "Chat", default: || Spec::new(true, false, false, "J"), aliases: none, block_in_input: false },
     CommandDef { id: Cmd::ChatFocusComposer, key: "chat.focusComposer", label: "Focus the chat composer", group: "Chat", default: || Spec::new(true, false, false, "L"), aliases: none, block_in_input: false },
     CommandDef { id: Cmd::TerminalToggle, key: "terminal.toggle", label: "Show or hide the terminal", group: "Panels", default: || Spec::new(false, true, false, "`"), aliases: none, block_in_input: false },
@@ -279,6 +283,8 @@ mod tests {
         assert_eq!(resolve_with(&ks(&modk("left")), &ov), Some(Cmd::NavBack));
         assert_eq!(resolve_with(&ks("ctrl-`"), &ov), Some(Cmd::TerminalToggle));
         assert_eq!(resolve_with(&ks(&modk("alt-w")), &ov), Some(Cmd::LogsToggleWrap));
+        assert_eq!(resolve_with(&ks(&modk("b")), &ov), Some(Cmd::SidebarToggle));
+        assert_eq!(resolve_with(&ks(&modk("shift-c")), &ov), Some(Cmd::ClusterSwitcher));
         assert_eq!(resolve_with(&ks("k"), &ov), None);
     }
 
