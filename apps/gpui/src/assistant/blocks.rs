@@ -239,7 +239,9 @@ pub fn parse(md: &str) -> Parsed {
     // An unterminated action/question/alert fence is still being written: hide it.
     for tag in ["```action", "```question", "```alert", "```watch"] {
         if let Some(i) = display.rfind(tag) {
-            if !display[i + tag.len()..].contains("\n```") {
+            // Only a fence at the start of a line; ``` quoted mid-sentence is prose.
+            let at_line_start = i == 0 || display[..i].ends_with('\n');
+            if at_line_start && !display[i + tag.len()..].contains("\n```") {
                 display.truncate(i);
             }
         }
@@ -398,6 +400,7 @@ mod tests {
         assert_eq!(p.watches.len(), 2);
         assert!(p.watches[0].spec.is_some() && p.watches[1].spec.is_none());
         assert_eq!(parse("Hi\n```watch\n{\"label\"").display, "Hi");
+        assert_eq!(parse("I can't add a ```watch block here.").display, "I can't add a ```watch block here.");
     }
 
     #[test]
