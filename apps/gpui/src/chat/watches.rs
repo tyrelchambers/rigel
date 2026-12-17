@@ -220,7 +220,7 @@ impl ChatPane {
         )
     }
 
-    fn stop_watch(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn stop_watch(&mut self, id: &str, cx: &mut Context<Self>) {
         let now = now_ms();
         let Some(w) = self.watches.iter_mut().find(|w| w.id == id && w.running()) else { return };
         w.end(WatchState::Stopped, "stopped by you", now);

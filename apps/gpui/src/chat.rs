@@ -1419,7 +1419,11 @@ impl ChatPane {
             col = col.child(self.alert_list(&m.id, &parsed.alerts, cx));
         }
         for (i, w) in parsed.watches.iter().enumerate() {
-            col = col.child(self.watch_card(&m.id, i, w, streaming, cx));
+            // A running watch shows in the Watching row above the composer.
+            let id = format!("{}#{i}", m.id);
+            if !self.watches.iter().any(|x| x.id == id && x.running()) {
+                col = col.child(self.watch_card(&m.id, i, w, streaming, cx));
+            }
         }
         // MessageAvatar: the Rigel mark in an accent-tinted circle beside each reply.
         let avatar = div()
@@ -1908,24 +1912,45 @@ impl ChatPane {
         list.into_any_element()
     }
 
-    /// "Watching: <what>" for each background command the assistant left
-    /// running in this conversation, with Cancel.
+    /// One "Watching" row per wait running in this conversation, whatever the
+    /// agent: Claude's own background commands and Rigel's watches (other
+    /// agents' watch blocks), each with Cancel.
     fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let tasks = crate::assistant::live::tasks(Some(&self.conversation_id));
-        if tasks.is_empty() {
+        enum Cancel {
+            Task(String),
+            Watch(String),
+        }
+        let now = now_ms();
+        let mut rows: Vec<(String, bool, Cancel)> = crate::assistant::live::tasks(Some(&self.conversation_id))
+            .into_iter()
+            .map(|(id, desc)| {
+                let what = if desc.trim().is_empty() { "a background command".to_string() } else { desc };
+                (format!("Watching: {what}"), false, Cancel::Task(id))
+            })
+            .collect();
+        for w in self.watches.iter().filter(|w| w.running() && w.conversation_id == self.conversation_id) {
+            let late = w.overdue(now);
+            let text = match (w.spec.is_reminder(), late) {
+                (true, _) => format!("Reminder at {}: {}", watches::clock(w.next_ms), w.spec.label),
+                (false, true) => format!("Watching: {} · no check lately, may be stuck", w.spec.label),
+                (false, false) => format!("Watching: {}", w.spec.label),
+            };
+            rows.push((text, late, Cancel::Watch(w.id.clone())));
+        }
+        if rows.is_empty() {
             return None;
         }
         let mut col = div().flex().flex_col().flex_none().gap(px(4.)).px(px(12.)).py(px(6.)).border_t_1().border_color(t::border());
-        for (i, (id, desc)) in tasks.into_iter().enumerate() {
+        for (i, (text, late, cancel)) in rows.into_iter().enumerate() {
             let conv = self.conversation_id.clone();
-            let what = if desc.trim().is_empty() { "a background command".to_string() } else { desc };
+            let (ic, color) = if late { ("triangle-alert", t::warn()) } else { ("eye", t::accent()) };
             col = col.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(icon("eye", 12., t::accent()))
-                    .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(format!("Watching: {what}")))
+                    .child(icon(ic, 12., color))
+                    .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(text))
                     .child(
                         sans(11.)
                             .id(("bg-cancel", i))
@@ -1938,8 +1963,11 @@ impl ChatPane {
                             .cursor_pointer()
                             .hover(|s| s.text_color(t::fg()))
                             .child("Cancel")
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                crate::assistant::live::control(&conv, serde_json::json!({"subtype": "stop_task", "task_id": id}));
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                match &cancel {
+                                    Cancel::Task(id) => crate::assistant::live::control(&conv, serde_json::json!({"subtype": "stop_task", "task_id": id})),
+                                    Cancel::Watch(id) => this.stop_watch(id, cx),
+                                }
                                 cx.notify();
                             })),
                     ),
