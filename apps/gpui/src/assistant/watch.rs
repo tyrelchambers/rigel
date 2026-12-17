@@ -416,7 +416,7 @@ pub static INBOX: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new(
 
 const CLI_USAGE: &str = "usage:
   rigel watch --label <text> --check '<read-only command>' --done <value>... [--failed <value>...] [--every <seconds>] [--timeout <minutes>]
-  rigel remind (--in <minutes>|--at HH:MM) --note '<what to do then>' [--label <text>]";
+  rigel remind --label <text> (--in <minutes>|--at HH:MM) --note '<what to do then>'";
 
 /// `rigel watch …` / `rigel remind …` (run by the agent through its shell):
 /// validate the watch, hand it to the running app for this conversation, and
@@ -478,7 +478,7 @@ fn cli_watch(args: &[String]) -> Result<String, String> {
                 return Err(format!("say when with --in <minutes> or --at HH:MM\n{CLI_USAGE}"));
             }
             serde_json::json!({
-                "label": one("label").unwrap_or_else(|| short(&note)),
+                "label": one("label").ok_or(format!("--label is required: a few words the user sees, e.g. \"Check the nodes\"\n{CLI_USAGE}"))?,
                 "note": note,
                 "inMinutes": in_minutes,
                 "at": at,

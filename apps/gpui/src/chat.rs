@@ -794,6 +794,11 @@ impl ChatPane {
             AgentEvent::ToolResult { id, error, output } => {
                 for m in &mut self.messages {
                     if let Some(t) = m.tool.as_mut().filter(|t| t.id == id) {
+                        // A denial's own reason (e.g. the hook's "use rigel
+                        // watch") beats the generic one the turn's end repeats.
+                        if t.status == "error" && t.output.is_some() {
+                            continue;
+                        }
                         t.status = if error { "error".into() } else { "ok".into() };
                         t.output = Some(output.clone());
                     }
