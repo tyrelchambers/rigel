@@ -168,14 +168,14 @@ jobs:
           STAGE="$RUNNER_TEMP/rigel-gpui-$VERSION-linux-x64"
           mkdir -p "$STAGE"
           cp target/release/rigel-gpui "$STAGE/"
-          cp ../desktop/build/icon.png "$STAGE/rigel.png"
+          cp assets/app-icon/icon.png "$STAGE/rigel.png"
           tar -C "$RUNNER_TEMP" -czf "dist/rigel-gpui-$VERSION-linux-x64.tar.gz" "$(basename "$STAGE")"
 
           APPDIR="$RUNNER_TEMP/Rigel.AppDir"
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/1024x1024/apps"
           cp target/release/rigel-gpui "$APPDIR/usr/bin/"
-          cp ../desktop/build/icon.png "$APPDIR/rigel.png"
-          cp ../desktop/build/icon.png "$APPDIR/usr/share/icons/hicolor/1024x1024/apps/rigel.png"
+          cp assets/app-icon/icon.png "$APPDIR/rigel.png"
+          cp assets/app-icon/icon.png "$APPDIR/usr/share/icons/hicolor/1024x1024/apps/rigel.png"
           printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Rigel' 'Comment=Kubernetes desktop' \
             'Exec=rigel-gpui' 'Icon=rigel' 'Categories=Development;' 'StartupWMClass=rigel' > "$APPDIR/rigel.desktop"
           desktop-file-validate "$APPDIR/rigel.desktop"
