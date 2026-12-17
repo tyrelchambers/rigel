@@ -88,9 +88,8 @@ Rigel is a **pnpm monorepo** written in TypeScript:
 - **`apps/server`** — Node.js backend using `@hono/node-server` and `ws`. Runs the
   guarded `kubectl` commands, streams the `claude` CLI for chat (in `stream-json` mode
   with a curated tool allowlist), and manages interactive PTY sessions via `node-pty`.
-- **`apps/desktop`** — Electron shell. Forks the Node server (auth disabled, loopback
-  only) and loads the built SPA in a `BrowserWindow`. Produces `.app` / `.dmg`
-  distributables via `electron-builder`.
+- **`apps/gpui`** — the native desktop app (Rust, GPUI) for macOS, Windows and
+  Linux. Talks to the cluster directly and runs the assistant's agent CLIs itself.
 - **`packages/k8s`** — shared Kubernetes client utilities (watch helpers, resource
   types).
 - **`packages/catalog`** — the installable-apps catalog (also bundled into the server).
@@ -130,27 +129,17 @@ To **build from source**, you also need:
 
 ## Getting started
 
-### Desktop app (macOS)
+### Desktop app
 
-Install dependencies, then run in development mode:
-
-```sh
-pnpm install
-pnpm --filter desktop dev
-```
-
-To build a distributable `.dmg`:
+The desktop app is native Rust in `apps/gpui` (Rust 1.100+):
 
 ```sh
-pnpm --filter desktop dist
+cd apps/gpui
+cargo run --release            # your current kube context
+cargo run --release -- --demo  # a fake cluster, no kubeconfig needed
 ```
 
-This produces unsigned arm64 and x64 DMGs under `apps/desktop/release/`. Code-signing
-and notarization require an Apple Developer certificate and are a documented follow-up —
-not yet implemented.
-
-To cut a downloadable release (tag → CI builds the DMGs → draft GitHub Release),
-see **[RELEASING.md](RELEASING.md)**.
+To cut a downloadable release, see **[RELEASING.md](RELEASING.md)**.
 
 ### Develop
 

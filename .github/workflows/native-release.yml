@@ -5,13 +5,12 @@ name: Release Rigel native (GPUI)
 #   Linux   -> tar.gz + .AppImage (x64)
 #   Windows -> zip with rigel-gpui.exe (x64)
 # Manual runs (workflow_dispatch) upload the packages as workflow artifacts,
-# unsigned. Tag pushes sign + notarize the macOS build (same 1Password items as
-# desktop-release.yml) and attach everything, plus a SHA256SUMS file the in-app
+# unsigned. Tag pushes sign + notarize the macOS build (1Password items) and attach everything,
+# plus a SHA256SUMS file the in-app
 # updater checks downloads against, to a DRAFT GitHub Release:
 #   bump apps/gpui/Cargo.toml "version", then
 #   git tag native-v0.1.0 && git push origin native-v0.1.0
-# The tag prefix is native-v so it never triggers (or collides with) the
-# Electron release, which uses plain v* tags.
+# The native-v prefix keeps these apart from the older Electron v* releases.
 on:
   push:
     tags:

@@ -19,9 +19,8 @@ const RESEND_FROM = process.env.RESEND_FROM ?? "Rigel <login@rigel.run>";
 const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY ?? "";
 const STRIPE_PRICE_ID = process.env.STRIPE_PRICE_ID ?? "";
 const STRIPE_PUBLISHABLE_KEY = process.env.STRIPE_PUBLISHABLE_KEY ?? "";
-// Must match the desktop's SIGNUP_ENDPOINT base (apps/desktop/src/main.ts, itself
-// overridable via RIGEL_SIGNUP_ENDPOINT) — the billing window detects completion
-// by prefix-matching ${endpoint}/billing/complete. Override in a test deployment.
+// The billing flow detects completion by prefix-matching
+// ${endpoint}/billing/complete. Override in a test deployment.
 const BILLING_ENDPOINT = process.env.BILLING_ENDPOINT ?? "https://api.rigel.run";
 const FREE_BETA = /^(1|true|yes|on)$/i.test(process.env.RIGEL_FREE_BETA ?? "");
 if (!APP_KEY) { console.error("APP_KEY is required"); process.exit(1); }

@@ -13,7 +13,6 @@
 // self-contained ESM file with `@rigel/k8s` INLINED (resolved via the same
 // tsconfig paths), keeping only Node builtins external — so the runtime image
 // needs no node_modules for the agent itself (the model CLIs stay global).
-// Mirrors apps/desktop/build.mjs (which re-bundles apps/server the same way).
 import { build } from "esbuild";
 
 const common = {

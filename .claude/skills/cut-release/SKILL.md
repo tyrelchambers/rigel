@@ -5,6 +5,10 @@ description: Use when publishing a Rigel release from the CLI (cutting a new ver
 
 # Cut a Rigel release
 
+> The Electron desktop app is retired (last release v0.17.0). The desktop app is
+> now native (`apps/gpui`) and releases with `native-vX.Y.Z` tags: see
+> RELEASING.md. This skill's `vX.Y.Z` flow now only versions the images.
+
 Drives the full release: bump versions in lockstep → tag → push → watch the 3-OS build (macOS + Windows + Linux) → **confirm** → publish the draft (which builds the versioned `:X.Y.Z` / `:X.Y` / `:stable` images). Background in `RELEASING.md`.
 
 Repo is `tyrelchambers/rigel`. Releases cut from `master`. `gh` is authed.
@@ -18,7 +22,7 @@ Repo is `tyrelchambers/rigel`. Releases cut from `master`. `gh` is authed.
 
 1. **Version.** If the user gave `X.Y.Z`, use it. Otherwise show the last tag (`git tag --list 'v*' --sort=-v:refname | head -1`) and current `apps/desktop/package.json` version, and ask which bump (major/minor/patch). No leading `v`.
 
-2. **Bump in lockstep.** `node .claude/skills/cut-release/set-versions.mjs X.Y.Z` — sets `version` in desktop, agent, marketing, and web `package.json`. (`api` has no version field.) Keeping `agent` in step matters: HELM-56's update watcher derives the agent's continuous tag minor from `agent/package.json`.
+2. **Bump in lockstep.** `node .claude/skills/cut-release/set-versions.mjs X.Y.Z` — sets `version` in agent, marketing, and web `package.json`. (`api` has no version field.) Keeping `agent` in step matters: HELM-56's update watcher derives the agent's continuous tag minor from `agent/package.json`.
 
 3. **Commit + tag + push.**
    ```sh

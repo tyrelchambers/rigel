@@ -1,7 +1,7 @@
 name: Release versioned images
 
-# When a GitHub Release is PUBLISHED (from a vX.Y.Z tag — see desktop-release.yml
-# + RELEASING.md), build and push the deployable images tagged with that semver
+# When a GitHub Release is PUBLISHED from a vX.Y.Z tag (native-v* app releases
+# are skipped: their version line is separate), build and push the deployable images tagged with that semver
 # so self-hosters can pin a stable version. Each image gets :X.Y.Z (exact pin),
 # :X.Y (minor track), and a moving :stable (always the latest published release).
 #
@@ -23,6 +23,7 @@ permissions:
 
 jobs:
   images:
+    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'native-v')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

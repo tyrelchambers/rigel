@@ -2,7 +2,8 @@
 // these asset URLs into static hrefs at `astro build`, so a published GitHub
 // release must trigger a marketing rebuild (see marketing-build.yml).
 //
-// Asset-name contract (set in apps/desktop/electron-builder.yml, Workstream A):
+// Asset names: the native app (.github/workflows/native-release.yml) and older
+// Electron releases (electron-builder):
 //   mac    Rigel-<version>-<arch>.dmg      (arch: arm64 | x64)
 //   win    Rigel-Setup-<version>.exe
 //   linux  Rigel-<version>-<arch>.AppImage (arch token may be x86_64)
