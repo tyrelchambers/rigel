@@ -88,6 +88,8 @@ impl RigelApp {
             let status = statuses.iter().find(|st| st["name"].as_str() == Some(name));
             let (tone, label) = crate::pods::container_state(status);
             let restarts = status.and_then(|st| st["restartCount"].as_i64()).unwrap_or(0);
+            let recent = status.is_some_and(|st| crate::pods::restarts_recent(st, chrono::Utc::now()));
+            let last = status.and_then(crate::pods::last_restart).filter(|_| restarts > 0);
             list = list.child(
                 div()
                     .flex()
@@ -110,8 +112,9 @@ impl RigelApp {
                             .flex_none()
                             .items_center()
                             .gap(px(4.))
-                            .child(icon("rotate-cw", 10., if restarts > 0 { t::warn() } else { t::fg3() }))
-                            .child(mono(11.).text_color(if restarts > 0 { t::warn() } else { t::fg3() }).child(restarts.to_string())),
+                            .children(last.map(|l| mono(10.).text_color(t::fg3()).child(format!("{} ago", crate::pods::compact_age(Some(l), chrono::Utc::now())))))
+                            .child(icon("rotate-cw", 10., if recent { t::warn() } else { t::fg3() }))
+                            .child(mono(11.).text_color(if recent { t::warn() } else { t::fg3() }).child(restarts.to_string())),
                     ),
             );
         }

@@ -311,7 +311,8 @@ pub enum Cell {
     Replicas { ready: i64, failing: i64, starting: i64, desired: i64 },
     /// right-aligned "3 / 3"
     Ready(SharedString),
-    Restarts(i64),
+    /// The pod's restarts, and whether any are recent enough to warn.
+    Restarts(i64, bool),
     /// A labelled usage meter (NodeRow's Meter): "MEM", a bar and its percent,
     /// or "No data"; hovering says what's used out of what's there.
     Usage { label: &'static str, fraction: Option<f64>, detail: SharedString, missing: &'static str },
@@ -342,7 +343,7 @@ impl Cell {
             Cell::Ns(_) => 110.,
             Cell::Bar { .. } | Cell::Replicas { .. } => 48.,
             Cell::Ready(_) => 56.,
-            Cell::Restarts(_) => 36.,
+            Cell::Restarts(..) => 36.,
             Cell::Usage { .. } => 144.,
             Cell::Metric { .. } => 96.,
             Cell::Keep(inner) => inner.width(),
