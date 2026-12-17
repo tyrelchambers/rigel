@@ -54,6 +54,20 @@ describe("detectUnhealthyPods", () => {
     expect(incidents[0]).toMatchObject({ name: "api-1", reason: "OOMKilled" });
   });
 
+  test("ignores an OOM kill that finished outside the restart window", () => {
+    const now = Date.parse("2026-12-17T00:00:00Z");
+    const pod = (finishedAt: string) =>
+      podList({
+        metadata: { name: "api-1", namespace: "prod" },
+        status: {
+          phase: "Running",
+          containerStatuses: [{ restartCount: 2, state: { running: {} }, lastState: { terminated: { reason: "OOMKilled", finishedAt } } }],
+        },
+      });
+    expect(detectUnhealthyPods(pod("2026-12-01T00:00:00Z"), now)).toEqual([]);
+    expect(detectUnhealthyPods(pod("2026-12-16T12:00:00Z"), now)[0]).toMatchObject({ reason: "OOMKilled" });
+  });
+
   test("flags ImagePullBackOff", () => {
     const raw = podList({
       metadata: { name: "broken", namespace: "default" },

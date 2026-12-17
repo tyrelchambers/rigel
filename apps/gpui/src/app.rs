@@ -2139,15 +2139,15 @@ fn render_cell(cell: Cell) -> AnyElement {
                     .child(mono(11.).text_color(t::fg2()).child(text))
             }))
             .into_any_element(),
-        Cell::Restarts(n) => div()
+        Cell::Restarts(n, recent) => div()
             .w(px(36.))
             .flex_none()
             .flex()
             .items_center()
             .justify_end()
             .gap(px(4.))
-            .child(icon("rotate-cw", 10., if n > 0 { t::warn() } else { t::fg3() }))
-            .child(mono(11.).text_color(if n > 0 { t::warn() } else { t::fg3() }).child(n.to_string()))
+            .child(icon("rotate-cw", 10., if recent { t::warn() } else { t::fg3() }))
+            .child(mono(11.).text_color(if recent { t::warn() } else { t::fg3() }).child(n.to_string()))
             .into_any_element(),
     }
 }

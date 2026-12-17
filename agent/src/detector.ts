@@ -45,7 +45,16 @@ function items(raw: unknown): Record<string, any>[] {
   return Array.isArray(list?.items) ? (list.items as Record<string, any>[]) : [];
 }
 
-export function detectUnhealthyPods(raw: unknown): Incident[] {
+/** How long a past OOM kill (kept in lastState until the next restart) still
+ *  counts. Matches the desktop app's restart window. */
+export const RESTART_WINDOW_MS = 72 * 60 * 60 * 1000;
+
+function recentTermination(terminated: Record<string, any> | undefined, now: number): boolean {
+  const finished = Date.parse(terminated?.finishedAt ?? "");
+  return Number.isNaN(finished) || now - finished < RESTART_WINDOW_MS;
+}
+
+export function detectUnhealthyPods(raw: unknown, now: number = Date.now()): Incident[] {
   const incidents: Incident[] = [];
   for (const pod of items(raw)) {
     const name: string = pod.metadata?.name ?? "?";
@@ -59,8 +68,9 @@ export function detectUnhealthyPods(raw: unknown): Incident[] {
       if (typeof cs.restartCount === "number") restarts += cs.restartCount;
       const waiting = cs.state?.waiting?.reason;
       if (typeof waiting === "string" && BAD_WAITING_REASONS.has(waiting)) reason = waiting;
-      const terminated = cs.lastState?.terminated?.reason ?? cs.state?.terminated?.reason;
-      if (terminated === "OOMKilled") reason = "OOMKilled";
+      const last = cs.lastState?.terminated;
+      const lastOom = last?.reason === "OOMKilled" && recentTermination(last, now);
+      if (lastOom || cs.state?.terminated?.reason === "OOMKilled") reason = "OOMKilled";
     }
     if (reason === undefined && phase === "Failed") reason = "Failed";
 
