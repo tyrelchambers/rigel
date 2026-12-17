@@ -346,6 +346,8 @@ pub struct ChatPane {
     /// When the list last closed from a click outside it, so the click on
     /// its own chip that caused it doesn't reopen it.
     watch_list_closed: Option<Instant>,
+    /// The watch list's filter: 0 all, 1 reminders, 2 watches.
+    watch_filter: u8,
     /// Where the running turn's messages start, to find its watch blocks.
     turn_start: usize,
     /// The automatic retry after a reply promised to watch but started no
@@ -451,6 +453,7 @@ impl ChatPane {
             open_watch_checks: HashSet::new(),
             watch_list_at: None,
             watch_list_closed: None,
+            watch_filter: 0,
             turn_start: 0,
             watch_nudge: 0,
         };

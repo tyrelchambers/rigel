@@ -319,22 +319,124 @@ impl ChatPane {
         )
     }
 
-    /// Every chat's running watches and reminders, each with the chat it
-    /// belongs to and Cancel: the popover the "watching" chips open.
+    /// Every chat's running watches and reminders: the popover the
+    /// "watching" chips open. Each row leads with the time that matters (left
+    /// until due, or how long a stalled watch has been silent), then the name
+    /// the agent gave it, when it was set and when it's due, and Cancel.
     pub fn watch_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let now = now_ms();
         let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running()).collect();
-        let titles: HashMap<String, String> = load_sessions().into_iter().map(|e| (e.id, e.title)).collect();
-        let mut col = div()
+        let reminders = running.iter().filter(|w| w.spec.is_reminder()).count();
+        let counts = [running.len(), reminders, running.len() - reminders];
+        let shown: Vec<&Watch> = running
+            .into_iter()
+            .filter(|w| match self.watch_filter {
+                1 => w.spec.is_reminder(),
+                2 => !w.spec.is_reminder(),
+                _ => true,
+            })
+            .collect();
+        let hm = |ms: u64| {
+            let c = clock(ms);
+            match c.rsplit_once(':') {
+                Some((h, _)) if c.matches(':').count() == 2 => h.to_string(),
+                _ => c,
+            }
+        };
+        let span = |ms: u64| {
+            let m = ms / 60_000;
+            if m < 1 { format!("{}s", ms / 1000) } else if m < 60 { format!("{m}m") } else { format!("{}h", m / 60) }
+        };
+        let mut segs = div().flex().p(px(3.)).gap(px(2.)).rounded(px(8.)).bg(t::sunken());
+        for (i, name) in ["All", "Reminders", "Watches"].into_iter().enumerate() {
+            let on = self.watch_filter as usize == i;
+            segs = segs.child(
+                sans(12.)
+                    .id(("watch-filter", i))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(t::border_strong()))
+                    .text_color(if on { t::fg() } else { t::fg3() })
+                    .child(format!("{name} {}", counts[i]))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.watch_filter = i as u8;
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut rows = div().flex().flex_col().px(px(8.)).pt(px(4.)).pb(px(10.));
+        if shown.is_empty() {
+            rows = rows.child(sans(12.).px(px(8.)).py(px(10.)).text_color(t::fg3()).child("Nothing here right now."));
+        }
+        for (i, w) in shown.into_iter().enumerate() {
+            let late = w.overdue(now);
+            let due = if w.spec.is_reminder() { w.next_ms } else { w.deadline_ms() };
+            let (big, unit) = if late {
+                (span(now.saturating_sub(w.last_check().map_or(w.started_ms, |c| c.at_ms))), "silent")
+            } else {
+                (span(due.saturating_sub(now)), "left")
+            };
+            let color = if late { t::warn() } else { t::accent() };
+            let id = w.id.clone();
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(8.))
+                    .py(px(9.))
+                    .rounded(px(8.))
+                    .when(late, |d| d.bg(with_alpha(t::warn(), 0x12)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .w(px(44.))
+                            .flex_none()
+                            .child(mono(15.).font_weight(FontWeight::SEMIBOLD).text_color(color).child(big))
+                            .child(sans(9.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(unit)),
+                    )
+                    .child(div().w(px(1.)).h(px(30.)).flex_none().bg(t::border()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .gap(px(2.))
+                            .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(w.spec.label.clone()))
+                            .child(sans(12.).text_color(if late { t::warn() } else { t::fg3() }).child(format!("Set {} · due {}", hm(w.started_ms), hm(due)))),
+                    )
+                    .child(
+                        sans(12.)
+                            .id(("watch-cancel", i))
+                            .flex_none()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(t::border_strong())
+                            .text_color(t::fg2())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(t::fg()))
+                            .child("Cancel")
+                            .on_click(cx.listener(move |this, _, _, cx| this.stop_watch(&id, cx))),
+                    ),
+            );
+        }
+        div()
             .id("watch-list")
             .flex()
             .flex_col()
-            .w(px(360.))
-            .max_h(px(420.))
+            .w(px(380.))
+            .max_h(px(460.))
             .overflow_y_scroll()
-            .gap(px(8.))
-            .p(px(10.))
-            .rounded(px(8.))
+            .rounded(px(12.))
             .border_1()
             .border_color(t::border_strong())
             .bg(t::elevated())
@@ -343,58 +445,22 @@ impl ChatPane {
                 this.watch_list_closed = Some(Instant::now());
                 this.show_watch_list(None, cx);
             }))
-            .child(sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(if running.is_empty() {
-                "Nothing is being watched".to_string()
-            } else {
-                format!("Watches and reminders ({})", running.len())
-            }));
-        for (i, w) in running.into_iter().enumerate() {
-            let late = w.overdue(now);
-            let text = match (w.spec.is_reminder(), late) {
-                (true, _) => format!("Reminder at {}: {}", clock(w.next_ms), w.spec.label),
-                (false, true) => format!("Watching: {} · no check lately, may be stuck", w.spec.label),
-                (false, false) => format!("Watching: {}", w.spec.label),
-            };
-            let (ic, color) = if late { ("triangle-alert", t::warn()) } else if w.spec.is_reminder() { ("bell", t::accent()) } else { ("eye", t::accent()) };
-            let chat = if w.conversation_id == self.conversation_id {
-                "this chat".to_string()
-            } else {
-                titles.get(&w.conversation_id).cloned().unwrap_or_else(|| "another chat".into())
-            };
-            let id = w.id.clone();
-            col = col.child(
+            .child(
                 div()
                     .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .child(icon(ic, 12., color).mt(px(2.)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(sans(12.).text_color(t::fg2()).child(text))
-                            .child(sans(11.).text_color(t::fg3()).child(format!("in {chat}"))),
-                    )
-                    .child(
-                        sans(11.)
-                            .id(("watch-cancel", i))
-                            .flex_none()
-                            .px(px(8.))
-                            .py(px(2.))
-                            .rounded(px(5.))
-                            .border_1()
-                            .border_color(t::border())
-                            .text_color(t::fg2())
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(t::fg()))
-                            .child("Cancel")
-                            .on_click(cx.listener(move |this, _, _, cx| this.stop_watch(&id, cx))),
-                    ),
-            );
-        }
-        col.into_any_element()
+                    .flex_col()
+                    .gap(px(3.))
+                    .px(px(16.))
+                    .pt(px(14.))
+                    .pb(px(12.))
+                    .border_b_1()
+                    .border_color(t::border())
+                    .child(sans(14.).font_weight(FontWeight::BOLD).text_color(t::fg()).child("Watching"))
+                    .child(sans(12.).text_color(t::fg3()).child("When each one is due, or how long a stuck watch has been silent.")),
+            )
+            .child(div().flex().px(px(16.)).pt(px(10.)).pb(px(4.)).child(segs))
+            .child(rows)
+            .into_any_element()
     }
 
     /// The card for one ```watch block: its live state, the last and next
