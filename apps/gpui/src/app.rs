@@ -23,6 +23,7 @@ mod list_controls;
 mod list_drawers;
 pub(crate) mod onboarding;
 mod pages;
+mod sidebar;
 
 pub use pages::PageEvent;
 
@@ -117,6 +118,8 @@ pub struct RigelApp {
     databases: crate::databases::State,
     /// The cluster rail: contexts, switching, add/remove, onboarding, tool issues.
     pub(crate) clusters: cluster_rail::Clusters,
+    /// The sidebar's popover and flyout state.
+    pub(crate) sidebar: sidebar::Sidebar,
     /// Overview's Recent deployments card (the apply ledger).
     pub(crate) recent: Entity<crate::ledger::RecentDeploys>,
     /// The header's app update chip.
@@ -337,6 +340,7 @@ impl RigelApp {
             ui: Default::default(),
             databases: Default::default(),
             clusters: cluster_rail::Clusters::new(cx),
+            sidebar: sidebar::Sidebar::default(),
             recent,
             update_chip,
             forwards,
@@ -549,6 +553,7 @@ impl RigelApp {
             self.left_page = Some(self.panel);
         }
         self.panel = p;
+        self.reveal_in_sidebar(p);
         self.tab = None;
         self.cursor = None;
         self.query.clear();
@@ -647,6 +652,9 @@ impl RigelApp {
             cx.notify();
             return;
         }
+        if !m.modified() && self.cluster_popover_key(key, cx) {
+            return;
+        }
         if self.cluster_keys(key, window, cx) {
             return;
         }
@@ -705,6 +713,14 @@ impl RigelApp {
         if m.platform || m.control {
             match key {
                 "f" => self.focus_search(window, cx),
+                // ⌘1–9: the pinned pages, in pin order.
+                d if !m.shift && !m.alt && d.len() == 1 && ('1'..='9').contains(&d.chars().next().unwrap_or('0')) => {
+                    let i = d.parse::<usize>().unwrap_or(1) - 1;
+                    match self.pinned().get(i).copied() {
+                        Some(p) => self.navigate(p),
+                        None => return,
+                    }
+                }
                 _ => return,
             }
             if self.panel != before {
@@ -767,6 +783,8 @@ impl RigelApp {
                 self.launcher_open = !self.launcher_open;
                 self.ns_open = false;
             }
+            Cmd::SidebarToggle => self.toggle_sidebar(),
+            Cmd::ClusterSwitcher => self.toggle_cluster_popover(cx),
             Cmd::NavBack => self.go_back(),
             Cmd::NavForward => self.go_forward(),
             Cmd::ChatToggle => self.chat_open = !self.chat_open,
@@ -889,6 +907,7 @@ impl Render for RigelApp {
                     .min_h(px(0.))
                     .when(self.chat_resizing, |d| d.cursor(gpui::CursorStyle::ResizeLeftRight))
                     .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+                        this.sidebar_pointer(f32::from(e.position.x), cx);
                         if !this.chat_resizing {
                             return;
                         }
@@ -909,7 +928,7 @@ impl Render for RigelApp {
                             cx.notify();
                         }
                     }))
-                    .child(self.render_rail(cx))
+                    .child(self.render_sidebar(cx))
                     .child(
                         div()
                             .relative()
@@ -963,6 +982,7 @@ impl Render for RigelApp {
         if let Some(f) = &self.fix {
             root = root.child(crate::repo_fix::render(f, cx));
         }
+        root = root.children(self.sidebar_overlays(window, cx));
         let clusters = self.cluster_overlays(window, cx);
         let sheet = self.confirm.as_ref().filter(|_| wizard_sheet).map(|c| actions::render_sheet(c, cx));
         root.children(self.page_overlays(window, cx)).children(clusters).children(sheet).child(self.toasts.clone()).into_any_element()
@@ -1569,7 +1589,7 @@ impl RigelApp {
     /// pane, and the row's own padding and borders.
     fn row_width(&self, window: &Window) -> f32 {
         let chat = if self.chat_open { self.chat_w + 1. } else { 0. };
-        f32::from(window.viewport_size().width) - 57. - chat - ROW_CHROME
+        f32::from(window.viewport_size().width) - (self.sidebar_width() + 1.) - chat - ROW_CHROME
     }
 
     fn render_item(&self, ix: usize, avail: f32, cx: &mut Context<Self>) -> AnyElement {
