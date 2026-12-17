@@ -10,9 +10,10 @@
 //! (`rigel-gpui --guard`), so nothing else has to be installed.
 
 use std::cell::Cell;
-use std::io::{BufRead, BufReader, Read};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -92,13 +93,97 @@ pub struct TurnOpts {
 }
 
 /// A running turn. Dropping it does not stop it; call `stop`.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Turn {
     child: Arc<Mutex<Option<Child>>>,
     stopped: Arc<AtomicBool>,
+    input: Arc<Mutex<TurnInput>>,
+}
+
+/// The stdin of a CLI that takes messages while it works (Claude's
+/// `--input-format stream-json`), and the messages it hasn't answered yet,
+/// by uuid. `None` once the turn is over or for a CLI that can't take input.
+#[derive(Default)]
+struct TurnInput {
+    stdin: Option<ChildStdin>,
+    /// uuid → (order sent, text); the prompt itself has empty text.
+    pending: HashMap<String, (u64, String)>,
+    sent: u64,
+}
+
+/// One stream-json user message line.
+fn user_line(uuid: &str, text: &str) -> String {
+    let mut line = serde_json::json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": text}, "parent_tool_use_id": null}).to_string();
+    line.push('\n');
+    line
+}
+
+fn new_uuid() -> String {
+    use rand::Rng;
+    let b: [u8; 16] = rand::rng().random();
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-4{}-a{}-{}", &h[..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
 }
 
 impl Turn {
+    /// Hand `text` to the agent while it works: it reads it after its current
+    /// tool calls and answers it in this reply (or in one more right after).
+    /// False when this agent can't take input mid-reply or the reply is
+    /// already ending; queue it for the next turn then.
+    pub fn steer(&self, text: &str) -> bool {
+        let mut input = self.input.lock().unwrap();
+        let uuid = new_uuid();
+        let Some(stdin) = input.stdin.as_mut() else { return false };
+        if stdin.write_all(user_line(&uuid, text).as_bytes()).and_then(|_| stdin.flush()).is_err() {
+            input.stdin = None;
+            return false;
+        }
+        input.sent += 1;
+        let n = input.sent;
+        input.pending.insert(uuid, (n, text.to_string()));
+        true
+    }
+
+    /// Messages handed in with `steer` that the agent never answered (the
+    /// turn failed or was stopped first).
+    pub fn take_unanswered(&self) -> Vec<String> {
+        let mut input = self.input.lock().unwrap();
+        input.stdin = None;
+        let mut left: Vec<(u64, String)> = input.pending.drain().map(|(_, (n, t))| (n, t)).filter(|(_, t)| !t.is_empty()).collect();
+        left.sort();
+        left.into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// Whether this turn takes messages mid-reply (`steer`).
+    #[cfg(test)]
+    pub fn steerable(&self) -> bool {
+        self.input.lock().unwrap().stdin.is_some()
+    }
+
+    /// A result answered these messages (`user_message_uuids`); `None` (an
+    /// older CLI without the field) counts as all of them.
+    pub(super) fn answered(&self, uuids: Option<Vec<String>>) {
+        let mut input = self.input.lock().unwrap();
+        match uuids {
+            Some(ids) => ids.iter().for_each(|id| {
+                input.pending.remove(id);
+            }),
+            None => input.pending.clear(),
+        }
+    }
+
+    /// At a result: end the turn unless a message is still waiting for an
+    /// answer. Closing stdin here, under the lock, means a `steer` after it
+    /// returns false rather than landing in a process that is exiting.
+    fn finish_input(&self) -> bool {
+        let mut input = self.input.lock().unwrap();
+        if input.stdin.is_some() && !input.pending.is_empty() {
+            return false;
+        }
+        input.stdin = None;
+        true
+    }
+
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         if let Some(c) = self.child.lock().unwrap().as_mut() {
@@ -181,8 +266,23 @@ pub(super) fn stream_process(
     map: &mut dyn FnMut(&Value) -> Vec<AgentEvent>,
     emit: &mut dyn FnMut(AgentEvent),
 ) {
+    stream_process_with_input(argv, env, cwd, None, turn, map, emit)
+}
+
+/// `stream_process` for a CLI that reads stream-json user messages on stdin:
+/// `first` is the prompt, and `Turn::steer` can add more while it runs. A
+/// result only ends the turn once every message has been answered.
+pub(super) fn stream_process_with_input(
+    argv: &[String],
+    env: &[(String, String)],
+    cwd: Option<&Path>,
+    first: Option<&str>,
+    turn: &Turn,
+    map: &mut dyn FnMut(&Value) -> Vec<AgentEvent>,
+    emit: &mut dyn FnMut(AgentEvent),
+) {
     let mut cmd = Command::new(crate::platform::resolve(&argv[0]));
-    cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(&argv[1..]).stdin(if first.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.envs(env.iter().map(|(k, v)| (k, v)));
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
@@ -198,6 +298,14 @@ pub(super) fn stream_process(
                 let _ = stderr.read_to_end(&mut b);
                 String::from_utf8_lossy(&b).into_owned()
             });
+            if let (Some(text), Some(mut stdin)) = (first, child.stdin.take()) {
+                let uuid = new_uuid();
+                if stdin.write_all(user_line(&uuid, text).as_bytes()).and_then(|_| stdin.flush()).is_ok() {
+                    let mut input = turn.input.lock().unwrap();
+                    input.pending.insert(uuid, (0, String::new()));
+                    input.stdin = Some(stdin);
+                }
+            }
             *turn.child.lock().unwrap() = Some(child);
             if turn.is_stopped() {
                 turn.stop();
@@ -212,8 +320,16 @@ pub(super) fn stream_process(
                 }
                 let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
                 for e in map(&ev) {
-                    if matches!(e, AgentEvent::Done | AgentEvent::Error(_)) {
-                        ended = true;
+                    match e {
+                        // A message handed in mid-reply that this result
+                        // didn't answer gets its own turn in the same run.
+                        AgentEvent::Done if !turn.finish_input() => continue,
+                        AgentEvent::Done => ended = true,
+                        AgentEvent::Error(_) => {
+                            turn.input.lock().unwrap().stdin = None;
+                            ended = true;
+                        }
+                        _ => {}
                     }
                     emit(e);
                 }
@@ -229,6 +345,8 @@ pub(super) fn stream_process(
                     break;
                 }
             }
+            // No more input once the process is done reading.
+            turn.input.lock().unwrap().stdin = None;
             let code = turn.child.lock().unwrap().take().and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
             // After an early result its children may still hold stderr open,
             // and it isn't needed then.
@@ -275,10 +393,11 @@ fn read_contexts(opts: &TurnOpts) -> Vec<String> {
     if opts.read_contexts.is_empty() { opts.context.iter().cloned().collect() } else { opts.read_contexts.clone() }
 }
 
-/// `buildClaudeArgs`.
-pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
+/// `buildClaudeArgs`. The prompt goes in on stdin (stream-json input), so
+/// messages the user sends while Claude works can follow it.
+pub fn build_args(opts: &TurnOpts) -> Vec<String> {
     let reads = read_contexts(opts);
-    let mut argv: Vec<String> = ["claude", "-p", prompt_text, "--output-format", "stream-json", "--verbose"].map(String::from).into();
+    let mut argv: Vec<String> = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"].map(String::from).into();
     argv.push("--append-system-prompt".into());
     argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts));
     argv.extend(["--disallowedTools".into(), "AskUserQuestion".into()]);
@@ -400,16 +519,18 @@ fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Tu
 
     let resume_missing = Cell::new(false);
     let has_session = opts.session_id.as_deref().is_some_and(|s| !s.is_empty());
-    stream_process(
-        &build_args(prompt_text, opts),
+    stream_process_with_input(
+        &build_args(opts),
         &env,
         cwd,
+        Some(prompt_text),
         turn,
         &mut |ev| {
             if has_session && ev["type"] == "result" && ev["startup_failure_reason"] == "resume_target_not_found" {
                 resume_missing.set(true);
                 return Vec::new();
             }
+            note_answered(turn, ev);
             map_event(ev)
         },
         // The failed resume exits non-zero; its stderr is the same "not found" line.
@@ -424,7 +545,32 @@ fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Tu
     }
     emit(AgentEvent::Text("_I couldn't pick up the earlier conversation, so this reply starts a new one without its history._".into()));
     let fresh = TurnOpts { session_id: None, ..opts.clone() };
-    stream_process(&build_args(prompt_text, &fresh), &env, cwd, turn, &mut map_event, emit);
+    // What the user sent to the failed run goes along with the prompt.
+    let mut text = prompt_text.to_string();
+    for extra in turn.take_unanswered().into_iter().filter(|t| !t.is_empty()) {
+        text.push_str("\n\n");
+        text.push_str(&extra);
+    }
+    stream_process_with_input(
+        &build_args(&fresh),
+        &env,
+        cwd,
+        Some(&text),
+        turn,
+        &mut |ev| {
+            note_answered(turn, ev);
+            map_event(ev)
+        },
+        emit,
+    );
+}
+
+/// Mark the messages a stream-json result answered.
+fn note_answered(turn: &Turn, ev: &Value) {
+    if ev["type"] == "result" {
+        let ids = ev.get("user_message_uuids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+        turn.answered(ids);
+    }
 }
 
 // ── dispatch (runAgent.ts) ─────────────────────────────────────────────────
@@ -433,7 +579,7 @@ fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Tu
 /// arrive on `tx`; the turn always ends with `Done` or `Error` (a stream that
 /// ends without either is closed with `Done`).
 pub fn start(prompt_text: String, opts: TurnOpts, tx: UnboundedSender<AgentEvent>) -> Turn {
-    let turn = Turn { child: Arc::default(), stopped: Arc::default() };
+    let turn = Turn::default();
     let t = turn.clone();
     thread::spawn(move || {
         let config = agents::read_user_config(opts.context.as_deref());
@@ -505,8 +651,9 @@ mod tests {
     #[test]
     fn args_carry_context_allowlist_and_resume() {
         let opts = TurnOpts { context: Some("prod".into()), session_id: Some("s1".into()), model: Some("bogus".into()), effort: Some("high".into()), ..Default::default() };
-        let a = build_args("hi", &opts);
+        let a = build_args(&opts);
         assert!(a.windows(2).any(|w| w[0] == "--resume" && w[1] == "s1"));
+        assert!(a.windows(2).any(|w| w[0] == "--input-format" && w[1] == "stream-json") && !a.iter().any(|x| x == "hi"));
         assert!(a.windows(2).any(|w| w[0] == "--effort" && w[1] == "high"));
         assert!(!a.iter().any(|x| x == "--model"));
         assert!(a.iter().any(|x| x == "Bash(kubectl --context prod get *)"));
@@ -520,7 +667,7 @@ mod tests {
         for t in ["Skill", "Bash(rigel-audit *)", "Bash(rigel-pr *)", "Bash(rigel watch *)", "Bash(rigel remind *)"] {
             assert!(a.windows(2).any(|w| w[0] == "--allowedTools" && w[1] == t), "{t}");
         }
-        let a = build_args("hi", &TurnOpts { model: Some("opus".into()), ..Default::default() });
+        let a = build_args(&TurnOpts { model: Some("opus".into()), ..Default::default() });
         assert!(a.windows(2).any(|w| w[0] == "--model" && w[1] == "opus") && !a.iter().any(|x| x == "--resume"));
     }
 
@@ -531,7 +678,7 @@ mod tests {
         assert!(a.contains(&"Bash(kubectl --context a get *)".into()) && a.contains(&"Bash(kubectl --context b logs *)".into()));
         assert!(!a.iter().any(|p| p.contains("--context a awk")));
         let opts = TurnOpts { context: Some("a".into()), read_contexts: vec!["a".into(), "b".into()], ssh_hosts: vec!["web-1".into()], ..Default::default() };
-        let a = build_args("hi", &opts);
+        let a = build_args(&opts);
         assert!(a.iter().any(|x| x == "Bash(kubectl --context b get *)"));
         let sys = &a[a.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
         assert!(sys.contains("READ-ONLY FAN-OUT") && sys.contains("SSH HOSTS") && sys.contains("`web-1`"));
@@ -539,7 +686,7 @@ mod tests {
 
     #[cfg(unix)]
     fn run_sh(script: &str, stop_first: bool) -> Vec<AgentEvent> {
-        let turn = Turn { child: Arc::default(), stopped: Arc::default() };
+        let turn = Turn::default();
         if stop_first {
             turn.stop();
         }
@@ -550,6 +697,65 @@ mod tests {
         };
         stream_process(&argv, &[], None, &turn, &mut map, &mut |e| out.push(e));
         out
+    }
+
+    /// A fake stream-json CLI: answers each stdin message with a result
+    /// carrying its uuid, so `steer` can be checked without a real agent.
+    #[cfg(unix)]
+    #[test]
+    fn steered_message_is_answered_in_the_same_run() {
+        const FAKE: &str = r#"
+uid() { echo "$1" | sed 's/.*"uuid":"\([^"]*\)".*/\1/'; }
+read -r l1; u1=$(uid "$l1")
+echo '{"t":"working"}'
+sleep 1
+read -r l2; u2=$(uid "$l2")
+echo "{\"end\":true,\"ids\":[\"$u1\"]}"
+echo '{"t":"second"}'
+echo "{\"end\":true,\"ids\":[\"$u2\"]}"
+read -r l3 || echo '{"t":"stdin closed"}'
+"#;
+        let turn = Turn::default();
+        let t = turn.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = thread::spawn(move || {
+            let argv: Vec<String> = ["/bin/sh", "-c", FAKE].map(String::from).into();
+            let mut map = |ev: &Value| -> Vec<AgentEvent> {
+                if ev["end"] == true {
+                    t.answered(ev["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()));
+                    vec![AgentEvent::Done]
+                } else {
+                    ev["t"].as_str().map(|x| AgentEvent::Text(x.into())).into_iter().collect()
+                }
+            };
+            stream_process_with_input(&argv, &[], None, Some("first"), &t, &mut map, &mut |e| {
+                let _ = tx.send(e);
+            });
+        });
+        assert!(matches!(rx.recv().unwrap(), AgentEvent::Text(x) if x == "working"));
+        assert!(turn.steerable());
+        assert!(turn.steer("and one more thing"));
+        h.join().unwrap();
+        let rest: Vec<AgentEvent> = rx.try_iter().collect();
+        // One Done, after the steered message's answer; nothing after it.
+        assert!(matches!(&rest[..], [AgentEvent::Text(x), AgentEvent::Done] if x == "second"), "{rest:?}");
+        assert!(!turn.steerable() && !turn.steer("too late"));
+        assert!(turn.take_unanswered().is_empty());
+    }
+
+    #[test]
+    fn unanswered_steers_come_back_in_order() {
+        let turn = Turn::default();
+        {
+            let mut i = turn.input.lock().unwrap();
+            i.pending.insert("p".into(), (0, String::new()));
+            i.pending.insert("b".into(), (2, "second".into()));
+            i.pending.insert("a".into(), (1, "first".into()));
+        }
+        turn.answered(Some(vec!["p".into()]));
+        assert_eq!(turn.take_unanswered(), ["first", "second"]);
+        assert!(user_line("u-1", "hi \"x\"").ends_with('\n'));
+        assert_eq!(new_uuid().len(), 36);
     }
 
     #[cfg(unix)]
@@ -570,7 +776,7 @@ mod tests {
         assert!(t.elapsed().as_secs() < 10);
         assert!(matches!(&run_sh("sleep 5", true)[..], [AgentEvent::Done]));
 
-        let turn = Turn { child: Arc::default(), stopped: Arc::default() };
+        let turn = Turn::default();
         let mut out = Vec::new();
         stream_process(&["rigel-no-such-cli-xyz".to_string()], &[], None, &turn, &mut map_event, &mut |e| out.push(e));
         assert!(matches!(&out[..], [AgentEvent::Error(m)] if m == "The \"rigel-no-such-cli-xyz\" CLI failed to start: its executable could not be found (ENOENT). Make sure it's installed and not blocked or quarantined by antivirus."));

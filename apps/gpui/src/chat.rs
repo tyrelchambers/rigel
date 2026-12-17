@@ -353,6 +353,9 @@ pub struct ChatPane {
     /// The automatic retry after a reply promised to watch but started no
     /// watch: 0 none, 1 queued, 2 running.
     watch_nudge: u8,
+    /// Messages sent while a reply runs that the agent can't take mid-reply
+    /// (or that arrived as it ended): sent together once it finishes.
+    queued: Vec<String>,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
@@ -456,6 +459,7 @@ impl ChatPane {
             watch_filter: 0,
             turn_start: 0,
             watch_nudge: 0,
+            queued: Vec::new(),
         };
         pane.save_watches();
         // The watch clock: runs due checks, hands ended watches back to the
@@ -608,10 +612,23 @@ impl ChatPane {
     /// Send what the user typed (`handleSend`), handling /clear and /help locally.
     fn handle_send(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_string();
-        if text.is_empty() || self.turn.is_some() || self.not_configured() {
+        if text.is_empty() || self.not_configured() {
             return;
         }
         self.input.update(cx, |i, cx| i.set_text("", cx));
+        if let Some(turn) = self.turn.as_ref().filter(|_| !text.starts_with('/')) {
+            // Mid-reply: Claude reads it between steps of this reply; other
+            // agents get it as the next turn, once this one ends.
+            if self.queued.is_empty() && turn.steer(&text) {
+                self.messages.push(make_message("user", text));
+                self.scroll.scroll_to_bottom();
+                self.persist();
+            } else {
+                self.queued.push(text);
+            }
+            cx.notify();
+            return;
+        }
         if text == "/clear" {
             self.reset_conversation(cx);
             return;
@@ -670,6 +687,8 @@ impl ChatPane {
         if let Some(t) = self.turn.take() {
             t.stop();
         }
+        self.queued.clear();
+        self.sync_placeholder(cx);
         self.generation += 1;
         self.conversation_id = new_id();
         self.created_at = now_ms();
@@ -714,15 +733,66 @@ impl ChatPane {
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
+        let mut unsent = Vec::new();
         if let Some(t) = self.turn.take() {
             t.stop();
+            unsent = t.take_unanswered();
         }
         self.generation += 1;
         self.started = None;
         self.live_thinking.clear();
         self.messages.push(make_message("system", "⏹ Stopped by user."));
+        unsent.append(&mut self.queued);
+        self.return_unsent(unsent, cx);
+        self.sync_placeholder(cx);
         self.persist();
         cx.notify();
+    }
+
+    /// Messages that never reached the agent go back in the composer, ahead
+    /// of anything typed since, so nothing the user wrote is lost.
+    fn return_unsent(&mut self, unsent: Vec<String>, cx: &mut Context<Self>) {
+        if unsent.is_empty() {
+            return;
+        }
+        let n = unsent.len();
+        let typed = self.input.read(cx).text().trim().to_string();
+        let text = unsent.into_iter().chain((!typed.is_empty()).then_some(typed)).collect::<Vec<_>>().join("\n\n");
+        self.input.update(cx, |i, cx| i.set_text(text, cx));
+        let what = if n == 1 { "Your message wasn't sent, so it's back in the box below.".to_string() } else { format!("Your {n} messages weren't sent, so they're back in the box below.") };
+        self.messages.push(make_message("system", what));
+    }
+
+    /// Once a reply ends: send what was queued during it as one turn, or
+    /// hand it back to the composer if the reply failed.
+    fn after_turn(&mut self, failed: bool, cx: &mut Context<Self>) {
+        let queued = std::mem::take(&mut self.queued);
+        if failed || self.not_configured() {
+            self.return_unsent(queued, cx);
+            self.persist();
+        } else if !queued.is_empty() {
+            for q in &queued {
+                self.messages.push(make_message("user", q.clone()));
+            }
+            self.watch_nudge = 0;
+            let session = self.session_by_agent.get(&self.active_agent).cloned();
+            self.run(queued.join("\n\n"), session, cx);
+            return;
+        }
+        self.sync_placeholder(cx);
+    }
+
+    /// The composer says what Send does while a reply runs.
+    fn sync_placeholder(&self, cx: &mut Context<Self>) {
+        let p = match &self.turn {
+            None => "Ask Rigel…  (/ for commands, @ to mention a resource)",
+            Some(_) if self.active_agent == "claude" => "Add to this reply… (read between steps)",
+            Some(_) => "Queue a message for when this reply ends…",
+        };
+        self.input.update(cx, |i, cx| {
+            i.set_placeholder(p);
+            cx.notify();
+        });
     }
 
     fn run(&mut self, prompt: String, session_id: Option<String>, cx: &mut Context<Self>) {
@@ -743,6 +813,7 @@ impl ChatPane {
         self.generation += 1;
         self.turn_start = self.messages.len();
         self.turn = Some(bridge::start(prompt, opts, tx));
+        self.sync_placeholder(cx);
         self.started = Some(Instant::now());
         self.live_thinking.clear();
         self.history = None;
@@ -773,8 +844,13 @@ impl ChatPane {
                     if pane.generation != generation {
                         return;
                     }
+                    let mut failed = false;
                     for e in batch {
+                        failed = matches!(e, AgentEvent::Error(_));
                         pane.apply(e);
+                    }
+                    if pane.turn.is_none() && pane.generation == generation {
+                        pane.after_turn(failed, cx);
                     }
                     pane.scroll.scroll_to_bottom();
                     cx.notify();
@@ -832,10 +908,21 @@ impl ChatPane {
                 if self.messages.last().is_some_and(|m| m.role == "user") {
                     self.messages.push(make_message("system", EMPTY_TURN_NOTICE));
                 }
+                if let Some(t) = &self.turn {
+                    let mut unsent = t.take_unanswered();
+                    unsent.append(&mut self.queued);
+                    self.queued = unsent;
+                }
                 self.start_turn_watches();
                 self.finish();
             }
             AgentEvent::Error(text) => {
+                // Messages handed in mid-reply that it never got to.
+                if let Some(t) = &self.turn {
+                    let mut unsent = t.take_unanswered();
+                    unsent.append(&mut self.queued);
+                    self.queued = unsent;
+                }
                 self.messages.push(make_message("system", format!("⚠︎ {text}")));
                 self.start_turn_watches();
                 self.finish();
@@ -1193,6 +1280,7 @@ impl Render for ChatPane {
             .child(self.render_header(cx))
             .child(transcript)
             .when(running, |d| d.child(self.render_thinking_pane(cx)))
+            .when(!self.queued.is_empty(), |d| d.child(self.render_queued(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
             .child(self.render_composer(running, not_configured, cx))
@@ -1803,6 +1891,42 @@ impl ChatPane {
             .into_any_element()
     }
 
+    /// Messages waiting for the running reply to end, each removable.
+    fn render_queued(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().flex().flex_col().flex_none().gap(px(4.)).px(px(16.)).pt(px(8.));
+        for (i, q) in self.queued.iter().enumerate() {
+            let first_line = q.lines().next().unwrap_or("").to_string();
+            list = list.child(
+                sans(12.)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t::border())
+                    .bg(t::white_a(0x06))
+                    .child(div().flex_none().text_size(px(10.)).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child("QUEUED"))
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg2()).child(first_line))
+                    .child(
+                        div()
+                            .id(("chat-queued-remove", i))
+                            .flex_none()
+                            .cursor_pointer()
+                            .child(icon("x", 12., t::fg3()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if i < this.queued.len() {
+                                    this.queued.remove(i);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        list.child(sans(11.).text_color(t::fg3()).child("Sends when this reply ends.")).into_any_element()
+    }
+
     fn render_trigger(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().flex().flex_col().mx(px(14.)).p(px(4.)).rounded(px(8.4)).bg(t::sunken()).border_1().border_color(t::border_strong());
         let row = |i: usize, sel: bool| {
@@ -1932,19 +2056,7 @@ impl ChatPane {
                 }
                 cx.notify();
             }));
-        let send = if running {
-            div()
-                .id("chat-stop")
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(28.))
-                .rounded(px(6.))
-                .bg(t::bad())
-                .cursor_pointer()
-                .child(div().size(px(10.)).rounded(px(1.)).bg(t::fg()))
-                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
-        } else {
+        let send_button = || {
             div()
                 .id("chat-send")
                 .flex()
@@ -1956,6 +2068,23 @@ impl ChatPane {
                 .when(can_send, |d| d.cursor_pointer())
                 .child(icon("arrow-up", 12., if can_send { t::inverse() } else { t::fg() }))
                 .on_click(cx.listener(|this, _, _, cx| this.handle_send(cx)))
+        };
+        let send = if running {
+            // While it works: Send adds to the reply (or queues), Stop stays.
+            let stop = div()
+                .id("chat-stop")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded(px(6.))
+                .bg(t::bad())
+                .cursor_pointer()
+                .child(div().size(px(10.)).rounded(px(1.)).bg(t::fg()))
+                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)));
+            div().flex().items_center().gap(px(6.)).when(can_send, |d| d.child(send_button())).child(stop).into_any_element()
+        } else {
+            send_button().into_any_element()
         };
         let mut row = div().flex().items_center().gap(px(6.)).px(px(8.)).pt(px(6.)).pb(px(8.)).child(model_pill);
         if self.context_names.len() > 1 {
