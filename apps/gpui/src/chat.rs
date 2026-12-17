@@ -721,7 +721,6 @@ impl ChatPane {
             ssh_hosts: crate::actions::ssh::enabled_hosts(),
             conversation: Some(self.conversation_id.clone()),
         };
-        self.listen_idle(cx);
         let (tx, mut rx) = unbounded::<AgentEvent>();
         // A new turn: anything still arriving from an earlier one is stale.
         self.generation += 1;
@@ -772,67 +771,6 @@ impl ChatPane {
         cx.notify();
     }
 
-    /// Take output Claude produces on its own between turns (a background
-    /// command finished) for this conversation. Re-registering replaces the
-    /// previous listener.
-    fn listen_idle(&mut self, cx: &mut Context<Self>) {
-        let conv = self.conversation_id.clone();
-        let (tx, mut rx) = unbounded::<AgentEvent>();
-        crate::assistant::live::set_idle_sink(&conv, tx);
-        cx.spawn(async move |this, cx| {
-            // The reply, while its chat isn't the one open.
-            let mut away = String::new();
-            while let Some(e) = rx.next().await {
-                if this.update(cx, |pane, cx| pane.apply_idle(&conv, e, &mut away, cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn apply_idle(&mut self, conv: &str, e: AgentEvent, away: &mut String, cx: &mut Context<Self>) {
-        if matches!(e, AgentEvent::Background) {
-            cx.notify();
-            return;
-        }
-        if self.conversation_id != conv {
-            match e {
-                AgentEvent::Text(t) => {
-                    if !away.is_empty() && !t.is_empty() {
-                        away.push_str("\n\n");
-                    }
-                    away.push_str(&t);
-                }
-                AgentEvent::Done | AgentEvent::Error(_) if !away.is_empty() => {
-                    let mut list = load_sessions();
-                    if let Some(entry) = list.iter_mut().find(|x| x.id == conv) {
-                        entry.messages.push(make_message("assistant", std::mem::take(away)));
-                        entry.updated_at = now_ms();
-                        save_sessions(&list);
-                    }
-                }
-                _ => {}
-            }
-            return;
-        }
-        // A turn starts: its reply is a new message, not more of the last one.
-        if matches!(e, AgentEvent::Session(_)) {
-            self.turn_start = self.messages.len();
-            self.messages.push(make_message("assistant", ""));
-            self.started = Some(Instant::now());
-            self.live_thinking.clear();
-        }
-        let end = matches!(e, AgentEvent::Done | AgentEvent::Error(_));
-        self.apply(e);
-        if end {
-            self.messages.retain(|m| !(m.role == "assistant" && m.text.is_empty() && m.tool.is_none()));
-            self.persist();
-        }
-        self.scroll.scroll_to_bottom();
-        cx.notify();
-    }
-
     fn apply(&mut self, e: AgentEvent) {
         match e {
             AgentEvent::Session(id) => {
@@ -875,7 +813,6 @@ impl ChatPane {
                 self.start_turn_watches();
                 self.finish();
             }
-            AgentEvent::Background => {}
             AgentEvent::Error(text) => {
                 self.messages.push(make_message("system", format!("⚠︎ {text}")));
                 self.start_turn_watches();
@@ -1248,7 +1185,7 @@ impl Render for ChatPane {
             .when(running, |d| d.child(self.render_thinking_pane(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
-            .children(self.render_background(cx))
+            .children(self.watching_rows(cx))
             .child(self.render_composer(running, not_configured, cx))
     }
 }
@@ -1351,7 +1288,6 @@ impl ChatPane {
                     )
                     .child(icon_button(("hist-del", i), "trash-2", 22., t::fg3()).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        crate::assistant::live::close(&id);
                         let list: Vec<ChatHistoryEntry> = load_sessions().into_iter().filter(|e| e.id != id).collect();
                         save_sessions(&list);
                         this.history = Some(list);
@@ -1910,70 +1846,6 @@ impl ChatPane {
             None => {}
         }
         list.into_any_element()
-    }
-
-    /// One "Watching" row per wait running in this conversation, whatever the
-    /// agent: Claude's own background commands and Rigel's watches (other
-    /// agents' watch blocks), each with Cancel.
-    fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        enum Cancel {
-            Task(String),
-            Watch(String),
-        }
-        let now = now_ms();
-        let mut rows: Vec<(String, bool, Cancel)> = crate::assistant::live::tasks(Some(&self.conversation_id))
-            .into_iter()
-            .map(|(id, desc)| {
-                let what = if desc.trim().is_empty() { "a background command".to_string() } else { desc };
-                (format!("Watching: {what}"), false, Cancel::Task(id))
-            })
-            .collect();
-        for w in self.watches.iter().filter(|w| w.running() && w.conversation_id == self.conversation_id) {
-            let late = w.overdue(now);
-            let text = match (w.spec.is_reminder(), late) {
-                (true, _) => format!("Reminder at {}: {}", watches::clock(w.next_ms), w.spec.label),
-                (false, true) => format!("Watching: {} · no check lately, may be stuck", w.spec.label),
-                (false, false) => format!("Watching: {}", w.spec.label),
-            };
-            rows.push((text, late, Cancel::Watch(w.id.clone())));
-        }
-        if rows.is_empty() {
-            return None;
-        }
-        let mut col = div().flex().flex_col().flex_none().gap(px(4.)).px(px(12.)).py(px(6.)).border_t_1().border_color(t::border());
-        for (i, (text, late, cancel)) in rows.into_iter().enumerate() {
-            let conv = self.conversation_id.clone();
-            let (ic, color) = if late { ("triangle-alert", t::warn()) } else { ("eye", t::accent()) };
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon(ic, 12., color))
-                    .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(text))
-                    .child(
-                        sans(11.)
-                            .id(("bg-cancel", i))
-                            .px(px(8.))
-                            .py(px(2.))
-                            .rounded(px(5.))
-                            .border_1()
-                            .border_color(t::border())
-                            .text_color(t::fg2())
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(t::fg()))
-                            .child("Cancel")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                match &cancel {
-                                    Cancel::Task(id) => crate::assistant::live::control(&conv, serde_json::json!({"subtype": "stop_task", "task_id": id})),
-                                    Cancel::Watch(id) => this.stop_watch(id, cx),
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
-        Some(col.into_any_element())
     }
 
     fn render_chips(&self, cx: &mut Context<Self>) -> AnyElement {

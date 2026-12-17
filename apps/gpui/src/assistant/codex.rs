@@ -9,12 +9,12 @@
 use serde_json::Value;
 
 use super::agents::{self, CODEX_EFFORTS, UserConfig};
-use super::bridge::{AgentEvent, Turn, TurnOpts, clip, path_with, stream_process};
+use super::bridge::{AgentEvent, Turn, TurnOpts, agent_env, clip, stream_process};
 use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
     // No append-system-prompt flag, so the system prompt is prepended.
-    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts, false));
+    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts));
     let mut flags: Vec<String> = [
         "--json",
         "-c",
@@ -120,12 +120,7 @@ pub(super) fn run(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn:
     match guard::provision_guard_bin(&opts.ssh_hosts) {
         Err(e) => turn.agent_error(&e, emit),
         Ok(guard_bin) => {
-            let mut env = Vec::new();
-            if let Some(ctx) = &opts.context {
-                env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
-            }
-            env.extend(agents::auth_env("codex", config));
-            env.push(("PATH".into(), path_with(&guard_bin)));
+            let env = agent_env("codex", opts, config, Some(&guard_bin));
             stream_process(&build_args(prompt_text, opts), &env, Some(&workspace), turn, &mut map_event, emit);
             let _ = std::fs::remove_dir_all(&guard_bin);
         }
@@ -153,7 +148,7 @@ mod tests {
             assert!(!a.iter().any(|x| x == f), "{f}");
         }
         let last = a.last().unwrap();
-        assert!(last.starts_with(&prompt::system_prompt(Some("prod"), &[], &[], false)) && last.ends_with("\n\n# User request\nlist pods"));
+        assert!(last.starts_with(&prompt::system_prompt(Some("prod"), &[], &[])) && last.ends_with("\n\n# User request\nlist pods"));
 
         let a = build_args("hi", &TurnOpts { model: Some("gpt-5-codex".into()), ..opts() });
         assert!(a.windows(2).any(|w| w[0] == "-m" && w[1] == "gpt-5-codex"));

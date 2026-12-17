@@ -60,19 +60,21 @@ impl ChatPane {
         save_json(WATCHES_FILE, &self.watches);
     }
 
-    /// Running watches and the assistant's own background waits, and whether
-    /// any watch has stalled (status bar).
+    /// Running watches, and whether any of them has stalled (status bar).
     pub fn watch_status(&self) -> Option<(usize, bool)> {
         let now = now_ms();
         let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running()).collect();
-        let n = running.len() + crate::assistant::live::tasks(None).len();
-        (n > 0).then(|| (n, running.iter().any(|w| w.overdue(now))))
+        (!running.is_empty()).then(|| (running.len(), running.iter().any(|w| w.overdue(now))))
     }
 
     /// At the end of a turn: start every watch block it wrote, and say so
     /// when the reply promised to keep watching but started none.
     pub(super) fn start_turn_watches(&mut self) {
         let now = now_ms();
+        self.import_watch_inbox();
+        // A watch the agent started with `rigel watch` during this turn.
+        let turn_began = now.saturating_sub(self.started.map_or(0, |s| s.elapsed().as_millis() as u64));
+        let registered = self.watches.iter().any(|w| w.conversation_id == self.conversation_id && w.started_ms >= turn_began);
         let start = self.turn_start.min(self.messages.len());
         let context = self.context.clone().or_else(|| kube::config::Kubeconfig::read().ok().and_then(|k| k.current_context));
         let (mut blocks_seen, mut claims) = (false, false);
@@ -100,12 +102,9 @@ impl ChatPane {
         }
         let retried = self.watch_nudge == 2;
         self.watch_nudge = 0;
-        // Claude watches with its own background commands (see live.rs), so
-        // a promise to watch needs no watch block from it.
-        let own_watching = self.active_agent == "claude";
         // The retry turn must start the watch: an empty or evasive answer
         // to it gets the warning too, not silence.
-        if !own_watching && (claims || retried) && !blocks_seen {
+        if (claims || retried) && !blocks_seen && !registered {
             if retried {
                 let mut m = make_message("system", "The assistant said it would keep watching but still didn't start a watch, so nothing is checking and it won't report back on its own.");
                 m.notice = Some("noWatch".into());
@@ -120,6 +119,9 @@ impl ChatPane {
     /// Once a second: run due checks, hand an ended watch back to its
     /// conversation, and repaint countdowns.
     pub(super) fn tick_watches(&mut self, cx: &mut Context<Self>) {
+        if self.import_watch_inbox() {
+            cx.notify();
+        }
         let now = now_ms();
         // Reminders that are due fire now; they have nothing to run.
         let fired: Vec<String> = self.watches.iter().filter(|w| w.running() && w.spec.is_reminder() && w.next_ms <= now).map(|w| w.id.clone()).collect();
@@ -218,6 +220,71 @@ impl ChatPane {
             format!("Rigel watch {}", w.state.word().to_lowercase()),
             format!("{}: {}", w.spec.label, w.reason),
         )
+    }
+
+    /// Take the watches `rigel watch` / `rigel remind` handed over. True when
+    /// any arrived.
+    pub(super) fn import_watch_inbox(&mut self) -> bool {
+        let items: Vec<serde_json::Value> = std::mem::take(&mut *watch::INBOX.lock().unwrap());
+        if items.is_empty() {
+            return false;
+        }
+        let now = now_ms();
+        for (i, v) in items.into_iter().enumerate() {
+            let (Some(conv), Some(spec)) = (v["conversation"].as_str(), watch::Spec::from_json(&v["spec"])) else { continue };
+            let context = v["context"].as_str().map(String::from);
+            let mut w = Watch::new(format!("cli-{now}-{i}"), conv.to_string(), spec, context, now);
+            if let Err(e) = watch::check_allowed(&w.spec, w.context.as_deref()) {
+                w.end(WatchState::Failed, e, now);
+            }
+            self.watches.push(w);
+        }
+        self.save_watches();
+        true
+    }
+
+    /// One "Watching" row per watch running in this conversation, whatever
+    /// the agent, with Cancel.
+    pub(super) fn watching_rows(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let now = now_ms();
+        let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running() && w.conversation_id == self.conversation_id).collect();
+        if running.is_empty() {
+            return None;
+        }
+        let mut col = div().flex().flex_col().flex_none().gap(px(4.)).px(px(12.)).py(px(6.)).border_t_1().border_color(t::border());
+        for (i, w) in running.into_iter().enumerate() {
+            let late = w.overdue(now);
+            let text = match (w.spec.is_reminder(), late) {
+                (true, _) => format!("Reminder at {}: {}", clock(w.next_ms), w.spec.label),
+                (false, true) => format!("Watching: {} · no check lately, may be stuck", w.spec.label),
+                (false, false) => format!("Watching: {}", w.spec.label),
+            };
+            let (ic, color) = if late { ("triangle-alert", t::warn()) } else if w.spec.is_reminder() { ("bell", t::accent()) } else { ("eye", t::accent()) };
+            let id = w.id.clone();
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon(ic, 12., color))
+                    .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(text))
+                    .child(
+                        sans(11.)
+                            .id(("watch-cancel", i))
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(t::border())
+                            .text_color(t::fg2())
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(t::fg()))
+                            .child("Cancel")
+                            .on_click(cx.listener(move |this, _, _, cx| this.stop_watch(&id, cx))),
+                    ),
+            );
+        }
+        Some(col.into_any_element())
     }
 
     pub(super) fn stop_watch(&mut self, id: &str, cx: &mut Context<Self>) {

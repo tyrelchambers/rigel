@@ -10,11 +10,11 @@
 use serde_json::Value;
 
 use super::agents::{self, OPENCODE_EFFORTS, UserConfig};
-use super::bridge::{AgentEvent, Turn, TurnOpts, clip, path_with, stream_process};
+use super::bridge::{AgentEvent, Turn, TurnOpts, agent_env, clip, stream_process};
 use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts, run_dir: &str) -> Vec<String> {
-    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts, false));
+    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts));
     let mut argv: Vec<String> = ["opencode", "run", "--format", "json", "--thinking", "--dir", run_dir].map(String::from).into();
     if let Some(m) = opts.model.as_deref().filter(|m| !m.is_empty() && !agents::is_claude_model(m)) {
         argv.extend(["-m".into(), m.into()]);
@@ -79,12 +79,7 @@ pub(super) fn run(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn:
         Ok(d) => d,
         Err(e) => return turn.agent_error(&e, emit),
     };
-    let mut env = Vec::new();
-    if let Some(ctx) = &opts.context {
-        env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
-    }
-    env.extend(agents::auth_env("opencode", config));
-    env.push(("PATH".into(), path_with(&guard_bin)));
+    let env = agent_env("opencode", opts, config, Some(&guard_bin));
     let argv = build_args(prompt_text, opts, &run_dir.to_string_lossy());
     stream_process(&argv, &env, None, turn, &mut map_event, emit);
     if !turn.is_stopped() {
@@ -103,7 +98,7 @@ mod tests {
         let a = build_args("list pods", &TurnOpts { context: Some("prod".into()), ..Default::default() }, "/tmp/run");
         assert_eq!(&a[..7], ["opencode", "run", "--format", "json", "--thinking", "--dir", "/tmp/run"]);
         assert_eq!(a.len(), 8);
-        assert!(a[7].starts_with(&prompt::system_prompt(Some("prod"), &[], &[], false)) && a[7].ends_with("# User request\nlist pods"));
+        assert!(a[7].starts_with(&prompt::system_prompt(Some("prod"), &[], &[])) && a[7].ends_with("# User request\nlist pods"));
         let a = build_args("hi", &TurnOpts { model: Some("anthropic/claude-x".into()), ..Default::default() }, "/d");
         assert!(a.windows(2).any(|w| w[0] == "-m" && w[1] == "anthropic/claude-x"));
         assert!(!build_args("hi", &TurnOpts { model: Some("sonnet".into()), ..Default::default() }, "/d").iter().any(|x| x == "-m"));

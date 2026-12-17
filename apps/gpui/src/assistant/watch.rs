@@ -407,7 +407,100 @@ pub fn report_prompt(w: &Watch, local_time: &dyn Fn(u64) -> String) -> String {
 
 /// Sent once, automatically, after a reply that promised to watch but wrote
 /// no ```watch block.
-pub const NUDGE_PROMPT: &str = "[Rigel] Your last reply says you're watching or will report back, but it has no ```watch block, so nothing is watching: your turn has ended. Add the watch block now (a status check, or a reminder with a note to yourself) without repeating the rest of your answer, or say plainly that you won't be watching.";
+pub const NUDGE_PROMPT: &str = "[Rigel] Your last reply says you're watching or will report back, but you didn't start a watch, so nothing is watching: your turn has ended. Run `rigel watch` (a status check) or `rigel remind` (a note to yourself at a time) now, without repeating the rest of your answer, or say plainly that you won't be watching.";
+
+/// Watches handed over by `rigel watch` / `rigel remind` (through the
+/// single-instance socket), waiting for the chat to pick them up:
+/// `{"conversation", "context", "spec"}`.
+pub static INBOX: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+
+const CLI_USAGE: &str = "usage:
+  rigel watch --label <text> --check '<read-only command>' --done <value>... [--failed <value>...] [--every <seconds>] [--timeout <minutes>]
+  rigel remind (--in <minutes>|--at HH:MM) --note '<what to do then>' [--label <text>]";
+
+/// `rigel watch …` / `rigel remind …` (run by the agent through its shell):
+/// validate the watch, hand it to the running app for this conversation, and
+/// say what started. Exit 0 when it started, 1 with the reason when not.
+pub fn run_cli(args: &[String]) -> i32 {
+    match cli_watch(args) {
+        Ok(msg) => {
+            println!("{msg}");
+            0
+        }
+        Err(e) => {
+            eprintln!("rigel: {e}");
+            1
+        }
+    }
+}
+
+fn cli_watch(args: &[String]) -> Result<String, String> {
+    let (sub, rest) = args.split_first().ok_or(CLI_USAGE)?;
+    // Each flag with the values after it, up to the next flag.
+    let mut flags: std::collections::HashMap<&str, Vec<String>> = std::collections::HashMap::new();
+    let mut cur: Option<&str> = None;
+    for a in rest {
+        if let Some(name) = a.strip_prefix("--") {
+            cur = Some(name);
+            flags.entry(name).or_default();
+        } else {
+            let name = cur.ok_or_else(|| format!("unexpected `{a}`\n{CLI_USAGE}"))?;
+            flags.entry(name).or_default().push(a.clone());
+        }
+    }
+    let one = |name: &str| flags.get(name).map(|v| v.join(" ")).filter(|v| !v.trim().is_empty());
+    let num = |name: &str| -> Result<Option<u64>, String> {
+        one(name).map(|v| v.trim_end_matches(['m', 's']).parse::<u64>().map_err(|_| format!("--{name} needs a number, got `{v}`"))).transpose()
+    };
+    let j = match sub.as_str() {
+        "watch" => {
+            let check = one("check").ok_or(format!("--check is required: the read-only command whose output says the status\n{CLI_USAGE}"))?;
+            if flags.get("done").is_none_or(|d| d.is_empty()) {
+                return Err(format!("--done is required: the output(s) that mean it finished\n{CLI_USAGE}"));
+            }
+            serde_json::json!({
+                "label": one("label").ok_or(format!("--label is required\n{CLI_USAGE}"))?,
+                "command": check,
+                "done": flags.get("done").cloned().unwrap_or_default(),
+                "failed": flags.get("failed").cloned().unwrap_or_default(),
+                "everySeconds": num("every")?,
+                "timeoutMinutes": num("timeout")?,
+            })
+        }
+        "remind" => {
+            let note = one("note").ok_or(format!("--note is required: what to do when it's due\n{CLI_USAGE}"))?;
+            let at = one("at");
+            if at.as_deref().is_some_and(|a| parse_hhmm(a).is_none()) {
+                return Err("--at needs a local time as HH:MM".into());
+            }
+            let in_minutes = num("in")?;
+            if at.is_none() && in_minutes.is_none() {
+                return Err(format!("say when with --in <minutes> or --at HH:MM\n{CLI_USAGE}"));
+            }
+            serde_json::json!({
+                "label": one("label").unwrap_or_else(|| short(&note)),
+                "note": note,
+                "inMinutes": in_minutes,
+                "at": at,
+            })
+        }
+        _ => return Err(CLI_USAGE.into()),
+    };
+    let spec = Spec::from_json(&j).ok_or(CLI_USAGE)?;
+    let context = std::env::var("RIGEL_CONTEXT").ok().filter(|c| !c.is_empty());
+    check_allowed(&spec, context.as_deref()).map_err(|e| format!("not started: {e}"))?;
+    let conversation = std::env::var("RIGEL_CONVERSATION_ID").ok().filter(|c| !c.is_empty()).ok_or("not started: this command only works inside a Rigel chat")?;
+    let msg = serde_json::json!({"conversation": conversation, "context": context, "spec": spec});
+    crate::single_instance::send(&format!("watch {msg}")).map_err(|e| format!("not started: couldn't reach Rigel ({e})"))?;
+    Ok(if spec.is_reminder() {
+        format!("Reminder set: {}. Rigel will wake you in this chat when it's due; end your reply now.", spec.label)
+    } else {
+        format!(
+            "Watch started: {}. Rigel checks every {}s for up to {} min and wakes you in this chat when it ends; end your reply now.",
+            spec.label, spec.every_seconds, spec.timeout_minutes
+        )
+    })
+}
 
 /// Best-effort desktop notification.
 pub fn os_notify(title: &str, body: &str) {

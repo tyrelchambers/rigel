@@ -7,11 +7,11 @@
 use serde_json::Value;
 
 use super::agents::{self, UserConfig};
-use super::bridge::{AgentEvent, Turn, TurnOpts, clip, js_string, path_with, stream_process};
+use super::bridge::{AgentEvent, Turn, TurnOpts, agent_env, clip, js_string, stream_process};
 use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
-    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts, false));
+    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts));
     let mut argv: Vec<String> = vec!["gemini".into(), "-p".into(), full_prompt];
     argv.extend(["-o", "stream-json", "--approval-mode", "yolo"].map(String::from));
     if let Some(m) = opts.model.as_deref().filter(|m| !m.is_empty() && !agents::is_claude_model(m)) {
@@ -65,12 +65,7 @@ pub(super) fn run(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn:
     match guard::provision_guard_bin(&opts.ssh_hosts) {
         Err(e) => turn.agent_error(&e, emit),
         Ok(guard_bin) => {
-            let mut env = Vec::new();
-            if let Some(ctx) = &opts.context {
-                env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
-            }
-            env.extend(agents::auth_env("gemini", config));
-            env.push(("PATH".into(), path_with(&guard_bin)));
+            let env = agent_env("gemini", opts, config, Some(&guard_bin));
             stream_process(&build_args(prompt_text, opts), &env, Some(&workspace), turn, &mut map_event, emit);
             let _ = std::fs::remove_dir_all(&guard_bin);
         }
@@ -89,7 +84,7 @@ mod tests {
         assert_eq!(a[0], "gemini");
         assert_eq!(a[1], "-p");
         assert_eq!(&a[3..], ["-o", "stream-json", "--approval-mode", "yolo"]);
-        assert!(a[2].starts_with(&prompt::system_prompt(Some("prod"), &[], &[], false)) && a[2].ends_with("# User request\nlist pods"));
+        assert!(a[2].starts_with(&prompt::system_prompt(Some("prod"), &[], &[])) && a[2].ends_with("# User request\nlist pods"));
         let a = build_args("hi", &TurnOpts { model: Some("gemini-3-pro".into()), ..Default::default() });
         assert!(a.windows(2).any(|w| w[0] == "-m" && w[1] == "gemini-3-pro"));
         assert!(!build_args("hi", &TurnOpts { model: Some("opus".into()), ..Default::default() }).iter().any(|x| x == "-m"));
