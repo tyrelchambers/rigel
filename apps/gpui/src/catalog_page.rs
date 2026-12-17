@@ -95,6 +95,9 @@ pub struct Install {
     pub version: Option<String>,
     #[serde(default)]
     pub secrets: Option<Vec<SecretSpec>>,
+    /// How this app upgrades (packages/catalog/src/types.ts `AppUpgrade`).
+    #[serde(default)]
+    pub upgrade: Option<crate::catalog_upgrade::Upgrade>,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -814,6 +817,8 @@ pub struct Catalog {
     tick: bool,
     /// Update checks by updateKey: (started, result; None while checking).
     updates: HashMap<String, (Instant, Option<UpdateResult>)>,
+    /// Upstream release notes for an available update, by target key.
+    release_notes: HashMap<String, crate::catalog_upgrade::ReleaseNotes>,
     /// Images the user just updated: shown as current with no re-check.
     updated_images: HashSet<String>,
     /// app id → the image its [Update] moves it to, until the watch shows it.
@@ -846,6 +851,7 @@ impl Catalog {
             grid_w: Rc::new(Cell::new(0.)),
             tick: false,
             updates: HashMap::new(),
+            release_notes: HashMap::new(),
             updated_images: HashSet::new(),
             pending_updates: HashMap::new(),
             targets: None,
@@ -1416,14 +1422,29 @@ impl Catalog {
             self.updates.insert(key.clone(), (Instant::now(), None));
             let ctx = context.clone();
             let task = cx.background_spawn(async move {
-                match &t.via {
+                let r = match &t.via {
                     Via::Helm(h) => cu::check_chart(h, &ctx),
                     _ => cu::check_image(&t.image, t.running_digest.as_deref()),
-                }
+                };
+                // The releases between running and target, for the confirm sheet.
+                // Image updates only: a chart's version isn't the app's release tag.
+                let notes = match (&t.via, r.update_available, &r.current_tag, &r.latest) {
+                    (Via::Image, true, Some(cur), Some(latest)) => catalog()
+                        .iter()
+                        .find(|a| a.id == t.app_id)
+                        .and_then(|a| a.repo_url.as_deref())
+                        .and_then(|url| crate::catalog_upgrade::fetch_release_notes(url, cur, latest)),
+                    _ => None,
+                };
+                (r, notes)
             });
             cx.spawn(async move |this, cx| {
-                let r = task.await;
+                let (r, notes) = task.await;
                 let _ = this.update(cx, |this, cx| {
+                    match notes {
+                        Some(n) => this.release_notes.insert(key.clone(), n),
+                        None => this.release_notes.remove(&key),
+                    };
                     this.updates.insert(key, (Instant::now(), Some(r)));
                     cx.notify();
                 });
@@ -1449,15 +1470,19 @@ impl Catalog {
     /// onUpdate: a chart upgrade for Helm installs, else a setImage; both
     /// through the confirm sheet with the exact command.
     fn start_update(&mut self, t: &Target, latest: &str, cx: &mut Context<Self>) {
+        let current = self.updates.get(&t.key()).and_then(|(_, r)| r.as_ref()).and_then(|r| r.current_tag.clone());
+        // The app's own upgrade rules replace the generic major-version warning.
+        let upgrade = catalog().iter().find(|a| a.id == t.app_id).and_then(|a| a.install.as_ref()).and_then(|i| i.upgrade.as_ref());
+        let notes = self.release_notes.get(&t.key()).cloned();
+        let rules = |container: Option<&str>| upgrade.map(|u| crate::catalog_upgrade::notice(u, current.as_deref(), latest, container, notes.as_ref()));
         let action = match &t.via {
             Via::Helm(h) => {
-                let current = self.updates.get(&t.key()).and_then(|(_, r)| r.as_ref()).and_then(|r| r.current_tag.clone());
                 Action {
                     label: Some(format!("Upgrade {} chart to {latest}", t.app_id)),
                     name: Some(h.release.clone()),
                     namespace: Some(h.namespace.clone()),
                     helm_chart: Some((h.repo_url.clone(), h.chart.clone(), latest.to_string())),
-                    notice: current.and_then(|c| cu::major_upgrade_warning(&format!("chart:{c}"), latest)),
+                    notice: rules(None).or_else(|| current.as_ref().and_then(|c| cu::major_upgrade_warning(&format!("chart:{c}"), latest))),
                     ..Action::new("ui:helmUpgrade")
                 }
             }
@@ -1471,7 +1496,7 @@ impl Catalog {
                     resource_kind: Some(t.workload_kind.to_string()),
                     container: Some(t.container.clone()),
                     image: Some(image),
-                    notice: cu::major_upgrade_warning(&t.image, latest),
+                    notice: rules(Some(&t.container)).or_else(|| cu::major_upgrade_warning(&t.image, latest)),
                     ..Action::new("setImage")
                 }
             }

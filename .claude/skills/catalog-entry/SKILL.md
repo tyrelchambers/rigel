@@ -1,6 +1,6 @@
 ---
 name: catalog-entry
-description: Use when adding a new app to the Rigel catalog (catalog.json) or auditing existing entries for install accuracy. Dispatches research subagents (general-info, system-requirements, install-method, render) and verifies install correctness against live tooling (helm/docker/kubectl) via scripts/verify-catalog-entry.sh before writing. Triggers on "add <app> to the catalog", "audit the catalog", "verify <app>'s install instructions".
+description: Use when adding a new app to the Rigel catalog (catalog.json) or auditing existing entries for install accuracy. Dispatches research subagents (general-info, system-requirements, install-method, upgrade-path, render) and verifies install correctness against live tooling (helm/docker/kubectl) via scripts/verify-catalog-entry.sh before writing. Triggers on "add <app> to the catalog", "audit the catalog", "verify <app>'s install instructions".
 ---
 
 # Catalog Entry — research, verify, write
@@ -32,7 +32,7 @@ client-side dry-run and reports what it skipped).
 ## Pipeline (the `add` flow; `audit` reuses it on failure)
 
 ### 1. Research — dispatch in parallel (Agent tool, structured output)
-Run these three concurrently in one message. Each returns JSON only.
+Run these four concurrently in one message. Each returns JSON only.
 
 - **general-info** → `name`, `tagline` (≤ ~60 chars), `description` (2–3 sentences),
   `category` (EXACTLY one of: `database`, `observability`, `productivity`, `dev-tools`,
@@ -47,13 +47,29 @@ Run these three concurrently in one message. Each returns JSON only.
   - helm: `repoName`, `repoURL`, `chart`, `version` (only if pinning).
   - manifest: workload shape (images, ports, env, secrets, PVCs) AND, for each image, what
     it believes the `Entrypoint`/`Cmd` are. (Re-checked by the harness regardless.)
+- **upgrade-path** → the `install.upgrade` block (`AppUpgrade` in `types.ts`), from the
+  app's OFFICIAL upgrade docs, release notes and changelog, with source URLs. Durable rules
+  only, never notes about one specific release jump (those come from release notes live at
+  update time):
+  - `strategy`: `image` (migrations run on start), `image+job` (a migrate Job or command
+    must run), `stepped` (versions can't be skipped), `helm` (Helm apps), `manual` (hand
+    steps such as a dependency upgrade first or env changes).
+  - `lockstep`: image repos that must always share a tag (server + worker, frontend +
+    backend). `steps`: `each-major`, `each-minor`, or explicit stop versions.
+  - `jobs` (the manifest Job's `app.kubernetes.io/component`, `before`/`after` the roll)
+    and/or `commands` (verbatim command or API call to run).
+  - `backup` (`required`/`recommended`), `reversible: false` when migrations can't be
+    undone by rolling back the tag, `deps` (bundled dependency minimums), `breaking` (only
+    rules release notes don't make clear, keyed by version), `notes` (2–3 plain
+    sentences), `docsURL` (upstream upgrade page), `verified` (today, YYYY-MM-DD).
 
 ### 2. Synthesize the draft entry (you, the main agent)
 Merge the three results into a `CatalogApp` object matching the schema in
 `packages/catalog/src/types.ts`:
 `id, name, tagline, description, category, iconSystemName, docsURL, repoURL, homepageURL,
 tags, matchImages, requirements{cpuRequest,cpuLimit,memoryRequest,memoryLimit,storageGiB},
-persistence, exposesIngress, notes, installPromptTemplate, install?`.
+persistence, exposesIngress, notes, installPromptTemplate, install?` (with
+`install.upgrade` from the upgrade-path agent).
 
 Author `installPromptTemplate` in the house style already in `catalog.json` (sections:
 App / Target / Conventions / Output). Use these template variables (the wizard substitutes
@@ -86,6 +102,9 @@ Sample vars: `instance=acme`, `namespace=default`, `hostname=acme.example.com`,
   - `verify-catalog-entry.sh helm-render --repo-name N --repo-url U --chart C [--version V] --values <rendered.yaml> --namespace default`
 - **manifest app:**
   - `verify-catalog-entry.sh manifest-validate --file <rendered.yaml> --namespace default`
+- **both — upgrade rules:**
+  - `verify-catalog-entry.sh upgrade --id <id>` once the entry is written (validates the
+    block: strategy, lockstep images and Jobs exist in the manifest, docs URL, date).
 - **both — image + entrypoint capture:**
   - `verify-catalog-entry.sh image <img> [<img> ...]` for every image in the rendered YAML
     (and `matchImages`). This proves the images exist and prints their `Entrypoint`/`Cmd`.
@@ -102,8 +121,11 @@ schema.
 - **All checks pass →** insert the entry into `catalog.json` with a SURGICAL string insert
   that preserves the file's existing formatting (do NOT `json.load`/`json.dump` the whole
   file — that reformats unrelated entries; insert the new object text before the closing
-  `]`). Then run `pnpm --filter @rigel/catalog test` to confirm the bundled catalog
-  still decodes. Report what each check returned.
+  `]`). Regenerate the upgrade docs with
+  `bun run packages/catalog/src/generateUpgradeDocs.ts` (docs/catalog/upgrades.md). Then run
+  `pnpm --filter @rigel/catalog test` to confirm the bundled catalog still decodes, every
+  entry has a valid upgrade block, and the upgrade docs are in sync. Report what each check
+  returned.
 - **Any check fails →** re-dispatch ONLY the relevant research agent with the failure text
   as feedback (e.g. "helm show chart failed: chart not found" → install-method;
   "entrypoint lint: command[0]=server but Entrypoint is dumb-init -- ak" → install-method +
@@ -142,7 +164,14 @@ in-app install never re-runs an LLM or scrapes generated YAML. So **persist** th
 ## Audit flow
 
 For each target entry: run install-method (light, against the current entry) + render +
-harness. If it verifies, mark ✓ and move on. If it fails, run the full pipeline to produce a
+harness. Also re-run **upgrade-path** against the entry's current pin and update
+`install.upgrade` (and its `verified` date) when anything changed, then regenerate the
+upgrade docs.
+
+**Re-pinning an image or chart** (e.g. from the weekly catalog update check) is an audit:
+the upgrade-path agent reads the release notes between the old and new pin, the block is
+updated in the same change, and `verified` is bumped. The weekly check lists blocks not
+re-checked in 90 days. If it verifies, mark ✓ and move on. If it fails, run the full pipeline to produce a
 correction; auto-write if the correction verifies (✏️), else add to the report (⚠️ needs
 user). For `audit all`, iterate one app at a time and finish with a table:
 

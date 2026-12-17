@@ -32,6 +32,7 @@ mod catalog_page;
 mod channels;
 mod channels_page;
 mod catalog_updates;
+mod catalog_upgrade;
 mod chat;
 mod crash;
 mod action_toast;

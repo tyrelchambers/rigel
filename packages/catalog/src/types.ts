@@ -85,6 +85,67 @@ export interface SecretFieldSpec {
 export type InstallMode = "manifest" | "helm";
 
 /**
+ * How an installed app moves to a newer version. Only rules that rarely change
+ * live here; notes for a specific jump come from upstream release notes at
+ * update time. See docs/catalog/upgrades.md (generated from these blocks).
+ *
+ * - image: change the tag; migrations run on start.
+ * - image+job: change the tag and run a migrate step (`jobs` / `commands`).
+ * - stepped: hop through required versions (`steps`).
+ * - helm: `helm upgrade`, with chart-specific notes.
+ * - manual: needs hand steps; the updater links to the notes instead.
+ */
+export type UpgradeStrategy = "image" | "image+job" | "stepped" | "helm" | "manual";
+
+export interface UpgradeJob {
+  /** The manifest Job's `app.kubernetes.io/component` label (e.g. "migrate"). */
+  component: string;
+  /** Recreate it with the new tag before or after the workload rolls. */
+  when: "before" | "after";
+}
+
+export interface UpgradeCommand {
+  when: "before" | "after";
+  /** A command or API call to run, shown verbatim. */
+  run: string;
+}
+
+export interface UpgradeBreaking {
+  /** Version (image tag or chart version) the note applies from. */
+  at: string;
+  note: string;
+}
+
+export interface UpgradeDep {
+  /** Bundled dependency image repo (e.g. "postgres"). */
+  image: string;
+  minVersion?: string;
+  note?: string;
+}
+
+export interface AppUpgrade {
+  strategy: UpgradeStrategy;
+  /** Image repos that must always move to the same tag. */
+  lockstep?: string[];
+  /** Version stops: every major, every minor, or explicit versions to hop through. */
+  steps?: "each-major" | "each-minor" | string[];
+  jobs?: UpgradeJob[];
+  commands?: UpgradeCommand[];
+  backup?: "required" | "recommended";
+  /** false = rolling back the tag isn't enough; restore the backup. */
+  reversible?: boolean;
+  deps?: UpgradeDep[];
+  /** Notes release notes don't make clear, keyed by the version they start at. */
+  breaking?: UpgradeBreaking[];
+  /** The durable how-to, a few sentences. */
+  notes: string;
+  /** Upstream upgrade docs. */
+  docsURL: string;
+  /** YYYY-MM-DD this block was last checked against upstream. */
+  verified: string;
+}
+
+/**
  * How an app installs. Declared authoritatively by the catalog
  * (`CatalogApp.install`). Mirrors Swift `InstallDescriptor`.
  */
@@ -101,6 +162,8 @@ export interface InstallDescriptor {
   values?: string | null;
   /** Authoritative secret schema for the install. nil/empty ⇒ scan the artifact. */
   secrets?: SecretFieldSpec[] | null;
+  /** How this app upgrades. Absent ⇒ treated as a plain image swap. */
+  upgrade?: AppUpgrade | null;
 }
 
 /**

@@ -26,3 +26,10 @@ jobs:
       # bundled catalog.json, so bun runs it straight from source.
       - name: Check catalog images for newer versions
         run: bun run packages/catalog/src/checkCatalogUpdates.ts | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Upgrade rules (install.upgrade) not re-checked against upstream in 90
+      # days are listed in the summary; an invalid block fails the job. When
+      # a candidate update above is re-pinned, re-check that app's rules in
+      # the same PR (catalog-entry skill, audit flow).
+      - name: Check catalog upgrade rules
+        run: bun run packages/catalog/src/checkUpgradeRules.ts | tee -a "$GITHUB_STEP_SUMMARY"; exit ${PIPESTATUS[0]}
