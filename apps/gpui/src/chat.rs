@@ -334,6 +334,9 @@ pub struct ChatPane {
     watches: Vec<Watch>,
     watch_inflight: HashSet<String>,
     open_watch_checks: HashSet<String>,
+    /// The Watching rows list every chat's watches and reminders, not just
+    /// this one's (the "N watching" chips open it).
+    all_watches: bool,
     /// Where the running turn's messages start, to find its watch blocks.
     turn_start: usize,
     /// The automatic retry after a reply promised to watch but started no
@@ -437,6 +440,7 @@ impl ChatPane {
             watches: load_watches(),
             watch_inflight: HashSet::new(),
             open_watch_checks: HashSet::new(),
+            all_watches: false,
             turn_start: 0,
             watch_nudge: 0,
         };
@@ -1211,7 +1215,7 @@ impl ChatPane {
             .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
             .children(session.map(|s| mono(10.).text_color(t::fg3()).child(s)))
             .child(div().flex_1())
-            .children(self.watch_header_chip())
+            .children(self.watch_header_chip(cx))
             .child(icon_button("chat-copy", "copy", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.transcript()));
             })))

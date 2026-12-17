@@ -1250,6 +1250,7 @@ impl RigelApp {
                     .child(if late { format!("watching {n} · stalled") } else { format!("watching {n}") })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.chat_open = true;
+                        this.chat.update(cx, |c, cx| c.show_all_watches(true, cx));
                         cx.notify();
                     }))
             }))
