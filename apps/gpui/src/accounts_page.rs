@@ -446,7 +446,7 @@ impl Accounts {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(input_box(&self.gh_token, true, true).flex_1())
+                    .child(input_box(&self.gh_token, true, true, cx).flex_1())
                     .child(primary("gh-connect", if self.gh_busy { "Connecting…" } else { "Connect" }, enabled).on_click(cx.listener(|this, _, _, cx| this.connect_github(cx)))),
             )
             .children(self.gh_error.clone().map(|e| sans(12.).text_color(t::bad()).child(e)))
@@ -549,14 +549,14 @@ impl Accounts {
             .p(px(20.))
             .child(sans(12.).text_color(t::fg2()).child("Store registry pull credentials as a cluster Secret so installs pull authenticated."))
             .child(tabs)
-            .child(field("Registry", false, &s.registry, false, err(errors.registry)))
-            .child(field("Username", !create, &s.username, false, err(errors.username)));
+            .child(field("Registry", false, &s.registry, false, err(errors.registry), cx))
+            .child(field("Username", !create, &s.username, false, err(errors.username), cx));
         if create {
-            body = body.child(field("Access token", false, &s.password, true, err(errors.password)));
+            body = body.child(field("Access token", false, &s.password, true, err(errors.password), cx));
         }
         body = body
-            .child(field("Secret name", false, &s.secret_name, false, err(errors.secret_name)))
-            .child(field("Namespace", false, &s.namespace, false, err(errors.namespace)))
+            .child(field("Secret name", false, &s.secret_name, false, err(errors.secret_name), cx))
+            .child(field("Namespace", false, &s.namespace, false, err(errors.namespace), cx))
             .child(
                 div()
                     .id("acc-make-default")
@@ -719,8 +719,12 @@ fn checkbox(on: bool) -> gpui::Div {
         .when(on, |d| d.bg(t::accent()).child(icon("check", 11., t::inverse())))
 }
 
-fn input_box(e: &Entity<TextInput>, mono_font: bool, ok: bool) -> gpui::Div {
+fn input_box(e: &Entity<TextInput>, mono_font: bool, ok: bool, cx: &gpui::App) -> gpui::Div {
     div()
+        // The box takes the field's focus, so it can show it: an accent border
+        // while you're typing in it.
+        .track_focus(&gpui::Focusable::focus_handle(e.read(cx), cx))
+        .in_focus(|s| s.border_color(t::accent()))
         .flex()
         .items_center()
         .min_h(px(32.))
@@ -736,7 +740,7 @@ fn input_box(e: &Entity<TextInput>, mono_font: bool, ok: bool) -> gpui::Div {
         .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
 }
 
-fn field(label: &'static str, optional: bool, e: &Entity<TextInput>, _masked: bool, err: Option<&'static str>) -> gpui::Div {
+fn field(label: &'static str, optional: bool, e: &Entity<TextInput>, _masked: bool, err: Option<&'static str>, cx: &gpui::App) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -748,7 +752,7 @@ fn field(label: &'static str, optional: bool, e: &Entity<TextInput>, _masked: bo
                 .child(sans(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(label))
                 .when(optional, |d| d.child(sans(11.).text_color(t::fg3()).child("(optional)"))),
         )
-        .child(input_box(e, true, err.is_none()))
+        .child(input_box(e, true, err.is_none(), cx))
         .children(err.map(|m| sans(11.).text_color(t::bad()).child(m)))
 }
 

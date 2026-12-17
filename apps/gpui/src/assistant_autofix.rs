@@ -66,7 +66,7 @@ impl AssistantPage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(input_box(&self.tabs.max_prs, true))
+                    .child(input_box(&self.tabs.max_prs, true, cx))
                     .when(max_dirty, |d| d.child(ui::button("as-af-max-save", None, "Save").on_click(cx.listener(|this, _, _, cx| this.commit_max_prs(cx))))),
             );
 
@@ -303,7 +303,7 @@ impl AssistantPage {
             cx.notify();
         }));
         let title = dialog_title("git-branch", "Link to repo".into(), Some(format!("{dep} · creates a GitOps source")), close);
-        let field = |label: &'static str, e: &gpui::Entity<crate::input::TextInput>| div().flex().flex_col().flex_1().gap(px(8.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(label)).child(div().flex().child(input_box(e, true)));
+        let field = |label: &'static str, e: &gpui::Entity<crate::input::TextInput>| div().flex().flex_col().flex_1().gap(px(8.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(label)).child(div().flex().child(input_box(e, true, cx)));
         let mut body = div()
             .flex()
             .flex_col()

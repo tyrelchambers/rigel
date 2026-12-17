@@ -285,7 +285,7 @@ impl DeploymentDialogs {
                     .flex_col()
                     .gap(px(12.))
                     .child(description("Enter replica count (0–50)."))
-                    .child(input_box(input, false));
+                    .child(input_box(input, false, cx));
                 let footer = footer(cx, format!("Scale to {n}"), true);
                 frame("dep-scale", 448., format!("Scale {}", key.1), body.into_any_element(), footer, cx)
             }
@@ -299,7 +299,7 @@ impl DeploymentDialogs {
                     .flex_col()
                     .gap(px(4.))
                     .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Target namespace"))
-                    .child(div().font_family(t::MONO).child(input_box(input, true)));
+                    .child(div().font_family(t::MONO).child(input_box(input, true, cx)));
                 if !suggestions.is_empty() {
                     let mut row = div().flex().flex_wrap().gap(px(6.)).pt(px(4.));
                     for (i, n) in suggestions.into_iter().enumerate() {
@@ -358,7 +358,7 @@ impl DeploymentDialogs {
                     .items_center()
                     .gap(px(8.))
                     .child(sans(13.).w(px(96.)).text_color(t::fg2()).child("Replicas"))
-                    .child(div().w(px(96.)).child(input_box(&f.replicas, false))),
+                    .child(div().w(px(96.)).child(input_box(&f.replicas, false, cx))),
             );
         for (ci, c) in f.containers.iter().enumerate() {
             let mut card = div()
@@ -376,7 +376,7 @@ impl DeploymentDialogs {
                         .items_center()
                         .gap(px(8.))
                         .child(sans(12.).w(px(80.)).flex_none().text_color(t::fg2()).child("Image"))
-                        .child(div().flex_1().min_w(px(0.)).child(input_box(&c.image, true))),
+                        .child(div().flex_1().min_w(px(0.)).child(input_box(&c.image, true, cx))),
                 );
             let mut grid = div().flex().flex_wrap().gap(px(8.));
             for (ri, label) in RES_LABELS.iter().enumerate() {
@@ -387,7 +387,7 @@ impl DeploymentDialogs {
                         .gap(px(8.))
                         .w(gpui::relative(0.49))
                         .child(sans(12.).w(px(64.)).flex_none().text_color(t::fg2()).child(*label))
-                        .child(div().flex_1().min_w(px(0.)).child(input_box(&c.resources[ri], true))),
+                        .child(div().flex_1().min_w(px(0.)).child(input_box(&c.resources[ri], true, cx))),
                 );
             }
             card = card.child(grid);
@@ -395,7 +395,7 @@ impl DeploymentDialogs {
             let mut env = div().flex().flex_col().gap(px(6.)).child(cap("Environment"));
             let n = c.env.len();
             for (ei, (k, v)) in c.env.iter().enumerate() {
-                let mut key_row = div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w(px(0.)).child(input_box(k, true)));
+                let mut key_row = div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w(px(0.)).child(input_box(k, true, cx)));
                 if n > 1 {
                     key_row = key_row.child(ui::icon_button(SharedString::from(format!("dep-env-del-{ci}-{ei}")), "minus", 28., t::bad()).on_click(cx.listener(move |this, _, _, cx| {
                         this.with_edit(cx, |_, f, _| {
@@ -414,7 +414,7 @@ impl DeploymentDialogs {
                         .border_color(t::border())
                         .bg(t::white_a(0x05))
                         .child(key_row)
-                        .child(input_box(v, true)),
+                        .child(input_box(v, true, cx)),
                 );
             }
             env = env.child(div().flex().child(outline_button(SharedString::from(format!("dep-env-add-{ci}")), "plus", "Add key").on_click(cx.listener(move |this, _, _, cx| {
@@ -447,7 +447,7 @@ impl DeploymentDialogs {
                         .border_1()
                         .border_color(t::border())
                         .bg(t::white_a(0x05))
-                        .child(div().flex_1().min_w(px(120.)).child(input_box(&r.name, true)))
+                        .child(div().flex_1().min_w(px(120.)).child(input_box(&r.name, true, cx)))
                         .child(self.picker(f, Picker::Source(ci, ri), source_label.into(), source_choices, true, cx))
                         .child(self.picker(f, Picker::Resource(ci, ri), res_label, res_choices, true, cx))
                         .child(self.picker(f, Picker::Key(ci, ri), key_label, key_choices, !r.resource.is_empty(), cx))

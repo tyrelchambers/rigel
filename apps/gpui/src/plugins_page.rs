@@ -711,7 +711,7 @@ impl Plugins {
                 .flex_col()
                 .gap(px(5.))
                 .child(sans(12.).text_color(t::fg2()).child(f.label))
-                .children(s.texts.get(key).map(|e| crate::ui::input_box(e, f.ty == FieldType::Namespace)))
+                .children(s.texts.get(key).map(|e| crate::ui::input_box(e, f.ty == FieldType::Namespace, cx)))
                 .children(f.help.map(|h| sans(11.).text_color(t::fg3()).child(h)))
                 .into_any_element(),
         }

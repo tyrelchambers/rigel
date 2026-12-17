@@ -437,8 +437,12 @@ pub fn window_controls(window: &gpui::Window) -> Option<gpui::AnyElement> {
 
 /// A single text field's box (the app's one input style): a slightly
 /// recessed fill, a border, and the input inside.
-pub fn input_box(e: &gpui::Entity<crate::input::TextInput>, mono_font: bool) -> Div {
+pub fn input_box(e: &gpui::Entity<crate::input::TextInput>, mono_font: bool, cx: &gpui::App) -> Div {
     div()
+        // The box takes the field's focus, so it can show it: an accent border
+        // while you're typing in it.
+        .track_focus(&gpui::Focusable::focus_handle(e.read(cx), cx))
+        .in_focus(|s| s.border_color(t::accent()))
         .flex()
         .items_center()
         .min_h(px(32.))

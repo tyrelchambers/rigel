@@ -180,8 +180,12 @@ fn glyph(id: &str, size: f32) -> gpui::Div {
         .child(sans(size * 0.6).font_weight(FontWeight::BOLD).text_color(t::fg2()).child(id[..1].to_uppercase()))
 }
 
-pub(crate) fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
+pub(crate) fn input_box(e: &Entity<TextInput>, mono_font: bool, cx: &gpui::App) -> gpui::Div {
     div()
+        // The box takes the field's focus, so it can show it: an accent border
+        // while you're typing in it.
+        .track_focus(&gpui::Focusable::focus_handle(e.read(cx), cx))
+        .in_focus(|s| s.border_color(t::accent()))
         .flex()
         .flex_1()
         .min_w(px(0.))
@@ -567,7 +571,7 @@ impl AssistantPage {
                 .child(muted("Paste the token below.".into()).mt(px(4.)))
         };
         token = token
-            .child(div().flex().mt(px(8.)).child(input_box(&self.install_token, true)))
+            .child(div().flex().mt(px(8.)).child(input_box(&self.install_token, true, cx)))
             .child(sans(12.).mt(px(8.)).text_color(t::fg3()).child(format!("Stored as Secret {} in namespace {} — never shown again.", m::SECRET_NAME, if ns_text.is_empty() { "default" } else { &ns_text })));
 
         // 2. Configuration
@@ -578,7 +582,7 @@ impl AssistantPage {
             .min_w(px(0.))
             .items_center()
             .gap(px(4.))
-            .child(input_box(&self.install_ns, true))
+            .child(input_box(&self.install_ns, true, cx))
             .child(
                 div()
                     .flex()
@@ -643,7 +647,7 @@ impl AssistantPage {
             .flex_col()
             .gap(px(8.))
             .child(title("2. Configuration"))
-            .child(field("Image", 160., input_box(&self.install_image, true)))
+            .child(field("Image", 160., input_box(&self.install_image, true, cx)))
             .child(field("Install namespace", 160., ns_field));
         if ns_missing {
             config = config.child(sans(13.).text_color(t::warn()).child(format!("Namespace \"{ns_text}\" doesn't exist — you'll be asked to create it on Install.")));
@@ -727,7 +731,7 @@ impl AssistantPage {
 
         let mut grid = div().grid().grid_cols(2).gap(px(12.));
         for (i, (_, label)) in m::LIMIT_FIELDS.iter().enumerate() {
-            grid = grid.child(div().flex().flex_col().gap(px(4.)).child(sans(12.).text_color(t::fg3()).child(*label)).child(div().flex().child(input_box(&self.limit_inputs[i], true))));
+            grid = grid.child(div().flex().flex_col().gap(px(4.)).child(sans(12.).text_color(t::fg3()).child(*label)).child(div().flex().child(input_box(&self.limit_inputs[i], true, cx))));
         }
         let ns_sel = current.namespaces.clone();
         let ns_picker = div()
@@ -1057,7 +1061,7 @@ impl AssistantPage {
         let value = input.read(cx).text().trim().to_string();
         if !existing {
             body = body
-                .child(div().flex().child(input_box(&input, true)))
+                .child(div().flex().child(input_box(&input, true, cx)))
                 .child(sans(12.).text_color(t::fg3()).child("Stored as a Kubernetes Secret managed by Rigel. The value is never shown again after saving."));
         } else {
             let chosen = d.ns_secrets.iter().find(|(n, ..)| *n == secret).cloned();

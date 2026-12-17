@@ -992,7 +992,7 @@ impl ConfigEditors {
             .when(locked, |d| {
                 d.child(div().flex().items_center().gap(px(4.)).px(px(7.)).rounded_full().bg(t::white_a(0x0a)).child(icon("lock", 10., t::fg3())).child(mono(10.).text_color(t::fg3()).child("Preserved")))
             });
-        let value = if locked { locked_value(input.read(cx).text().to_string()) } else { input_box(input, true) };
+        let value = if locked { locked_value(input.read(cx).text().to_string()) } else { input_box(input, true, cx) };
         div().flex().flex_col().gap(px(7.)).flex_1().min_w(px(0.)).child(head).child(value)
     }
 
@@ -1043,7 +1043,7 @@ impl ConfigEditors {
                             .border_b_1()
                             .border_color(t::border())
                             .child(icon("grip-vertical", 14., t::fg3()))
-                            .child(div().w(px(180.)).flex_none().child(input_box(&r.key, true)))
+                            .child(div().w(px(180.)).flex_none().child(input_box(&r.key, true, cx)))
                             .child(if matches!(kind, ValueKind::Text) && lang != "text" { lang_badge(lang) } else { kind_badge(Some(kind)) })
                             .child(mono(11.).px(px(7.)).py(px(2.)).rounded(px(3.6)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(bytes.clone()))
                             .child(div().flex_1())
@@ -1060,7 +1060,7 @@ impl ConfigEditors {
                     )
                     .child(match &r.code {
                         Some((c, _)) => div().h(px(editor_h)).bg(t::sunken()).child(c.view().h_full()),
-                        None => div().p(px(8.)).bg(t::sunken()).child(input_box(&r.value, true)),
+                        None => div().p(px(8.)).bg(t::sunken()).child(input_box(&r.value, true, cx)),
                     })
                     .child(
                         div()
@@ -1115,7 +1115,7 @@ impl ConfigEditors {
             let key = r.key.read(cx).text().to_string();
             let key_locked = pinned.contains(&key.as_str());
             let can_remove = !fixed && !key_locked && n > 1;
-            let key_el = if key_locked { locked_value(key.clone()) } else { input_box(&r.key, true) };
+            let key_el = if key_locked { locked_value(key.clone()) } else { input_box(&r.key, true, cx) };
             let value_el = match r.binary {
                 Some(bytes) => div()
                     .flex()
@@ -1131,7 +1131,7 @@ impl ConfigEditors {
                     .child(mono(11.).text_color(t::fg3()).child(format!("<binary, {bytes} bytes>")))
                     .child(div().flex_1())
                     .child(sans(10.).text_color(t::fg3()).child("READ-ONLY")),
-                None => input_box(&r.value, true),
+                None => input_box(&r.value, true, cx),
             };
             // One line per pair: key = value, then remove.
             // Top-aligned, so a multi-line value grows down beside its key.
@@ -1158,7 +1158,7 @@ impl ConfigEditors {
         let Some(Editor { form: Form::Secret(e), .. }) = &self.editor else { return div().into_any_element() };
         let locked = e.edit.is_some();
         let label = |s: &'static str| sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(s);
-        let ident = |l: &'static str, i: &Entity<TextInput>| div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(label(l)).child(if locked { locked_value(i.read(cx).text().to_string()) } else { input_box(i, true) });
+        let ident = |l: &'static str, i: &Entity<TextInput>| div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(label(l)).child(if locked { locked_value(i.read(cx).text().to_string()) } else { input_box(i, true, cx) });
         let identity = div().flex().gap(px(12.)).child(ident("Name", &e.name)).child(ident("Namespace", &e.namespace));
         let mut ty = div().flex().flex_col().gap(px(6.)).child(label("Type"));
         if locked {
@@ -1198,7 +1198,7 @@ impl ConfigEditors {
                     .flex_col()
                     .gap(px(5.))
                     .child(div().flex().gap(px(4.)).child(label(l)).when(opt, |d| d.child(sans(12.).text_color(t::fg3()).child("(optional)"))))
-                    .child(input_box(i, true))
+                    .child(input_box(i, true, cx))
             };
             div()
                 .flex()
@@ -1248,7 +1248,7 @@ impl ConfigEditors {
             .gap(px(14.))
             .child(div().flex().flex_col().gap(px(7.)).flex_1().min_w(px(0.)).child(field_label("Name")).child(locked_value(e.name.clone())))
             .child(div().flex().flex_col().gap(px(7.)).flex_1().min_w(px(0.)).child(field_label("Namespace")).child(locked_value(e.namespace.clone())))
-            .child(div().flex().flex_col().gap(px(7.)).flex_1().min_w(px(0.)).child(field_label("Ingress class")).child(input_box(&e.class, true)));
+            .child(div().flex().flex_col().gap(px(7.)).flex_1().min_w(px(0.)).child(field_label("Ingress class")).child(input_box(&e.class, true, cx)));
 
         let n_rules = e.rules.len();
         let mut rules = div()
@@ -1269,7 +1269,7 @@ impl ConfigEditors {
                         .items_center()
                         .gap(px(10.))
                         .child(mono(10.).text_color(t::fg3()).px(px(7.)).py(px(2.)).rounded(px(3.6)).bg(t::white_a(0x0a)).child("HOST"))
-                        .child(div().flex_1().min_w(px(0.)).child(input_box(&r.host, true))),
+                        .child(div().flex_1().min_w(px(0.)).child(input_box(&r.host, true, cx))),
                 )
                 .when(n_rules > 1, |d| {
                     d.child(danger_button(SharedString::from(format!("ing-rule-del-{ri}")), Some("Remove")).on_click(cx.listener(move |this, _, _, cx| {
@@ -1294,7 +1294,7 @@ impl ConfigEditors {
                         .border_1()
                         .border_color(t::border())
                         .bg(t::elevated())
-                        .child(div().w(px(92.)).child(input_box(&p.path, true)))
+                        .child(div().w(px(92.)).child(input_box(&p.path, true, cx)))
                         .child(ui::select(SharedString::from(format!("ing-pt-{ri}-{pi}")), cl::PATH_TYPES[p.path_type], 160., 32.).on_click(cx.listener(move |this, _, _, cx| {
                             this.with_form(cx, |_, f, _| {
                                 if let Form::Ingress(e) = f {
@@ -1304,9 +1304,9 @@ impl ConfigEditors {
                             })
                         })))
                         .child(mono(13.).text_color(t::fg3()).child("→"))
-                        .child(div().flex().flex_1().min_w(px(120.)).items_center().gap(px(6.)).child(icon("server", 13., t::fg3())).child(div().flex_1().min_w(px(0.)).child(input_box(&p.service, true))))
+                        .child(div().flex().flex_1().min_w(px(120.)).items_center().gap(px(6.)).child(icon("server", 13., t::fg3())).child(div().flex_1().min_w(px(0.)).child(input_box(&p.service, true, cx))))
                         .child(mono(13.).text_color(t::fg3()).child(":"))
-                        .child(div().w(px(64.)).child(input_box(&p.port, true)))
+                        .child(div().w(px(64.)).child(input_box(&p.port, true, cx)))
                         .when(np > 1, |d| {
                             d.child(danger_button(SharedString::from(format!("ing-path-del-{ri}-{pi}")), None).on_click(cx.listener(move |this, _, _, cx| {
                                 this.with_form(cx, |_, f, _| {
@@ -1353,9 +1353,9 @@ impl ConfigEditors {
                     .border_1()
                     .border_color(t::border())
                     .bg(t::sunken())
-                    .child(div().flex_1().min_w(px(140.)).child(input_box(&x.hosts, true)))
+                    .child(div().flex_1().min_w(px(140.)).child(input_box(&x.hosts, true, cx)))
                     .child(mono(13.).text_color(t::fg3()).child("→"))
-                    .child(div().w(px(180.)).child(input_box(&x.secret, true)))
+                    .child(div().w(px(180.)).child(input_box(&x.secret, true, cx)))
                     .child(danger_button(SharedString::from(format!("ing-tls-del-{ti}")), None).on_click(cx.listener(move |this, _, _, cx| {
                         this.with_form(cx, |_, f, _| {
                             if let Form::Ingress(e) = f {

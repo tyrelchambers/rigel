@@ -823,7 +823,7 @@ impl ChannelsPage {
                                 div()
                                     .flex()
                                     .gap(px(8.))
-                                    .child(input_box(&self.recipients, false).flex_1())
+                                    .child(input_box(&self.recipients, false, cx).flex_1())
                                     .child(btn_outline("sig-rcpt-cancel", "Cancel", pend || !dirty).when(!pend && dirty, |b| {
                                         b.on_click(cx.listener(move |this, _, _, cx| {
                                             let v = this.recipients_seeded.clone();
@@ -898,7 +898,7 @@ impl ChannelsPage {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(input_box(&url, false).flex_1().min_w(px(200.)))
+            .child(input_box(&url, false, cx).flex_1().min_w(px(200.)))
             .child(btn_outline(SharedString::from(format!("{}-cancel", c.id())), "Cancel", pend || !dirty).when(!pend && dirty, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| {
                     let h = this.hook_mut(c);
@@ -1526,8 +1526,12 @@ fn error_banner(msg: &str) -> gpui::Div {
         .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::bad()).child(msg.to_string()))
 }
 
-fn input_box(input: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
+fn input_box(input: &Entity<TextInput>, mono_font: bool, cx: &gpui::App) -> gpui::Div {
     let d = div()
+        // The box takes the field's focus, so it can show it: an accent border
+        // while you're typing in it.
+        .track_focus(&gpui::Focusable::focus_handle(input.read(cx), cx))
+        .in_focus(|s| s.border_color(t::accent()))
         .flex()
         .items_center()
         .px(px(12.))

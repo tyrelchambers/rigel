@@ -291,7 +291,7 @@ impl AssistantPage {
                 div()
                     .flex()
                     .gap(px(12.))
-                    .child(field("Send time", div().flex().child(input_box(&self.tabs.digest_time, true)).into_any_element()).flex_1())
+                    .child(field("Send time", div().flex().child(input_box(&self.tabs.digest_time, true, cx)).into_any_element()).flex_1())
                     .child(field("Timezone", self.picker("digest-tz", tz.clone(), false, zones, &tz, |p, v| p.tabs.digest_tz = v, cx).into_any_element()).flex_1()),
             );
 
@@ -306,7 +306,7 @@ impl AssistantPage {
         }
         let mut covers = div().flex().flex_col().gap(px(8.)).child(caption("What it covers")).child(lookback);
         if st.digest_fixed {
-            covers = covers.child(div().flex().items_center().gap(px(8.)).pt(px(2.)).child(div().w(px(96.)).flex().child(input_box(&self.tabs.digest_hours, true))).child(sans(12.).text_color(t::fg3()).child("hours")));
+            covers = covers.child(div().flex().items_center().gap(px(8.)).pt(px(2.)).child(div().w(px(96.)).flex().child(input_box(&self.tabs.digest_hours, true, cx))).child(sans(12.).text_color(t::fg3()).child("hours")));
         }
 
         let st = &self.tabs;
@@ -397,7 +397,7 @@ impl AssistantPage {
             .gap(px(16.))
             .pt(px(10.))
             .child(sans(12.).line_height(px(18.)).text_color(t::fg3()).child("A short synopsis of overnight incidents, fixes, and current health, delivered on your schedule."))
-            .child(field("Label", div().flex().child(input_box(&self.tabs.digest_label, false)).into_any_element()))
+            .child(field("Label", div().flex().child(input_box(&self.tabs.digest_label, false, cx)).into_any_element()))
             .child(deliver)
             .child(schedule)
             .child(covers)
