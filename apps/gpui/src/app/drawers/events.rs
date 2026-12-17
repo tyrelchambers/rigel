@@ -162,8 +162,8 @@ impl RigelApp {
                         .cursor_pointer()
                         .hover(|d| d.bg(t::white_a(0x0f)))
                         .child(dot(rt.color(), rt.hollow()).size(px(6.)))
-                        .child(mono(11.).w(px(112.)).flex_none().truncate().font_weight(FontWeight::SEMIBOLD).child(r.reason.clone()))
-                        .child(sans(11.).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(ev::title(r)))
+                        .child(mono(11.).w(px(112.)).flex_none().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).child(r.reason.clone()))
+                        .child(sans(11.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(ev::title(r)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.select(Some(target.clone()));
                             cx.notify();

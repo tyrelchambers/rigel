@@ -86,7 +86,7 @@ pub(super) fn pill(id: impl Into<SharedString>, ic: &'static str, label: String,
         .cursor_pointer()
         .hover(|s| s.bg(t::white_a(0x17)))
         .child(icon(ic, 12., t::fg2()))
-        .child(mono(12.).font_weight(FontWeight::MEDIUM).truncate().child(label))
+        .child(mono(12.).font_weight(FontWeight::MEDIUM).min_w(px(0.)).child(label))
         .children(trailing.map(|i| icon(i, 12., t::fg2())))
 }
 
@@ -173,7 +173,7 @@ impl RigelApp {
                     .cursor_pointer()
                     .hover(|d| d.bg(t::white_a(0x0f)))
                     .child(dot(tone.color(), tone.hollow()).size(px(6.)))
-                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).flex_1().min_w(px(0.)).truncate().child(p.name.clone()))
+                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).flex_1().min_w(px(0.)).child(p.name.clone()))
                     .child(sans(11.).text_color(if *tone == Tone::Failing { t::bad() } else { t::fg2() }).child(p.status.clone()))
                     .child(mono(11.).text_color(t::fg3()).child(age(p.created)))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -227,7 +227,7 @@ impl RigelApp {
                             .child(
                                 mono(12.)
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
+                                    .min_w(px(0.))
                                     .when(missing, |d| d.text_color(t::fg2()).line_through())
                                     .child(r.name.clone()),
                             )
@@ -445,7 +445,7 @@ impl RigelApp {
                     .items_center()
                     .gap(px(10.))
                     .child(dot(sm.tone.color(), sm.tone.hollow()))
-                    .child(mono(16.).font_weight(FontWeight::BOLD).truncate().child(name.to_string()))
+                    .child(mono(16.).font_weight(FontWeight::BOLD).min_w(px(0.)).child(name.to_string()))
                     .when(!ns_label.is_empty(), |d| d.child(ns_pill(ns_label.to_string())))
                     .children(sm.status.as_ref().map(|s| chip(s, sm.tone)))
                     .child(div().flex_1())
@@ -572,7 +572,7 @@ impl RigelApp {
                         card_row(i)
                             .child(dot(tone.color(), tone.hollow()).size(px(6.)))
                             .child(sans(12.).font_weight(FontWeight::SEMIBOLD).w(px(112.)).flex_none().child(at.map_or("Not started".into(), lp::short_local)))
-                            .child(sans(12.).flex_1().min_w(px(0.)).truncate().text_color(if tone == Tone::Failing { t::bad() } else { t::fg2() }).child(text)),
+                            .child(sans(12.).flex_1().min_w(px(0.)).text_color(if tone == Tone::Failing { t::bad() } else { t::fg2() }).child(text)),
                     );
                 }
                 list
@@ -641,7 +641,7 @@ impl RigelApp {
                     let class = c["spec"]["storageClassName"].as_str();
                     list = list.child(
                         card_row(i)
-                            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(128.)).flex_none().truncate().child(c["metadata"]["name"].as_str().unwrap_or("—").to_string()))
+                            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(128.)).flex_none().min_w(px(0.)).child(c["metadata"]["name"].as_str().unwrap_or("—").to_string()))
                             .child(sans(12.).flex_1().text_color(t::fg2()).child(class.unwrap_or("Default storage class").to_string()))
                             .child(mono(12.).child(c["spec"]["resources"]["requests"]["storage"].as_str().unwrap_or("—").to_string())),
                     );
@@ -725,8 +725,8 @@ impl RigelApp {
                         .cursor_pointer()
                         .hover(|d| d.bg(t::white_a(0x0f)))
                         .child(dot(t::bad(), false).size(px(6.)))
-                        .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(144.)).flex_none().truncate().child(p.name.clone()))
-                        .child(sans(12.).flex_1().min_w(px(0.)).truncate().text_color(t::bad()).child(p.reason.clone()))
+                        .child(mono(12.).font_weight(FontWeight::SEMIBOLD).w(px(144.)).flex_none().min_w(px(0.)).child(p.name.clone()))
+                        .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::bad()).child(p.reason.clone()))
                         .child(icon("arrow-right", 12., t::fg3()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.go_to(kind, target.clone());
@@ -821,7 +821,7 @@ impl RigelApp {
                                 .cursor_pointer()
                                 .hover(|d| d.bg(t::white_a(0x0f)))
                                 .child(dot(sm.tone.color(), sm.tone.hollow()).size(px(6.)))
-                                .child(mono(12.).font_weight(FontWeight::SEMIBOLD).flex_shrink(1.).min_w(px(0.)).truncate().child(m.pod.clone()))
+                                .child(mono(12.).font_weight(FontWeight::SEMIBOLD).flex_shrink(1.).min_w(px(0.)).child(m.pod.clone()))
                                 .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).flex().justify_end().child(place))
                                 .child(icon("arrow-right", 12., t::fg3()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1008,7 +1008,7 @@ impl RigelApp {
                 .id(SharedString::from(format!("cert-step-{i}")))
                 .child(dot(tone.color(), tone.hollow()).size(px(6.)))
                 .child(sans(12.).font_weight(FontWeight::SEMIBOLD).w(px(128.)).flex_none().child(st.label))
-                .child(sans(12.).flex_1().min_w(px(0.)).truncate().text_color(t::fg2()).child(st.detail));
+                .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(st.detail));
             if let Some((kind, target)) = st.link {
                 let k = (ns.to_string(), target);
                 row = row

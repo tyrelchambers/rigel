@@ -120,7 +120,7 @@ impl RigelApp {
                                 div()
                                     .flex()
                                     .gap(px(6.))
-                                    .child(sans(11.).text_color(t::fg2()).truncate().child(text))
+                                    .child(sans(11.).text_color(t::fg2()).min_w(px(0.)).child(text))
                                     .when(running, |d| d.child(sans(11.).text_color(t::fg3()).child("(running)"))),
                             )
                             // Electron keeps helm's reason in a tooltip; show it, it's the useful part.
@@ -196,7 +196,7 @@ impl RigelApp {
                         .px(px(12.))
                         .py(px(9.))
                         .when(n > 0, |d| d.border_t_1().border_color(t::border_strong()))
-                        .child(sans(11.).text_color(t::fg2()).flex_1().truncate().child(other.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")))
+                        .child(sans(11.).text_color(t::fg2()).flex_1().min_w(px(0.)).child(other.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")))
                         .child(mono(11.).font_weight(FontWeight::SEMIBOLD).child(other.iter().map(|(_, c)| c).sum::<usize>().to_string())),
                 );
             }

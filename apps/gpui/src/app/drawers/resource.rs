@@ -68,7 +68,7 @@ impl RigelApp {
                         .border_color(t::border())
                         .bg(t::elevated())
                         .child(dot(panels::acme_color(panels::acme_group(st)), false).size(px(6.)))
-                        .child(mono(12.).flex_1().min_w(px(0.)).truncate().child(ck.1.clone()))
+                        .child(mono(12.).flex_1().min_w(px(0.)).child(ck.1.clone()))
                         .child(mono(11.).text_color(t::fg3()).child(panels::js(ch, &["spec", "type"]).to_string()))
                         .child(sans(11.).text_color(t::fg2()).child(if st.is_empty() { "—".to_string() } else { st.to_string() })),
                 );

@@ -168,9 +168,9 @@ impl RigelApp {
                         .rounded(px(6.))
                         .cursor_pointer()
                         .hover(|d| d.bg(t::white_a(0x0f)))
-                        .child(mono(11.).flex_1().min_w(px(0.)).truncate().font_weight(FontWeight::MEDIUM).child(p.name.clone()))
+                        .child(mono(11.).flex_1().min_w(px(0.)).font_weight(FontWeight::MEDIUM).child(p.name.clone()))
                         .children(m.map(|m| mono(11.).flex_none().text_color(t::fg2()).child(nd::format_bytes(m))))
-                        .child(sans(11.).w(px(96.)).flex_none().truncate().text_right().text_color(t::fg2()).child(p.namespace.clone()))
+                        .child(sans(11.).w(px(96.)).flex_none().min_w(px(0.)).text_right().text_color(t::fg2()).child(p.namespace.clone()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.navigate(Panel::Pods);
                             this.select(Some(target.clone()));

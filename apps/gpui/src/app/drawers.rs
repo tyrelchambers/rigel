@@ -148,7 +148,7 @@ impl RigelApp {
                             .items_center()
                             .gap(px(10.))
                             .child(dot(color, false))
-                            .child(mono(16.).font_weight(FontWeight::BOLD).truncate().child(key.1.clone()))
+                            .child(mono(16.).font_weight(FontWeight::BOLD).min_w(px(0.)).child(key.1.clone()))
                             .when(!key.0.is_empty(), |d| d.child(ns_pill(key.0.clone())))
                             .children(chip)
                             .child(div().flex_1())

@@ -100,7 +100,7 @@ impl RigelApp {
                             .flex_col()
                             .flex_1()
                             .min_w(px(0.))
-                            .child(mono(11.).font_weight(FontWeight::MEDIUM).truncate().child(name.to_string()))
+                            .child(mono(11.).font_weight(FontWeight::MEDIUM).min_w(px(0.)).child(name.to_string()))
                             .children(label.map(|l| sans(10.).text_color(tone.text()).child(l)))
                             .child(mono(10.).text_color(t::fg2()).child(c["image"].as_str().unwrap_or_default().to_string())),
                     )
