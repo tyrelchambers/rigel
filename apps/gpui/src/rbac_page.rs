@@ -958,7 +958,7 @@ impl RbacPage {
             .flex()
             .items_center()
             .gap(px(12.))
-            .h(px(46.))
+            .min_h(px(46.))
             .px(px(12.))
             .overflow_hidden()
             .rounded(px(6.))
@@ -976,8 +976,8 @@ impl RbacPage {
                     .flex_basis(px(0.))
                     .min_w(px(160.))
                     .overflow_hidden()
-                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).truncate().child(s.name.clone()))
-                    .children(a.summary.reason.clone().map(|r| sans(11.).truncate().text_color(tone.color()).child(r))),
+                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(s.name.clone()))
+                    .children(a.summary.reason.clone().map(|r| sans(11.).text_color(tone.color()).child(r))),
             )
             .when(a.summary.group == Power::Anything, |d| {
                 d.child(
@@ -1155,7 +1155,7 @@ impl RbacPage {
                             .items_center()
                             .gap(px(8.))
                             .child(ui::dot(tone.color(), tone == Tone::Inactive))
-                            .child(mono(15.).font_weight(FontWeight::BOLD).truncate().child(s.name.clone()))
+                            .child(mono(15.).font_weight(FontWeight::BOLD).child(s.name.clone()))
                             .child(ns_pill(chip_ns))
                             .children(a.summary.status.clone().map(|st| chip(st, tone.color())))
                             .child(div().flex_1())
@@ -1318,8 +1318,8 @@ impl RbacPage {
                             .flex()
                             .flex_col()
                             .min_w(px(0.))
-                            .child(mono(12.).font_weight(FontWeight::MEDIUM).truncate().child(r.name.clone()))
-                            .child(sans(11.).truncate().text_color(t::fg3()).child(if r.kind == "Role" { format!("Role · {}", r.namespace.clone().unwrap_or_default()) } else { "ClusterRole".into() })),
+                            .child(mono(12.).font_weight(FontWeight::MEDIUM).child(r.name.clone()))
+                            .child(sans(11.).text_color(t::fg3()).child(if r.kind == "Role" { format!("Role · {}", r.namespace.clone().unwrap_or_default()) } else { "ClusterRole".into() })),
                     )
                     .child(div().flex_1())
                     .when(r.dangerous, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(t::bad())))

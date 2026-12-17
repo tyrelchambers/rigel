@@ -683,7 +683,7 @@ impl RightSizing {
             .flex()
             .items_center()
             .gap(px(16.))
-            .h(px(48.))
+            .min_h(px(48.))
             .px(px(12.))
             .overflow_hidden()
             .rounded(px(6.))
@@ -701,8 +701,8 @@ impl RightSizing {
                     .flex_basis(px(0.))
                     .min_w(px(160.))
                     .overflow_hidden()
-                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).truncate().child(w.name.clone()))
-                    .children(sub.map(|s| sans(11.).truncate().text_color(if w.worst == Verdict::Ok { t::fg2() } else { color }).child(s))),
+                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(w.name.clone()))
+                    .children(sub.map(|s| sans(11.).text_color(if w.worst == Verdict::Ok { t::fg2() } else { color }).child(s))),
             )
             .when(!narrow, |d| {
                 d.child(change(true))
@@ -942,7 +942,7 @@ impl RightSizing {
                             .items_center()
                             .gap(px(8.))
                             .child(dot(color, false))
-                            .child(mono(15.).font_weight(FontWeight::BOLD).truncate().child(w.name.clone()))
+                            .child(mono(15.).font_weight(FontWeight::BOLD).child(w.name.clone()))
                             .children(status.clone().map(|st| chip(st, color)))
                             .child(ns_pill(w.namespace.clone()))
                             .child(div().flex_1())

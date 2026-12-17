@@ -9,7 +9,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Subscription, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba,
-    ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    ListAlignment, ListOffset, ListState, SharedString, Window, div, list, prelude::*, px,
 };
 
 pub(crate) mod cluster_rail;
@@ -150,7 +150,8 @@ pub struct RigelApp {
     counts: Vec<usize>,
     items: Vec<Item>,
     items_key: Option<(u64, Panel, String, Option<String>, Option<usize>, (usize, bool), bool, usize, u64)>,
-    list_scroll: UniformListScrollHandle,
+    /// Variable-height rows: long names and subtitles wrap instead of truncating.
+    list_state: ListState,
     cursor: Option<usize>,
 
     selected: Option<RowId>,
@@ -368,7 +369,7 @@ impl RigelApp {
             counts: Vec::new(),
             items: Vec::new(),
             items_key: None,
-            list_scroll: UniformListScrollHandle::new(),
+            list_state: ListState::new(0, ListAlignment::Top, px(400.)),
             cursor: None,
             selected: None,
             drawer_seq: 0,
@@ -416,6 +417,10 @@ impl RigelApp {
     fn collapsed_set(&mut self) -> &mut HashSet<usize> {
         let p = self.panel;
         self.collapsed.entry(p).or_insert_with(|| p.collapsed().iter().copied().collect())
+    }
+
+    pub(crate) fn scroll_list_top(&self) {
+        self.list_state.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
     }
 
     fn refresh_items(&mut self) {
@@ -510,6 +515,14 @@ impl RigelApp {
         }
         self.rows = rows;
         self.counts = counts;
+        // Rows can change height when their text changes, so remeasure; a count
+        // change re-lays the whole list.
+        let (old, new) = (self.list_state.item_count(), items.len());
+        if old != new {
+            self.list_state.splice(0..old, new);
+        } else {
+            self.list_state.remeasure_items(0..new);
+        }
         self.items = items;
         if let Some(c) = self.cursor {
             if c >= self.items.len() {
@@ -544,7 +557,7 @@ impl RigelApp {
         self.list_menu = None;
         self.launcher_open = false;
         self.ns_open = false;
-        self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.scroll_list_top();
         self.ensure_kinds();
     }
 
@@ -588,7 +601,7 @@ impl RigelApp {
             Some(p) => (p as isize + delta).clamp(0, rows.len() as isize - 1) as usize,
         };
         self.cursor = Some(rows[next]);
-        self.list_scroll.scroll_to_item(rows[next], ScrollStrategy::Nearest);
+        self.list_state.scroll_to_reveal_item(rows[next]);
         if self.selected.is_some() {
             self.select(self.row_at(rows[next]));
         }
@@ -1504,15 +1517,13 @@ impl RigelApp {
                 _ => crate::list_empty::empty_text(self.panel, filtered),
             })
         } else {
-            uniform_list(
-                "rows",
-                self.items.len(),
-                cx.processor(|this, range: std::ops::Range<usize>, w, cx| {
+            list(
+                self.list_state.clone(),
+                cx.processor(|this, ix: usize, w, cx| {
                     let avail = this.row_width(w);
-                    range.map(|ix| this.render_item(ix, avail, cx)).collect::<Vec<_>>()
+                    this.render_item(ix, avail, cx)
                 }),
             )
-            .track_scroll(&self.list_scroll)
             .flex_1()
             .pb(px(20.))
             .into_any_element()
@@ -1631,11 +1642,10 @@ impl RigelApp {
                     }));
                 div()
                     .id(("rw", ix))
-                    // uniform_list lays items out as roots: pin the width so a long
-                    // subtitle can't widen the row past the list.
+                    // Pin the width so a long subtitle wraps instead of widening the
+                    // row; the height grows with wrapped text.
                     .w_full()
-                    .w_full()
-                    .h(px(ITEM_H))
+                    .min_h(px(ITEM_H))
                     .flex()
                     .px(px(20.))
                     .child(
@@ -1688,13 +1698,13 @@ impl RigelApp {
                     .items_center()
                     .gap(px(8.))
                     .min_w(px(0.))
-                    .child(if self.panel == Panel::Events { sans(12.) } else { mono(12.) }.font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(v.name))
+                    .child(if self.panel == Panel::Events { sans(12.) } else { mono(12.) }.font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).child(v.name))
                     .children(badge),
             );
         if let Some((sub, c)) = v.sub {
-            name = name.child(sans(11.).text_color(c).truncate().child(sub));
+            name = name.child(sans(11.).text_color(c).child(sub));
         }
-        // Fixed-size row: a long subtitle truncates instead of pushing the columns right.
+        // A long name or subtitle wraps within the name column instead of pushing the columns right.
         let mut row = div().flex().flex_1().w_full().overflow_hidden().items_center().gap(px(16.)).min_w(px(0.)).child(dot(v.dot, v.hollow)).child(name).children(actions);
         for cell in cells {
             row = row.child(render_cell(cell));

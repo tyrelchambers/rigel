@@ -879,7 +879,7 @@ impl GitOps {
             .flex()
             .items_center()
             .gap(px(12.))
-            .h(px(48.))
+            .min_h(px(48.))
             .px(px(12.))
             .rounded(px(6.))
             .border_1()
@@ -896,8 +896,8 @@ impl GitOps {
                     .flex_basis(px(0.))
                     .min_w(px(160.))
                     .overflow_hidden()
-                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).truncate().child(item.name()))
-                    .children(summary.reason.clone().map(|r| sans(11.).truncate().text_color(if summary.tone == Tone::Inactive { t::fg2() } else { color }).child(r))),
+                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(item.name()))
+                    .children(summary.reason.clone().map(|r| sans(11.).text_color(if summary.tone == Tone::Inactive { t::fg2() } else { color }).child(r))),
             )
             .child(actions)
             .children(cols)
@@ -1462,7 +1462,7 @@ impl GitOps {
                     .when(!sel, |d| d.hover(|s| s.bg(t::white_a(0x0a))))
                     .cursor_pointer()
                     .child(icon("git-branch", 15., if sel { t::accent() } else { t::fg2() }))
-                    .child(sans(13.).font_weight(FontWeight::SEMIBOLD).truncate().child(w.name.clone()))
+                    .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(w.name.clone()))
                     .child(mono(12.).text_color(t::fg3()).child(w.namespace.clone()))
                     .child(div().flex_1())
                     .children(already.map(|a| mono(10.).text_color(t::fg3()).child(format!("re-point from {a}"))))
