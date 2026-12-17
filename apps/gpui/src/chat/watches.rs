@@ -129,7 +129,7 @@ impl ChatPane {
             if let Some(w) = self.watches.iter_mut().find(|w| w.id == id) {
                 w.end(WatchState::Done, "reminder due", now);
             }
-            self.watch_ended(&id);
+            self.watch_ended(&id, cx);
             self.save_watches();
         }
         let due: Vec<(String, String)> = self
@@ -149,7 +149,7 @@ impl ChatPane {
                     w.record(result, now_ms());
                     let ended = was_running && !w.running();
                     if ended {
-                        p.watch_ended(&id);
+                        p.watch_ended(&id, cx);
                     }
                     p.save_watches();
                     cx.notify();
@@ -181,7 +181,7 @@ impl ChatPane {
 
     /// A watch just ended on its own: a line in its conversation and a
     /// desktop notification.
-    fn watch_ended(&mut self, id: &str) {
+    fn watch_ended(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(w) = self.watches.iter().find(|w| w.id == id) else { return };
         let (text, title, body) = if w.spec.is_reminder() {
             (
@@ -192,7 +192,7 @@ impl ChatPane {
         } else {
             self.watch_end_text(w)
         };
-        watch::os_notify(&title, &body);
+        watch::os_notify(&w.id, &title, &body, cx);
         let mut m = make_message("system", text);
         m.notice = Some("watchEnded".into());
         if w.conversation_id == self.conversation_id {

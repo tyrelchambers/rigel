@@ -81,6 +81,32 @@ pub fn restart_count(raw: &Value) -> i64 {
     statuses(raw).iter().map(|c| c["restartCount"].as_i64().unwrap_or(0)).sum()
 }
 
+/// How long a restart keeps flagging a pod. restartCount never resets, so
+/// without this a pod that crashed weeks ago would warn forever.
+pub const RESTART_WINDOW_HOURS: i64 = 72;
+
+/// When a container last restarted: its lastState.terminated.finishedAt.
+pub fn last_restart(status: &Value) -> Option<DateTime<Utc>> {
+    let t = status["lastState"]["terminated"]["finishedAt"].as_str()?;
+    DateTime::parse_from_rfc3339(t).ok().map(|t| t.with_timezone(&Utc))
+}
+
+/// Whether a container's last termination ended within `RESTART_WINDOW_HOURS`
+/// (or we can't tell when it did).
+pub fn last_restart_recent(status: &Value, now: DateTime<Utc>) -> bool {
+    last_restart(status).is_none_or(|t| (now - t).num_hours() < RESTART_WINDOW_HOURS)
+}
+
+/// Whether a container's restarts still count: it has some, and the last one is recent.
+pub fn restarts_recent(status: &Value, now: DateTime<Utc>) -> bool {
+    status["restartCount"].as_i64().unwrap_or(0) > 0 && last_restart_recent(status, now)
+}
+
+/// Restarts summed over the containers whose last restart is still recent.
+pub fn recent_restart_count(raw: &Value, now: DateTime<Utc>) -> i64 {
+    statuses(raw).iter().filter(|c| restarts_recent(c, now)).map(|c| c["restartCount"].as_i64().unwrap_or(0)).sum()
+}
+
 fn cpu_now(p: &Pod) -> f32 {
     p.cpu.last().copied().unwrap_or(0.)
 }
@@ -131,7 +157,7 @@ pub fn row(store: &Store, key: &Key, now: DateTime<Utc>) -> Option<RowView> {
         cells.push(Cell::Metric { values: p.cpu.clone(), text: has.then(|| format!("{:.0}m", cpu_now(p)).into()), color: cpu_color() });
         cells.push(Cell::Metric { values: p.mem.clone(), text: has.then(|| format!("{:.0}Mi", mem_now(p)).into()), color: mem_color() });
     }
-    cells.push(Cell::Restarts(restart_count(&p.raw)));
+    cells.push(Cell::Restarts(restart_count(&p.raw), recent_restart_count(&p.raw, now) > 0));
     cells.push(Cell::Text { text: if p.node.is_empty() { "—".into() } else { p.node.clone().into() }, w: 96., color: t::fg2(), mono: false });
     cells.push(Cell::Text { text: compact_age(p.created, now).into(), w: 36., color: t::fg2(), mono: false });
     cells.push(Cell::Ns(if p.namespace.is_empty() { "default".into() } else { p.namespace.clone().into() }));
@@ -268,6 +294,13 @@ mod tests {
         let raw = json!({"status": {"containerStatuses": [{"ready": true, "restartCount": 2}, {"ready": false, "restartCount": 1}]}});
         assert_eq!(ready_text(&raw), "1/2");
         assert_eq!(restart_count(&raw), 3);
+        // No finishedAt: we can't tell when, so the restarts still count.
+        assert_eq!(recent_restart_count(&raw, Utc::now()), 3);
+        let old = json!({"status": {"containerStatuses": [
+            {"restartCount": 20, "lastState": {"terminated": {"finishedAt": "2020-01-01T00:00:00Z"}}},
+            {"restartCount": 2, "lastState": {"terminated": {"finishedAt": Utc::now().to_rfc3339()}}}]}});
+        assert_eq!(restart_count(&old), 22);
+        assert_eq!(recent_restart_count(&old, Utc::now()), 2);
         assert_eq!(ready_text(&json!({"status": {}})), "—");
     }
 

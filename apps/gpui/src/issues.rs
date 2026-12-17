@@ -361,10 +361,13 @@ fn image_pull(pod: &Value, _: &Input, _now: DateTime<Utc>) -> Option<Issue> {
     )
 }
 
-fn oom_killed(pod: &Value, _: &Input, _now: DateTime<Utc>) -> Option<Issue> {
-    let e = containers(pod)
-        .into_iter()
-        .find(|c| c.status["lastState"]["terminated"]["reason"] == "OOMKilled" || c.status["state"]["terminated"]["reason"] == "OOMKilled")?;
+fn oom_killed(pod: &Value, _: &Input, now: DateTime<Utc>) -> Option<Issue> {
+    // A past OOM kill stays in lastState until the next restart, so it only
+    // counts while it is recent.
+    let e = containers(pod).into_iter().find(|c| {
+        (c.status["lastState"]["terminated"]["reason"] == "OOMKilled" && crate::pods::last_restart_recent(c.status, now))
+            || c.status["state"]["terminated"]["reason"] == "OOMKilled"
+    })?;
     let subject = Subject::of("Pod", pod);
     let what = format!("{} was killed for using more memory than its limit allows.", container_label(&e, &subject));
     Some(
@@ -483,11 +486,13 @@ fn failed(pod: &Value, _: &Input, _now: DateTime<Utc>) -> Option<Issue> {
     )
 }
 
-fn restart_storm(pod: &Value, _: &Input, _now: DateTime<Utc>) -> Option<Issue> {
+fn restart_storm(pod: &Value, _: &Input, now: DateTime<Utc>) -> Option<Issue> {
     if pod["status"]["phase"] != "Running" {
         return None;
     }
-    let restarts: i64 = arr(&pod["status"]["containerStatuses"]).iter().map(|c| c["restartCount"].as_i64().unwrap_or(0)).sum();
+    // Only restarts that are still recent: restartCount never resets, so an
+    // old burst would otherwise flag the pod forever.
+    let restarts = crate::pods::recent_restart_count(pod, now);
     if restarts <= RESTART_STORM_THRESHOLD {
         return None;
     }
@@ -1400,6 +1405,20 @@ mod tests {
         let found = detect(&input(&[("pods", &pods)]), now());
         let rules: Vec<&str> = found.iter().map(|i| i.rule).collect();
         assert_eq!(rules, vec!["podEvicted", "restartStorm"]);
+    }
+
+    #[test]
+    fn old_restarts_and_oom_kills_age_out() {
+        let at = |h: i64| (now() - Duration::hours(h)).to_rfc3339();
+        let pod = |name: &str, h: i64, reason: &str| {
+            json!({"metadata": {"name": name, "namespace": "n"}, "status": {"phase": "Running", "containerStatuses": [
+                {"name": "c", "restartCount": 20, "lastState": {"terminated": {"reason": reason, "finishedAt": at(h)}}}]}})
+        };
+        let pods = [pod("fresh", 2, "Error"), pod("stale", 24 * 14, "Error"), pod("oom-fresh", 2, "OOMKilled"), pod("oom-stale", 24 * 14, "OOMKilled")];
+        let found = detect(&input(&[("pods", &pods)]), now());
+        let mut got: Vec<(&str, &str)> = found.iter().map(|i| (i.rule, i.subject.name.as_str())).collect();
+        got.sort();
+        assert_eq!(got, vec![("oomKilled", "oom-fresh"), ("restartStorm", "fresh")]);
     }
 
     #[test]
