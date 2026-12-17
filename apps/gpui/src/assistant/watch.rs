@@ -502,8 +502,19 @@ fn cli_watch(args: &[String]) -> Result<String, String> {
     })
 }
 
-/// Best-effort desktop notification.
-pub fn os_notify(title: &str, body: &str) {
+/// Best-effort desktop notification. From the macOS app bundle it goes through
+/// the app's own notification center (UNUserNotificationCenter), so it carries
+/// Rigel's name and icon; osascript would post it as Script Editor.
+pub fn os_notify(tag: &str, title: &str, body: &str, cx: &gpui::App) {
+    if cfg!(target_os = "macos") && in_app_bundle() {
+        cx.show_system_notification(gpui::SystemNotification {
+            tag: format!("rigel-watch-{tag}").into(),
+            title: title.to_string().into(),
+            body: body.to_string().into(),
+            actions: Vec::new(),
+        });
+        return;
+    }
     let (title, body) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {
         if cfg!(target_os = "macos") {
@@ -514,6 +525,12 @@ pub fn os_notify(title: &str, body: &str) {
             let _ = Command::new("notify-send").args(["-a", "Rigel", &title, &body]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
     });
+}
+
+/// True when running as `Something.app/Contents/MacOS/<exe>`; outside a bundle
+/// UserNotifications refuses to work (a bare `cargo run`).
+fn in_app_bundle() -> bool {
+    std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"))
 }
 
 #[cfg(test)]
