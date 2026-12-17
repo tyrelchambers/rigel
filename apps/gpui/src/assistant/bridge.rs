@@ -87,6 +87,8 @@ pub struct TurnOpts {
     /// SSH aliases enabled for chat (runAgent passes `enabledSshHosts()`);
     /// empty = no ssh access this turn.
     pub ssh_hosts: Vec<String>,
+    /// The chat conversation: Claude keeps one live process per conversation.
+    pub conversation: Option<String>,
 }
 
 /// A running turn. Dropping it does not stop it; call `stop`.
@@ -94,11 +96,18 @@ pub struct TurnOpts {
 pub struct Turn {
     child: Arc<Mutex<Option<Child>>>,
     stopped: Arc<AtomicBool>,
+    /// The conversation whose live process runs this turn: Stop interrupts it
+    /// instead of killing the process.
+    live: Arc<Mutex<Option<String>>>,
 }
 
 impl Turn {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
+        if let Some(conv) = self.live.lock().unwrap().as_deref() {
+            super::live::interrupt(conv);
+            return;
+        }
         if let Some(c) = self.child.lock().unwrap().as_mut() {
             let _ = c.kill();
         }
@@ -262,10 +271,26 @@ fn read_contexts(opts: &TurnOpts) -> Vec<String> {
 
 /// `buildClaudeArgs`.
 pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
+    let mut argv: Vec<String> = ["claude", "-p", prompt_text].map(String::from).into();
+    argv.extend(claude_flags(opts));
+    argv
+}
+
+/// The command line for a live process: prompts arrive on stdin, one JSON
+/// line per user turn, and the process stays up between turns.
+pub fn live_args(opts: &TurnOpts) -> Vec<String> {
+    let mut argv: Vec<String> = ["claude", "-p", "--input-format", "stream-json"].map(String::from).into();
+    argv.extend(claude_flags(opts));
+    argv
+}
+
+/// Everything after the prompt, shared by one-shot and live runs.
+fn claude_flags(opts: &TurnOpts) -> Vec<String> {
     let reads = read_contexts(opts);
-    let mut argv: Vec<String> = ["claude", "-p", prompt_text, "--output-format", "stream-json", "--verbose"].map(String::from).into();
+    let mut argv: Vec<String> = ["--output-format", "stream-json", "--verbose"].map(String::from).into();
     argv.push("--append-system-prompt".into());
-    argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts));
+    let live = if opts.conversation.is_some() { prompt::LIVE_TEXT } else { "" };
+    argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts) + live);
     argv.extend(["--disallowedTools".into(), "AskUserQuestion".into()]);
     // Claude Code's own schedulers and background waits die with this run or
     // stay invisible to Rigel; long waits go through a ```watch block instead.
@@ -373,7 +398,7 @@ fn result_error(ev: &Value) -> String {
 }
 
 /// `runClaude`. A `--resume` id the CLI can't find restarts once without it.
-fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Turn, emit: &mut dyn FnMut(AgentEvent)) {
+fn claude_env(opts: &TurnOpts, config: &UserConfig) -> (Vec<(String, String)>, Option<std::path::PathBuf>) {
     let mut env = Vec::new();
     if let Some(ctx) = &opts.context {
         env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
@@ -386,8 +411,36 @@ fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Tu
     if let Some(dir) = std::env::var("RIGEL_AUDIT_BIN_DIR").ok().filter(|d| !d.is_empty()) {
         env.push(("PATH".into(), path_with(Path::new(&dir))));
     }
-    let cwd = std::env::var("RIGEL_SKILLS_DIR").ok().filter(|d| !d.is_empty());
-    let cwd = cwd.as_deref().map(Path::new);
+    let cwd = std::env::var("RIGEL_SKILLS_DIR").ok().filter(|d| !d.is_empty()).map(std::path::PathBuf::from);
+    (env, cwd)
+}
+
+/// Whether Claude Code still has the transcript for `session` (a resume of a
+/// missing one fails at startup).
+fn session_exists(session: &str) -> bool {
+    let projects = crate::platform::home_dir().join(".claude").join("projects");
+    std::fs::read_dir(projects).into_iter().flatten().flatten().any(|d| d.path().join(format!("{session}.jsonl")).exists())
+}
+
+/// A Claude turn in the conversation's live process (see `live`).
+fn run_claude_live(conversation: &str, prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Turn, tx: &UnboundedSender<AgentEvent>) {
+    let (env, cwd) = claude_env(opts, config);
+    let mut opts = opts.clone();
+    if opts.session_id.as_deref().is_some_and(|s| !s.is_empty() && !session_exists(s)) {
+        let _ = tx.unbounded_send(AgentEvent::Text("_I couldn't pick up the earlier conversation, so this reply starts a new one without its history._".into()));
+        opts.session_id = None;
+    }
+    *turn.live.lock().unwrap() = Some(conversation.to_string());
+    let key = super::live::Key::of(&opts, &env);
+    if let Err(e) = super::live::turn(conversation, prompt_text, key, live_args(&opts), cwd, tx.clone()) {
+        let _ = tx.unbounded_send(AgentEvent::Error(e));
+    }
+}
+
+/// `runClaude`. A `--resume` id the CLI can't find restarts once without it.
+fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Turn, emit: &mut dyn FnMut(AgentEvent)) {
+    let (env, cwd) = claude_env(opts, config);
+    let cwd = cwd.as_deref();
 
     let resume_missing = Cell::new(false);
     let has_session = opts.session_id.as_deref().is_some_and(|s| !s.is_empty());
@@ -424,7 +477,7 @@ fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Tu
 /// arrive on `tx`; the turn always ends with `Done` or `Error` (a stream that
 /// ends without either is closed with `Done`).
 pub fn start(prompt_text: String, opts: TurnOpts, tx: UnboundedSender<AgentEvent>) -> Turn {
-    let turn = Turn { child: Arc::default(), stopped: Arc::default() };
+    let turn = Turn { child: Arc::default(), stopped: Arc::default(), live: Arc::default() };
     let t = turn.clone();
     thread::spawn(move || {
         let config = agents::read_user_config(opts.context.as_deref());
@@ -437,6 +490,11 @@ pub fn start(prompt_text: String, opts: TurnOpts, tx: UnboundedSender<AgentEvent
             let _ = tx.unbounded_send(e);
         };
         match agents::get_agent(&active) {
+            Some(a) if a.id == "claude" && opts.conversation.is_some() => {
+                let conv = opts.conversation.clone().unwrap_or_default();
+                run_claude_live(&conv, &prompt_text, &opts, &config, &t, &tx);
+                ended = true;
+            }
             Some(a) if a.id == "claude" => run_claude(&prompt_text, &opts, &config, &t, &mut emit),
             Some(a) if a.id == "codex" => codex::run(&prompt_text, &opts, &config, &t, &mut emit),
             Some(a) if a.id == "gemini" => gemini::run(&prompt_text, &opts, &config, &t, &mut emit),
@@ -530,7 +588,7 @@ mod tests {
 
     #[cfg(unix)]
     fn run_sh(script: &str, stop_first: bool) -> Vec<AgentEvent> {
-        let turn = Turn { child: Arc::default(), stopped: Arc::default() };
+        let turn = Turn { child: Arc::default(), stopped: Arc::default(), live: Arc::default() };
         if stop_first {
             turn.stop();
         }
@@ -561,7 +619,7 @@ mod tests {
         assert!(t.elapsed().as_secs() < 10);
         assert!(matches!(&run_sh("sleep 5", true)[..], [AgentEvent::Done]));
 
-        let turn = Turn { child: Arc::default(), stopped: Arc::default() };
+        let turn = Turn { child: Arc::default(), stopped: Arc::default(), live: Arc::default() };
         let mut out = Vec::new();
         stream_process(&["rigel-no-such-cli-xyz".to_string()], &[], None, &turn, &mut map_event, &mut |e| out.push(e));
         assert!(matches!(&out[..], [AgentEvent::Error(m)] if m == "The \"rigel-no-such-cli-xyz\" CLI failed to start: its executable could not be found (ENOENT). Make sure it's installed and not blocked or quarantined by antivirus."));

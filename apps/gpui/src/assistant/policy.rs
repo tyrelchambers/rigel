@@ -530,14 +530,9 @@ const PARSE_HINT: &str = "This command couldn't be parsed (an unbalanced quote o
 const DYNAMIC_HEAD_HINT: &str = "A command here can't start with a variable, a glob or a brace expansion (bash would expand `ss[h]`, `s{s,x}h`, `$cmd` or `{ssh,}` before this check sees it). Write the command name out literally, e.g. `kubectl get pods`.";
 const PATH_TOOL_HINT: &str = "Call `kubectl`, `k` and `helm` by their bare name, not a full path, so the policy can classify them.";
 const BLOCKED_HINT: &str = "kubectl port-forward / proxy can't run in this chat — they block with no terminal. Do NOT retry it. Tell the user to use Rigel's built-in port-forward feature instead.";
-/// Background commands die when the reply ends (each turn is its own agent
-/// process), so a "watcher" started that way silently stops.
-pub const BACKGROUND_HINT: &str = "denied: background commands and wait loops stop when your reply ends, so nothing would keep watching. To follow something over time, end your reply with a ```watch block (a read-only status check, or a reminder with a note); Rigel runs it and wakes you in this conversation when it ends.";
-
-/// Whether a Bash tool call asks to keep running in the background.
-pub fn runs_in_background(tool_input: &serde_json::Value) -> bool {
-    tool_input["run_in_background"].as_bool().unwrap_or(false)
-}
+/// A long foreground sleep stalls the reply; waiting belongs in a background
+/// command (this conversation) or a watch (beyond quitting Rigel).
+pub const WAIT_HINT: &str = "denied: a sleep of 10 seconds or more stalls your reply. To wait on something in this conversation, run the wait loop with run_in_background: true and end your reply; you'll get its result here when it finishes. To follow something that must keep going even if Rigel quits, end your reply with a ```watch block instead.";
 
 /// Whether a command waits on a timer: any `sleep` of 10 seconds or more
 /// (which is how wait loops look). Polling belongs in a ```watch block.
@@ -665,8 +660,9 @@ pub fn run_hook() {
         return;
     }
     let command = input["tool_input"]["command"].as_str().unwrap_or("");
-    let verdict = if runs_in_background(&input["tool_input"]) || waits_on_timer(command) {
-        deny(BACKGROUND_HINT)
+    let background = input["tool_input"]["run_in_background"] == true;
+    let verdict = if !background && waits_on_timer(command) {
+        deny(WAIT_HINT)
     } else if js_trim(command).is_empty() {
         Verdict { allow: true, reason: "no command".into() }
     } else if prints_secret_values(command) {
@@ -692,11 +688,6 @@ pub fn run_hook() {
 mod tests {
     use super::*;
 
-    #[test]
-    fn background_bash_is_denied() {
-        assert!(runs_in_background(&serde_json::json!({"command": "kubectl get pods -w", "run_in_background": true})));
-        assert!(!runs_in_background(&serde_json::json!({"command": "kubectl get pods"})));
-    }
 
     #[test]
     fn wait_loops_are_denied() {

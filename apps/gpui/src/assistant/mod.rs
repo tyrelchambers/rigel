@@ -8,6 +8,7 @@ pub mod bridge;
 mod codex;
 mod gemini;
 pub mod guard;
+pub mod live;
 mod opencode;
 pub mod policy;
 mod prompt;

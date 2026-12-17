@@ -719,8 +719,9 @@ impl ChatPane {
             effort: resolved.and_then(|c| c.effort),
             read_contexts,
             ssh_hosts: crate::actions::ssh::enabled_hosts(),
-            ..Default::default()
+            conversation: Some(self.conversation_id.clone()),
         };
+        self.listen_idle(cx);
         let (tx, mut rx) = unbounded::<AgentEvent>();
         // A new turn: anything still arriving from an earlier one is stale.
         self.generation += 1;
@@ -768,6 +769,63 @@ impl ChatPane {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Take output Claude produces on its own between turns (a background
+    /// command finished) for this conversation. Re-registering replaces the
+    /// previous listener.
+    fn listen_idle(&mut self, cx: &mut Context<Self>) {
+        let conv = self.conversation_id.clone();
+        let (tx, mut rx) = unbounded::<AgentEvent>();
+        crate::assistant::live::set_idle_sink(&conv, tx);
+        cx.spawn(async move |this, cx| {
+            // The reply, while its chat isn't the one open.
+            let mut away = String::new();
+            while let Some(e) = rx.next().await {
+                if this.update(cx, |pane, cx| pane.apply_idle(&conv, e, &mut away, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn apply_idle(&mut self, conv: &str, e: AgentEvent, away: &mut String, cx: &mut Context<Self>) {
+        if self.conversation_id != conv {
+            match e {
+                AgentEvent::Text(t) => {
+                    if !away.is_empty() && !t.is_empty() {
+                        away.push_str("\n\n");
+                    }
+                    away.push_str(&t);
+                }
+                AgentEvent::Done | AgentEvent::Error(_) if !away.is_empty() => {
+                    let mut list = load_sessions();
+                    if let Some(entry) = list.iter_mut().find(|x| x.id == conv) {
+                        entry.messages.push(make_message("assistant", std::mem::take(away)));
+                        entry.updated_at = now_ms();
+                        save_sessions(&list);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        // A turn starts: its reply is a new message, not more of the last one.
+        if matches!(e, AgentEvent::Session(_)) {
+            self.turn_start = self.messages.len();
+            self.messages.push(make_message("assistant", ""));
+            self.started = Some(Instant::now());
+            self.live_thinking.clear();
+        }
+        let end = matches!(e, AgentEvent::Done | AgentEvent::Error(_));
+        self.apply(e);
+        if end {
+            self.messages.retain(|m| !(m.role == "assistant" && m.text.is_empty() && m.tool.is_none()));
+            self.persist();
+        }
+        self.scroll.scroll_to_bottom();
         cx.notify();
     }
 
@@ -1287,6 +1345,7 @@ impl ChatPane {
                     )
                     .child(icon_button(("hist-del", i), "trash-2", 22., t::fg3()).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
+                        crate::assistant::live::close(&id);
                         let list: Vec<ChatHistoryEntry> = load_sessions().into_iter().filter(|e| e.id != id).collect();
                         save_sessions(&list);
                         this.history = Some(list);
