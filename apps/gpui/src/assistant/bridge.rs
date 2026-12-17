@@ -87,6 +87,8 @@ pub struct TurnOpts {
     /// SSH aliases enabled for chat (runAgent passes `enabledSshHosts()`);
     /// empty = no ssh access this turn.
     pub ssh_hosts: Vec<String>,
+    /// The chat conversation, so `rigel watch` can hand its watch to it.
+    pub conversation: Option<String>,
 }
 
 /// A running turn. Dropping it does not stop it; call `stop`.
@@ -133,10 +135,23 @@ pub(super) fn js_string(v: &Value) -> String {
     }
 }
 
-/// `<dir>:$PATH` (`;` on Windows), to put a shim dir first on an agent's PATH.
-pub(super) fn path_with(dir: &Path) -> String {
-    let sep = if crate::platform::WINDOWS { ';' } else { ':' };
-    format!("{}{sep}{}", dir.display(), std::env::var("PATH").unwrap_or_default())
+/// The environment every agent runs with: its context and credentials, PATH
+/// with `bin` (a guard shim dir) and the `rigel` command first, and what
+/// `rigel watch` needs to hand a watch to this conversation.
+pub(super) fn agent_env(agent: &str, opts: &TurnOpts, config: &UserConfig, bin: Option<&Path>) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    if let Some(ctx) = &opts.context {
+        env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
+        env.push(("RIGEL_CONTEXT".into(), ctx.clone()));
+    }
+    env.extend(agents::auth_env(agent, config));
+    let sep = if crate::platform::WINDOWS { ";" } else { ":" };
+    let dirs: Vec<String> = bin.map(Path::to_path_buf).into_iter().chain(super::guard::rigel_bin()).map(|d| d.display().to_string()).collect();
+    env.push(("PATH".into(), format!("{}{sep}{}", dirs.join(sep), std::env::var("PATH").unwrap_or_default())));
+    if let Some(conv) = &opts.conversation {
+        env.push(("RIGEL_CONVERSATION_ID".into(), conv.clone()));
+    }
+    env
 }
 
 /// `formatProcessError`: a failed agent subprocess as a short chat error.
@@ -289,7 +304,7 @@ pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
     for t in read_allowlist(&reads) {
         argv.extend(["--allowedTools".into(), t]);
     }
-    for t in ["Skill", "Bash(rigel-audit *)", "Bash(rigel-pr *)"] {
+    for t in ["Skill", "Bash(rigel-audit *)", "Bash(rigel-pr *)", "Bash(rigel watch *)", "Bash(rigel remind *)"] {
         argv.extend(["--allowedTools".into(), t.into()]);
     }
     argv
@@ -374,18 +389,12 @@ fn result_error(ev: &Value) -> String {
 
 /// `runClaude`. A `--resume` id the CLI can't find restarts once without it.
 fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Turn, emit: &mut dyn FnMut(AgentEvent)) {
-    let mut env = Vec::new();
-    if let Some(ctx) = &opts.context {
-        env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
-    }
-    env.extend(agents::auth_env("claude", config));
+    let audit_bin = std::env::var("RIGEL_AUDIT_BIN_DIR").ok().filter(|d| !d.is_empty()).map(std::path::PathBuf::from);
+    let mut env = agent_env("claude", opts, config, audit_bin.as_deref());
     // No paid tiers: every audit skill is available.
     let unlocked = crate::assistant_rules::AUDIT_SKILLS.map(|a| a.0).join(",");
     env.push(("RIGEL_UNLOCKED_AUDITS".into(), unlocked));
     env.push(("RIGEL_SSH_HOSTS".into(), opts.ssh_hosts.join(",")));
-    if let Some(dir) = std::env::var("RIGEL_AUDIT_BIN_DIR").ok().filter(|d| !d.is_empty()) {
-        env.push(("PATH".into(), path_with(Path::new(&dir))));
-    }
     let cwd = std::env::var("RIGEL_SKILLS_DIR").ok().filter(|d| !d.is_empty());
     let cwd = cwd.as_deref().map(Path::new);
 
@@ -507,8 +516,8 @@ mod tests {
             assert!(a.windows(2).any(|w| w[0] == "--disallowedTools" && w[1] == t), "{t}");
         }
         let sys = &a[a.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
-        assert!(sys.contains("```watch") && sys.contains("WATCHING SOMETHING OVER TIME"));
-        for t in ["Skill", "Bash(rigel-audit *)", "Bash(rigel-pr *)"] {
+        assert!(sys.contains("rigel watch") && sys.contains("WATCHING SOMETHING OVER TIME"));
+        for t in ["Skill", "Bash(rigel-audit *)", "Bash(rigel-pr *)", "Bash(rigel watch *)", "Bash(rigel remind *)"] {
             assert!(a.windows(2).any(|w| w[0] == "--allowedTools" && w[1] == t), "{t}");
         }
         let a = build_args("hi", &TurnOpts { model: Some("opus".into()), ..Default::default() });

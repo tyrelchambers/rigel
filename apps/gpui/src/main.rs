@@ -214,6 +214,10 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "--guard") {
         std::process::exit(assistant::guard::run_guard(&args[2..]));
     }
+    // `rigel watch …` / `rigel remind …` from an agent's shell (see watch.rs).
+    if args.get(1).is_some_and(|a| a == "--rigel") {
+        std::process::exit(assistant::watch::run_cli(&args[2..]));
+    }
     if args.iter().any(|a| a == "--pretooluse-hook") {
         assistant::policy::run_hook();
         return;

@@ -278,7 +278,7 @@ impl YamlSheet {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .child(
                 div()
                     .flex()

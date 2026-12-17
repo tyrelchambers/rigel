@@ -497,7 +497,7 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                 .border_1()
                 .border_t_2()
                 .border_color(t::bad())
-                .shadow_lg()
+                .shadow(crate::theme::popover_shadow())
                 .flex()
                 .flex_col()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

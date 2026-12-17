@@ -10,7 +10,7 @@
 use serde_json::Value;
 
 use super::agents::{self, OPENCODE_EFFORTS, UserConfig};
-use super::bridge::{AgentEvent, Turn, TurnOpts, clip, path_with, stream_process};
+use super::bridge::{AgentEvent, Turn, TurnOpts, agent_env, clip, stream_process};
 use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts, run_dir: &str) -> Vec<String> {
@@ -79,12 +79,7 @@ pub(super) fn run(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn:
         Ok(d) => d,
         Err(e) => return turn.agent_error(&e, emit),
     };
-    let mut env = Vec::new();
-    if let Some(ctx) = &opts.context {
-        env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
-    }
-    env.extend(agents::auth_env("opencode", config));
-    env.push(("PATH".into(), path_with(&guard_bin)));
+    let env = agent_env("opencode", opts, config, Some(&guard_bin));
     let argv = build_args(prompt_text, opts, &run_dir.to_string_lossy());
     stream_process(&argv, &env, None, turn, &mut map_event, emit);
     if !turn.is_stopped() {

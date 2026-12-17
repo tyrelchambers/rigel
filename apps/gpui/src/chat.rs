@@ -173,6 +173,13 @@ pub struct ChatMessage {
     pub notice: Option<String>,
 }
 
+/// Which "watching" chip the watch list popover hangs from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WatchListAt {
+    Header,
+    StatusBar,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatHistoryEntry {
@@ -334,6 +341,13 @@ pub struct ChatPane {
     watches: Vec<Watch>,
     watch_inflight: HashSet<String>,
     open_watch_checks: HashSet<String>,
+    /// Where the list of every chat's watches is open as a popover.
+    pub watch_list_at: Option<WatchListAt>,
+    /// When the list last closed from a click outside it, so the click on
+    /// its own chip that caused it doesn't reopen it.
+    watch_list_closed: Option<Instant>,
+    /// The watch list's filter: 0 all, 1 reminders, 2 watches.
+    watch_filter: u8,
     /// Where the running turn's messages start, to find its watch blocks.
     turn_start: usize,
     /// The automatic retry after a reply promised to watch but started no
@@ -437,6 +451,9 @@ impl ChatPane {
             watches: load_watches(),
             watch_inflight: HashSet::new(),
             open_watch_checks: HashSet::new(),
+            watch_list_at: None,
+            watch_list_closed: None,
+            watch_filter: 0,
             turn_start: 0,
             watch_nudge: 0,
         };
@@ -719,7 +736,7 @@ impl ChatPane {
             effort: resolved.and_then(|c| c.effort),
             read_contexts,
             ssh_hosts: crate::actions::ssh::enabled_hosts(),
-            ..Default::default()
+            conversation: Some(self.conversation_id.clone()),
         };
         let (tx, mut rx) = unbounded::<AgentEvent>();
         // A new turn: anything still arriving from an earlier one is stale.
@@ -794,6 +811,11 @@ impl ChatPane {
             AgentEvent::ToolResult { id, error, output } => {
                 for m in &mut self.messages {
                     if let Some(t) = m.tool.as_mut().filter(|t| t.id == id) {
+                        // A denial's own reason (e.g. the hook's "use rigel
+                        // watch") beats the generic one the turn's end repeats.
+                        if t.status == "error" && t.output.is_some() {
+                            continue;
+                        }
                         t.status = if error { "error".into() } else { "ok".into() };
                         t.output = Some(output.clone());
                     }
@@ -1149,7 +1171,7 @@ impl Render for ChatPane {
                             .border_1()
                             .border_color(t::border_strong())
                             .bg(t::elevated())
-                            .shadow_md()
+                            .shadow(crate::theme::popover_shadow())
                             .cursor_pointer()
                             .hover(|s| s.bg(gpui::rgb(0x232428)))
                             .child(icon("arrow-down", 16., t::fg()))
@@ -1168,18 +1190,6 @@ impl Render for ChatPane {
             .flex_col()
             .size_full()
             .bg(t::elevated())
-            // Cmd-C copies the transcript selection before the composer sees it.
-            .capture_key_down(|e, window, cx| {
-                let k = &e.keystroke;
-                if k.key == "c" && (k.modifiers.platform || k.modifiers.control) && !k.modifiers.shift && !k.modifiers.alt {
-                    let text = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
-                    if !text.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        cx.stop_propagation();
-                    }
-                }
-            })
-            .child(gpui_base::TextSelectionLayer)
             .child(self.render_header(cx))
             .child(transcript)
             .when(running, |d| d.child(self.render_thinking_pane(cx)))
@@ -1205,7 +1215,7 @@ impl ChatPane {
             .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
             .children(session.map(|s| mono(10.).text_color(t::fg3()).child(s)))
             .child(div().flex_1())
-            .children(self.watch_header_chip())
+            .children(self.watch_header_chip(cx))
             .child(icon_button("chat-copy", "copy", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.transcript()));
             })))
@@ -1354,7 +1364,11 @@ impl ChatPane {
             col = col.child(self.alert_list(&m.id, &parsed.alerts, cx));
         }
         for (i, w) in parsed.watches.iter().enumerate() {
-            col = col.child(self.watch_card(&m.id, i, w, streaming, cx));
+            // A running watch shows in the Watching row above the composer.
+            let id = format!("{}#{i}", m.id);
+            if !self.watches.iter().any(|x| x.id == id && x.running()) {
+                col = col.child(self.watch_card(&m.id, i, w, streaming, cx));
+            }
         }
         // MessageAvatar: the Rigel mark in an accent-tinted circle beside each reply.
         let avatar = div()
@@ -2013,7 +2027,7 @@ impl ChatPane {
             .bg(crate::theme::raised())
             .border_1()
             .border_color(t::white_a(0x14))
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .occlude()
     }
 

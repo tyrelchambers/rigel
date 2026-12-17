@@ -357,7 +357,7 @@ impl AssistantPage {
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())
-                .shadow_lg()
+                .shadow(crate::theme::popover_shadow())
                 .child(item("as-perm-all", format!("Save to all clusters ({n})"), count > 0).when(count > 0, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         this.perms.apply_menu = false;
@@ -971,7 +971,7 @@ fn modal(id: &'static str, title: &str, body: gpui::Div, footer: Option<gpui::Di
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())
-                .shadow_lg()
+                .shadow(crate::theme::popover_shadow())
                 .flex()
                 .flex_col()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

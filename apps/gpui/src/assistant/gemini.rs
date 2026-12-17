@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 use super::agents::{self, UserConfig};
-use super::bridge::{AgentEvent, Turn, TurnOpts, clip, js_string, path_with, stream_process};
+use super::bridge::{AgentEvent, Turn, TurnOpts, agent_env, clip, js_string, stream_process};
 use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
@@ -65,12 +65,7 @@ pub(super) fn run(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn:
     match guard::provision_guard_bin(&opts.ssh_hosts) {
         Err(e) => turn.agent_error(&e, emit),
         Ok(guard_bin) => {
-            let mut env = Vec::new();
-            if let Some(ctx) = &opts.context {
-                env.push(("KUBECONFIG_CONTEXT".into(), ctx.clone()));
-            }
-            env.extend(agents::auth_env("gemini", config));
-            env.push(("PATH".into(), path_with(&guard_bin)));
+            let env = agent_env("gemini", opts, config, Some(&guard_bin));
             stream_process(&build_args(prompt_text, opts), &env, Some(&workspace), turn, &mut map_event, emit);
             let _ = std::fs::remove_dir_all(&guard_bin);
         }

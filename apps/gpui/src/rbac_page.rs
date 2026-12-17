@@ -818,7 +818,7 @@ impl RbacPage {
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::border_strong())
-                .shadow_lg()
+                .shadow(crate::theme::popover_shadow())
                 .flex()
                 .flex_col();
             for (i, (value, label)) in options.into_iter().enumerate() {
@@ -958,7 +958,7 @@ impl RbacPage {
             .flex()
             .items_center()
             .gap(px(12.))
-            .h(px(46.))
+            .min_h(px(46.))
             .px(px(12.))
             .overflow_hidden()
             .rounded(px(6.))
@@ -976,8 +976,8 @@ impl RbacPage {
                     .flex_basis(px(0.))
                     .min_w(px(160.))
                     .overflow_hidden()
-                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).truncate().child(s.name.clone()))
-                    .children(a.summary.reason.clone().map(|r| sans(11.).truncate().text_color(tone.color()).child(r))),
+                    .child(mono(12.).font_weight(FontWeight::SEMIBOLD).child(s.name.clone()))
+                    .children(a.summary.reason.clone().map(|r| sans(11.).text_color(tone.color()).child(r))),
             )
             .when(a.summary.group == Power::Anything, |d| {
                 d.child(
@@ -1155,7 +1155,7 @@ impl RbacPage {
                             .items_center()
                             .gap(px(8.))
                             .child(ui::dot(tone.color(), tone == Tone::Inactive))
-                            .child(mono(15.).font_weight(FontWeight::BOLD).truncate().child(s.name.clone()))
+                            .child(mono(15.).font_weight(FontWeight::BOLD).child(s.name.clone()))
                             .child(ns_pill(chip_ns))
                             .children(a.summary.status.clone().map(|st| chip(st, tone.color())))
                             .child(div().flex_1())
@@ -1318,8 +1318,8 @@ impl RbacPage {
                             .flex()
                             .flex_col()
                             .min_w(px(0.))
-                            .child(mono(12.).font_weight(FontWeight::MEDIUM).truncate().child(r.name.clone()))
-                            .child(sans(11.).truncate().text_color(t::fg3()).child(if r.kind == "Role" { format!("Role · {}", r.namespace.clone().unwrap_or_default()) } else { "ClusterRole".into() })),
+                            .child(mono(12.).font_weight(FontWeight::MEDIUM).child(r.name.clone()))
+                            .child(sans(11.).text_color(t::fg3()).child(if r.kind == "Role" { format!("Role · {}", r.namespace.clone().unwrap_or_default()) } else { "ClusterRole".into() })),
                     )
                     .child(div().flex_1())
                     .when(r.dangerous, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(t::bad())))
@@ -1695,7 +1695,7 @@ impl RbacPage {
             .child(div().w(px(88.)).font_family(t::MONO).text_size(px(12.)).child(input.clone()));
         let filtered: Vec<String> = suggestions.iter().filter(|s| !tokens.contains(s)).filter(|s| typed.is_empty() || s.to_lowercase().contains(&typed)).take(8).cloned().collect();
         if focused && !filtered.is_empty() {
-            let mut list = div().id("rbac-suggest").occlude().min_w(px(160.)).max_h(px(180.)).overflow_y_scroll().py(px(4.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border()).shadow_lg().flex().flex_col();
+            let mut list = div().id("rbac-suggest").occlude().min_w(px(160.)).max_h(px(180.)).overflow_y_scroll().py(px(4.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border()).shadow(crate::theme::popover_shadow()).flex().flex_col();
             for (i, s) in filtered.into_iter().enumerate() {
                 let fh = input.focus_handle(cx);
                 list = list.child(
@@ -2068,7 +2068,7 @@ fn dialog(ic: &'static str, title: String, desc: String, body: gpui::Div, footer
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
-        .shadow_lg()
+        .shadow(crate::theme::popover_shadow())
         .child(
             div()
                 .flex()

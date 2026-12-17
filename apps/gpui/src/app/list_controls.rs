@@ -190,7 +190,7 @@ impl RigelApp {
                         }
                         this.tab = None;
                         this.list_menu = None;
-                        this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        this.scroll_list_top();
                         cx.notify();
                     }),
                 ));

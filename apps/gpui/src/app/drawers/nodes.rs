@@ -29,7 +29,7 @@ impl Render for Tip {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .shadow_md()
+            .shadow(crate::theme::popover_shadow())
             .child(sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(self.title.clone()))
             .child(sans(11.).text_color(t::fg2()).child(self.body.clone()))
     }

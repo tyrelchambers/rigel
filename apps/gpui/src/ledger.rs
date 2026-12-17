@@ -485,7 +485,7 @@ impl RecentDeploys {
             .bg(t::elevated())
             .border_1()
             .border_color(t::bad().alpha(0.25))
-            .shadow_lg()
+            .shadow(crate::theme::popover_shadow())
             .occlude()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(

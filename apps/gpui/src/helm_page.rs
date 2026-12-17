@@ -648,22 +648,6 @@ impl HelmTools {
         }
     }
 
-    fn input_box(e: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
-        div()
-            .flex()
-            .items_center()
-            .min_h(px(32.))
-            .px(px(10.))
-            .rounded(px(6.))
-            .bg(t::sunken())
-            .border_1()
-            .border_color(t::border_strong())
-            .font_family(if mono_font { t::MONO } else { t::SANS })
-            .text_size(px(12.5))
-            .line_height(px(18.))
-            .cursor_text()
-            .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
-    }
 
     fn toggle(id: &'static str, ic: &'static str, label: &'static str, active: bool) -> gpui::Stateful<gpui::Div> {
         div()
@@ -687,7 +671,7 @@ impl HelmTools {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(Self::input_box(&self.query, false).flex_1().min_w(px(220.)))
+            .child(crate::ui::input_box(&self.query, false, cx).flex_1().min_w(px(220.)))
             .child(Self::toggle("hb-official", "circle-check", "Official", self.official).on_click(cx.listener(|this, _, _, cx| {
                 this.official = !this.official;
                 this.search(false, cx);
@@ -778,8 +762,8 @@ impl HelmTools {
             .into_any_element()
     }
 
-    fn field(label: &'static str, e: &Entity<TextInput>) -> gpui::Div {
-        div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(sans(11.).text_color(t::fg2()).child(label)).child(Self::input_box(e, false))
+    fn field(label: &'static str, e: &Entity<TextInput>, cx: &gpui::App) -> gpui::Div {
+        div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(sans(11.).text_color(t::fg2()).child(label)).child(crate::ui::input_box(e, false, cx))
     }
 
     fn render_install(&mut self, context: String, demo: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -817,10 +801,10 @@ impl HelmTools {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(row().child(Self::field("Repo name", &self.repo_name)).child(Self::field("Repo URL", &self.repo_url)))
-                .child(row().child(Self::field("Chart", &self.chart)).child(Self::field("Version (optional)", &self.version))),
-            Mode::Oci => row().child(Self::field("OCI ref (oci://…)", &self.oci_ref)).child(Self::field("Version (optional)", &self.version)),
-            Mode::Local => row().child(Self::field("Chart path (.tgz or folder)", &self.local_path)),
+                .child(row().child(Self::field("Repo name", &self.repo_name, cx)).child(Self::field("Repo URL", &self.repo_url, cx)))
+                .child(row().child(Self::field("Chart", &self.chart, cx)).child(Self::field("Version (optional)", &self.version, cx))),
+            Mode::Oci => row().child(Self::field("OCI ref (oci://…)", &self.oci_ref, cx)).child(Self::field("Version (optional)", &self.version, cx)),
+            Mode::Local => row().child(Self::field("Chart path (.tgz or folder)", &self.local_path, cx)),
         };
         let has_source = self.source(cx).is_some();
         let ready = has_source && !self.text(&self.release, cx).is_empty() && !self.text(&self.namespace, cx).is_empty();
@@ -872,7 +856,7 @@ impl HelmTools {
                     .max_w(px(680.))
                     .child(modes)
                     .child(source_fields)
-                    .child(row().child(Self::field("Release name", &self.release)).child(Self::field("Namespace", &self.namespace)))
+                    .child(row().child(Self::field("Release name", &self.release, cx)).child(Self::field("Namespace", &self.namespace, cx)))
                     .child(
                         div()
                             .flex()
@@ -1015,7 +999,7 @@ impl HelmTools {
                         .bg(t::elevated())
                         .border_1()
                         .border_color(t::border_strong())
-                        .shadow_lg()
+                        .shadow(crate::theme::popover_shadow())
                         .flex()
                         .flex_col()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

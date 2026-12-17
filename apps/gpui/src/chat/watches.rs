@@ -71,6 +71,10 @@ impl ChatPane {
     /// when the reply promised to keep watching but started none.
     pub(super) fn start_turn_watches(&mut self) {
         let now = now_ms();
+        self.import_watch_inbox();
+        // A watch the agent started with `rigel watch` during this turn.
+        let turn_began = now.saturating_sub(self.started.map_or(0, |s| s.elapsed().as_millis() as u64));
+        let registered = self.watches.iter().any(|w| w.conversation_id == self.conversation_id && w.started_ms >= turn_began);
         let start = self.turn_start.min(self.messages.len());
         let context = self.context.clone().or_else(|| kube::config::Kubeconfig::read().ok().and_then(|k| k.current_context));
         let (mut blocks_seen, mut claims) = (false, false);
@@ -98,7 +102,9 @@ impl ChatPane {
         }
         let retried = self.watch_nudge == 2;
         self.watch_nudge = 0;
-        if claims && !blocks_seen {
+        // The retry turn must start the watch: an empty or evasive answer
+        // to it gets the warning too, not silence.
+        if (claims || retried) && !blocks_seen && !registered {
             if retried {
                 let mut m = make_message("system", "The assistant said it would keep watching but still didn't start a watch, so nothing is checking and it won't report back on its own.");
                 m.notice = Some("noWatch".into());
@@ -113,6 +119,9 @@ impl ChatPane {
     /// Once a second: run due checks, hand an ended watch back to its
     /// conversation, and repaint countdowns.
     pub(super) fn tick_watches(&mut self, cx: &mut Context<Self>) {
+        if self.import_watch_inbox() {
+            cx.notify();
+        }
         let now = now_ms();
         // Reminders that are due fire now; they have nothing to run.
         let fired: Vec<String> = self.watches.iter().filter(|w| w.running() && w.spec.is_reminder() && w.next_ms <= now).map(|w| w.id.clone()).collect();
@@ -213,7 +222,28 @@ impl ChatPane {
         )
     }
 
-    fn stop_watch(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Take the watches `rigel watch` / `rigel remind` handed over. True when
+    /// any arrived.
+    pub(super) fn import_watch_inbox(&mut self) -> bool {
+        let items: Vec<serde_json::Value> = std::mem::take(&mut *watch::INBOX.lock().unwrap());
+        if items.is_empty() {
+            return false;
+        }
+        let now = now_ms();
+        for (i, v) in items.into_iter().enumerate() {
+            let (Some(conv), Some(spec)) = (v["conversation"].as_str(), watch::Spec::from_json(&v["spec"])) else { continue };
+            let context = v["context"].as_str().map(String::from);
+            let mut w = Watch::new(format!("cli-{now}-{i}"), conv.to_string(), spec, context, now);
+            if let Err(e) = watch::check_allowed(&w.spec, w.context.as_deref()) {
+                w.end(WatchState::Failed, e, now);
+            }
+            self.watches.push(w);
+        }
+        self.save_watches();
+        true
+    }
+
+    pub(super) fn stop_watch(&mut self, id: &str, cx: &mut Context<Self>) {
         let now = now_ms();
         let Some(w) = self.watches.iter_mut().find(|w| w.id == id && w.running()) else { return };
         w.end(WatchState::Stopped, "stopped by you", now);
@@ -222,31 +252,222 @@ impl ChatPane {
         let what = if w.spec.is_reminder() { "Cancelled the reminder" } else { "Stopped watching" };
         let mut m = make_message("system", format!("⏹ {what} {}.", w.spec.label));
         m.notice = Some("watchEnded".into());
-        self.messages.push(m);
+        let conv = w.conversation_id.clone();
+        if conv == self.conversation_id {
+            self.messages.push(m);
+        } else {
+            let mut list = load_sessions();
+            if let Some(e) = list.iter_mut().find(|e| e.id == conv) {
+                e.messages.push(m);
+                e.updated_at = now_ms();
+                save_sessions(&list);
+            }
+        }
         self.save_watches();
         self.persist();
         cx.notify();
     }
 
-    /// "N watching" in the pane header while any watch runs.
-    pub(super) fn watch_header_chip(&self) -> Option<AnyElement> {
+    /// Open the list of every chat's watches and reminders as a popover from
+    /// `at` (the chat header chip or the status bar chip), or close it.
+    pub fn show_watch_list(&mut self, at: Option<WatchListAt>, cx: &mut Context<Self>) {
+        self.watch_list_at = at;
+        cx.notify();
+    }
+
+    /// A chip click: open the list there, or close it if it's open (or just
+    /// closed by this same click landing outside it).
+    pub fn toggle_watch_list(&mut self, at: WatchListAt, cx: &mut Context<Self>) {
+        let just_closed = self.watch_list_closed.is_some_and(|t| t.elapsed().as_millis() < 300);
+        let open = self.watch_list_at == Some(at) || just_closed;
+        self.show_watch_list((!open).then_some(at), cx);
+    }
+
+    /// "N watching" in the pane header while any watch runs; opens the list.
+    pub(super) fn watch_header_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (n, late) = self.watch_status()?;
         let color = if late { t::warn() } else { t::accent() };
+        let chip = sans(11.)
+            .id("watch-header-chip")
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(7.))
+            .py(px(2.))
+            .rounded_full()
+            .bg(with_alpha(color, 0x1f))
+            .text_color(color)
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .child(icon(if late { "triangle-alert" } else { "radar" }, 11., color))
+            .child(format!("{n} watching"))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_watch_list(WatchListAt::Header, cx)));
+        let open = self.watch_list_at == Some(WatchListAt::Header);
         Some(
-            sans(11.)
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .px(px(7.))
-                .py(px(2.))
-                .rounded_full()
-                .bg(with_alpha(color, 0x1f))
-                .text_color(color)
-                .font_weight(FontWeight::MEDIUM)
-                .child(icon(if late { "triangle-alert" } else { "radar" }, 11., color))
-                .child(format!("{n} watching"))
+            div()
+                .relative()
+                .child(chip)
+                .when(open, |d| {
+                    d.child(
+                        div().absolute().top(gpui::relative(1.)).right_0().child(
+                            gpui::deferred(gpui::anchored().anchor(gpui::Anchor::TopRight).snap_to_window_with_margin(px(8.)).child(div().pt(px(6.)).child(self.watch_list(cx))))
+                                .with_priority(2),
+                        ),
+                    )
+                })
                 .into_any_element(),
         )
+    }
+
+    /// Every chat's running watches and reminders: the popover the
+    /// "watching" chips open. Each row leads with the time that matters (left
+    /// until due, or how long a stalled watch has been silent), then the name
+    /// the agent gave it, when it was set and when it's due, and Cancel.
+    pub fn watch_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let now = now_ms();
+        let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running()).collect();
+        let reminders = running.iter().filter(|w| w.spec.is_reminder()).count();
+        let counts = [running.len(), reminders, running.len() - reminders];
+        let shown: Vec<&Watch> = running
+            .into_iter()
+            .filter(|w| match self.watch_filter {
+                1 => w.spec.is_reminder(),
+                2 => !w.spec.is_reminder(),
+                _ => true,
+            })
+            .collect();
+        let hm = |ms: u64| {
+            let c = clock(ms);
+            match c.rsplit_once(':') {
+                Some((h, _)) if c.matches(':').count() == 2 => h.to_string(),
+                _ => c,
+            }
+        };
+        // Selectable text (drag to select, Cmd-C), like the chat's messages.
+        let sel = |id: String, text: String, size: f32, color: Rgba, weight: FontWeight| {
+            let font = gpui::Font { weight, ..gpui::font(crate::theme::SANS) };
+            let run = gpui::TextRun { len: text.len(), font, color: color.into(), background_color: None, underline: None, strikethrough: None };
+            div().min_w(px(0.)).text_size(px(size)).line_height(px((size * 1.4).round())).child(crate::rich_text::RichText::new(SharedString::from(id), text, vec![run]).order(super::next_order()))
+        };
+        let span = |ms: u64| {
+            let m = ms / 60_000;
+            if m < 1 { format!("{}s", ms / 1000) } else if m < 60 { format!("{m}m") } else { format!("{}h", m / 60) }
+        };
+        let mut segs = div().flex().p(px(3.)).gap(px(2.)).rounded(px(8.)).bg(t::sunken());
+        for (i, name) in ["All", "Reminders", "Watches"].into_iter().enumerate() {
+            let on = self.watch_filter as usize == i;
+            segs = segs.child(
+                sans(12.)
+                    .id(("watch-filter", i))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(t::border_strong()))
+                    .text_color(if on { t::fg() } else { t::fg3() })
+                    .child(format!("{name} {}", counts[i]))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.watch_filter = i as u8;
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut rows = div().flex().flex_col().px(px(8.)).pt(px(4.)).pb(px(10.));
+        if shown.is_empty() {
+            rows = rows.child(sans(12.).px(px(8.)).py(px(10.)).text_color(t::fg3()).child("None running."));
+        }
+        for (i, w) in shown.into_iter().enumerate() {
+            let late = w.overdue(now);
+            let due = if w.spec.is_reminder() { w.next_ms } else { w.deadline_ms() };
+            let (big, unit) = if late {
+                (span(now.saturating_sub(w.last_check().map_or(w.started_ms, |c| c.at_ms))), "stuck")
+            } else {
+                (span(due.saturating_sub(now)), "left")
+            };
+            let color = if late { t::warn() } else { t::accent() };
+            let id = w.id.clone();
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(8.))
+                    .py(px(9.))
+                    .rounded(px(8.))
+                    .when(late, |d| d.bg(with_alpha(t::warn(), 0x12)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .w(px(44.))
+                            .flex_none()
+                            .child(mono(15.).font_weight(FontWeight::SEMIBOLD).text_color(color).child(big))
+                            .child(sans(9.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(unit)),
+                    )
+                    .child(div().w(px(1.)).h(px(30.)).flex_none().bg(t::border()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .gap(px(2.))
+                            .child(sel(format!("watch-name-{}", w.id), w.spec.label.clone(), 13., t::fg(), FontWeight::SEMIBOLD))
+                            .child(sel(format!("watch-times-{}", w.id), format!("Set {} · due {}", hm(w.started_ms), hm(due)), 12., if late { t::warn() } else { t::fg3() }, FontWeight::NORMAL)),
+                    )
+                    .child(
+                        sans(12.)
+                            .id(("watch-cancel", i))
+                            .flex_none()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(t::border_strong())
+                            .text_color(t::fg2())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(t::fg()))
+                            .child("Cancel")
+                            .on_click(cx.listener(move |this, _, _, cx| this.stop_watch(&id, cx))),
+                    ),
+            );
+        }
+        div()
+            .id("watch-list")
+            .flex()
+            .flex_col()
+            .w(px(380.))
+            .max_h(px(460.))
+            .overflow_y_scroll()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(t::border_strong())
+            .bg(t::elevated())
+            .shadow(crate::theme::popover_shadow())
+            // Hovering and clicking stay in the popover, not the page behind it.
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.watch_list_closed = Some(Instant::now());
+                this.show_watch_list(None, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .px(px(16.))
+                    .pt(px(14.))
+                    .pb(px(12.))
+                    .border_b_1()
+                    .border_color(t::border())
+                    .child(sel("watch-list-title".into(), "Reminders and watches".into(), 14., t::fg(), FontWeight::BOLD)),
+            )
+            .child(div().flex().px(px(16.)).pt(px(10.)).pb(px(4.)).child(segs))
+            .child(rows)
+            .into_any_element()
     }
 
     /// The card for one ```watch block: its live state, the last and next

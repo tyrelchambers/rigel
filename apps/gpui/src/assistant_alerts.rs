@@ -324,7 +324,7 @@ impl AssistantPage {
                     .border_1()
                     .border_color(t::border())
                     .child(sans(13.).text_color(t::fg2()).child("Quiet window"))
-                    .child(div().w(px(160.)).flex().child(input_box(&self.tabs.quiet, true)))
+                    .child(div().w(px(160.)).flex().child(input_box(&self.tabs.quiet, true, cx)))
                     .child(ui::button("as-window-cancel", None, "Cancel").when(!dirty, |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, _, cx| {
                         set_text(&this.tabs.quiet.clone(), saved.clone(), cx);
                     })))
@@ -493,7 +493,7 @@ impl AssistantPage {
                     _ => "deployment name",
                 };
                 self.tabs.alert_name.update(cx, |i, _| i.set_placeholder(ph));
-                row = row.child(form_field("Name", None, div().flex().child(input_box(&self.tabs.alert_name, false))).flex_1());
+                row = row.child(form_field("Name", None, div().flex().child(input_box(&self.tabs.alert_name, false, cx))).flex_1());
             }
             target = target.child(row);
         }
@@ -503,16 +503,16 @@ impl AssistantPage {
         let sev_chip = div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded_full().bg(sev.alpha(0.1)).child(div().size(px(6.)).rounded_full().bg(sev)).child(mono(10.).text_color(sev).child(if critical { "critical" } else { "warning" }));
         let cond_opts: Vec<(String, String)> = fm.cond_options(d.tabs.has_metrics_backend).into_iter().map(|c| (c.to_string(), r::cond_label(c).to_string())).collect();
         let mut condition = div().flex().flex_col().gap(px(16.)).child(form_field("When", Some(sev_chip.into_any_element()), self.picker("alert-cond", r::cond_label(&fm.cond).into(), false, cond_opts, &fm.cond, |p, v| p.tabs.alert_form.set_cond(&v), cx)));
-        let small = |e: &gpui::Entity<crate::input::TextInput>| div().w(px(80.)).flex().child(input_box(e, true));
+        let small = |e: &gpui::Entity<crate::input::TextInput>, cx: &gpui::App| div().w(px(80.)).flex().child(input_box(e, true, cx));
         if fm.cond == "podRestarts" {
             condition = condition.child(form_field(
                 "Threshold / window",
                 None,
-                div().flex().items_center().gap(px(10.)).child(small(&self.tabs.alert_threshold)).child(sans(13.).text_color(t::fg2()).child("times in")).child(small(&self.tabs.alert_window)).child(sans(13.).text_color(t::fg2()).child("min")),
+                div().flex().items_center().gap(px(10.)).child(small(&self.tabs.alert_threshold, cx)).child(sans(13.).text_color(t::fg2()).child("times in")).child(small(&self.tabs.alert_window, cx)).child(sans(13.).text_color(t::fg2()).child("min")),
             ));
         }
         if ["pendingTooLong", "notReady", "deploymentDegraded"].contains(&fm.cond.as_str()) {
-            condition = condition.child(form_field("For (minutes)", None, div().flex().child(input_box(&self.tabs.alert_minutes, true))));
+            condition = condition.child(form_field("For (minutes)", None, div().flex().child(input_box(&self.tabs.alert_minutes, true, cx))));
         }
         if metric {
             let metric_label = if fm.metric == "cpuPercent" { "CPU %" } else { "Memory %" };
@@ -526,10 +526,10 @@ impl AssistantPage {
                         .items_center()
                         .gap(px(10.))
                         .child(div().w(px(120.)).flex().child(self.picker("alert-cmp", fm.comparator.clone(), false, vec![("above".into(), "above".into()), ("below".into(), "below".into())], &fm.comparator, |p, v| p.tabs.alert_form.comparator = v, cx)))
-                        .child(small(&self.tabs.alert_pct))
+                        .child(small(&self.tabs.alert_pct, cx))
                         .child(sans(13.).text_color(t::fg2()).child("%")),
                 ))
-                .child(form_field("For (minutes)", None, div().flex().child(input_box(&self.tabs.alert_minutes, true))));
+                .child(form_field("For (minutes)", None, div().flex().child(input_box(&self.tabs.alert_minutes, true, cx))));
         }
         let auto_chip = div().flex().items_center().gap(px(4.)).px(px(8.)).py(px(2.)).rounded_full().bg(t::white_a(0x0a)).child(icon("rigel", 10., t::fg3())).child(mono(10.).text_color(t::fg3()).child("auto"));
         self.tabs.alert_label.update(cx, |i, _| i.set_placeholder(fm.default_label()));
@@ -538,8 +538,8 @@ impl AssistantPage {
                 .flex()
                 .items_end()
                 .gap(px(16.))
-                .child(form_field("Cooldown (min)", None, div().flex().items_center().gap(px(10.)).child(div().w(px(120.)).flex().items_center().gap(px(4.)).child(input_box(&self.tabs.alert_cooldown, true)).child(mono(12.).text_color(t::fg3()).child("min"))).child(sans(12.).whitespace_nowrap().text_color(t::fg3()).child("0 = default"))))
-                .child(form_field("Label", Some(auto_chip.into_any_element()), div().flex().child(input_box(&self.tabs.alert_label, false))).flex_1()),
+                .child(form_field("Cooldown (min)", None, div().flex().items_center().gap(px(10.)).child(div().w(px(120.)).flex().items_center().gap(px(4.)).child(input_box(&self.tabs.alert_cooldown, true, cx)).child(mono(12.).text_color(t::fg3()).child("min"))).child(sans(12.).whitespace_nowrap().text_color(t::fg3()).child("0 = default"))))
+                .child(form_field("Label", Some(auto_chip.into_any_element()), div().flex().child(input_box(&self.tabs.alert_label, false, cx))).flex_1()),
         );
 
         let subject = match fm.scope.as_str() {

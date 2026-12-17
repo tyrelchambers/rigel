@@ -823,7 +823,7 @@ impl ChannelsPage {
                                 div()
                                     .flex()
                                     .gap(px(8.))
-                                    .child(input_box(&self.recipients, false).flex_1())
+                                    .child(input_box(&self.recipients, false, cx).flex_1())
                                     .child(btn_outline("sig-rcpt-cancel", "Cancel", pend || !dirty).when(!pend && dirty, |b| {
                                         b.on_click(cx.listener(move |this, _, _, cx| {
                                             let v = this.recipients_seeded.clone();
@@ -898,7 +898,7 @@ impl ChannelsPage {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(input_box(&url, false).flex_1().min_w(px(200.)))
+            .child(input_box(&url, false, cx).flex_1().min_w(px(200.)))
             .child(btn_outline(SharedString::from(format!("{}-cancel", c.id())), "Cancel", pend || !dirty).when(!pend && dirty, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| {
                     let h = this.hook_mut(c);
@@ -1526,15 +1526,19 @@ fn error_banner(msg: &str) -> gpui::Div {
         .child(sans(12.).flex_1().min_w(px(0.)).text_color(t::bad()).child(msg.to_string()))
 }
 
-fn input_box(input: &Entity<TextInput>, mono_font: bool) -> gpui::Div {
+fn input_box(input: &Entity<TextInput>, mono_font: bool, cx: &gpui::App) -> gpui::Div {
     let d = div()
+        // The box takes the field's focus, so it can show it: an accent border
+        // while you're typing in it.
+        .track_focus(&gpui::Focusable::focus_handle(input.read(cx), cx))
+        .in_focus(|s| s.border_color(t::accent()))
         .flex()
         .items_center()
         .px(px(12.))
         .py(px(8.))
         .min_h(px(38.))
         .rounded(px(4.8))
-        .bg(t::sunken())
+        .bg(t::input_bg())
         .border_1()
         .border_color(t::border())
         .text_size(px(14.))
@@ -1581,7 +1585,7 @@ fn modal_frame(id: &'static str, width: f32, content: gpui::Div, cx: &mut Contex
                 .bg(t::elevated())
                 .border_1()
                 .border_color(t::white_a(0x1a))
-                .shadow_2xl()
+                .shadow(crate::theme::popover_shadow())
                 .overflow_hidden()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(content),

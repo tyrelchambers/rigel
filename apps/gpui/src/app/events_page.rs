@@ -36,7 +36,7 @@ impl RigelApp {
                             this.pick.insert(Panel::Events, ev::WINDOWS[i].0.to_string());
                         }
                         this.list_menu = None;
-                        this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        this.scroll_list_top();
                         cx.notify();
                     }),
                 ));

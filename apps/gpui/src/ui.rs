@@ -320,7 +320,7 @@ pub fn slide_drawer(id: impl Into<gpui::ElementId>, content: gpui::AnyElement) -
         .bottom_0()
         .right_0()
         .flex()
-        .shadow_2xl()
+        .shadow(crate::theme::popover_shadow())
         .occlude()
         .child(content)
         .with_animation(id, Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()), |d, delta| {
@@ -359,7 +359,7 @@ pub fn menu_box(id: impl Into<gpui::ElementId>, min_w: f32) -> Stateful<Div> {
         .bg(t::elevated())
         .border_1()
         .border_color(t::border_strong())
-        .shadow_lg()
+        .shadow(crate::theme::popover_shadow())
         .flex()
         .flex_col()
 }
@@ -433,4 +433,27 @@ pub fn window_controls(window: &gpui::Window) -> Option<gpui::AnyElement> {
             .child(button("win-close", "x", Area::Close))
             .into_any_element(),
     )
+}
+
+/// A single text field's box (the app's one input style): a slightly
+/// recessed fill, a border, and the input inside.
+pub fn input_box(e: &gpui::Entity<crate::input::TextInput>, mono_font: bool, cx: &gpui::App) -> Div {
+    div()
+        // The box takes the field's focus, so it can show it: an accent border
+        // while you're typing in it.
+        .track_focus(&gpui::Focusable::focus_handle(e.read(cx), cx))
+        .in_focus(|s| s.border_color(t::accent()))
+        .flex()
+        .items_center()
+        .min_h(px(32.))
+        .px(px(10.))
+        .rounded(px(6.))
+        .bg(t::input_bg())
+        .border_1()
+        .border_color(t::border_strong())
+        .font_family(if mono_font { MONO } else { SANS })
+        .text_size(px(12.5))
+        .line_height(px(18.))
+        .cursor_text()
+        .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
 }
