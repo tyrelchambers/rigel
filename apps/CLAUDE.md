@@ -3,8 +3,8 @@
 TypeScript monorepo. `apps/web` (frontend), `apps/server` (Node backend),
 shared `packages/k8s` + `packages/catalog`.
 
-`apps/desktop` is the Electron shell that forks the Node server and loads the
-SPA — no separate server process needed for the desktop build.
+The desktop app is native Rust in `apps/gpui` (GPUI); the Electron shell is
+retired.
 
 ## Stack & conventions
 - React 19 + Vite + TypeScript. Tailwind v4 (via `@tailwindcss/vite`, `@import

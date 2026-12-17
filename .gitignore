@@ -24,7 +24,6 @@ Rigel.app/
 
 # electron-builder packaged output (.app/.dmg)
 release/
-apps/desktop/release/
 
 # Local secrets for docker compose (Claude OAuth token, etc.)
 .env

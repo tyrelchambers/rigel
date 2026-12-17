@@ -11,7 +11,7 @@ BUNDLE_ID="${4:-run.rigel.native}"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/rigel-gpui "$APP/Contents/MacOS/rigel-gpui"
-cp ../desktop/build/icon.icns "$APP/Contents/Resources/Rigel.icns"
+cp assets/app-icon/icon.icns "$APP/Contents/Resources/Rigel.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

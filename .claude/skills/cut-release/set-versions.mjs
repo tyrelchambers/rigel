@@ -8,7 +8,6 @@ if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) {
 }
 
 const files = [
-  "apps/desktop/package.json",
   "agent/package.json",
   "apps/marketing/package.json",
   "apps/web/package.json",
