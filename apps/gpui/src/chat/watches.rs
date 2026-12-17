@@ -98,7 +98,9 @@ impl ChatPane {
         }
         let retried = self.watch_nudge == 2;
         self.watch_nudge = 0;
-        if claims && !blocks_seen {
+        // The retry turn must start the watch: an empty or evasive answer
+        // to it gets the warning too, not silence.
+        if (claims || retried) && !blocks_seen {
             if retried {
                 let mut m = make_message("system", "The assistant said it would keep watching but still didn't start a watch, so nothing is checking and it won't report back on its own.");
                 m.notice = Some("noWatch".into());
