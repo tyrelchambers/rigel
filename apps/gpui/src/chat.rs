@@ -1190,18 +1190,6 @@ impl Render for ChatPane {
             .flex_col()
             .size_full()
             .bg(t::elevated())
-            // Cmd-C copies the transcript selection before the composer sees it.
-            .capture_key_down(|e, window, cx| {
-                let k = &e.keystroke;
-                if k.key == "c" && (k.modifiers.platform || k.modifiers.control) && !k.modifiers.shift && !k.modifiers.alt {
-                    let text = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
-                    if !text.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        cx.stop_propagation();
-                    }
-                }
-            })
-            .child(gpui_base::TextSelectionLayer)
             .child(self.render_header(cx))
             .child(transcript)
             .when(running, |d| d.child(self.render_thinking_pane(cx)))

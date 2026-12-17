@@ -343,6 +343,12 @@ impl ChatPane {
                 _ => c,
             }
         };
+        // Selectable text (drag to select, Cmd-C), like the chat's messages.
+        let sel = |id: String, text: String, size: f32, color: Rgba, weight: FontWeight| {
+            let font = gpui::Font { weight, ..gpui::font(crate::theme::SANS) };
+            let run = gpui::TextRun { len: text.len(), font, color: color.into(), background_color: None, underline: None, strikethrough: None };
+            div().min_w(px(0.)).text_size(px(size)).line_height(px((size * 1.4).round())).child(crate::rich_text::RichText::new(SharedString::from(id), text, vec![run]).order(super::next_order()))
+        };
         let span = |ms: u64| {
             let m = ms / 60_000;
             if m < 1 { format!("{}s", ms / 1000) } else if m < 60 { format!("{m}m") } else { format!("{}h", m / 60) }
@@ -369,13 +375,13 @@ impl ChatPane {
         }
         let mut rows = div().flex().flex_col().px(px(8.)).pt(px(4.)).pb(px(10.));
         if shown.is_empty() {
-            rows = rows.child(sans(12.).px(px(8.)).py(px(10.)).text_color(t::fg3()).child("Nothing here right now."));
+            rows = rows.child(sans(12.).px(px(8.)).py(px(10.)).text_color(t::fg3()).child("None running."));
         }
         for (i, w) in shown.into_iter().enumerate() {
             let late = w.overdue(now);
             let due = if w.spec.is_reminder() { w.next_ms } else { w.deadline_ms() };
             let (big, unit) = if late {
-                (span(now.saturating_sub(w.last_check().map_or(w.started_ms, |c| c.at_ms))), "silent")
+                (span(now.saturating_sub(w.last_check().map_or(w.started_ms, |c| c.at_ms))), "stuck")
             } else {
                 (span(due.saturating_sub(now)), "left")
             };
@@ -408,8 +414,8 @@ impl ChatPane {
                             .flex_1()
                             .min_w(px(0.))
                             .gap(px(2.))
-                            .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(w.spec.label.clone()))
-                            .child(sans(12.).text_color(if late { t::warn() } else { t::fg3() }).child(format!("Set {} · due {}", hm(w.started_ms), hm(due)))),
+                            .child(sel(format!("watch-name-{}", w.id), w.spec.label.clone(), 13., t::fg(), FontWeight::SEMIBOLD))
+                            .child(sel(format!("watch-times-{}", w.id), format!("Set {} · due {}", hm(w.started_ms), hm(due)), 12., if late { t::warn() } else { t::fg3() }, FontWeight::NORMAL)),
                     )
                     .child(
                         sans(12.)
@@ -441,6 +447,8 @@ impl ChatPane {
             .border_color(t::border_strong())
             .bg(t::elevated())
             .shadow(crate::theme::popover_shadow())
+            // Hovering and clicking stay in the popover, not the page behind it.
+            .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.watch_list_closed = Some(Instant::now());
                 this.show_watch_list(None, cx);
@@ -455,8 +463,7 @@ impl ChatPane {
                     .pb(px(12.))
                     .border_b_1()
                     .border_color(t::border())
-                    .child(sans(14.).font_weight(FontWeight::BOLD).text_color(t::fg()).child("Watching"))
-                    .child(sans(12.).text_color(t::fg3()).child("When each one is due, or how long a stuck watch has been silent.")),
+                    .child(sel("watch-list-title".into(), "Reminders and watches".into(), 14., t::fg(), FontWeight::BOLD)),
             )
             .child(div().flex().px(px(16.)).pt(px(10.)).pb(px(4.)).child(segs))
             .child(rows)

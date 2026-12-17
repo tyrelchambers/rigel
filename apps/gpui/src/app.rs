@@ -860,6 +860,18 @@ impl Render for RigelApp {
         let mut root = div()
             .id("root")
             .track_focus(&self.focus)
+            // Cmd-C copies selected text (the chat transcript, the watch list)
+            // before a focused input sees it.
+            .capture_key_down(|e, window, cx| {
+                let k = &e.keystroke;
+                if k.key == "c" && (k.modifiers.platform || k.modifiers.control) && !k.modifiers.shift && !k.modifiers.alt {
+                    let text = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
+                    if !text.is_empty() {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        cx.stop_propagation();
+                    }
+                }
+            })
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .relative()
@@ -917,7 +929,10 @@ impl Render for RigelApp {
                     )
                     .when(self.chat_open, |d| d.child(self.render_chat(cx))),
             )
-            .child(self.render_status(cx));
+            .child(self.render_status(cx))
+            // One window-wide text selection, so text in the chat and in
+            // popovers (which paint outside the chat pane) can be selected.
+            .child(gpui_base::TextSelectionLayer);
         if self.launcher_open {
             root = root.child(self.render_launcher(window, cx));
         }
