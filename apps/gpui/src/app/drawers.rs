@@ -145,10 +145,11 @@ impl RigelApp {
                     .child(
                         div()
                             .flex()
-                            .items_center()
+                            .items_start()
                             .gap(px(10.))
-                            .child(dot(color, false))
-                            .child(mono(16.).font_weight(FontWeight::BOLD).min_w(px(0.)).child(key.1.clone()))
+                            .child(div().pt(px(6.)).child(dot(color, false)))
+                            // Long names wrap (breaking mid-word if they must) rather than being cut off.
+                            .child(mono(16.).font_weight(FontWeight::BOLD).min_w(px(0.)).flex_shrink(1.).child(key.1.clone()))
                             .when(!key.0.is_empty(), |d| d.child(ns_pill(key.0.clone())))
                             .children(chip)
                             .child(div().flex_1())
