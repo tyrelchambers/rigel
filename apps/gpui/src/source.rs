@@ -564,11 +564,11 @@ mod demo {
         /// Bare template (no probes, limits or securityContext), so the
         /// best-practice checks have something to show; the rest are hardened.
         lax: bool,
-        env: Vec<(&'static str, &'static str)>,
+        env: Value,
     }
 
     fn template(d: &Dep) -> Value {
-        let env: Vec<Value> = d.env.iter().map(|(k, v)| json!({"name": k, "value": v})).collect();
+        let env = &d.env;
         if d.lax {
             return json!({"containers": [{"name": d.name, "image": d.image, "env": env, "ports": [{"containerPort": 8080, "name": "http"}]}]});
         }
@@ -613,7 +613,7 @@ mod demo {
             "metadata": {"namespace": d.ns, "name": format!("{}-{}-{:05x}", d.name, d.hash, i * 7919 % 0xfffff),
                          "creationTimestamp": ts(age), "labels": {"app": d.name},
                          "ownerReferences": [{"kind": "ReplicaSet", "name": format!("{}-{}", d.name, d.hash)}]},
-            "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image}]},
+            "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image, "env": d.env}]},
             "status": {"phase": if broken.is_some() {"Pending"} else {"Running"}, "podIP": format!("10.42.{}.{}", i / 250 % 250, i % 250),
                        "containerStatuses": [{"name": d.name, "ready": broken.is_none(), "restartCount": restarts,
                                               "state": state,
@@ -669,7 +669,7 @@ mod demo {
             ),
             age,
             lax: false,
-            env: Vec::new(),
+            env: json!([]),
         };
         let mut d = mk(
             "prod",
@@ -685,7 +685,7 @@ mod demo {
         // Best-practice checks: a literal API key in env and a moving tag.
         let mut d = mk("payments", "payments-api".into(), "acme/payments:latest", 2, 9 * 86400);
         d.lax = true;
-        d.env = vec![("PAYMENTS_API_KEY", "pk_demo_4f9a2c"), ("LOG_LEVEL", "info")];
+        d.env = json!([{"name": "PAYMENTS_API_KEY", "value": "pk_demo_4f9a2c"}, {"name": "LOG_LEVEL", "value": "info"}]);
         deps.push(d);
         let mut d = mk(
             "prod",
@@ -720,6 +720,10 @@ mod demo {
         );
         d.ready = 0;
         d.updated = 0;
+        deps.push(d);
+        // Points at a Service that doesn't exist (the env-var hostname check).
+        let mut d = mk("payments", "orders-api".into(), "acme/orders:v1.4.0", 2, 3 * 86400);
+        d.env = json!([{"name": "DATABASE_URL", "value": "postgres://orders@orders-db:5432/orders"}]);
         deps.push(d);
         let mut placed: i64 = deps.iter().map(|d| d.replicas).sum();
         let mut n = 0;
@@ -782,6 +786,18 @@ mod demo {
             }
         }
         let _ = tx.unbounded_send(Update::Snapshot("pods", pods));
+        let services = deps
+            .iter()
+            .map(|d| {
+                Obj::parse(
+                    "services",
+                    json!({"metadata": {"namespace": d.ns, "name": d.name, "creationTimestamp": ts(d.age)},
+                           "spec": {"type": "ClusterIP", "selector": {"app": d.name}, "ports": [{"name": "http", "port": 80, "targetPort": 8080}]}}),
+                )
+            })
+            .collect();
+        let _ = tx.unbounded_send(Update::Snapshot("services", services));
+        let _ = tx.unbounded_send(Update::Status("services", "live".into()));
         let mut events: Vec<Obj> = Vec::new();
         for k in 0..400 {
             events.push(Obj::Event(fake_event(&deps, k, rng.random_range(5..7200))));

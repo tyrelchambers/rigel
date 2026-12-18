@@ -183,6 +183,7 @@ pub const KINDS: &[&str] = &[
     "certificates",
     "orders",
     "challenges",
+    "namespaces",
 ];
 
 /// The objects the rules read, by kind. A kind that hasn't loaded (or can't be
@@ -937,6 +938,258 @@ fn apiservice_unavailable(a: &Value) -> Option<Issue> {
     )
 }
 
+// ── env-var hostname references ────────────────────────────────────────────
+
+/// A host (and optional port) named in an env var.
+#[derive(Clone, Debug, PartialEq)]
+struct EnvHost {
+    var: String,
+    host: String,
+    port: Option<u16>,
+}
+
+fn valid_label(l: &str) -> bool {
+    !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !l.starts_with('-') && !l.ends_with('-')
+}
+
+/// "host[:port]" from an authority, or None when the port isn't a number.
+fn split_host_port(auth: &str) -> Option<(&str, Option<u16>)> {
+    match auth.rsplit_once(':') {
+        Some((h, p)) => p.parse::<u16>().ok().filter(|p| *p > 0).map(|p| (h, Some(p))),
+        None => Some((auth, None)),
+    }
+}
+
+/// Hosts in one env value: URLs (scheme://user@host:port/...) and bare host:port
+/// pairs, split on commas, semicolons and whitespace. A bare host without a port
+/// isn't taken: too many plain words look like one.
+fn hosts_in(var: &str, value: &str) -> Vec<EnvHost> {
+    let upper = var.to_ascii_uppercase();
+    let bare_ok = !["IMAGE", "VERSION", "TAG"].iter().any(|w| upper.contains(w));
+    let mut out = Vec::new();
+    for token in value.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        let (auth, url) = match token.find("://") {
+            Some(i) => {
+                let rest = &token[i + 3..];
+                let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+                let auth = &rest[..end];
+                (auth.rsplit_once('@').map_or(auth, |a| a.1), true)
+            }
+            None if bare_ok => (token, false),
+            None => continue,
+        };
+        let Some((host, port)) = split_host_port(auth) else { continue };
+        if !url && port.is_none() {
+            continue;
+        }
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() || host.contains(['$', '{', '[']) {
+            continue;
+        }
+        out.push(EnvHost { var: var.to_string(), host, port });
+    }
+    out
+}
+
+/// Every host named in a pod's literal env values, plus values read from a
+/// ConfigMap key. Secret values are never read.
+fn env_hosts(pod: &Value, configmaps: &HashMap<String, &Value>) -> Vec<EnvHost> {
+    let ns = text(&pod["metadata"]["namespace"]).unwrap_or("");
+    let mut out = Vec::new();
+    for c in pod_containers(pod) {
+        for e in arr(&c["env"]) {
+            let Some(var) = text(&e["name"]) else { continue };
+            let value = match text(&e["value"]) {
+                Some(v) => Some(v),
+                None => {
+                    let r = &e["valueFrom"]["configMapKeyRef"];
+                    match (text(&r["name"]), text(&r["key"])) {
+                        (Some(cm), Some(key)) => configmaps.get(&format!("{ns}/{cm}")).and_then(|cm| text(&cm["data"][key])),
+                        _ => None,
+                    }
+                }
+            };
+            if let Some(v) = value {
+                out.extend(hosts_in(var, v));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    out.retain(|h| seen.insert((h.host.clone(), h.port)));
+    out
+}
+
+/// Where an in-cluster host points.
+#[derive(Debug, PartialEq)]
+enum Target {
+    /// A Service: (namespace, name).
+    Service(String, String),
+    /// A pod behind a headless Service (db-0.db): only the Service must exist,
+    /// and the port is the pod's, so it isn't checked.
+    PodOf(String, String),
+}
+
+/// Resolve a host to a Service in the cluster, or None when it doesn't look
+/// in-cluster (IPs, localhost, public domains, the pod's own name).
+fn resolve_host(host: &str, pod_ns: &str, pod_name: &str, namespaces: &HashSet<String>, services: &HashMap<String, &Value>) -> Option<Target> {
+    let (base, svc_suffix) = match host.strip_suffix(".svc.cluster.local").or_else(|| host.strip_suffix(".svc")) {
+        Some(b) => (b, true),
+        None => (host, false),
+    };
+    let labels: Vec<&str> = base.split('.').collect();
+    if !labels.iter().all(|l| valid_label(l)) || !labels[0].starts_with(|c: char| c.is_ascii_lowercase()) {
+        return None;
+    }
+    if host == "localhost" || host == pod_name {
+        return None;
+    }
+    let known = |ns: &str| svc_suffix || namespaces.contains(ns);
+    match labels.as_slice() {
+        [name] if !svc_suffix => Some(Target::Service(pod_ns.into(), (*name).into())),
+        [name, ns] if known(ns) => Some(Target::Service((*ns).into(), (*name).into())),
+        // db-0.db: a StatefulSet pod through its headless Service.
+        [_, svc] if !svc_suffix && services.contains_key(&format!("{pod_ns}/{svc}")) => Some(Target::PodOf(pod_ns.into(), (*svc).into())),
+        [_, svc, ns] if known(ns) => Some(Target::PodOf((*ns).into(), (*svc).into())),
+        _ => None,
+    }
+}
+
+/// The namespaces the cluster is known to have: the Namespace watch when it's
+/// loaded, plus every namespace an object was seen in.
+fn known_namespaces(input: &Input) -> HashSet<String> {
+    let mut out: HashSet<String> = input.all("namespaces").iter().filter_map(|n| text(&n["metadata"]["name"]).map(str::to_string)).collect();
+    for objs in input.kinds.values() {
+        out.extend(objs.iter().filter_map(|o| text(&o["metadata"]["namespace"]).map(str::to_string)));
+    }
+    out
+}
+
+/// A pod's owning Deployment as the subject, so replicas make one row;
+/// otherwise the pod.
+fn env_subject(pod: &Value, input: &Input) -> Subject {
+    match deployment_owner(pod, input) {
+        Some(d) => Subject::new("Deployment", text(&pod["metadata"]["namespace"]).unwrap_or(""), &d),
+        None => Subject::of("Pod", pod),
+    }
+}
+
+fn host_label(h: &EnvHost) -> String {
+    match h.port {
+        Some(p) => format!("{}={}:{p}", h.var, h.host),
+        None => format!("{}={}", h.var, h.host),
+    }
+}
+
+/// Env vars that name a Service that doesn't exist.
+fn env_service_missing(pod: &Value, input: &Input, hosts: &[EnvHost], namespaces: &HashSet<String>, services: &HashMap<String, &Value>) -> Option<Issue> {
+    let pod_ns = text(&pod["metadata"]["namespace"]).unwrap_or("");
+    let pod_name = text(&pod["metadata"]["name"]).unwrap_or("");
+    let mut misses: Vec<(&EnvHost, Subject)> = Vec::new();
+    for h in hosts {
+        let (ns, name) = match resolve_host(&h.host, pod_ns, pod_name, namespaces, services) {
+            Some(Target::Service(ns, n) | Target::PodOf(ns, n)) => (ns, n),
+            None => continue,
+        };
+        if !services.contains_key(&format!("{ns}/{name}")) && !misses.iter().any(|m| m.1.namespace == ns && m.1.name == name) {
+            misses.push((h, Subject::new("Service", &ns, &name)));
+        }
+    }
+    if misses.is_empty() {
+        return None;
+    }
+    let subject = env_subject(pod, input);
+    let many = misses.len() > 1;
+    let phrases: Vec<String> = misses.iter().map(|(h, s)| format!("{} points at Service {}/{}", h.var, s.namespace, s.name)).collect();
+    let what = format!(
+        "{} {}: {}, which {} not exist, so connections to {} will fail to resolve.",
+        subject.kind,
+        subject.location(),
+        phrases.join("; "),
+        if many { "do" } else { "does" },
+        if many { "those hosts" } else { "that host" }
+    );
+    let evidence = misses.iter().map(|(h, _)| host_label(h)).collect::<Vec<_>>().join(", ");
+    Some(
+        Issue::new(
+            "envServiceMissing",
+            "Env var points at a missing Service",
+            "config",
+            WARNING,
+            subject,
+            "Hostname in an env var does not match a Service",
+            what,
+            "Create the Service, or fix the hostname in the env var (check the namespace and spelling).",
+        )
+        .evidence(Some(&evidence))
+        .related(misses.into_iter().map(|m| m.1).collect()),
+    )
+}
+
+/// Env vars that name a Service that exists but doesn't expose the port.
+fn env_service_port_missing(pod: &Value, input: &Input, hosts: &[EnvHost], namespaces: &HashSet<String>, services: &HashMap<String, &Value>) -> Option<Issue> {
+    let pod_ns = text(&pod["metadata"]["namespace"]).unwrap_or("");
+    let pod_name = text(&pod["metadata"]["name"]).unwrap_or("");
+    let mut misses: Vec<(&EnvHost, Subject, Vec<String>)> = Vec::new();
+    for h in hosts {
+        let Some(port) = h.port else { continue };
+        let Some(Target::Service(ns, name)) = resolve_host(&h.host, pod_ns, pod_name, namespaces, services) else { continue };
+        let Some(svc) = services.get(&format!("{ns}/{name}")) else { continue };
+        // ExternalName and headless Services pass the port straight through.
+        if svc["spec"]["type"] == "ExternalName" || svc["spec"]["clusterIP"] == "None" {
+            continue;
+        }
+        let ports = arr(&svc["spec"]["ports"]);
+        if ports.is_empty() || ports.iter().any(|p| p["port"].as_i64() == Some(port as i64)) {
+            continue;
+        }
+        let exposed = ports.iter().filter_map(|p| p["port"].as_i64()).map(|p| p.to_string()).collect();
+        misses.push((h, Subject::new("Service", &ns, &name), exposed));
+    }
+    if misses.is_empty() {
+        return None;
+    }
+    let subject = env_subject(pod, input);
+    let phrases: Vec<String> = misses
+        .iter()
+        .map(|(h, s, exposed)| format!("{} uses port {} on Service {}/{}, which only exposes {}", h.var, h.port.unwrap_or(0), s.namespace, s.name, exposed.join(", ")))
+        .collect();
+    let what = format!("{} {}: {}.", subject.kind, subject.location(), phrases.join("; "));
+    let evidence = misses.iter().map(|(h, _, _)| host_label(h)).collect::<Vec<_>>().join(", ");
+    Some(
+        Issue::new(
+            "envServicePortMissing",
+            "Env var uses a port the Service doesn't expose",
+            "config",
+            WARNING,
+            subject,
+            "Port in an env var is not exposed by the Service",
+            what,
+            "Change the env var to a port the Service exposes, or add the port to the Service.",
+        )
+        .evidence(Some(&evidence))
+        .related(misses.into_iter().map(|m| m.1).collect()),
+    )
+}
+
+fn env_rules(input: &Input, services: &HashMap<String, &Value>) -> Vec<Issue> {
+    let configmaps = by_key(input.get("configmaps")).unwrap_or_default();
+    let namespaces = known_namespaces(input);
+    let mut out: Vec<Issue> = Vec::new();
+    let mut seen = HashSet::new();
+    for pod in input.all("pods") {
+        let hosts = env_hosts(pod, &configmaps);
+        if hosts.is_empty() {
+            continue;
+        }
+        for i in [env_service_missing(pod, input, &hosts, &namespaces, services), env_service_port_missing(pod, input, &hosts, &namespaces, services)].into_iter().flatten() {
+            if seen.insert((i.rule, i.subject.clone())) {
+                out.push(i);
+            }
+        }
+    }
+    out
+}
+
 fn reference_rules(input: &Input) -> Vec<Issue> {
     let services = by_key(input.get("services"));
     let secrets = index(input.get("secrets"));
@@ -945,6 +1198,7 @@ fn reference_rules(input: &Input) -> Vec<Issue> {
     if let Some(svc) = &services {
         out.extend(input.all("ingresses").iter().filter_map(|i| ingress_service_missing(i, svc)));
         out.extend(input.all("ingresses").iter().filter_map(|i| ingress_port_missing(i, svc)));
+        out.extend(env_rules(input, svc));
     }
     if let Some(sec) = &secrets {
         out.extend(input.all("ingresses").iter().filter_map(|i| ingress_tls_missing(i, sec)));
@@ -1511,5 +1765,96 @@ mod tests {
         let merged = merge_agent(found, Some(&state));
         assert_eq!(merged.len(), 2);
         assert!(merged.iter().any(|i| i.rule == "agentIncident" && i.subject.name == "q" && i.whats_wrong == "timeouts"));
+    }
+
+    fn env_pod(name: &str, env: Value) -> Value {
+        json!({
+            "metadata": {"name": name, "namespace": "app", "ownerReferences": [{"kind": "ReplicaSet", "name": "web-abc"}]},
+            "spec": {"containers": [{"name": "web", "env": env}]}
+        })
+    }
+
+    fn env_found(pods: &[Value], cms: &[Value]) -> Vec<Issue> {
+        let svcs = [
+            json!({"metadata": {"name": "db", "namespace": "app"}, "spec": {"ports": [{"port": 5432}]}}),
+            json!({"metadata": {"name": "cache", "namespace": "shared"}, "spec": {"ports": [{"port": 6379}, {"port": 9121}]}}),
+            json!({"metadata": {"name": "kafka", "namespace": "app"}, "spec": {"clusterIP": "None", "ports": [{"port": 9092}]}}),
+        ];
+        let deps = [json!({"metadata": {"name": "web", "namespace": "app"}, "spec": {"replicas": 2}, "status": {"readyReplicas": 2}})];
+        detect(&input(&[("pods", pods), ("services", &svcs), ("configmaps", cms), ("deployments", &deps)]), now())
+            .into_iter()
+            .filter(|i| i.rule.starts_with("env"))
+            .collect()
+    }
+
+    #[test]
+    fn env_host_shapes() {
+        let h = |v: &str| hosts_in("X", v).into_iter().map(|h| (h.host, h.port)).collect::<Vec<_>>();
+        assert_eq!(h("postgres://u:p@db:5432/app?ssl=1"), vec![("db".into(), Some(5432))]);
+        assert_eq!(h("http://api.app.svc.cluster.local/v1"), vec![("api.app.svc.cluster.local".into(), None)]);
+        assert_eq!(h("kafka-0:9092,kafka-1:9092"), vec![("kafka-0".into(), Some(9092)), ("kafka-1".into(), Some(9092))]);
+        assert_eq!(h("redis"), vec![]);
+        assert_eq!(h("12:30"), vec![("12".into(), Some(30))]);
+        assert!(hosts_in("IMAGE", "postgres:16").is_empty());
+        let ns: HashSet<String> = ["app".into(), "shared".into()].into();
+        let svcs = HashMap::new();
+        let r = |host: &str| resolve_host(host, "app", "web-1", &ns, &svcs);
+        assert_eq!(r("db"), Some(Target::Service("app".into(), "db".into())));
+        assert_eq!(r("cache.shared"), Some(Target::Service("shared".into(), "cache".into())));
+        assert_eq!(r("cache.other.svc"), Some(Target::Service("other".into(), "cache".into())));
+        assert_eq!(r("db-0.db.app.svc.cluster.local"), Some(Target::PodOf("app".into(), "db".into())));
+        assert_eq!(r("12"), None);
+        assert_eq!(r("10.0.0.1"), None);
+        assert_eq!(r("localhost"), None);
+        assert_eq!(r("web-1"), None);
+        assert_eq!(r("api.stripe.com"), None);
+        assert_eq!(r("example.com"), None);
+    }
+
+    #[test]
+    fn env_missing_service_and_port() {
+        let pods = [
+            env_pod("web-abc-1", json!([{"name": "DATABASE_URL", "value": "postgres://app@dbb:5432/app"}, {"name": "CACHE", "value": "cache.shared:6380"}])),
+            env_pod("web-abc-2", json!([{"name": "DATABASE_URL", "value": "postgres://app@dbb:5432/app"}, {"name": "CACHE", "value": "cache.shared:6380"}])),
+        ];
+        let found = env_found(&pods, &[]);
+        assert_eq!(found.len(), 2, "{found:#?}");
+        let missing = found.iter().find(|i| i.rule == "envServiceMissing").unwrap();
+        assert_eq!(missing.subject, Subject::new("Deployment", "app", "web"));
+        assert_eq!(missing.related, vec![Subject::new("Service", "app", "dbb")]);
+        assert_eq!(missing.severity, WARNING);
+        assert_eq!(missing.category, "config");
+        let port = found.iter().find(|i| i.rule == "envServicePortMissing").unwrap();
+        assert!(port.whats_wrong.contains("only exposes 6379, 9121"), "{}", port.whats_wrong);
+    }
+
+    #[test]
+    fn env_no_false_positives() {
+        let pods = [json!({
+            "metadata": {"name": "solo", "namespace": "app"},
+            "spec": {"containers": [{"name": "c", "env": [
+                {"name": "DB", "value": "postgres://db:5432/app"},
+                {"name": "API", "value": "https://api.stripe.com/v1"},
+                {"name": "LISTEN", "value": "0.0.0.0:8080"},
+                {"name": "SELF", "value": "http://localhost:3000"},
+                {"name": "PEER", "value": "kafka-0.kafka:9092"},
+                {"name": "MODE", "value": "fast"},
+                {"name": "PASS", "valueFrom": {"secretKeyRef": {"name": "s", "key": "url"}}}
+            ]}]}
+        })];
+        assert!(env_found(&pods, &[]).is_empty());
+    }
+
+    #[test]
+    fn env_reads_configmap_values() {
+        let pods = [json!({
+            "metadata": {"name": "solo", "namespace": "app"},
+            "spec": {"containers": [{"name": "c", "env": [{"name": "DB", "valueFrom": {"configMapKeyRef": {"name": "cfg", "key": "url"}}}]}]}
+        })];
+        let cms = [json!({"metadata": {"name": "cfg", "namespace": "app"}, "data": {"url": "http://gone.app:80"}})];
+        let found = env_found(&pods, &cms);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].subject, Subject::new("Pod", "app", "solo"));
+        assert_eq!(found[0].related, vec![Subject::new("Service", "app", "gone")]);
     }
 }

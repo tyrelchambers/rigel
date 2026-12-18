@@ -367,8 +367,8 @@ pub fn run_check(command: &str) -> Result<String, String> {
     }
 }
 
-static CLAIM: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
+static CLAIM: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
+    regex_lite::Regex::new(
         r"(?i)\b(i'?m|i am|i'?ll|i will|i'?ll keep|keep)\s+(?:\w+\s+){0,3}?(watching|monitoring|keep an eye|keeping an eye|checking back)\b|\breport back\b|\b(let|tell) you (know )?(when|once|if) (it|the|this)\b",
     )
     .unwrap()

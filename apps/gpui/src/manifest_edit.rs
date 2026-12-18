@@ -33,7 +33,13 @@ const CONTAINER_PATHS: [&[&str]; 3] = [
 pub fn plan(files: &Files, target: &Target, edit: &Value) -> Result<(String, String), String> {
     let mut unparsed: Vec<&str> = Vec::new();
     let mut hits: Vec<(usize, usize, usize)> = Vec::new(); // file, doc start, doc end
+    let mut any_manifest = false;
     for (fi, (path, content)) in files.iter().enumerate() {
+        // CI workflows and other non-Kubernetes YAML are neither targets nor templated manifests.
+        if path.starts_with(".github/") || !content.contains("kind:") {
+            continue;
+        }
+        any_manifest = true;
         if content.contains("{{") {
             unparsed.push(path);
             continue;
@@ -47,6 +53,9 @@ pub fn plan(files: &Files, target: &Target, edit: &Value) -> Result<(String, Str
     }
     let named = format!("{} {} in namespace {}", target.kind, target.name, target.namespace);
     let searched = if target.dir == "." || target.dir.is_empty() { "in the repository".to_string() } else { format!("under {}", target.dir) };
+    if hits.is_empty() && !any_manifest {
+        return Err(format!("There are no Kubernetes manifests {searched}, so a pull request has nothing to change for {named}."));
+    }
     if hits.is_empty() {
         let templated = if unparsed.is_empty() {
             String::new()
