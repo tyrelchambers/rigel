@@ -396,7 +396,8 @@ impl FilesSheet {
         if !(failed || self.waiting_debug) {
             return;
         }
-        if let Some(name) = self.pod.as_ref().and_then(|p| pf::running_debug(p, &self.container)) {
+        // Ours first; a debug shell opened from the drawer works too while it runs.
+        if let Some(name) = self.pod.as_ref().and_then(|p| pf::running_debug(p, &self.container).or_else(|| crate::pod_shell::running_debug(p, &self.container))) {
             self.via = Some(name);
             self.waiting_debug = false;
             self.reload(cx);

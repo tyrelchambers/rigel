@@ -532,7 +532,7 @@ impl RecentDeploys {
                         cx.notify();
                     })))
                     .child(
-                        ui::button("undo-go", None, format!("Delete {count} resources"))
+                        ui::button_unhovered("undo-go", None, format!("Delete {count} resources"))
                             .bg(t::bad())
                             .border_color(t::bad())
                             .hover(|s| s.bg(t::bad()).opacity(0.9))

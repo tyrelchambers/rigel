@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt, Context, FontWeight, ScrollHandle, SharedString, Transformation, Window, div, percentage, prelude::*, px};
+use gpui::{Context, FontWeight, ScrollHandle, TimedTransformation, Transformation, Window, div, prelude::*, px};
 
 use crate::theme as t;
 use crate::ui::{icon, mono, sans};
@@ -119,7 +119,7 @@ impl ActionToasts {
 
     fn render_streamed(&self, t: &Toast, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (chip_bg, chip) = match &t.status {
-            Status::Running => (t::accent_dim(), spinner(SharedString::from(format!("toast-spin-{}", t.id)), 15., t::accent())),
+            Status::Running => (t::accent_dim(), spinner(15., t::accent())),
             Status::Done => (crate::theme::ok_a(0x21), icon("circle-check", 15., t::ok()).into_any_element()),
             Status::Error(_) => (crate::theme::bad_a(0x21), icon("circle-alert", 15., t::bad()).into_any_element()),
         };
@@ -187,7 +187,7 @@ impl ActionToasts {
     fn render_plain(&self, t: &Toast, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = t.id;
         let (glyph, title, desc) = match &t.status {
-            Status::Running => (spinner(SharedString::from(format!("toast-spin-{id}")), 14., t::fg2()), format!("Running: {}", t.label), None),
+            Status::Running => (spinner(14., t::fg2()), format!("Running: {}", t.label), None),
             Status::Done => (icon("circle-check", 14., t::ok()).into_any_element(), t.label.clone(), Some(t.desc.clone().unwrap_or_else(|| "Done.".to_string()))),
             Status::Error(e) => (icon("circle-alert", 14., t::bad()).into_any_element(), t.label.clone(), Some(if e.is_empty() { "Command failed.".into() } else { e.clone() })),
         };
@@ -242,9 +242,9 @@ fn toast_button(id: (&'static str, usize), glyph: &'static str) -> gpui::Statefu
     div().id(id).cursor_pointer().child(icon(glyph, 14., t::fg3())).hover(|s| s.opacity(0.8))
 }
 
-fn spinner(id: SharedString, size: f32, color: gpui::Rgba) -> gpui::AnyElement {
+fn spinner(size: f32, color: gpui::Rgba) -> gpui::AnyElement {
     icon("loader-circle", size, color)
-        .with_animation(id, Animation::new(Duration::from_millis(900)).repeat(), |s, d| s.with_transformation(Transformation::rotate(percentage(d))))
+        .with_timed_transformation(TimedTransformation::rotation(Duration::from_millis(900), Transformation::default()))
         .into_any_element()
 }
 

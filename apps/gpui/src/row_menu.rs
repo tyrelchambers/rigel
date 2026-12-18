@@ -38,6 +38,10 @@ pub enum Act {
     Deployment(crate::deployment_dialogs::Dialog),
     /// Opens another row on its own page ("Open service").
     Open(RowId),
+    /// A shell in this pod container (pod_shell.rs).
+    Shell(String),
+    /// The Compare sheet, starting from this row ("Compare with…").
+    Compare,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -225,6 +229,10 @@ fn edit_yaml() -> Entry {
     e("file-code", "Edit YAML…", Act::Yaml { editable: true })
 }
 
+fn compare() -> Entry {
+    e("git-compare", "Compare with…", Act::Compare)
+}
+
 /// Quick actions and menu for a row, or None for kinds without one. `drawer`
 /// builds the drawer's "…" menu instead: the toolbar entries the drawer
 /// already shows as buttons are left out (omitToolbar).
@@ -251,7 +259,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
                 ]);
             }
             let toggle = if a.paused { e("play", "Resume rollout…", Act::Confirm(a.toggle)) } else { e("pause", "Pause rollout…", Act::Confirm(a.toggle)) };
-            m.menu.push(vec![toggle, e("pencil", "Edit config…", Act::Deployment(Dialog::EditConfig)), edit_yaml(), view_yaml()]);
+            m.menu.push(vec![toggle, e("pencil", "Edit config…", Act::Deployment(Dialog::EditConfig)), edit_yaml(), view_yaml(), compare()]);
             let mut place = vec![e("folder-open", "Move to namespace…", Act::Deployment(Dialog::Move))];
             if let Some((source, unlink)) = a.unlink {
                 place.push(e("unlink", format!("Unlink from {source}"), Act::Confirm(unlink)));
@@ -263,12 +271,18 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let p = store.pods.get(key)?;
             let failing = lp::pod_summary(&p.raw, now).group == 0;
             let del = delete_pod(ns, name);
+            let shell = crate::pod_shell::default_container(&p.raw).filter(|c| crate::pod_shell::container_running(&p.raw, c));
             m.quick.push(e("scroll-text", "View logs", Act::Logs));
             m.quick.push(Entry { icon: "trash-2", label: "Delete".into(), act: Act::Confirm(del.clone()), destructive: false });
             m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("pod", name, Some(ns), failing)))]);
-            // podMenu: the toolbar group is View logs and View YAML, both drawer buttons.
-            if !drawer {
-                m.menu.push(vec![e("scroll-text", "View logs", Act::Logs), view_yaml()]);
+            // podMenu: the toolbar group is View logs, Shell and View YAML, all drawer buttons.
+            if drawer {
+                m.menu.push(vec![compare()]);
+            } else {
+                let mut group = vec![e("scroll-text", "View logs", Act::Logs)];
+                group.extend(shell.map(|c| e("terminal", "Shell", Act::Shell(c))));
+                group.extend([view_yaml(), compare()]);
+                m.menu.push(group);
             }
             m.menu.push(delete_entry(del));
         }
@@ -287,9 +301,11 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             m.quick.push(toggle_entry(false));
             m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("node", name, None, crate::panels::node_group(n) == 0)))]);
             // nodeMenu: the drawer's toolbar has Cordon and View YAML, so its "…" leaves them out.
-            if !drawer {
-                m.menu.push(vec![toggle_entry(true), view_yaml()]);
-            }
+            m.menu.push(if drawer {
+                vec![compare()]
+            } else {
+                vec![toggle_entry(true), e("terminal", "Shell on node…", Act::Confirm(crate::pod_shell::node_debug_action(name, ""))), view_yaml(), compare()]
+            });
             m.menu.push(vec![Entry { icon: "log-out", label: "Drain…".into(), act: Act::Confirm(drain), destructive: true }]);
         }
         "namespaces" => {
@@ -301,7 +317,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             if !drawer {
                 group.push(e("funnel", "Show only this namespace", Act::ShowNamespace));
             }
-            group.extend([view_yaml(), edit_yaml()]);
+            group.extend([view_yaml(), edit_yaml(), compare()]);
             m.menu.push(group);
             m.menu.push(delete_entry(delete_namespace(name)));
         }
@@ -322,7 +338,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             if !drawer {
                 group.extend(expand.map(|a| e("maximize-2", "Expand…", Act::Confirm(a))));
             }
-            group.extend([view_yaml(), edit_yaml()]);
+            group.extend([view_yaml(), edit_yaml(), compare()]);
             m.menu.push(group);
         }
         "statefulsets" | "daemonsets" | "jobs" | "cronjobs" => {
@@ -343,7 +359,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             if !drawer && !toolbar.is_empty() {
                 m.menu.push(toolbar);
             }
-            m.menu.push(vec![view_yaml(), edit_yaml()]);
+            m.menu.push(vec![view_yaml(), edit_yaml(), compare()]);
             m.menu.push(delete_entry(a.delete));
         }
         "services" => {
@@ -356,7 +372,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
                     m.menu.push(vec![e("arrow-right-left", "Forward port…", Act::Forward(port))]);
                 }
             }
-            m.menu.push(vec![edit_yaml(), view_yaml()]);
+            m.menu.push(vec![edit_yaml(), view_yaml(), compare()]);
             m.menu.push(delete_entry(delete_action(store, kind, key)));
         }
         "ingresses" => {
@@ -367,7 +383,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             m.quick.push(e("pencil", "Edit", Act::Edit));
             m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(cu::ask_prompt("ingress", name, ns, failing)))]);
             let mut group: Vec<Entry> = if drawer { Vec::new() } else { site.into_iter().chain([e("pencil", "Edit…", Act::Edit)]).collect() };
-            group.extend([edit_yaml(), view_yaml()]);
+            group.extend([edit_yaml(), view_yaml(), compare()]);
             m.menu.push(group);
             m.menu.push(delete_entry(delete_action(store, kind, key)));
         }
@@ -378,7 +394,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             m.quick.push(e("pencil", "Edit", Act::Edit));
             m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(cu::ask_prompt(what, name, ns, failing)))]);
             let mut group = if drawer { Vec::new() } else { vec![e("pencil", "Edit…", Act::Edit)] };
-            group.extend([view_yaml(), edit_yaml()]);
+            group.extend([view_yaml(), edit_yaml(), compare()]);
             m.menu.push(group);
             m.menu.push(delete_entry(delete_action(store, kind, key)));
         }
@@ -394,6 +410,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
                 group.extend(a.retry.map(|r| e("refresh-cw", "Retry now", Act::Confirm(r))));
                 group.push(view_yaml());
             }
+            group.push(compare());
             group.extend(a.cancel_order.map(|o| e("x", "Cancel order…", Act::Confirm(o))));
             if !group.is_empty() {
                 m.menu.push(group);
@@ -404,7 +421,7 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
         }
         "orders" | "challenges" => {
             store.of(kind).get(key)?;
-            m.menu.push(vec![view_yaml()]);
+            m.menu.push(vec![view_yaml(), compare()]);
             // The drawer shows Delete as a button.
             if !drawer {
                 m.menu.push(delete_entry(delete_acme(kind, key)));
@@ -481,7 +498,7 @@ mod tests {
             vec![
                 vec!["Ask Rigel"],
                 vec!["View logs", "Restart…", "Scale…", "Roll back…"],
-                vec!["Resume rollout…", "Edit config…", "Edit YAML…", "View YAML…"],
+                vec!["Resume rollout…", "Edit config…", "Edit YAML…", "View YAML…", "Compare with…"],
                 vec!["Move to namespace…", "Unlink from site"],
                 vec!["Delete…"],
             ]
@@ -489,7 +506,7 @@ mod tests {
         assert_eq!(m.quick.iter().map(|e| e.label.to_string()).collect::<Vec<_>>(), ["Restart", "Scale"]);
         // The drawer's "…" menu leaves out what its toolbar shows.
         let m = for_row(&store, &id, Utc::now(), true).unwrap();
-        assert_eq!(labels(&m.menu)[1], ["Resume rollout…", "Edit config…", "Edit YAML…", "View YAML…"]);
+        assert_eq!(labels(&m.menu)[1], ["Resume rollout…", "Edit config…", "Edit YAML…", "View YAML…", "Compare with…"]);
         let a = deployment_actions(store.deployments.get(&key("web")).unwrap());
         assert_eq!(a.toggle.kind, "resume");
         assert_eq!(a.delete.label.as_deref(), Some("Delete deployment web"));
@@ -512,10 +529,10 @@ mod tests {
         store.nodes.insert((String::new(), "n1".into()), crate::model::Node::from_json(&v));
         let id: RowId = ("nodes", (String::new(), "n1".into()));
         let m = for_row(&store, &id, Utc::now(), false).unwrap();
-        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Uncordon…", "View YAML…"], vec!["Drain…"]]);
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Uncordon…", "Shell on node…", "View YAML…", "Compare with…"], vec!["Drain…"]]);
         assert_eq!(m.quick.iter().map(|e| (e.icon, e.label.to_string())).collect::<Vec<_>>(), [("play", "Uncordon".to_string())]);
         let m = for_row(&store, &id, Utc::now(), true).unwrap();
-        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Drain…"]]);
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Compare with…"], vec!["Drain…"]]);
     }
 
     #[test]
@@ -524,10 +541,10 @@ mod tests {
         store.raw.entry("namespaces").or_default().insert((String::new(), "shop".into()), json!({"metadata": {"name": "shop"}, "status": {"phase": "Active"}}));
         let id: RowId = ("namespaces", (String::new(), "shop".into()));
         let m = for_row(&store, &id, Utc::now(), false).unwrap();
-        assert_eq!(labels(&m.menu)[1], ["Show only this namespace", "View YAML…", "Edit YAML…"]);
+        assert_eq!(labels(&m.menu)[1], ["Show only this namespace", "View YAML…", "Edit YAML…", "Compare with…"]);
         assert_eq!(m.quick[0].act, Act::ShowNamespace);
         let m = for_row(&store, &id, Utc::now(), true).unwrap();
-        assert_eq!(labels(&m.menu)[1], ["View YAML…", "Edit YAML…"]);
+        assert_eq!(labels(&m.menu)[1], ["View YAML…", "Edit YAML…", "Compare with…"]);
     }
 
     #[test]
@@ -537,10 +554,10 @@ mod tests {
         store.raw.entry("certificates").or_default().insert(key("site"), cert.clone());
         let id: RowId = ("certificates", key("site"));
         let m = for_row(&store, &id, Utc::now(), false).unwrap();
-        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["View YAML…"], vec!["Delete saved certificate…"]]);
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["View YAML…", "Compare with…"], vec!["Delete saved certificate…"]]);
         assert!(m.menu[2][0].destructive);
         let m = for_row(&store, &id, Utc::now(), true).unwrap();
-        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Delete saved certificate…"]]);
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Compare with…"], vec!["Delete saved certificate…"]]);
         let view = lp::cert_view(&store, &key("site"), &cert);
         let a = certificate_actions(&view, &key("site"), true);
         assert_eq!(a.retry.unwrap().args.unwrap(), ["cert-manager", "renew", "site", "-n", "apps"]);
@@ -553,7 +570,7 @@ mod tests {
         let mut store = Store::default();
         store.raw.entry("challenges").or_default().insert(key("c1"), json!({"metadata": {"name": "c1"}}));
         let m = for_row(&store, &("challenges", key("c1")), Utc::now(), false).unwrap();
-        assert_eq!(labels(&m.menu), vec![vec!["View YAML…"], vec!["Delete…"]]);
+        assert_eq!(labels(&m.menu), vec![vec!["View YAML…", "Compare with…"], vec!["Delete…"]]);
         let a = delete_acme("orders", &key("o1"));
         assert_eq!((a.resource_kind.as_deref(), a.label.as_deref()), (Some("order"), Some("Delete order o1")));
         assert_eq!(crate::actions::build_args(&a).unwrap()[..3], ["delete", "orders.acme.cert-manager.io", "o1"]);

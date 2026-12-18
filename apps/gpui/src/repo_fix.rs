@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::actions::{Action, RunResult, execute, find_program};
 use crate::app::RigelApp;
 use crate::theme as t;
-use crate::ui::{self, icon, mono, sans};
+use crate::ui::{self, icon, sans};
 
 pub const GIT_SOURCES_CONFIGMAP: &str = "rigel-git-sources";
 pub const GITHUB_SECRET: &str = "rigel-github";
@@ -310,8 +310,8 @@ pub fn github(token: &str, method: &str, path: &str, body: Option<&Value>) -> Re
 
 /// `owner`, `repo` and number of a GitHub pull-request URL (`PR_URL_RE`).
 pub fn pr_parts(url: &str) -> Option<(String, String, u64)> {
-    let re = regex::Regex::new(r"github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)").ok()?;
-    let c = re.captures(url)?;
+    static RE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| regex_lite::Regex::new(r"github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)").unwrap());
+    let c = RE.captures(url)?;
     Some((c[1].to_string(), c[2].to_string(), c[3].parse().ok()?))
 }
 
@@ -547,23 +547,39 @@ fn start(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     cx.notify();
 }
 
-fn diff_view(diff: &str) -> AnyElement {
-    let mut col = div().id("fix-diff").flex().flex_col().max_h(px(360.)).overflow_y_scroll().p(px(10.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
-    for line in diff.lines().take(2000) {
-        let color = if line.starts_with("+++") || line.starts_with("---") {
-            t::fg3()
-        } else if line.starts_with('+') {
-            t::ok()
-        } else if line.starts_with('-') {
-            t::bad()
-        } else if line.starts_with("@@") {
-            t::accent()
-        } else {
-            t::fg2()
-        };
-        col = col.child(mono(11.).whitespace_nowrap().text_color(color).child(if line.is_empty() { " ".to_string() } else { line.to_string() }));
+/// When the repository can't take the change (no plain manifest for the
+/// workload), a resources edit can still go straight to the cluster.
+fn cluster_fallback(a: &Action) -> Option<Action> {
+    let edit = a.edit.as_ref()?;
+    if a.kind != "proposeRepoFix" || edit["op"] != "setResources" {
+        return None;
     }
-    col.into_any_element()
+    let flags = |group: &str| {
+        let v: Vec<String> = ["cpu", "memory"].iter().filter_map(|k| edit[group][*k].as_str().map(|q| format!("{k}={q}"))).collect();
+        (!v.is_empty()).then(|| v.join(","))
+    };
+    let name = a.name.clone()?;
+    Some(Action {
+        kind: "setResources".into(),
+        name: Some(name.clone()),
+        namespace: a.namespace.clone(),
+        container: edit["container"].as_str().map(String::from),
+        resource_kind: a.resource_kind.clone(),
+        requests: flags("requests"),
+        limits: flags("limits"),
+        label: Some(format!("Right-size {name} on the cluster")),
+        notice: Some(format!(
+            "Every pod in {name} restarts with the new settings. {} has no manifest Rigel can edit, so this changes the cluster only. If its deploy re-applies resources, the next deploy undoes this.",
+            a.source.clone().unwrap_or_else(|| "The linked repository".into())
+        )),
+        ..Default::default()
+    })
+}
+
+fn apply_instead(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) {
+    let Some(action) = app.fix.as_ref().and_then(|f| cluster_fallback(&f.action)) else { return };
+    app.fix = None;
+    crate::actions::open_confirm(app, action, window, cx);
 }
 
 pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
@@ -585,12 +601,12 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         Phase::Diffing => body = body.child(sans(12.).text_color(t::fg2()).child("Cloning repo and computing diff…")),
         Phase::Invalid(e) => body = body.child(sans(12.).text_color(t::bad()).child(e.clone())),
         Phase::Preview(d) => {
-            body = body.child(diff_view(d));
+            body = body.child(ui::diff_view("fix-diff", d, 360.));
             can_open = true;
         }
-        Phase::Opening(d) => body = body.child(diff_view(d)),
+        Phase::Opening(d) => body = body.child(ui::diff_view("fix-diff", d, 360.)),
         Phase::Done(r, d) => {
-            body = body.child(diff_view(d));
+            body = body.child(ui::diff_view("fix-diff", d, 360.));
             body = body.child(match r {
                 Ok(o) => {
                     let url = o.url.clone();
@@ -634,7 +650,13 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
         .child(div().flex_1())
         .child(ui::button("fix-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, window, cx| close(this, window, cx))))
-        .when(!done, |d| d.child(btn));
+        .when(!done, |d| d.child(btn))
+        .when(matches!(f.phase, Phase::Invalid(_)) && !f.demo && cluster_fallback(a).is_some(), |d| {
+            d.child(
+                ui::button("fix-apply-instead", Some("check"), "Apply to cluster instead")
+                    .on_click(cx.listener(|this, _, window, cx| apply_instead(this, window, cx))),
+            )
+        });
     div()
         .id("fix-backdrop")
         .absolute()

@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Subscription, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba,
+    AnyElement, App, Context, Entity, FocusHandle, Subscription, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba, StyleRefinement,
     ListAlignment, ListOffset, ListState, SharedString, Window, div, list, prelude::*, px,
 };
 
@@ -415,6 +415,12 @@ impl RigelApp {
                 self.source.ensure(k);
             }
         }
+        // Upgrade impact (the Overview's version chip and the Checks tab).
+        if matches!(self.panel, Panel::Overview | Panel::Issues) {
+            for k in crate::checks::EXTRA_KINDS {
+                self.source.ensure(k);
+            }
+        }
         self.source.ensure("namespaces");
     }
 
@@ -701,7 +707,7 @@ impl RigelApp {
             match key {
                 "escape" => actions::close(self, window, cx),
                 // Enter never runs a delete or drain: that takes a click.
-                "enter" if self.focus.is_focused(window) && !self.confirm.as_ref().is_some_and(|c| c.action.destructive()) => actions::run(self, cx),
+                "enter" if self.focus.is_focused(window) && !self.confirm.as_ref().is_some_and(|c| c.action.destructive()) => actions::run(self, window, cx),
                 _ => {}
             }
             return;
@@ -948,7 +954,12 @@ impl Render for RigelApp {
                                     .flex_1()
                                     .min_w(px(0.))
                                     .child(div().flex().flex_col().flex_1().min_h(px(0.)).child(page))
-                                    .when_some(self.terminal.clone().filter(|_| self.terminal_open), |d, t| d.child(t)),
+                                    .when_some(self.terminal.clone().filter(|_| self.terminal_open), |d, term| {
+                                        // Cached: the terminal repaints only when it notifies, not on every
+                                        // cluster update. A cached view isn't measured, so give it its size.
+                                        let h = term.read(cx).height;
+                                        d.child(term.cached(StyleRefinement::default().flex_none().w_full().h(px(h))))
+                                    }),
                             )
                             .children(drawer),
                     )
@@ -972,6 +983,9 @@ impl Render for RigelApp {
         }
         let store = &self.store;
         if let Some(o) = self.files.update(cx, |f, cx| f.render_sheet(store, cx)) {
+            root = root.child(o);
+        }
+        if let Some(o) = self.pages.compare.update(cx, |c, cx| c.render_sheet(store, cx)) {
             root = root.child(o);
         }
         if let Some(o) = self.render_forward_dialog(window, cx) {
@@ -1059,38 +1073,75 @@ impl RigelApp {
             cx.notify();
             return;
         }
-        let term = match &self.terminal {
-            Some(t) => t.clone(),
-            None => {
-                let height = self.ui.terminal_height();
-                let t = cx.new(|cx| {
-                    let mut t = crate::terminal::Terminal::new(cx);
-                    t.height = height;
-                    t
-                });
-                self._subs.push(cx.observe(&t, |_, _, cx| cx.notify()));
-                self._subs.push(cx.subscribe_in(&t, window, |this, _, ev: &crate::terminal::TerminalEvent, window, cx| match ev {
-                    crate::terminal::TerminalEvent::Close => {
-                        this.terminal_open = false;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }
-                }));
-                self._subs.push(cx.on_app_quit(|this: &mut Self, cx| {
-                    if let Some(t) = &this.terminal {
-                        t.update(cx, |t, _| t.stop());
-                    }
-                    async {}
-                }));
-                self.terminal = Some(t.clone());
-                t
-            }
-        };
+        let term = self.ensure_terminal(window, cx);
         term.update(cx, |t, cx| t.start(cx));
         self.terminal_open = true;
         let fh = term.read(cx).focus_handle(cx);
         window.focus(&fh, cx);
         cx.notify();
+    }
+
+    /// The terminal drawer's entity, made on first use.
+    fn ensure_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::terminal::Terminal> {
+        if let Some(t) = &self.terminal {
+            return t.clone();
+        }
+        let height = self.ui.terminal_height();
+        let t = cx.new(|cx| {
+            let mut t = crate::terminal::Terminal::new(cx);
+            t.height = height;
+            t
+        });
+        self._subs.push(cx.observe(&t, |_, _, cx| cx.notify()));
+        self._subs.push(cx.subscribe_in(&t, window, |this, _, ev: &crate::terminal::TerminalEvent, window, cx| match ev {
+            crate::terminal::TerminalEvent::Close => {
+                this.terminal_open = false;
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }
+            crate::terminal::TerminalEvent::Debug(target) => {
+                let image = crate::pod_shell::custom_image().unwrap_or_else(|| crate::pod_shell::DEFAULT_IMAGE.into());
+                actions::open_confirm(this, crate::pod_shell::debug_action(target, &image), window, cx);
+            }
+        }));
+        self._subs.push(cx.on_app_quit(|this: &mut Self, cx| {
+            if let Some(t) = &this.terminal {
+                t.update(cx, |t, _| t.stop());
+            }
+            async {}
+        }));
+        self.terminal = Some(t.clone());
+        t
+    }
+
+    /// Run `argv` in a new terminal drawer session and show the drawer.
+    pub(crate) fn open_terminal_session(&mut self, title: String, argv: Vec<String>, pod: Option<crate::pod_shell::PodTarget>, window: &mut Window, cx: &mut Context<Self>) {
+        let term = self.ensure_terminal(window, cx);
+        term.update(cx, |t, cx| t.run(title, argv, pod, cx));
+        self.terminal_open = true;
+        let fh = term.read(cx).focus_handle(cx);
+        window.focus(&fh, cx);
+        cx.notify();
+    }
+
+    /// A shell in one of a pod's containers (`kubectl exec`).
+    pub(crate) fn open_pod_shell(&mut self, target: crate::pod_shell::PodTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_demo() {
+            self.toasts.update(cx, |t, cx| t.success("Demo cluster: its pods aren't real, so there's no shell to open.".into(), None, cx));
+            return;
+        }
+        let argv = crate::pod_shell::exec_argv(&self.kube_context(), &target);
+        let title = format!("{}/{}", target.pod, target.container);
+        self.open_terminal_session(title, argv, Some(target), window, cx);
+    }
+
+    /// Reattach to a debug container that is still running (`kubectl attach`).
+    pub(crate) fn attach_debug(&mut self, target: crate::pod_shell::PodTarget, debug: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_demo() {
+            return;
+        }
+        let argv = crate::pod_shell::attach_argv(&self.kube_context(), &target.namespace, &target.pod, &debug);
+        self.open_terminal_session(format!("{} (debug)", target.pod), argv, None, window, cx);
     }
 
     /// Go to a page from outside the view (the app menu's Settings…).
@@ -1116,6 +1167,16 @@ impl RigelApp {
     pub(crate) fn open_files(&mut self, key: crate::model::Key, container: String, cx: &mut Context<Self>) {
         let (ctx, demo) = (self.kube_context(), self.is_demo());
         self.files.update(cx, |f, cx| f.open(key, container, ctx, demo, cx));
+    }
+
+    /// Open the Compare sheet on a row ("Compare with…").
+    pub(crate) fn open_compare(&mut self, id: crate::panels::RowId, window: &mut Window, cx: &mut Context<Self>) {
+        if id.0 == "deployments" {
+            // Previous revision reads the Deployment's ReplicaSets.
+            self.source.ensure("replicasets");
+        }
+        let ctx = self.kube_context();
+        self.pages.compare.update(cx, |c, cx| c.open(id, ctx, window, cx));
     }
 
     pub(crate) fn is_demo(&self) -> bool {
@@ -1360,7 +1421,8 @@ impl RigelApp {
             .w(px(self.chat_w))
             .border_l_1()
             .border_color(t::border_strong())
-            .child(self.chat.clone())
+            // Cached: the transcript re-renders only when the chat notifies.
+            .child(self.chat.clone().cached(StyleRefinement::default().size_full()))
             .child(handle)
             .into_any_element()
     }
@@ -1997,7 +2059,7 @@ impl RigelApp {
             .flex()
             .flex_col()
             .size_full()
-            .child(self.page_header("Overview", None).child(header_actions))
+            .child(self.page_title("Overview", None).children(self.version_chip(cx)).child(div().flex_1()).child(header_actions))
             .child(
                 div().id("overview-scroll").flex_1().overflow_y_scroll().child(
                     div()
@@ -2056,6 +2118,41 @@ impl RigelApp {
             );
         }
         bar
+    }
+
+    /// The API server's version beside the Overview title. Amber with a count
+    /// when the upgrade check finds something at the chosen target; either
+    /// way it opens Issues → Checks.
+    fn version_chip(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let raw = self.store.server_version.clone()?;
+        let (ctx, demo) = (self.kube_context(), self.is_demo());
+        let store = &self.store;
+        let (n, target) = self.pages.issues_page.update(cx, |p, cx| p.upgrade_summary(store, &ctx, demo, cx));
+        let short = raw.split('+').next().unwrap_or(&raw).to_string();
+        let color = if n > 0 { t::warn() } else { t::fg2() };
+        let mut chip = div()
+            .id("ov-version")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(24.))
+            .px(px(8.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(if n > 0 { t::warn() } else { t::border() })
+            .bg(t::sunken())
+            .cursor_pointer()
+            .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(color).child(short));
+        if n > 0 {
+            chip = chip
+                .child(icon("triangle-alert", 11., t::warn()))
+                .child(sans(11.).font_weight(FontWeight::BOLD).text_color(t::warn()).child(format!("{n} before {}", target.unwrap_or_default())));
+        }
+        Some(chip.on_click(cx.listener(|this, _, _, cx| {
+            this.navigate(Panel::Issues);
+            this.pages.issues_page.update(cx, |p, cx| p.set_tab(crate::issues_page::Tab::Checks, cx));
+            cx.notify();
+        })))
     }
 
     fn action_button_owned(&self, id: impl Into<gpui::ElementId>, ic: &'static str, label: String, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {

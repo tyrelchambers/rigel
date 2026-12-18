@@ -175,6 +175,8 @@ impl Action {
             ),
             "ui:podDebugFiles" => format!("Add a file browser container to {}", self.pod.as_deref().unwrap_or("")),
             "ui:newNamespace" => "New namespace".into(),
+            "debugContainer" => format!("Debug {}", self.pod.as_deref().or(self.name.as_deref()).unwrap_or("")),
+            "ui:debugNode" => format!("Shell on node {}", self.node.as_deref().unwrap_or("")),
             k => k.to_string(),
         }
     }
@@ -488,6 +490,7 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
             }
             return Ok(ssh::argv(&host, &command, sudo));
         }
+        "debugContainer" | "ui:debugNode" => return crate::pod_shell::debug_args(a),
         "purge" => return Err("purge opens its own sheet".into()),
         "proposeRepoFix" | "adoptWorkload" => return Err("a repo fix opens its own sheet".into()),
         // A squash merge through the GitHub API; the token goes in on stdin.
@@ -899,7 +902,7 @@ pub fn is_batchable(a: &Action) -> bool {
     if a.kind == "applyManifest" && a.apply_source.as_deref() == Some(CATALOG_UPDATE) {
         return true;
     }
-    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix" | "adoptWorkload" | "mergePullRequest") && !(a.kind == "sshCommand" && a.sudo == Some(true))
+    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix" | "adoptWorkload" | "mergePullRequest" | "debugContainer" | "ui:debugNode") && !(a.kind == "sshCommand" && a.sudo == Some(true))
 }
 
 /// `apply_source` of the Job a catalog update re-runs: it runs inside the
@@ -959,6 +962,13 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         crate::repo_fix::open(app, action, window, cx);
         return;
     }
+    let mut action = action;
+    if crate::pod_shell::is_interactive(&action.kind) {
+        if action.image.as_deref().is_none_or(|i| i.trim().is_empty()) {
+            action.image = Some(crate::pod_shell::custom_image().unwrap_or_else(|| crate::pod_shell::DEFAULT_IMAGE.into()));
+        }
+        action.notice = Some(crate::pod_shell::debug_notice(&action.kind).into());
+    }
     let mut subs = Vec::new();
     let replicas = matches!(action.kind.as_str(), "scale" | "ui:expandClaim" | "ui:newNamespace").then(|| {
         let input = cx.new(|cx| {
@@ -969,7 +979,7 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         });
         subs.push(cx.subscribe_in(&input, window, |this: &mut RigelApp, _, ev: &InputEvent, window, cx| {
             match ev {
-                InputEvent::Submit => run(this, cx),
+                InputEvent::Submit => run(this, window, cx),
                 InputEvent::Cancel => close(this, window, cx),
                 _ => {}
             }
@@ -987,7 +997,7 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         });
         subs.push(cx.subscribe_in(&input, window, |this: &mut RigelApp, _, ev: &InputEvent, window, cx| {
             match ev {
-                InputEvent::Submit => run(this, cx),
+                InputEvent::Submit => run(this, window, cx),
                 InputEvent::Cancel => close(this, window, cx),
                 _ => {}
             }
@@ -1022,7 +1032,7 @@ pub fn close(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>
     cx.notify();
 }
 
-pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
+pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) {
     let Some(c) = app.confirm.as_mut() else { return };
     if !matches!(c.state, RunState::Ready) || c.demo {
         return;
@@ -1035,6 +1045,15 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
         app.confirm = None;
         app.run_cluster_write(a, cx);
         cx.notify();
+        return;
+    }
+    // A debug container is interactive: it runs in a terminal session, not in the background.
+    if crate::pod_shell::is_interactive(&a.kind) {
+        app.confirm = None;
+        if app.chat_action.is_some() {
+            app.action_finished(&shell_quote(&argv), true, "Opened in the terminal drawer.", cx);
+        }
+        app.open_terminal_session(a.title(), argv, None, window, cx);
         return;
     }
     let argv_shown = argv.clone();
@@ -1146,6 +1165,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     let can_run = argv.is_ok() && !c.demo && matches!(c.state, RunState::Ready);
 
     let is_apply = c.action.kind == "applyManifest";
+    let interactive = crate::pod_shell::is_interactive(&c.action.kind);
     let ssh_host = c.action.host.clone().filter(|_| c.action.kind == "sshCommand");
     let sudo = c.password.is_some();
     let (risk, neutral) = if cluster_write {
@@ -1158,6 +1178,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         ("NEEDS SUDO", false)
     } else if ssh_host.is_some() {
         ("REMOTE", true)
+    } else if interactive {
+        ("CHANGES POD", false)
     } else {
         ("SAFE", false)
     };
@@ -1169,6 +1191,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         "triangle-alert"
     } else if sudo {
         "lock"
+    } else if interactive {
+        "bug"
     } else {
         "terminal"
     };
@@ -1278,6 +1302,10 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 )
                 .when(c.action.kind == "ui:expandClaim", |d| d.child(sans(12.).text_color(t::fg2()).child("GiB"))),
         );
+    }
+
+    if interactive {
+        body = body.child(image_picker(c, cx));
     }
 
     if let (Some(pw), Some(h)) = (&c.password, c.action.host.as_ref()) {
@@ -1432,10 +1460,12 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
             "Apply"
         } else if sudo {
             "Run as root"
+        } else if interactive {
+            "Open session"
         } else {
             "Execute"
         })
-        .on_click(cx.listener(|this, _, _, cx| run(this, cx)));
+        .on_click(cx.listener(|this, _, window, cx| run(this, window, cx)));
 
     let footer = div()
         .flex()
@@ -1493,6 +1523,49 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .child(body)
                 .child(footer),
         )
+        .into_any_element()
+}
+
+/// The debug sheet's image choice: busybox, netshoot, or the custom image saved in Settings.
+fn image_picker(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
+    let current = c.action.image.clone().unwrap_or_default();
+    let mut options: Vec<(String, String)> = crate::pod_shell::IMAGES.iter().map(|(l, i)| (l.to_string(), i.to_string())).collect();
+    if let Some(custom) = crate::pod_shell::custom_image().filter(|ci| !options.iter().any(|(_, i)| i == ci)) {
+        options.push((custom.clone(), custom));
+    }
+    if !current.is_empty() && !options.iter().any(|(_, i)| *i == current) {
+        options.push((current.clone(), current.clone()));
+    }
+    let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
+    for (i, (label, image)) in options.into_iter().enumerate() {
+        let on = image == current;
+        row = row.child(
+            div()
+                .id(("debug-image", i))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .border_1()
+                .cursor_pointer()
+                .when(on, |d| d.bg(t::accent().alpha(0.14)).border_color(t::accent().alpha(0.5)).text_color(t::fg()))
+                .when(!on, |d| d.bg(t::sunken()).border_color(t::border()).text_color(t::fg2()))
+                .child(mono(12.).child(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(c) = this.confirm.as_mut() {
+                        c.action.image = Some(image.clone());
+                    }
+                    cx.notify();
+                })),
+        );
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(sans(12.).text_color(t::fg2()).w(px(70.)).flex_none().child("Image"))
+        .child(row)
+        .child(div().flex_1())
+        .child(sans(11.).text_color(t::fg3()).flex_none().child("Custom: Settings › App defaults"))
         .into_any_element()
 }
 
@@ -1578,7 +1651,13 @@ pub fn open_batch_confirm(
     app.batch = Some(BatchConfirm {
         actions: batch,
         argvs,
-        skipped: skip.iter().map(|a| a.title()).collect(),
+        skipped: skip
+            .iter()
+            .map(|a| match (a.kind.as_str(), a.name.as_deref()) {
+                ("proposeRepoFix", Some(n)) => format!("{n}: managed from a git repo, so its change goes through a pull request. Open its row to propose it."),
+                _ => a.title(),
+            })
+            .collect(),
         ran: Vec::new(),
         demo: app.is_demo(),
         state: BatchState::Ready,
@@ -1657,6 +1736,8 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
             div()
                 .flex()
                 .flex_col()
+                // Without this the cards shrink to nothing once the list scrolls.
+                .flex_none()
                 .rounded(px(8.4))
                 .border_1()
                 .border_color(t::border())
@@ -1695,7 +1776,18 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         .child(sans(15.).font_weight(FontWeight::BOLD).child(format!("Run {n} action{}", if n == 1 { "" } else { "s" })))
         .child(sans(12.).text_color(t::fg2()).child("Review each command before it runs. They run in order and stop at the first failure. This cannot be undone."))
         .child(list);
-    if let Some(n) = b.actions.iter().find_map(|a| a.notice.as_ref()) {
+    // One action's notice names its own workload; with several, say it once for all.
+    let notices: Vec<&String> = b.actions.iter().filter_map(|a| a.notice.as_ref()).collect();
+    let workloads: std::collections::HashSet<String> = b.actions.iter().map(|a| a.target().to_string()).collect();
+    let notice = match notices.first() {
+        Some(_) if workloads.len() > 1 && b.actions.iter().all(|a| a.kind == "setResources") => {
+            Some(format!("Pods in all {} workloads restart with the new settings, one workload at a time.", workloads.len()))
+        }
+        Some(first) if notices.iter().all(|n| n == first) => Some((*first).clone()),
+        Some(_) => Some("Some of these restart pods. Each command above says what it changes.".to_string()),
+        None => None,
+    };
+    if let Some(n) = notice.as_ref() {
         body = body.child(
             div()
                 .id("batch-notice")
@@ -1711,7 +1803,16 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         );
     }
     if !b.skipped.is_empty() {
-        body = body.child(sans(12.).text_color(t::fg3()).child(format!("Not in this batch (each needs its own sheet): {}", b.skipped.join(", "))));
+        let n = b.skipped.len();
+        let mut left = div().flex().flex_col().gap(px(2.)).child(sans(12.).text_color(t::fg2()).child(if n == 1 {
+            "Left out of this batch, because it needs its own review. Run it from its own row:".to_string()
+        } else {
+            format!("{n} left out of this batch, because each needs its own review. Run them from their own rows:")
+        }));
+        for s in &b.skipped {
+            left = left.child(sans(12.).text_color(t::fg3()).child(format!("• {s}")));
+        }
+        body = body.child(left);
     }
     if b.demo {
         body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));

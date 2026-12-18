@@ -79,6 +79,12 @@ pub fn kbd(text: impl Into<SharedString>) -> Div {
 
 /// Secondary button: white 5% fill, strong border.
 pub fn button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
+    button_unhovered(id, icon_name, label).hover(|s| s.bg(t::white_a(0x17)))
+}
+
+/// [`button`] without its hover style, for callers that set their own
+/// (GPUI allows one `.hover` per element; a second panics in debug builds).
+pub fn button_unhovered(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
     sans(12.8)
         .id(id)
         .flex()
@@ -93,7 +99,6 @@ pub fn button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, l
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t::fg())
         .cursor_pointer()
-        .hover(|s| s.bg(t::white_a(0x17)))
         .children(icon_name.map(|n| icon(n, 14., t::fg())))
         .child(label.into())
 }
@@ -456,4 +461,39 @@ pub fn input_box(e: &gpui::Entity<crate::input::TextInput>, mono_font: bool, cx:
         .line_height(px(18.))
         .cursor_text()
         .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
+}
+
+/// A one-line tooltip.
+pub struct TextTip(pub SharedString);
+
+impl gpui::Render for TextTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        sans(11.).px(px(8.)).py(px(4.)).rounded(px(6.)).bg(t::raised()).border_1().border_color(t::white_a(0x14)).text_color(t::fg()).child(self.0.clone())
+    }
+}
+
+/// A unified diff (git, `kubectl diff` or `diff::diff` output), coloured by
+/// line: additions green, removals red, hunk headers accent. Scrolls past
+/// `max_h`; at most 2000 lines are drawn.
+pub fn diff_view(id: impl Into<gpui::ElementId>, diff: &str, max_h: f32) -> Stateful<Div> {
+    let mut col = div().flex().flex_col().min_w_full();
+    for line in diff.lines().take(2000) {
+        let (color, tint) = if line.starts_with("+++") || line.starts_with("---") {
+            (t::fg3(), None)
+        } else if line.starts_with('+') {
+            (t::ok(), Some(t::ok().alpha(0.08)))
+        } else if line.starts_with('-') {
+            (t::bad(), Some(t::bad().alpha(0.08)))
+        } else if line.starts_with("@@") {
+            (t::accent(), None)
+        } else {
+            (t::fg2(), None)
+        };
+        let row = mono(11.).px(px(12.)).whitespace_nowrap().text_color(color).child(if line.is_empty() { " ".to_string() } else { line.to_string() });
+        col = col.child(match tint {
+            Some(bg) => row.bg(bg),
+            None => row,
+        });
+    }
+    div().id(id).max_h(px(max_h)).overflow_y_scroll().py(px(10.)).rounded(px(8.4)).bg(t::deep()).border_1().border_color(t::border()).child(col)
 }
