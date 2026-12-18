@@ -92,8 +92,8 @@ pub fn title(e: &Event) -> String {
     }
 }
 
-static IN_POD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\s+in pod\s+\S+$").unwrap());
-static POD_UID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"_[a-z0-9-]+\([0-9a-f-]+\)$").unwrap());
+static IN_POD: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| regex_lite::Regex::new(r"\s+in pod\s+\S+$").unwrap());
+static POD_UID: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| regex_lite::Regex::new(r"_[a-z0-9-]+\([0-9a-f-]+\)$").unwrap());
 
 /// "api-gateway-7c9fd8b6-x2kq, 14 times" (eventSubline).
 pub fn subline(e: &Event) -> String {
@@ -160,7 +160,7 @@ pub fn owner_of(pod: &Pod) -> Option<(String, String)> {
         return None;
     }
     if pod.owner_kind == "ReplicaSet" {
-        static HASH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^(.*)-[a-z0-9]{6,10}$").unwrap());
+        static HASH: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| regex_lite::Regex::new(r"^(.*)-[a-z0-9]{6,10}$").unwrap());
         return Some(match HASH.captures(&pod.owner) {
             Some(c) => ("Deployment".into(), c[1].to_string()),
             None => (pod.owner_kind.clone(), pod.owner.clone()),

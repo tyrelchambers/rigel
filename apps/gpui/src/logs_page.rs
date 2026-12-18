@@ -15,9 +15,9 @@ use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FollowMode, FontWeight, HighlightStyle,
+    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FollowMode, FontWeight, HighlightStyle,
     ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels, Point, Rgba, SharedString, StyledText, Subscription,
-    Transformation, UniformListScrollHandle, Window, anchored, deferred, div, list, percentage, px, rgb, rgba, uniform_list,
+    TimedTransformation, Transformation, UniformListScrollHandle, Window, anchored, deferred, div, list, px, rgb, rgba, uniform_list,
 };
 use regex::{Regex, RegexBuilder};
 
@@ -852,7 +852,7 @@ impl LogsPage {
         let selected = self.selected.clone();
         let kind_icon = self.kind_icon();
         let body: AnyElement = if self.loading && self.items.is_empty() {
-            loading_state("logs-src-spin", "Loading…")
+            loading_state("Loading…")
         } else if self.items.is_empty() {
             sans(12.).px(px(20.)).py(px(16.)).text_color(t::fg2()).child("No sources").into_any_element()
         } else {
@@ -1391,7 +1391,7 @@ impl LogsPage {
             .flex_1()
             .min_h(px(0.))
             .child(lines)
-            .when(waiting, |d| d.child(div().absolute().top_0().left_0().right_0().child(loading_state("logs-wait-spin", "Waiting for log output…"))));
+            .when(waiting, |d| d.child(div().absolute().top_0().left_0().right_0().child(loading_state("Waiting for log output…"))));
 
         let n = self.line_pods.len();
         let status = format!(
@@ -1562,7 +1562,7 @@ fn menu_item(id: impl Into<gpui::ElementId>, label: String, on: bool) -> gpui::S
 }
 
 /// LoadingState: an accent spinner over a message.
-fn loading_state(id: &'static str, msg: &'static str) -> AnyElement {
+fn loading_state(msg: &'static str) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -1570,9 +1570,7 @@ fn loading_state(id: &'static str, msg: &'static str) -> AnyElement {
         .justify_center()
         .gap(px(12.))
         .py(px(64.))
-        .child(icon("loader-circle", 26., t::accent()).with_animation(id, Animation::new(Duration::from_secs(1)).repeat(), |s, d| {
-            s.with_transformation(Transformation::rotate(percentage(d)))
-        }))
+        .child(icon("loader-circle", 26., t::accent()).with_timed_transformation(TimedTransformation::rotation(Duration::from_secs(1), Transformation::default())))
         .child(sans(14.).text_color(t::fg2()).child(msg))
         .into_any_element()
 }

@@ -64,6 +64,11 @@ const MIN_MEM_SLACK: f64 = 128.0 * MIB;
 const MIN_CPU_SLACK: f64 = 0.1;
 const MIN_CPU_REQUEST: f64 = 0.01;
 const MIN_MEM_REQUEST: f64 = 1.0;
+/// A new CPU limit never goes below this (cores) or CPU_LIMIT_REQUEST_RATIO x
+/// the request: startup bursts far past steady usage, and a throttled app can
+/// miss its liveness probe and be killed before it ever comes up.
+const MIN_CPU_LIMIT: f64 = 1.0;
+const CPU_LIMIT_REQUEST_RATIO: f64 = 4.0;
 pub const CPU_MARGIN_ANNOTATION: &str = "rigel.dev/cpu-margin";
 pub const MEMORY_MARGIN_ANNOTATION: &str = "rigel.dev/memory-margin";
 pub const SOURCE_REPO_ANNOTATION: &str = "rigel.dev/source-repo";
@@ -191,7 +196,7 @@ pub fn analyze(container: &str, now: Values, st: Stats, margins: Margins, oom_ki
         let changes = Values {
             cpu_req: now.cpu_req.is_none().then_some(cpu_need),
             mem_req: now.mem_req.is_none().then(|| if oom_killed { mem_need.max(st.mem_peak) } else { mem_need }),
-            cpu_lim: now.cpu_lim.is_none().then(|| cpu_room(now.cpu_req.unwrap_or(cpu_need))),
+            cpu_lim: now.cpu_lim.is_none().then(|| cpu_room((now.cpu_req.unwrap_or(cpu_need) * CPU_LIMIT_REQUEST_RATIO).max(MIN_CPU_LIMIT))),
             mem_lim: now.mem_lim.is_none().then(|| mem_room(now.mem_req.unwrap_or(mem_need))),
         };
         return base(
@@ -744,7 +749,8 @@ pub fn summary(w: &Workload) -> (Option<String>, Option<String>) {
 pub fn resource_change(w: &Workload, cpu: bool) -> (String, String, Option<String>) {
     let (req, lim, label) = if cpu { (Field::CpuReq, Field::CpuLim, "CPU") } else { (Field::MemReq, Field::MemLim, "Memory") };
     let changed = |f: Field| w.containers.iter().any(|c| c.changes.get(f).is_some());
-    let field = if !changed(req) && changed(lim) { lim } else { req };
+    // A missing limit is the change people look for, so it wins the column.
+    let field = if changed(lim) { lim } else { req };
     let fmt = |v: f64| if cpu { fmt_cpu(v) } else { fmt_mem(v) };
     let total = |vals: Vec<Option<f64>>| {
         let set: Vec<f64> = vals.into_iter().flatten().collect();

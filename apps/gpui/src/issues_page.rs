@@ -40,6 +40,9 @@ pub enum GitScan {
 /// Prefs file: the upgrade target chosen per cluster context.
 const TARGETS_FILE: &str = "checks-targets.json";
 
+/// The most often issue detection re-runs while the cluster keeps changing.
+const DETECT_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct IssuesPage {
     search: Entity<TextInput>,
     severity: Option<usize>,
@@ -49,6 +52,11 @@ pub struct IssuesPage {
     muted_open: bool,
     /// Detected issues (every namespace) for a store generation.
     cache: Option<(u64, Vec<Issue>)>,
+    /// When `cache` was last computed, and whether a deferred recompute is
+    /// scheduled: detection scans every object, so a busy cluster re-runs it
+    /// at most every [`DETECT_EVERY`] instead of on every watch event.
+    detected_at: Option<std::time::Instant>,
+    recheck_pending: bool,
     updated_at: DateTime<Utc>,
     mutes: Mutes,
     /// The context the mutes were read for, and whether its Secret exists
@@ -92,6 +100,8 @@ impl IssuesPage {
             menu: None,
             muted_open: false,
             cache: None,
+            detected_at: None,
+            recheck_pending: false,
             updated_at: Utc::now(),
             mutes: Mutes::new(),
             mutes_for: None,
@@ -192,8 +202,24 @@ impl IssuesPage {
         })
     }
 
-    fn detected(&mut self, store: &Store, ns: Option<&String>) -> Vec<Issue> {
-        if self.cache.as_ref().is_none_or(|(g, _)| *g != store.generation) {
+    fn detected(&mut self, store: &Store, ns: Option<&String>, cx: &mut Context<Self>) -> Vec<Issue> {
+        let stale = self.cache.as_ref().is_none_or(|(g, _)| *g != store.generation);
+        let wait = self.detected_at.map(|t| DETECT_EVERY.saturating_sub(t.elapsed())).unwrap_or_default();
+        if stale && self.cache.is_some() && !wait.is_zero() {
+            // Too soon: keep the last result and look again once the interval is up.
+            if !self.recheck_pending {
+                self.recheck_pending = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |p, cx| {
+                        p.recheck_pending = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        } else if stale {
+            self.detected_at = Some(std::time::Instant::now());
             let input = issues::Input::from_store(store);
             let found = issues::merge_agent(issues::detect(&input, Utc::now()), issues::agent_state(store).as_ref());
             if self.cache.as_ref().is_none_or(|c| c.1 != found) {
@@ -210,7 +236,7 @@ impl IssuesPage {
     pub fn live(&mut self, store: &Store, ns: Option<&String>, context: &str, demo: bool, cx: &mut Context<Self>) -> Vec<Issue> {
         self.ensure_mutes(context, demo, cx);
         let now = Utc::now();
-        self.detected(store, ns).into_iter().filter(|i| !issues::is_muted(&self.mutes, &i.fingerprint, now)).collect()
+        self.detected(store, ns, cx).into_iter().filter(|i| !issues::is_muted(&self.mutes, &i.fingerprint, now)).collect()
     }
 
     /// The whole map goes back on every edit, so a clear can't be resurrected.
@@ -259,7 +285,7 @@ impl IssuesPage {
         }
         self.ensure_mutes(&context, demo, cx);
         let now = Utc::now();
-        let scoped = self.detected(store, ns.as_ref());
+        let scoped = self.detected(store, ns.as_ref(), cx);
         let (live, muted): (Vec<Issue>, Vec<Issue>) = scoped.into_iter().partition(|i| !issues::is_muted(&self.mutes, &i.fingerprint, now));
         let groups = issues::roll_up(&live);
         if groups.iter().any(|g| issues::repo_scale_edit(g.lead()).is_some()) {

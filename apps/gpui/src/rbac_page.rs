@@ -1159,7 +1159,7 @@ impl RbacPage {
                             .child(ns_pill(chip_ns))
                             .children(a.summary.status.clone().map(|st| chip(st, tone.color())))
                             .child(div().flex_1())
-                            .child(ui::icon_button("rbac-close", "x", 24., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                            .child(ui::icon_button("rbac-close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                                 this.selected = None;
                                 cx.notify();
                             }))),

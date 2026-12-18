@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Subscription, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba,
+    AnyElement, App, Context, Entity, FocusHandle, Subscription, Focusable, FontWeight, KeyDownEvent, MouseButton, Rgba, StyleRefinement,
     ListAlignment, ListOffset, ListState, SharedString, Window, div, list, prelude::*, px,
 };
 
@@ -948,7 +948,12 @@ impl Render for RigelApp {
                                     .flex_1()
                                     .min_w(px(0.))
                                     .child(div().flex().flex_col().flex_1().min_h(px(0.)).child(page))
-                                    .when_some(self.terminal.clone().filter(|_| self.terminal_open), |d, t| d.child(t)),
+                                    .when_some(self.terminal.clone().filter(|_| self.terminal_open), |d, term| {
+                                        // Cached: the terminal repaints only when it notifies, not on every
+                                        // cluster update. A cached view isn't measured, so give it its size.
+                                        let h = term.read(cx).height;
+                                        d.child(term.cached(StyleRefinement::default().flex_none().w_full().h(px(h))))
+                                    }),
                             )
                             .children(drawer),
                     )
@@ -1350,7 +1355,8 @@ impl RigelApp {
             .w(px(self.chat_w))
             .border_l_1()
             .border_color(t::border_strong())
-            .child(self.chat.clone())
+            // Cached: the transcript re-renders only when the chat notifies.
+            .child(self.chat.clone().cached(StyleRefinement::default().size_full()))
             .child(handle)
             .into_any_element()
     }
