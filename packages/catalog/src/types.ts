@@ -200,6 +200,13 @@ export interface CatalogApp {
   installPromptTemplate: string;
   /** How this app installs. Absent ⇒ manifest mode (a curated default). */
   install?: InstallDescriptor | null;
+  /** Best-practice checks this app is expected to trip (native app's Checks tab). */
+  posture?: AppPosture | null;
+}
+
+/** Best-practice check ids (apps/gpui/src/posture.rs) a catalog app trips by design. */
+export interface AppPosture {
+  allow: string[];
 }
 
 /** True when the catalog ships a baked install artifact (manifest or values). */

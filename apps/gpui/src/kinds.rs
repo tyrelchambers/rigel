@@ -20,6 +20,7 @@ pub const KINDS: &[KindSpec] = &[
     k("statefulsets", "apps", "v1", "StatefulSet", true),
     k("daemonsets", "apps", "v1", "DaemonSet", true),
     k("horizontalpodautoscalers", "autoscaling", "v2", "HorizontalPodAutoscaler", true),
+    k("poddisruptionbudgets", "policy", "v1", "PodDisruptionBudget", true),
     k("jobs", "batch", "v1", "Job", true),
     k("cronjobs", "batch", "v1", "CronJob", true),
     k("nodes", "", "v1", "Node", false),
