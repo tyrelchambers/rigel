@@ -95,6 +95,7 @@ impl RigelApp {
             }
             Act::Yaml { editable } => self.open_yaml(crate::yaml_sheet::YamlTarget::of(kind, &key, editable), cx),
             Act::ShowNamespace => self.ns = Some(key.1.clone()),
+            Act::Compare => self.open_compare(id, window, cx),
             Act::Deployment(d) => self.deployment_act(&key, d, window, cx),
             Act::OpenSite(url) => cx.open_url(&url),
             Act::Open((kind, key)) => self.go_to(kind, key),

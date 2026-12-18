@@ -109,6 +109,7 @@ icons![
     "folder-tree",
     "gauge",
     "git-branch",
+    "git-compare",
     "git-pull-request",
     "globe",
     "hard-drive",
