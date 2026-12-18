@@ -91,6 +91,8 @@ pub struct RigelApp {
     launcher_open: bool,
     /// The Overview version chip's upgrade popover is open.
     version_pop: bool,
+    /// Kubernetes changelog summaries by minor release ("1.32"): None while loading.
+    changelogs: HashMap<String, Option<Result<crate::k8s_changelog::Summary, String>>>,
     palette: Option<launcher::Palette>,
     pickers: launcher::Pickers,
     /// UI state saved across launches, and the copy last written.
@@ -339,6 +341,7 @@ impl RigelApp {
             ns_open: false,
             launcher_open: false,
             version_pop: false,
+            changelogs: HashMap::new(),
             palette: None,
             pickers,
             ui_saved: ui.clone(),
@@ -2161,8 +2164,12 @@ impl RigelApp {
                 .child(icon("arrow-right", 11., t::fg3()))
                 .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child(target));
         }
-        let chip = chip.on_click(cx.listener(|this, _, _, cx| {
+        let load = target.clone();
+        let chip = chip.on_click(cx.listener(move |this, _, _, cx| {
             this.version_pop = !this.version_pop;
+            if let Some(minor) = load.clone().filter(|_| this.version_pop) {
+                this.load_changelog(minor, cx);
+            }
             cx.notify();
         }));
         if !open {
@@ -2186,8 +2193,10 @@ impl RigelApp {
             );
         }
         let more = found.len().saturating_sub(5);
+        let changes = self.changelog_section(&to, cx);
         let pop = ui::menu_box("ov-version-pop", 320.)
-            .w(px(340.))
+            .w(px(360.))
+            .max_h(px(640.))
             .p(px(14.))
             .flex()
             .flex_col()
@@ -2215,7 +2224,8 @@ impl RigelApp {
                         cx.notify();
                     })),
                 ),
-            );
+            )
+            .children(changes);
         Some(
             div().id("ov-version-wrap").relative().child(chip).child(
                 div().absolute().top(gpui::relative(1.)).left_0().child(
@@ -2223,6 +2233,79 @@ impl RigelApp {
                 ),
             ),
         )
+    }
+
+    /// Fetch a release's changelog summary once per session.
+    fn load_changelog(&mut self, minor: String, cx: &mut Context<Self>) {
+        if self.changelogs.get(&minor).is_some_and(|s| matches!(s, None | Some(Ok(_)))) {
+            return;
+        }
+        self.changelogs.insert(minor.clone(), None);
+        cx.spawn(async move |this, cx| {
+            let m = minor.clone();
+            let got = cx.background_spawn(async move { crate::k8s_changelog::fetch(&m) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.changelogs.insert(minor, Some(got));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "What changes in 1.32": urgent notes (or the first deprecations), the
+    /// change counts, and a link to the full upstream changelog.
+    fn changelog_section(&self, minor: &str, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let state = self.changelogs.get(minor)?;
+        let url = crate::k8s_changelog::url(minor);
+        let mut sec = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pt(px(12.))
+            .border_t_1()
+            .border_color(t::border())
+            .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(format!("What changes in {minor}")));
+        let note = |s: String| sans(12.).text_color(t::fg2()).line_height(px(17.)).child(s);
+        match state {
+            None => sec = sec.child(note("Loading the release notes…".into())),
+            Some(Err(e)) => sec = sec.child(note(e.clone())),
+            Some(Ok(s)) => {
+                let (head, items) = if s.urgent.is_empty() {
+                    ("No urgent upgrade notes. Deprecations:", &s.deprecations)
+                } else {
+                    ("Urgent upgrade notes:", &s.urgent)
+                };
+                sec = sec.child(note(format!(
+                    "{} deprecations, {} API changes and {} new features.",
+                    s.deprecations.len(),
+                    s.api_changes,
+                    s.features
+                )));
+                if !items.is_empty() {
+                    sec = sec.child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(head));
+                    for it in items.iter().take(3) {
+                        sec = sec.child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(div().flex_none().mt(px(7.)).size(px(4.)).rounded_full().bg(t::fg2()))
+                                .child(div().flex_1().min_w_0().child(note(it.clone()))),
+                        );
+                    }
+                }
+            }
+        }
+        Some(sec.child(
+            div()
+                .id("ov-changelog-link")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child(format!("Full {minor} changelog")))
+                .child(icon("external-link", 12., t::accent()))
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+        ))
     }
 
     fn action_button_owned(&self, id: impl Into<gpui::ElementId>, ic: &'static str, label: String, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
