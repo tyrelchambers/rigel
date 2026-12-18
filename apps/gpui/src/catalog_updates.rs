@@ -460,6 +460,12 @@ pub fn check_image(image: &str, running_digest: Option<&str>) -> UpdateResult {
     UpdateResult::from_status(image, current, st, false)
 }
 
+/// Every tag of an image's repository, where the registry can list them.
+pub fn image_tags(image: &str) -> Option<Vec<String>> {
+    let r = parse_image_ref(image)?;
+    list_tags(registry(&r.registry)?, &r.repository).ok()
+}
+
 /// Every version of `chart` in a Helm repo index (parseChartIndexVersions).
 pub fn chart_index_versions(index: &str, chart: &str) -> Option<Vec<String>> {
     let docs = yaml_rust2::YamlLoader::load_from_str(index).ok()?;
