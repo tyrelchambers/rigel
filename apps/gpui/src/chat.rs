@@ -2487,7 +2487,7 @@ fn form_complete(fields: &[blocks::QuestionField], values: &[(String, String)]) 
 /// The first GitHub pull-request URL in free text (`prUrlFromText`).
 fn pr_url_from_text(text: &str) -> Option<String> {
     // Compiled once: this runs for every message on every chat render.
-    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+").unwrap());
+    static RE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| regex_lite::Regex::new(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+").unwrap());
     RE.find(text).map(|m| m.as_str().to_string())
 }
 

@@ -310,7 +310,7 @@ pub fn github(token: &str, method: &str, path: &str, body: Option<&Value>) -> Re
 
 /// `owner`, `repo` and number of a GitHub pull-request URL (`PR_URL_RE`).
 pub fn pr_parts(url: &str) -> Option<(String, String, u64)> {
-    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)").unwrap());
+    static RE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| regex_lite::Regex::new(r"github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)").unwrap());
     let c = RE.captures(url)?;
     Some((c[1].to_string(), c[2].to_string(), c[3].parse().ok()?))
 }
