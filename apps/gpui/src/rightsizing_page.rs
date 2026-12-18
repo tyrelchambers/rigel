@@ -1311,7 +1311,7 @@ impl RightSizing {
                         cx.notify();
                     })))
                     .child(
-                        ui::button("rs-rm-go", None, gpui::SharedString::from(label))
+                        ui::button_unhovered("rs-rm-go", None, gpui::SharedString::from(label))
                             .bg(t::bad())
                             .border_color(t::bad())
                             .hover(|s| s.bg(t::bad()).opacity(0.9))
@@ -1528,7 +1528,7 @@ fn pill(id: impl Into<gpui::ElementId>, ic: &'static str, label: &'static str) -
 }
 
 fn primary_button(id: impl Into<gpui::ElementId>, ic: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
-    ui::button(id, None, label)
+    ui::button_unhovered(id, None, label)
         .bg(t::accent())
         .border_color(t::accent())
         .text_color(t::inverse())

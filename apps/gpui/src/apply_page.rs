@@ -182,7 +182,7 @@ impl ApplyYaml {
                     })),
             )
             .child(
-                ui::button("apply-go", Some("play"), "Apply…")
+                ui::button_unhovered("apply-go", Some("play"), "Apply…")
                     .bg(t::accent())
                     .border_color(t::accent())
                     .text_color(t::inverse())
