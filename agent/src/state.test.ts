@@ -15,6 +15,8 @@ import {
   resolveIncident,
   touchIncident,
   writeState,
+  resetStateWriteCache,
+  HEARTBEAT_WRITE_MS,
   type AssistantState,
   type AuditEntry,
   type PullRequestRecord,
@@ -379,7 +381,26 @@ describe("readState", () => {
 
 describe("writeState", () => {
   const res = (over: Partial<KubectlResult>): KubectlResult => ({ stdout: "", stderr: "", code: 0, ...over });
-  beforeEach(() => vi.mocked(kubectl).mockReset());
+  beforeEach(() => {
+    vi.mocked(kubectl).mockReset();
+    resetStateWriteCache();
+  });
+
+  it("skips heartbeat-only rewrites until the heartbeat is a few minutes old", async () => {
+    vi.mocked(kubectl).mockResolvedValue(res({}));
+    const t0 = 1_800_000_000_000;
+    const at = (ms: number) => new Date(ms).toISOString();
+    const beat = (ms: number, since = "s1") => ({ ...emptyState(), updatedAt: at(ms), status: { heartbeatAt: at(ms), enabled: true, version: "x" }, matrixSince: since });
+    await writeState("assistant-state", "ns", beat(t0), t0);
+    await writeState("assistant-state", "ns", beat(t0 + 30_000, "s2"), t0 + 30_000);
+    expect(vi.mocked(kubectl)).toHaveBeenCalledTimes(1);
+    // A real change writes at once.
+    await writeState("assistant-state", "ns", { ...beat(t0 + 60_000), report: "new" }, t0 + 60_000);
+    expect(vi.mocked(kubectl)).toHaveBeenCalledTimes(2);
+    // The heartbeat still refreshes now and then.
+    await writeState("assistant-state", "ns", { ...beat(t0 + 60_000 + HEARTBEAT_WRITE_MS), report: "new" }, t0 + 60_000 + HEARTBEAT_WRITE_MS);
+    expect(vi.mocked(kubectl)).toHaveBeenCalledTimes(3);
+  });
 
   it("server-side applies so a large state never lands in the 256KiB last-applied annotation", async () => {
     vi.mocked(kubectl).mockResolvedValue(res({}));

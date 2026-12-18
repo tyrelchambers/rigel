@@ -84,6 +84,7 @@ fn kind_name(v: &str) -> String {
 
 fn matches(r: &Row, q: &Query, from: i64) -> bool {
     r.t >= from
+        && !crate::timeline::is_hidden(&r.kind, &r.ns, &r.name)
         && q.namespace.as_ref().is_none_or(|n| &r.ns == n)
         && q.name.as_ref().is_none_or(|n| r.name == *n || (r.kind == "pods" && r.name.starts_with(&format!("{n}-"))))
         && q.kind.as_ref().is_none_or(|k| &r.kind == k)

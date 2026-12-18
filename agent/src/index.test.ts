@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Config } from "./config.js";
-import type { AssistantState } from "./state.js";
+import { resetStateWriteCache, type AssistantState } from "./state.js";
 import type { KubectlResult } from "./kubectl.js";
 
 // Mock the IO boundaries so a single tick() can be driven end-to-end:
@@ -226,6 +226,8 @@ function workerOut(over: Partial<{ actions: unknown[]; analysis: string; verdict
 }
 
 beforeEach(() => {
+  // Each test is a fresh agent: no memory of an earlier test's write.
+  resetStateWriteCache();
   vi.mocked(runWorker).mockResolvedValue(workerOut());
   // An actionable, dispatchable openFixPR now clears the fix-quality supervisor
   // before dispatch — default it to approve; reject/escalate tests override.

@@ -481,9 +481,32 @@ async function applyConfigMap(name: string, namespace: string, data: Record<stri
   );
 }
 
-export async function writeState(name: string, namespace: string, state: AssistantState): Promise<void> {
+/** How stale the persisted heartbeat (updatedAt, status.heartbeatAt) and Matrix
+ *  cursor may get. Every tick restamps them, so writing on each one rewrote the
+ *  ConfigMap a few hundred times an hour, which floods anything that watches it
+ *  (the desktop app's change timeline). Real changes still write at once. */
+export const HEARTBEAT_WRITE_MS = 5 * 60_000;
+
+let lastWrite: { key: string; at: number } | undefined;
+
+/** The state without the fields that change on every tick. */
+function stableKey(name: string, namespace: string, state: AssistantState): string {
+  const { updatedAt: _u, matrixSince: _m, status, ...rest } = state;
+  const st = status ? { ...status, heartbeatAt: undefined } : undefined;
+  return `${namespace}/${name}\n${JSON.stringify({ ...rest, status: st })}`;
+}
+
+/** Test hook: forget the last write. */
+export function resetStateWriteCache(): void {
+  lastWrite = undefined;
+}
+
+export async function writeState(name: string, namespace: string, state: AssistantState, now: number = Date.now()): Promise<void> {
+  const key = stableKey(name, namespace, state);
+  if (lastWrite && lastWrite.key === key && now - lastWrite.at < HEARTBEAT_WRITE_MS) return;
   const res = await applyConfigMap(name, namespace, { [STATE_KEY]: JSON.stringify(state) });
   if (res.code !== 0) throw new Error(`writeState: kubectl apply configmap ${name} failed (code ${res.code}): ${res.stderr.trim()}`);
+  lastWrite = { key, at: now };
 }
 
 /** Append a pre-mutation backup snapshot to the backups ConfigMap (read-modify-
