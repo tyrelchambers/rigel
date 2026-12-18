@@ -409,6 +409,12 @@ impl RigelApp {
                 self.source.ensure(k);
             }
         }
+        // Upgrade impact (the Overview's version chip and the Checks tab).
+        if matches!(self.panel, Panel::Overview | Panel::Issues) {
+            for k in crate::checks::EXTRA_KINDS {
+                self.source.ensure(k);
+            }
+        }
         self.source.ensure("namespaces");
     }
 
@@ -2001,7 +2007,7 @@ impl RigelApp {
             .flex()
             .flex_col()
             .size_full()
-            .child(self.page_header("Overview", None).child(header_actions))
+            .child(self.page_title("Overview", None).children(self.version_chip(cx)).child(div().flex_1()).child(header_actions))
             .child(
                 div().id("overview-scroll").flex_1().overflow_y_scroll().child(
                     div()
@@ -2060,6 +2066,41 @@ impl RigelApp {
             );
         }
         bar
+    }
+
+    /// The API server's version beside the Overview title. Amber with a count
+    /// when the upgrade check finds something at the chosen target; either
+    /// way it opens Issues → Checks.
+    fn version_chip(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let raw = self.store.server_version.clone()?;
+        let (ctx, demo) = (self.kube_context(), self.is_demo());
+        let store = &self.store;
+        let (n, target) = self.pages.issues_page.update(cx, |p, cx| p.upgrade_summary(store, &ctx, demo, cx));
+        let short = raw.split('+').next().unwrap_or(&raw).to_string();
+        let color = if n > 0 { t::warn() } else { t::fg2() };
+        let mut chip = div()
+            .id("ov-version")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(24.))
+            .px(px(8.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(if n > 0 { t::warn() } else { t::border() })
+            .bg(t::sunken())
+            .cursor_pointer()
+            .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(color).child(short));
+        if n > 0 {
+            chip = chip
+                .child(icon("triangle-alert", 11., t::warn()))
+                .child(sans(11.).font_weight(FontWeight::BOLD).text_color(t::warn()).child(format!("{n} before {}", target.unwrap_or_default())));
+        }
+        Some(chip.on_click(cx.listener(|this, _, _, cx| {
+            this.navigate(Panel::Issues);
+            this.pages.issues_page.update(cx, |p, cx| p.set_tab(crate::issues_page::Tab::Checks, cx));
+            cx.notify();
+        })))
     }
 
     fn action_button_owned(&self, id: impl Into<gpui::ElementId>, ic: &'static str, label: String, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {

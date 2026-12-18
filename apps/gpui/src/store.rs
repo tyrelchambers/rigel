@@ -25,6 +25,8 @@ pub struct Store {
     /// Bumped on every change; views cache derived lists against it.
     pub generation: u64,
     pub has_metrics: bool,
+    /// The API server's gitVersion, once the connection has read it.
+    pub server_version: Option<String>,
 }
 
 impl Store {
@@ -98,6 +100,7 @@ impl Store {
                 let generation = self.generation;
                 *self = Store { context: c, generation, ..Store::default() };
             }
+            Update::ServerVersion(v) => self.server_version = Some(v),
             Update::LogLines(..) => {}
         }
     }
