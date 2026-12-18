@@ -68,6 +68,10 @@ pub struct IssuesPage {
     check_mutes: Mutes,
     /// Checks for (store generation, target, git findings), every namespace.
     check_cache: Option<(u64, crate::checks::Target, usize, Vec<Issue>)>,
+    /// Best-practice findings hidden because a catalog app expects them.
+    posture_expected: usize,
+    /// Best-practice checks include kube-system and the other system namespaces.
+    show_system: bool,
     git_found: Vec<crate::api_removals::Found>,
     git_scan: GitScan,
     target_open: bool,
@@ -104,6 +108,8 @@ impl IssuesPage {
             targets: crate::prefs::load_json(TARGETS_FILE).unwrap_or_default(),
             check_mutes: Mutes::new(),
             check_cache: None,
+            posture_expected: 0,
+            show_system: false,
             git_found: Vec::new(),
             git_scan: GitScan::Idle,
             target_open: false,
@@ -818,12 +824,14 @@ impl IssuesPage {
             let input = crate::checks::Input {
                 issues: crate::checks::store_input(store),
                 now: Utc::now(),
+                include_system: self.show_system,
                 server: store.server_version.clone(),
                 target,
                 helm: crate::helm::releases(store),
                 git: &self.git_found,
             };
-            let found = crate::checks::detect(&input);
+            let (found, expected) = crate::checks::detect_all(&input);
+            self.posture_expected = expected;
             self.check_cache = Some((store.generation, target, self.git_found.len(), found));
         }
         self.check_cache.as_ref().map(|c| c.3.clone()).unwrap_or_default()
@@ -928,6 +936,32 @@ impl IssuesPage {
             .border_b_1()
             .border_color(t::border())
             .child(sans(12.).text_color(t::fg2()).flex_1().min_w(px(0.)).child(version_line));
+        let sys = self.show_system;
+        status = status.child(
+            div()
+                .id("chk-system")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(14.))
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(if sys { t::accent() } else { t::border_strong() })
+                        .when(sys, |d| d.bg(t::accent()).child(icon("check", 10., t::fg()))),
+                )
+                .child(sans(11.).text_color(t::fg2()).child("Show system namespaces"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_system = !this.show_system;
+                    this.check_cache = None;
+                    cx.notify();
+                })),
+        );
         if has_git && !demo {
             let note = match &self.git_scan {
                 GitScan::Idle => "Repos not scanned".to_string(),
@@ -943,6 +977,9 @@ impl IssuesPage {
 
         for &(id, heading) in checks::SECTIONS {
             let items: Vec<Issue> = live.iter().filter(|i| i.category == id).cloned().collect();
+            // Best-practice sections score rules passed: a rule passes when
+            // nothing unmuted in scope trips it.
+            let score = (id != "upgrade").then(|| crate::posture::Report::score(&items, id));
             list = list.child(
                 div()
                     .flex()
@@ -951,7 +988,10 @@ impl IssuesPage {
                     .pt(px(6.))
                     .child(sans(12.).font_weight(FontWeight::BOLD).child(heading))
                     .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(items.len().to_string()))
-                    .child(div().h(px(1.)).flex_1().bg(t::border())),
+                    .child(div().h(px(1.)).flex_1().bg(t::border()))
+                    .when_some(score, |d, (pass, total)| {
+                        d.child(score_bar(pass, total)).child(sans(11.).text_color(t::fg3()).child(format!("{pass} of {total} checks pass")))
+                    }),
             );
             if items.is_empty() {
                 let (title, body) = match (id, server) {
@@ -960,6 +1000,10 @@ impl IssuesPage {
                         "No Helm release, applied manifest or custom resource uses an API that release removes, and node versions are in step.".to_string(),
                     ),
                     ("upgrade", None) => ("Upgrade impact needs the API server's version".to_string(), "It shows once Rigel has connected to the cluster.".to_string()),
+                    (_, _) if score.is_some() => (
+                        format!("All {} {} checks pass", score.map_or(0, |s| s.1), heading.to_lowercase()),
+                        if self.show_system { "Across every namespace, system ones included." } else { "Across your namespaces. System namespaces are skipped." }.to_string(),
+                    ),
                     _ => ("Nothing to report".to_string(), String::new()),
                 };
                 list = list.child(
@@ -981,6 +1025,21 @@ impl IssuesPage {
             for g in issues::roll_up(&items) {
                 list = list.child(self.render_group(&g, now, cx));
             }
+        }
+        if self.posture_expected > 0 {
+            let n = self.posture_expected;
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pt(px(4.))
+                    .child(icon("package", 12., t::fg3()))
+                    .child(sans(11.).text_color(t::fg3()).child(format!(
+                        "{n} {} expected for catalog apps and hidden: those apps need the setting to work.",
+                        if n == 1 { "finding is" } else { "findings are" }
+                    ))),
+            );
         }
 
         let mut page = div().flex().flex_col().child(list);
@@ -1052,4 +1111,12 @@ fn scan_git(context: &str) -> (Vec<crate::api_removals::Found>, usize, Vec<Strin
     let mut seen = HashSet::new();
     found.retain(|f| seen.insert((format!("{:?}", f.origin), f.kind.clone(), f.name.clone())));
     (found, files, failed)
+}
+
+/// A thin bar showing the share of a section's checks that pass.
+fn score_bar(pass: usize, total: usize) -> gpui::Div {
+    let w = 64.;
+    let frac = if total == 0 { 1. } else { pass as f32 / total as f32 };
+    let fill = if frac >= 0.999 { t::ok() } else if frac >= 0.5 { t::warn() } else { t::bad() };
+    div().w(px(w)).h(px(4.)).rounded_full().bg(t::sunken()).child(div().w(px(w * frac)).h_full().rounded_full().bg(fill))
 }

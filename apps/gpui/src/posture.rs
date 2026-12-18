@@ -1,5 +1,5 @@
-//! Best-practice checks: fifteen posture rules over the watched objects,
-//! shown on the Issues page's Checks tab in Security, Reliability and
+//! Best-practice checks: fifteen posture rules over the watched objects
+//! (issues::KINDS plus checks::EXTRA_KINDS), shown on the Issues page's Checks tab in Security, Reliability and
 //! Efficiency sections. Pure, like issues.rs: everything reads JSON the store
 //! already holds.
 //!
@@ -17,21 +17,17 @@ use crate::actions::{Action, EnvRef};
 use crate::config_usage::{CERT_WARNING_DAYS, pod_spec, system_namespace};
 use crate::issues::{CRITICAL, Fix, INFO, Input, Issue, Subject, WARNING};
 
-/// Kinds the rules read beyond issues::KINDS. The Checks tab watches these too.
-pub const KINDS: &[&str] = &["cronjobs", "poddisruptionbudgets", "serviceaccounts", "secrets", "ingresses", "nodes"];
-
-/// (category id, heading), in tab order.
-pub const SECTIONS: &[(&str, &str)] = &[("security", "Security"), ("reliability", "Reliability"), ("efficiency", "Efficiency")];
-
 pub struct Rule {
     pub id: &'static str,
     pub title: &'static str,
     pub category: &'static str,
     pub severity: usize,
+    /// The setting behind it, shown beside the title (and the roll-up key).
+    pub cause: &'static str,
 }
 
-const fn rule(id: &'static str, title: &'static str, category: &'static str, severity: usize) -> Rule {
-    Rule { id, title, category, severity }
+const fn rule(id: &'static str, title: &'static str, category: &'static str, severity: usize, cause: &'static str) -> Rule {
+    Rule { id, title, category, severity, cause }
 }
 
 pub const PRIVILEGED: &str = "privileged";
@@ -51,21 +47,21 @@ pub const TLS_EXPIRING: &str = "tlsSecretExpiring";
 pub const INGRESS_NO_TLS: &str = "ingressNoTls";
 
 pub const RULES: &[Rule] = &[
-    rule(PRIVILEGED, "Privileged container", "security", CRITICAL),
-    rule(HOST_NAMESPACES, "Shares the node's network, PID or IPC namespace", "security", CRITICAL),
-    rule(HOST_PATH, "Mounts a hostPath volume", "security", WARNING),
-    rule(RUNS_AS_ROOT, "May run as root", "security", WARNING),
-    rule(PRIV_ESCALATION, "Privilege escalation allowed", "security", WARNING),
-    rule(SA_TOKEN, "Service account token mounted but unused", "security", INFO),
-    rule(SECRET_ENV, "Secret value in a plain env var", "security", WARNING),
-    rule(INGRESS_NO_TLS, "Ingress without TLS", "security", INFO),
-    rule(LATEST_TAG, "Image uses latest or no tag", "reliability", WARNING),
-    rule(NO_READINESS, "No readiness probe", "reliability", WARNING),
-    rule(NO_LIVENESS, "No liveness probe", "reliability", INFO),
-    rule(SINGLE_REPLICA, "Single replica with no PodDisruptionBudget", "reliability", INFO),
-    rule(NO_MEMORY_LIMIT, "No memory limit", "reliability", WARNING),
-    rule(TLS_EXPIRING, "TLS certificate expiring", "reliability", WARNING),
-    rule(NO_REQUESTS, "No CPU or memory request", "efficiency", WARNING),
+    rule(PRIVILEGED, "Privileged container", "security", CRITICAL, "securityContext.privileged: true"),
+    rule(HOST_NAMESPACES, "Shares the node's network, PID or IPC namespace", "security", CRITICAL, "hostNetwork, hostPID or hostIPC"),
+    rule(HOST_PATH, "Mounts a hostPath volume", "security", WARNING, "hostPath volume"),
+    rule(RUNS_AS_ROOT, "May run as root", "security", WARNING, "no runAsNonRoot"),
+    rule(PRIV_ESCALATION, "Privilege escalation allowed", "security", WARNING, "allowPrivilegeEscalation not false"),
+    rule(SA_TOKEN, "Service account token mounted but unused", "security", INFO, "default token automounted"),
+    rule(SECRET_ENV, "Secret value in a plain env var", "security", WARNING, "credential-like env value"),
+    rule(INGRESS_NO_TLS, "Ingress without TLS", "security", INFO, "no tls section"),
+    rule(LATEST_TAG, "Image uses latest or no tag", "reliability", WARNING, "moving image tag"),
+    rule(NO_READINESS, "No readiness probe", "reliability", WARNING, "readinessProbe missing"),
+    rule(NO_LIVENESS, "No liveness probe", "reliability", INFO, "livenessProbe missing"),
+    rule(SINGLE_REPLICA, "Single replica with no PodDisruptionBudget", "reliability", INFO, "replicas: 1, no PDB"),
+    rule(NO_MEMORY_LIMIT, "No memory limit", "reliability", WARNING, "limits.memory missing"),
+    rule(TLS_EXPIRING, "TLS certificate expiring", "reliability", WARNING, "hand-managed certificate"),
+    rule(NO_REQUESTS, "No CPU or memory request", "efficiency", WARNING, "requests missing"),
 ];
 
 pub fn rule_of(id: &str) -> Option<&'static Rule> {
@@ -174,10 +170,6 @@ fn names(cs: &[&Value]) -> String {
     v.join(", ")
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 /// A container's securityContext field, falling back to the pod's.
 fn sc<'v>(c: &'v Value, spec: &'v Value, field: &str) -> &'v Value {
     let own = &c["securityContext"][field];
@@ -244,7 +236,7 @@ fn per_container(cs: &[(&Value, bool)], f: impl Fn(&Value) -> Value) -> Value {
 
 fn finding(id: &'static str, w: &Workload, whats_wrong: String, next_step: &str) -> Issue {
     let r = rule_of(id).expect("rule");
-    Issue::new(id, r.title, r.category, r.severity, w.subject.clone(), r.title, whats_wrong, next_step)
+    Issue::new(id, r.title, r.category, r.severity, w.subject.clone(), r.cause, whats_wrong, next_step)
 }
 
 // ── security ────────────────────────────────────────────────────────────────
@@ -455,7 +447,7 @@ fn move_to_secret(w: &Workload, hits: &[(&Value, Vec<(&str, &str)>)]) -> Option<
         label: Some(format!("Create Secret {secret}")),
         manifest: Some(manifest(false)),
         manifest_preview: Some(manifest(true)),
-        notice: Some(format!("Step 1 of 2: this stores the values in a new Secret. Next, {} {} switched to read from it.", w.k8s, w.name())),
+        notice: Some(format!("Step 1 of 2: this stores the values in a new Secret. Next, {} {} is switched to read from it.", w.k8s, w.name())),
         then,
         ..Action::new("applyManifest")
     };
@@ -474,7 +466,7 @@ fn ingress_no_tls(ing: &Value) -> Option<Issue> {
         r.category,
         r.severity,
         Subject::of("Ingress", ing),
-        r.title,
+        r.cause,
         format!("{} {} served over plain HTTP, so logins and cookies cross the network unencrypted.", if hosts.is_empty() { "Every host".into() } else { hosts.join(", ") }, if hosts.len() > 1 { "are" } else { "is" }),
         "Add a tls section with a certificate. With cert-manager installed, the cert-manager.io/cluster-issuer annotation issues one for you.",
     ))
@@ -712,7 +704,7 @@ fn tls_expiring(secret: &Value, now: DateTime<Utc>) -> Option<Issue> {
             r.category,
             if expired { CRITICAL } else { r.severity },
             Subject::of("Secret", secret),
-            r.title,
+            r.cause,
             format!("{who}: the certificate in this Secret {} {when}, and nothing renews it automatically.", if expired { "expired" } else { "expires" }),
             "Replace the certificate, or let cert-manager issue and renew it with a Certificate resource.",
         )
