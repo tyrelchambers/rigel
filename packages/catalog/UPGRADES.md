@@ -27,7 +27,7 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 | [Docker Registry](#docker-registry) | Manual | recommended | — | 2026-12-17 |
 | [Excalidraw](#excalidraw) | Image swap | — | — | 2026-12-17 |
 | [FreshRSS](#freshrss) | Image swap | recommended | — | 2026-12-17 |
-| [Ghost](#ghost) | Manual | required | no | 2026-12-17 |
+| [Ghost](#ghost) | Image swap | required | no | 2026-12-18 |
 | [Gitea](#gitea) | Image swap | recommended | no | 2026-12-17 |
 | [GitLab CE](#gitlab) | Stepped | required | no | 2026-12-17 |
 | [Harbor](#harbor) | Helm chart | required | no | 2026-12-17 |
@@ -55,7 +55,7 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 | [Plausible](#plausible) | Manual | required | no | 2026-12-17 |
 | [Portainer](#portainer) | Image swap | recommended | no | 2026-12-17 |
 | [PostHog](#posthog) | Manual | required | — | 2026-12-17 |
-| [Postiz](#postiz) | Manual | required | — | 2026-12-17 |
+| [Postiz](#postiz) | Image swap | required | — | 2026-12-18 |
 | [Redmine](#redmine) | Image swap | recommended | — | 2026-12-17 |
 | [Retool](#retool) | Stepped | required | no | 2026-12-17 |
 | [Sentry](#sentry) | Stepped | required | no | 2026-12-17 |
@@ -187,12 +187,13 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 <a id="ghost"></a>
 ## Ghost
 
-**Manual.** Ghost 6 supports only MySQL 8 in production, and this install has no MySQL. Stay on 5.x until a database is added.
+**Image swap.** Migrations run when Ghost starts. Stay on the latest 5.x before moving to 6.
 
 - Needs `mysql` 8 or newer: Required from Ghost 6.
 - Backup: required; rolling back the tag isn't enough, restore the backup
+- From 6.0: MySQL 8 only. Installs from before Dec 2026 run 5.x on SQLite and can't update in place: export content from Ghost admin, install this entry fresh, then import.
 
-[Upstream upgrade docs](https://docs.ghost.org/update-major-version) · verified 2026-12-17
+[Upstream upgrade docs](https://docs.ghost.org/update-major-version) · verified 2026-12-18
 
 <a id="gitea"></a>
 ## Gitea
@@ -461,11 +462,12 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 <a id="postiz"></a>
 ## Postiz
 
-**Manual.** Since 2.12 Postiz needs a Temporal service, which this install doesn't include. Don't move past 2.12 until it does.
+**Image swap.** Migrations run when the app starts. Temporal runs beside it on the same Postgres.
 
+- Needs `temporalio/auto-setup` 1.28 or newer: Required from Postiz 2.12. Installs from before Dec 2026 lack it: apply the catalog's temporal ConfigMap, Service and Deployment and set TEMPORAL_ADDRESS first.
 - Backup: required
 
-[Upstream upgrade docs](https://docs.postiz.com/installation/migration) · verified 2026-12-17
+[Upstream upgrade docs](https://docs.postiz.com/installation/migration) · verified 2026-12-18
 
 <a id="redmine"></a>
 ## Redmine
