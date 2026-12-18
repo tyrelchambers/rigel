@@ -48,7 +48,7 @@ impl RigelApp {
                 let since = timeline::index(&ctx).read().unwrap().coverage.first().map(|(s, _)| *s);
                 let text = match since.and_then(chrono::DateTime::from_timestamp_millis) {
                     Some(t) => format!("No changes recorded since {}.", t.with_timezone(&chrono::Local).format("%b %-d, %H:%M")),
-                    None if !timeline::prefs().enabled => "Change recording is off. Turn it on in Settings.".into(),
+                    None if !timeline::prefs().enabled => "Change recording is off. Turn it on in Timeline, History settings.".into(),
                     None => "No changes recorded yet.".into(),
                 };
                 body = body.child(sans(12.).text_color(t::fg3()).child(text));
