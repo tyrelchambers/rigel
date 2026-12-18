@@ -163,6 +163,10 @@ pub struct RigelApp {
     open_sections: HashSet<&'static str>,
     /// Annotations whose JSON value is expanded in the drawer.
     open_json: HashSet<String>,
+    /// The drawer History row that's expanded to its diff, by (day, offset),
+    /// and that diff, worked out once.
+    history_open: Option<(String, u64)>,
+    history_diff: std::cell::RefCell<Option<((String, u64), drawers::HistoryDiff)>>,
 
 }
 
@@ -379,6 +383,8 @@ impl RigelApp {
             drawer_seq: 0,
             open_sections: HashSet::new(),
             open_json: HashSet::new(),
+            history_open: None,
+            history_diff: Default::default(),
         };
         // TerminalDrawer opens again if it was open when the app last closed.
         if ui.terminal_open {

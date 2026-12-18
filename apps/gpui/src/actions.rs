@@ -1015,6 +1015,12 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
         cx.notify();
         return;
     }
+    // The change timeline credits what this changes to Rigel ("Scaled to 3, from Rigel").
+    let mut targets: Vec<String> = [&a.name, &a.deployment, &a.node].into_iter().flatten().cloned().collect();
+    if let Some(m) = &a.manifest {
+        targets.extend(crate::timeline::manifest_names(m));
+    }
+    crate::timeline::note_rigel_write(&c.context, &a.title(), a.namespace.as_deref(), targets);
     let argv_shown = argv.clone();
     let stdin = if matches!(a.kind.as_str(), "applyManifest" | "ui:deleteManifest") { a.manifest.clone() } else { None };
     let ledger = a.apply_source.clone().filter(|_| a.kind == "applyManifest").map(|src| (c.context.clone(), src));

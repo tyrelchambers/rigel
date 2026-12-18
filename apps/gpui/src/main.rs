@@ -93,6 +93,8 @@ mod rightsizing_page;
 mod source;
 mod store;
 mod terminal;
+mod timeline;
+mod timeline_store;
 mod theme;
 mod ui;
 mod related;

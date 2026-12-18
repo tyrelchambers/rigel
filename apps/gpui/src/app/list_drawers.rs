@@ -283,6 +283,7 @@ impl RigelApp {
             }
             out.push(collapsible("annotations", "Annotations", Some(ann.len()), open, l, cx));
         }
+        out.extend(self.history_section(kind, key, cx));
         // Electron's Secret drawer has no spec section.
         if kind == "secrets" {
             return out;
