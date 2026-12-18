@@ -48,6 +48,7 @@ mod helm_page;
 mod input;
 mod issues;
 mod issues_page;
+mod posture;
 mod list_empty;
 mod list_parity;
 mod model;

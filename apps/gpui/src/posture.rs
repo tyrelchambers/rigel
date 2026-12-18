@@ -773,7 +773,7 @@ pub fn detect(input: &Input, now: DateTime<Utc>, include_system: bool) -> Report
         ];
         out.extend(found.into_iter().flatten().map(|i| (i, app.clone())));
     }
-    let keep = |o: &&Value| include_system || !system_namespace(text(&o["metadata"]["namespace"]));
+    let keep = |o: &&&Value| include_system || !system_namespace(text(&o["metadata"]["namespace"]));
     for s in get("secrets").unwrap_or(&[]).iter().filter(keep) {
         out.extend(tls_expiring(s, now).map(|i| (i, None)));
     }
