@@ -873,8 +873,16 @@ pub fn shown_manifest(m: &str) -> String {
 /// adoptWorkload and mergePullRequest also run their own flows (a PR sheet,
 /// a GitHub call with the token), so they stay out of a batch too.
 pub fn is_batchable(a: &Action) -> bool {
+    // A catalog update's Job re-run is page-built and reviewed in the batch.
+    if a.kind == "applyManifest" && a.apply_source.as_deref() == Some(CATALOG_UPDATE) {
+        return true;
+    }
     !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix" | "adoptWorkload" | "mergePullRequest") && !(a.kind == "sshCommand" && a.sudo == Some(true))
 }
+
+/// `apply_source` of the Job a catalog update re-runs: it runs inside the
+/// update's batch and isn't recorded in the apply ledger (nothing to undo).
+pub const CATALOG_UPDATE: &str = "catalog-update";
 
 // ── confirm sheet ──────────────────────────────────────────────────────────
 
@@ -1572,12 +1580,13 @@ pub fn run_batch(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     if !matches!(b.state, BatchState::Ready) || b.demo || b.actions.is_empty() || b.argvs.iter().any(Result::is_err) {
         return;
     }
-    let jobs: Vec<Vec<String>> = b.argvs.iter().map(|a| a.clone().unwrap()).collect();
+    let jobs: Vec<(Vec<String>, Option<String>)> =
+        b.argvs.iter().zip(&b.actions).map(|(argv, a)| (argv.clone().unwrap(), a.manifest.clone().filter(|_| a.kind == "applyManifest"))).collect();
     b.state = BatchState::Running(0);
     cx.spawn(async move |this, cx| {
-        for (i, argv) in jobs.into_iter().enumerate() {
+        for (i, (argv, stdin)) in jobs.into_iter().enumerate() {
             let shown = shell_quote(&argv);
-            let res = cx.background_spawn(async move { execute(&argv, None) }).await;
+            let res = cx.background_spawn(async move { execute(&argv, stdin.as_deref()) }).await;
             let ok = res.ok;
             let alive = this.update(cx, |app, cx| {
                 if let Some(b) = app.batch.as_mut() {
@@ -1664,6 +1673,21 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         .child(sans(15.).font_weight(FontWeight::BOLD).child(format!("Run {n} action{}", if n == 1 { "" } else { "s" })))
         .child(sans(12.).text_color(t::fg2()).child("Review each command before it runs. They run in order and stop at the first failure. This cannot be undone."))
         .child(list);
+    if let Some(n) = b.actions.iter().find_map(|a| a.notice.as_ref()) {
+        body = body.child(
+            div()
+                .id("batch-notice")
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(8.4))
+                .bg(t::warn().alpha(0.1))
+                .border_1()
+                .border_color(t::warn().alpha(0.4))
+                .child(sans(12.).line_height(px(18.)).text_color(t::warn()).child(n.clone())),
+        );
+    }
     if !b.skipped.is_empty() {
         body = body.child(sans(12.).text_color(t::fg3()).child(format!("Not in this batch (each needs its own sheet): {}", b.skipped.join(", "))));
     }

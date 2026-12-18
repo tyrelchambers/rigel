@@ -26,12 +26,12 @@ expect_exit 1 "nonexistent chart fails" -- \
   "$V" helm-chart --repo-name harbor --repo-url https://helm.goharbor.io --chart no-such-chart-xyz
 
 echo "== image =="
-expect_exit 0 "existing image (minio/minio) passes" -- \
-  "$V" image minio/minio
+expect_exit 0 "existing image (postgres:16-alpine) passes" -- \
+  "$V" image postgres:16-alpine
 expect_exit 1 "nonexistent image fails" -- \
   "$V" image example.invalid/nope:doesnotexist
 # Captured entrypoint is surfaced for the skill's lint judgment.
-if "$V" image minio/minio 2>/dev/null | grep -q "docker-entrypoint.sh"; then
+if "$V" image postgres:16-alpine 2>/dev/null | grep -q "docker-entrypoint.sh"; then
   ok "image prints captured Entrypoint"
 else
   bad "image should print captured Entrypoint"
