@@ -70,6 +70,8 @@ pub enum Update {
     LogLines(u64, Vec<String>),
     Status(Kind, String),
     Context(String),
+    /// The API server's gitVersion ("v1.31.4+k3s1").
+    ServerVersion(String),
 }
 
 pub type Tx = UnboundedSender<Update>;
@@ -144,6 +146,7 @@ impl Source {
         if self.demo {
             let n = self.demo_pods;
             let _ = tx.unbounded_send(Update::Context("demo".into()));
+            let _ = tx.unbounded_send(Update::ServerVersion(demo::SERVER_VERSION.into()));
             thread::spawn(move || demo::run(n, tx));
             return;
         }
@@ -199,6 +202,14 @@ impl Source {
             let wanted: Vec<Kind> = me.inner.wanted.lock().unwrap().iter().copied().collect();
             for k in CORE_KINDS.into_iter().chain(wanted) {
                 me.watch(k);
+            }
+            {
+                let (client, feed) = (client.clone(), feed.clone());
+                me.spawn(async move {
+                    if let Ok(v) = client.apiserver_version().await {
+                        feed.send(Update::ServerVersion(v.git_version));
+                    }
+                });
             }
             me.spawn(metrics_loop(client, feed));
         });
@@ -461,6 +472,41 @@ async fn metrics_loop(client: Client, feed: Feed) {
 mod demo {
     use super::*;
 
+    /// The demo cluster's API server. One minor before the last release that
+    /// removed APIs, so the Checks tab has an upgrade to show.
+    pub const SERVER_VERSION: &str = "v1.31.6";
+
+    /// Two Helm releases whose stored manifests use removed APIs: one gone
+    /// at the next minor, one already gone.
+    fn helm_fixtures() -> Vec<Obj> {
+        use base64::Engine;
+        use std::io::Write;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let release = |ns: &str, name: &str, rev: i64, chart: &str, version: &str, manifest: &str| {
+            let payload = json!({
+                "name": name, "namespace": ns, "version": rev,
+                "info": {"status": "deployed", "last_deployed": ts(86400 * 200), "description": "Upgrade complete"},
+                "chart": {"metadata": {"name": chart, "version": version, "appVersion": version}},
+                "manifest": manifest, "config": {}
+            });
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            gz.write_all(payload.to_string().as_bytes()).unwrap();
+            let inner = b64.encode(gz.finish().unwrap());
+            Obj::parse("secrets", json!({
+                "apiVersion": "v1", "kind": "Secret", "type": "helm.sh/release.v1",
+                "metadata": {"name": format!("sh.helm.release.v1.{name}.v{rev}"), "namespace": ns, "resourceVersion": "1",
+                             "creationTimestamp": ts(86400 * 200), "labels": {"owner": "helm", "name": name, "status": "deployed"}},
+                "data": {"release": b64.encode(inner)}
+            }))
+        };
+        vec![
+            release("platform", "api-priority", 3, "api-priority", "0.4.1",
+                "---\n# Source: api-priority/templates/flowschema.yaml\napiVersion: flowcontrol.apiserver.k8s.io/v1beta3\nkind: FlowSchema\nmetadata:\n  name: batch-jobs\nspec:\n  priorityLevelConfiguration:\n    name: workload-low\n---\n# Source: api-priority/templates/plc.yaml\napiVersion: flowcontrol.apiserver.k8s.io/v1beta3\nkind: PriorityLevelConfiguration\nmetadata:\n  name: workload-low\n"),
+            release("monitoring", "legacy-exporter", 7, "legacy-exporter", "1.2.0",
+                "---\n# Source: legacy-exporter/templates/pdb.yaml\napiVersion: policy/v1beta1\nkind: PodDisruptionBudget\nmetadata:\n  name: legacy-exporter\nspec:\n  minAvailable: 1\n---\n# Source: legacy-exporter/templates/deployment.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: legacy-exporter\n"),
+        ]
+    }
+
     const NAMESPACES: [&str; 10] = [
         "prod",
         "staging",
@@ -596,7 +642,7 @@ mod demo {
                     "spec": {"unschedulable": i == 17, "podCIDR": format!("10.244.{i}.0/24"), "taints": taints},
                     "status": {"allocatable": {"cpu": cpu, "memory": mem},
                                "capacity": {"cpu": cpu, "memory": mem, "pods": if i < 3 { "110" } else { "250" }, "ephemeral-storage": "100Gi"},
-                               "nodeInfo": {"kubeletVersion": "v1.34.2", "osImage": "Talos (v1.11.0)", "kernelVersion": "6.12.45-talos",
+                               "nodeInfo": {"kubeletVersion": if i >= 22 { "v1.27.12" } else { SERVER_VERSION }, "osImage": "Talos (v1.11.0)", "kernelVersion": "6.12.45-talos",
                                             "containerRuntimeVersion": "containerd://2.1.4", "architecture": "amd64"},
                                "addresses": [{"type": "InternalIP", "address": format!("10.0.0.{}", 10 + i)}],
                                "conditions": [{"type": "Ready", "status": if i == 21 {"False"} else {"True"}},
@@ -741,6 +787,8 @@ mod demo {
             events.push(Obj::Event(fake_event(&deps, k, rng.random_range(5..7200))));
         }
         let _ = tx.unbounded_send(Update::Snapshot("events", events));
+        let _ = tx.unbounded_send(Update::Snapshot("secrets", helm_fixtures()));
+        let _ = tx.unbounded_send(Update::Status("secrets", "live".into()));
         for k in CORE_KINDS {
             let _ = tx.unbounded_send(Update::Status(k, "live".into()));
         }

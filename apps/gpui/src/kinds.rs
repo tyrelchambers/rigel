@@ -52,6 +52,9 @@ pub const KINDS: &[KindSpec] = &[
     k("validatingwebhookconfigurations", "admissionregistration.k8s.io", "v1", "ValidatingWebhookConfiguration", false),
     k("mutatingwebhookconfigurations", "admissionregistration.k8s.io", "v1", "MutatingWebhookConfiguration", false),
     k("apiservices", "apiregistration.k8s.io", "v1", "APIService", false),
+    k("poddisruptionbudgets", "policy", "v1", "PodDisruptionBudget", true),
+    k("networkpolicies", "networking.k8s.io", "v1", "NetworkPolicy", true),
+    k("customresourcedefinitions", "apiextensions.k8s.io", "v1", "CustomResourceDefinition", false),
 ];
 
 pub fn spec(name: &str) -> Option<&'static KindSpec> {

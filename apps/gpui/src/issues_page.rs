@@ -20,6 +20,26 @@ use crate::ui::{self, icon, mono, sans};
 /// The app handles every page's events in one place (`app/pages.rs`).
 pub type IssuesEvent = crate::app::PageEvent;
 
+/// The page's two tabs: live problems, and checks for what will break later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Issues,
+    Checks,
+}
+
+/// A scan of the linked Git repos for the upgrade check.
+#[derive(Clone, Debug, Default)]
+pub enum GitScan {
+    #[default]
+    Idle,
+    Running,
+    /// When it finished, how many files it read, and any repos it couldn't read.
+    Done(DateTime<Utc>, usize, Vec<String>),
+}
+
+/// Prefs file: the upgrade target chosen per cluster context.
+const TARGETS_FILE: &str = "checks-targets.json";
+
 pub struct IssuesPage {
     search: Entity<TextInput>,
     severity: Option<usize>,
@@ -42,6 +62,15 @@ pub struct IssuesPage {
     /// "Fix in Git" actions by issue fingerprint, for leads whose Deployment
     /// is linked to a repo.
     git_fixes: std::collections::HashMap<String, Action>,
+    pub tab: Tab,
+    /// Upgrade target per cluster context.
+    targets: std::collections::BTreeMap<String, String>,
+    check_mutes: Mutes,
+    /// Checks for (store generation, target, git findings), every namespace.
+    check_cache: Option<(u64, crate::checks::Target, usize, Vec<Issue>)>,
+    git_found: Vec<crate::api_removals::Found>,
+    git_scan: GitScan,
+    target_open: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -71,6 +100,13 @@ impl IssuesPage {
             sources: None,
             sources_loading: false,
             git_fixes: Default::default(),
+            tab: Tab::Issues,
+            targets: crate::prefs::load_json(TARGETS_FILE).unwrap_or_default(),
+            check_mutes: Mutes::new(),
+            check_cache: None,
+            git_found: Vec::new(),
+            git_scan: GitScan::Idle,
+            target_open: false,
             _subs: subs,
         }
     }
@@ -99,10 +135,12 @@ impl IssuesPage {
                     Ok(data) => {
                         p.secret_exists = Some(data.is_some());
                         p.mutes = issues::parse_mutes(data.as_ref().and_then(|d| d.get(issues::MUTES_KEY)).map(String::as_str));
+                        p.check_mutes = issues::parse_mutes(data.as_ref().and_then(|d| d.get(crate::checks::MUTES_KEY)).map(String::as_str));
                     }
                     Err(_) => {
                         p.secret_exists = None;
                         p.mutes = Mutes::new();
+                        p.check_mutes = Mutes::new();
                     }
                 }
                 cx.notify();
@@ -180,6 +218,7 @@ impl IssuesPage {
         let ns = crate::assistant::agents::user_config_namespace();
         let secret = crate::assistant::agents::USER_CONFIG_SECRET;
         let value = issues::serialize_mutes(next);
+        let key = if self.tab == Tab::Checks { crate::checks::MUTES_KEY } else { issues::MUTES_KEY };
         let notice = Some(format!("Mutes are stored in the {secret} Secret in {ns}, so they follow this cluster."));
         let action = if self.secret_exists == Some(false) {
             let manifest = serde_json::json!({
@@ -187,11 +226,11 @@ impl IssuesPage {
                 "kind": "Secret",
                 "metadata": { "name": secret, "namespace": ns, "labels": { "app.kubernetes.io/managed-by": "rigel" } },
                 "type": "Opaque",
-                "stringData": { issues::MUTES_KEY: value },
+                "stringData": { key: value },
             });
             Action { label: Some(label), manifest: Some(crate::ui::to_yaml(&manifest)), notice, ..Action::new("applyManifest") }
         } else {
-            let patch = serde_json::json!({ "stringData": { issues::MUTES_KEY: value } }).to_string();
+            let patch = serde_json::json!({ "stringData": { key: value } }).to_string();
             Action {
                 label: Some(label),
                 args: Some(vec!["patch".into(), "secret".into(), secret.into(), "-n".into(), ns, "--type".into(), "merge".into(), "-p".into(), patch]),
@@ -204,12 +243,20 @@ impl IssuesPage {
     }
 
     fn open_subject(&self, s: &issues::Subject, cx: &mut Context<Self>) {
+        if s.kind == "HelmRelease" {
+            cx.emit(IssuesEvent::Open(crate::panels::Panel::Helm, (crate::panels::HELM_KIND, (s.namespace.clone(), s.name.clone()))));
+            return;
+        }
         let Some(kind) = issues::store_kind(&s.kind) else { return };
         let Some(panel) = panel_for(kind) else { return };
         cx.emit(IssuesEvent::Open(panel, (kind, (s.namespace.clone(), s.name.clone()))));
     }
 
     pub fn render_page(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        let header = header.child(self.render_tabs(cx));
+        if self.tab == Tab::Checks {
+            return self.render_checks(store, ns, context, demo, header, cx);
+        }
         self.ensure_mutes(&context, demo, cx);
         let now = Utc::now();
         let scoped = self.detected(store, ns.as_ref());
@@ -432,7 +479,7 @@ impl IssuesPage {
         let open = self.expanded.contains(&key);
         let rolled = g.members.len() > 1;
         let toggle_key = key.clone();
-        let diag = issues::diagnose_prompt(&lead);
+        let diag = crate::checks::migrate_prompt(&lead);
         let menu_key = key.clone();
         let row = div()
             .id(SharedString::from(format!("iss-row-{key}")))
@@ -511,7 +558,7 @@ impl IssuesPage {
             this.menu = None;
             this.open_subject(&subject, cx);
         })));
-        let diag = issues::diagnose_prompt(lead);
+        let diag = crate::checks::migrate_prompt(lead);
         m = m.child(action_btn("iss-m-diag", key, "Diagnose", false).on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
             cx.emit(IssuesEvent::AskRigel(diag.clone()));
@@ -520,7 +567,7 @@ impl IssuesPage {
             let (fp, title) = (lead.fingerprint.clone(), lead.title.clone());
             m = m.child(action_btn(&format!("iss-m-mute{i}"), key, label, false).on_click(cx.listener(move |this, _, _, cx| {
                 this.menu = None;
-                let next = issues::set_mute(&this.mutes, &fp, hours, Utc::now());
+                let next = issues::set_mute(this.active_mutes(), &fp, hours, Utc::now());
                 this.write_mutes(&next, format!("{label}: {title}"), cx);
             })));
         }
@@ -608,7 +655,7 @@ impl IssuesPage {
             body = body.child(explain("Affected", list.into_any_element()));
         }
         let subject = lead.subject.clone();
-        let diag = issues::diagnose_prompt(lead);
+        let diag = crate::checks::migrate_prompt(lead);
         let mut actions = div()
             .flex()
             .flex_wrap()
@@ -618,13 +665,13 @@ impl IssuesPage {
             .child(action_btn("iss-open", key, "Open", false).on_click(cx.listener(move |this, _, _, cx| this.open_subject(&subject, cx))))
             .child(action_btn("iss-diag", key, "Diagnose", false).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::AskRigel(diag.clone())))));
         if let Some(fix) = &lead.fix {
-            let action = Action {
+            let action = if let Some(a) = &fix.action { (**a).clone() } else { Action {
                 label: Some(fix.label.clone()),
                 args: Some(fix.command.clone()),
                 destructive: Some(fix.destructive),
                 namespace: (!lead.subject.namespace.is_empty()).then(|| lead.subject.namespace.clone()),
                 ..Action::new("command")
-            };
+            } };
             actions = actions.child(action_btn("iss-fix", key, &fix.label, true).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::Confirm(action.clone())))));
         }
         if let Some(action) = self.git_fixes.get(&lead.fingerprint).cloned() {
@@ -682,7 +729,7 @@ impl IssuesPage {
                     .cursor_pointer()
                     .child("Unmute")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = issues::clear_mute(&this.mutes, &fp);
+                        let next = issues::clear_mute(this.active_mutes(), &fp);
                         this.write_mutes(&next, format!("Unmute: {title}"), cx);
                     })),
             )
@@ -743,4 +790,266 @@ fn action_btn(id: &str, key: &str, label: &str, accent: bool) -> gpui::Stateful<
             }
         })
         .child(label.to_string())
+}
+
+// ── Checks tab ──────────────────────────────────────────────────────────────
+
+impl IssuesPage {
+    fn active_mutes(&self) -> &Mutes {
+        if self.tab == Tab::Checks { &self.check_mutes } else { &self.mutes }
+    }
+
+    pub fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.menu = None;
+        self.target_open = false;
+        cx.notify();
+    }
+
+    fn target(&self, context: &str) -> crate::checks::Target {
+        self.targets.get(context).map_or(crate::checks::Target::Next, |s| crate::checks::Target::from_id(s))
+    }
+
+    /// Every check's findings (all namespaces) for the cluster's chosen target.
+    fn checks(&mut self, store: &Store, context: &str) -> Vec<Issue> {
+        let target = self.target(context);
+        let stale = self.check_cache.as_ref().is_none_or(|(g, t, n, _)| *g != store.generation || *t != target || *n != self.git_found.len());
+        if stale {
+            let input = crate::checks::Input {
+                issues: crate::checks::store_input(store),
+                now: Utc::now(),
+                server: store.server_version.clone(),
+                target,
+                helm: crate::helm::releases(store),
+                git: &self.git_found,
+            };
+            let found = crate::checks::detect(&input);
+            self.check_cache = Some((store.generation, target, self.git_found.len(), found));
+        }
+        self.check_cache.as_ref().map(|c| c.3.clone()).unwrap_or_default()
+    }
+
+    /// For the Overview's version chip: unmuted upgrade findings at the
+    /// cluster's chosen target, and that target.
+    pub fn upgrade_summary(&mut self, store: &Store, context: &str, demo: bool, cx: &mut Context<Self>) -> (usize, Option<String>) {
+        self.ensure_mutes(context, demo, cx);
+        let now = Utc::now();
+        let n = self.checks(store, context).iter().filter(|i| i.category == "upgrade" && !issues::is_muted(&self.check_mutes, &i.fingerprint, now)).count();
+        let target = store.server_version.as_deref().and_then(crate::api_removals::parse_release).map(|s| crate::api_removals::label(self.target(context).release(s)));
+        (n, target)
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut bar = div().flex().items_center().gap(px(2.)).p(px(3.)).ml(px(6.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
+        for (i, (tab, ic, label)) in [(Tab::Issues, "triangle-alert", "Issues"), (Tab::Checks, "circle-check", "Checks")].into_iter().enumerate() {
+            let active = tab == self.tab;
+            bar = bar.child(
+                div()
+                    .id(("iss-tab", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(28.))
+                    .px(px(10.))
+                    .rounded(px(4.8))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(t::elevated()))
+                    .child(icon(ic, 13., if active { t::fg() } else { t::fg2() }))
+                    .child(sans(12.).text_color(if active { t::fg() } else { t::fg2() }).child(label))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx))),
+            );
+        }
+        bar
+    }
+
+    /// Clone every linked GitOps repo and read its manifests for the scan.
+    fn start_git_scan(&mut self, context: String, cx: &mut Context<Self>) {
+        if matches!(self.git_scan, GitScan::Running) {
+            return;
+        }
+        self.git_scan = GitScan::Running;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (found, files, failed) = cx.background_spawn(async move { scan_git(&context) }).await;
+            let _ = this.update(cx, |p, cx| {
+                p.git_found = found;
+                p.git_scan = GitScan::Done(Utc::now(), files, failed);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_checks(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        use crate::api_removals as api;
+        use crate::checks::{self, Target};
+        self.ensure_mutes(&context, demo, cx);
+        let now = Utc::now();
+        let all = self.checks(store, &context);
+        let scoped: Vec<Issue> = all.into_iter().filter(|i| ns.as_ref().is_none_or(|n| i.subject.namespace.is_empty() || &i.subject.namespace == n)).collect();
+        let (live, muted): (Vec<Issue>, Vec<Issue>) = scoped.into_iter().partition(|i| !issues::is_muted(&self.check_mutes, &i.fingerprint, now));
+        let server = store.server_version.as_deref().and_then(api::parse_release);
+        let target = self.target(&context);
+
+        // Header: the target picker.
+        let picker = ui::select("chk-target", format!("Upgrade to {}", target.label(server)), 230., 36.).on_click(cx.listener(|this, _, _, cx| {
+            this.target_open = !this.target_open;
+            cx.notify();
+        }));
+        let header = header.child(ui::count_pill(live.len())).child(div().flex_1()).child(picker);
+
+        let mut list = div().flex().flex_col().gap(px(8.)).px(px(20.)).pt(px(14.)).pb(px(20.));
+        if self.target_open {
+            let mut menu = ui::menu_box("chk-target-menu", 230.);
+            for (i, t) in Target::ALL.into_iter().enumerate() {
+                let ctx = context.clone();
+                menu = menu.child(ui::menu_item(("chk-target-item", i), None, t.label(server), false, t == target).on_click(cx.listener(move |this, _, _, cx| {
+                    this.targets.insert(ctx.clone(), t.id().to_string());
+                    crate::prefs::save_json(TARGETS_FILE, &this.targets);
+                    this.target_open = false;
+                    cx.notify();
+                })));
+            }
+            list = list.child(div().flex().justify_end().child(menu));
+        }
+
+        // Status line: versions, table date, and the Git scan.
+        let version_line = match (&store.server_version, server) {
+            (Some(raw), Some(s)) => format!("API server {raw}. Checking what breaks at Kubernetes {}, using the removed API list checked {}.", api::label(target.release(s)), api::checked()),
+            _ => "Waiting for the API server's version…".to_string(),
+        };
+        let has_git = crate::gitops::sources(store).is_some_and(|s| !s.is_empty());
+        let mut status = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(20.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(t::border())
+            .child(sans(12.).text_color(t::fg2()).flex_1().min_w(px(0.)).child(version_line));
+        if has_git && !demo {
+            let note = match &self.git_scan {
+                GitScan::Idle => "Repos not scanned".to_string(),
+                GitScan::Running => "Scanning repos…".to_string(),
+                GitScan::Done(at, files, failed) if failed.is_empty() => format!("{files} repo files scanned {} ago", crate::model::age(Some(*at))),
+                GitScan::Done(_, files, failed) => format!("{files} repo files scanned; couldn't read {}", failed.join(", ")),
+            };
+            let ctx = context.clone();
+            status = status
+                .child(sans(11.).text_color(t::fg3()).child(note))
+                .child(action_btn("chk-git", "scan", "Scan Git repos", false).on_click(cx.listener(move |this, _, _, cx| this.start_git_scan(ctx.clone(), cx))));
+        }
+
+        for &(id, heading) in checks::SECTIONS {
+            let items: Vec<Issue> = live.iter().filter(|i| i.category == id).cloned().collect();
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .pt(px(6.))
+                    .child(sans(12.).font_weight(FontWeight::BOLD).child(heading))
+                    .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(items.len().to_string()))
+                    .child(div().h(px(1.)).flex_1().bg(t::border())),
+            );
+            if items.is_empty() {
+                let (title, body) = match (id, server) {
+                    ("upgrade", Some(s)) => (
+                        format!("Nothing blocks an upgrade to {}", api::label(target.release(s))),
+                        "No Helm release, applied manifest or custom resource uses an API that release removes, and node versions are in step.".to_string(),
+                    ),
+                    ("upgrade", None) => ("Upgrade impact needs the API server's version".to_string(), "It shows once Rigel has connected to the cluster.".to_string()),
+                    _ => ("Nothing to report".to_string(), String::new()),
+                };
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(14.))
+                        .py(px(14.))
+                        .rounded(px(8.4))
+                        .border_1()
+                        .border_color(t::border())
+                        .bg(t::elevated())
+                        .child(icon("circle-check", 16., t::ok()))
+                        .child(div().flex().flex_col().gap(px(2.)).child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(title)).when(!body.is_empty(), |d| d.child(sans(12.).text_color(t::fg3()).child(body)))),
+                );
+                continue;
+            }
+            for g in issues::roll_up(&items) {
+                list = list.child(self.render_group(&g, now, cx));
+            }
+        }
+
+        let mut page = div().flex().flex_col().child(list);
+        if !muted.is_empty() {
+            let open = self.muted_open;
+            let mut sec = div().flex().flex_col().gap(px(14.)).px(px(20.)).pb(px(20.)).child(
+                div()
+                    .id("chk-muted")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t::fg3()))
+                    .child(sans(12.).font_weight(FontWeight::BOLD).child("Muted"))
+                    .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child(muted.len().to_string()))
+                    .child(div().h(px(1.)).flex_1().bg(t::border()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.muted_open = !this.muted_open;
+                        cx.notify();
+                    })),
+            );
+            if open {
+                let mut rows = div().flex().flex_col().gap(px(8.));
+                for (i, issue) in muted.iter().enumerate() {
+                    rows = rows.child(self.render_muted(i, issue, now, cx));
+                }
+                sec = sec.child(rows);
+            }
+            page = page.child(sec);
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(status)
+            .child(div().id("chk-scroll").flex_1().overflow_y_scroll().child(page))
+            .into_any_element()
+    }
+}
+
+/// Blocking: every linked repo's manifests, as objects for the upgrade scan.
+/// Returns what was found, how many files were read, and the repos that
+/// couldn't be cloned.
+fn scan_git(context: &str) -> (Vec<crate::api_removals::Found>, usize, Vec<String>) {
+    let sources = crate::gitops::parse_sources(&crate::repo_fix::load_sources(context));
+    let token = crate::repo_fix::load_token(context);
+    let (mut found, mut files, mut failed) = (Vec::new(), 0, Vec::new());
+    for src in &sources {
+        let Some(first) = src.deployments.first() else { continue };
+        let target = crate::repo_fix::Target { name: first.name.clone(), repo_url: src.repo_url.clone(), branch: src.branch.clone(), path: first.path.clone() };
+        let dir = match crate::repo_fix::checkout(&target, token.as_deref(), true) {
+            Ok(d) => d,
+            Err(_) => {
+                failed.push(src.name.clone());
+                continue;
+            }
+        };
+        for dep in &src.deployments {
+            for (path, content) in crate::manifest_edit::read_tree(&dir, &dep.path) {
+                files += 1;
+                let origin = crate::api_removals::Origin::Git { source: dep.name.clone(), path };
+                found.extend(crate::api_removals::from_manifest(origin, &content, "default"));
+            }
+        }
+    }
+    // Linked folders can nest, so a file can be read twice.
+    let mut seen = HashSet::new();
+    found.retain(|f| seen.insert((format!("{:?}", f.origin), f.kind.clone(), f.name.clone())));
+    (found, files, failed)
 }
