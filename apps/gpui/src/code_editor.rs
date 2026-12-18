@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(c("punctuation.delimiter"), hex(0x6b6b73));
         assert_eq!(c("comment"), hex(0x5c5f6a));
         assert_eq!(h.style.syntax.style("comment").and_then(|s| s.font_style), Some(gpui::FontStyle::Italic));
-        assert_eq!(h.style.editor_background, hex(0x0b0c0e));
+        assert_eq!(h.style.editor_background, hex(0x0e0f11));
         assert_eq!(h.style.editor_active_line, hex(0x15161a));
     }
 }
