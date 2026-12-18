@@ -197,7 +197,7 @@ impl ChatPane {
         m.notice = Some("watchEnded".into());
         if w.conversation_id == self.conversation_id {
             self.messages.push(m);
-            self.scroll.scroll_to_bottom();
+            self.transcript.set_follow_mode(gpui::FollowMode::Tail);
             self.persist();
         } else {
             let mut list = load_sessions();

@@ -21,8 +21,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, EventEmitter, Focusable, FontStyle, FontWeight, Hsla, Rgba, ScrollHandle, SharedString,
-    TextRun, Window, div, prelude::*, px,
+    AnyElement, ClipboardItem, Context, Entity, EventEmitter, Focusable, FontStyle, FontWeight, Hsla, ListAlignment, ListState, Rgba, ScrollHandle, SharedString,
+    TextRun, Window, div, list, prelude::*, px,
 };
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event as Md, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
@@ -307,7 +307,10 @@ pub struct ChatPane {
     live_thinking: String,
     thinking_open: bool,
     context: Option<String>,
+    /// The chat-history list (not virtualized; it's short).
     scroll: ScrollHandle,
+    /// The transcript: a virtualized list, so only messages on screen render.
+    transcript: ListState,
     open_tools: HashSet<String>,
     open_thinking: HashSet<String>,
     /// Per assistant message: action indexes unticked from the batch.
@@ -428,6 +431,11 @@ impl ChatPane {
             thinking_open: false,
             context,
             scroll: ScrollHandle::new(),
+            transcript: {
+                let l = ListState::new(0, ListAlignment::Top, px(800.));
+                l.set_follow_mode(gpui::FollowMode::Tail);
+                l
+            },
             open_tools: HashSet::new(),
             open_thinking: HashSet::new(),
             deselected: HashMap::new(),
@@ -621,7 +629,7 @@ impl ChatPane {
             // agents get it as the next turn, once this one ends.
             if self.queued.is_empty() && turn.steer(&text) {
                 self.messages.push(make_message("user", text));
-                self.scroll.scroll_to_bottom();
+                self.transcript.set_follow_mode(gpui::FollowMode::Tail);
                 self.persist();
             } else {
                 self.queued.push(text);
@@ -817,7 +825,7 @@ impl ChatPane {
         self.started = Some(Instant::now());
         self.live_thinking.clear();
         self.history = None;
-        self.scroll.scroll_to_bottom();
+        self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         self.persist();
         let generation = self.generation;
         // Tick the elapsed time and the rotating verb while the turn runs.
@@ -852,7 +860,7 @@ impl ChatPane {
                     if pane.turn.is_none() && pane.generation == generation {
                         pane.after_turn(failed, cx);
                     }
-                    pane.scroll.scroll_to_bottom();
+                    pane.transcript.set_follow_mode(gpui::FollowMode::Tail);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -1207,33 +1215,24 @@ impl Render for ChatPane {
         ORDER.with(|o| o.set(0));
         let running = self.turn.is_some();
         let not_configured = self.not_configured();
-        let mut body = div().id("chat-scroll").flex().flex_col().size_full().overflow_y_scroll().track_scroll(&self.scroll).px(px(14.)).py(px(12.)).gap(px(12.));
-        if let Some(list) = &self.history {
-            body = body.child(self.render_history(list, cx));
+        // The transcript is a virtualized list: only messages on screen are
+        // built each frame. Every message is remeasured (cheap: only visible
+        // ones lay out) since streaming text and action states change heights.
+        let empty = self.history.is_none() && not_configured && self.messages.is_empty();
+        let count = self.messages.len() + empty as usize;
+        if self.transcript.item_count() != count {
+            self.transcript.reset(count);
+            self.transcript.set_follow_mode(gpui::FollowMode::Tail);
         } else {
-            if not_configured && self.messages.is_empty() {
-                body = body.child(empty_state(cx));
-            }
-            let last_assistant = self.messages.iter().rposition(|m| m.role == "assistant");
-            for (mi, m) in self.messages.iter().enumerate() {
-                let parsed = (m.role == "assistant").then(|| blocks::parse(&m.text));
-                let msg = match m.role.as_str() {
-                    "user" => user_bubble(&m.id, &m.text),
-                    "assistant" => self.render_assistant(mi, m, parsed.as_ref().unwrap(), running && Some(mi) == last_assistant, cx),
-                    _ => match &m.tool {
-                        Some(tool) => self.tool_card(tool, cx),
-                        None if m.notice.as_deref() == Some("noWatch") => self.no_watch_notice(m),
-                        None => system_line(&m.id, &m.text),
-                    },
-                };
-                let actions = parsed.as_ref().map(|p| p.actions.as_slice()).unwrap_or(&[]);
-                let badges = collect_repo_badges(actions, &m.text, &self.git_sources);
-                body = body.child(if badges.is_empty() { msg } else { div().flex().flex_col().gap(px(4.)).child(msg).child(self.badge_row(mi, &badges)).into_any_element() });
-            }
+            self.transcript.remeasure_items(0..count);
         }
+        let body = if let Some(list) = &self.history {
+            div().id("chat-scroll").flex().flex_col().size_full().overflow_y_scroll().track_scroll(&self.scroll).px(px(14.)).py(px(12.)).child(self.render_history(list, cx)).into_any_element()
+        } else {
+            list(self.transcript.clone(), cx.processor(move |this: &mut Self, ix: usize, _w, cx| this.render_transcript_item(ix, empty, count, cx))).size_full().into_any_element()
+        };
         // MessageScroller.Button: "Jump to newest" once scrolled up from the end.
-        let (offset, max) = (self.scroll.offset().y, self.scroll.max_offset().y);
-        let scrolled_up = self.history.is_none() && max > px(0.) && -offset < max - px(24.);
+        let scrolled_up = self.history.is_none() && count > 0 && !self.transcript.is_following_tail();
         let transcript = div()
             .relative()
             .flex_1()
@@ -1263,7 +1262,7 @@ impl Render for ChatPane {
                             .hover(|s| s.bg(gpui::rgb(0x232428)))
                             .child(icon("arrow-down", 16., t::fg()))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.scroll.scroll_to_bottom();
+                                this.transcript.set_follow_mode(gpui::FollowMode::Tail);
                                 cx.notify();
                             })),
                     ),
@@ -1288,6 +1287,32 @@ impl Render for ChatPane {
 }
 
 impl ChatPane {
+    /// One transcript row: the empty state, or a message with its repo badges,
+    /// padded so the list reads like the old 12px-gap column.
+    fn render_transcript_item(&mut self, ix: usize, empty: bool, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        let row = div().px(px(14.)).pt(px(12.)).when(ix + 1 == count, |d| d.pb(px(12.)));
+        if empty {
+            return row.child(empty_state(cx)).into_any_element();
+        }
+        let Some(m) = self.messages.get(ix) else { return div().into_any_element() };
+        let running = self.turn.is_some();
+        let last_assistant = self.messages.iter().rposition(|m| m.role == "assistant");
+        let mi = ix;
+        let parsed = (m.role == "assistant").then(|| blocks::parse(&m.text));
+        let msg = match m.role.as_str() {
+            "user" => user_bubble(&m.id, &m.text),
+            "assistant" => self.render_assistant(mi, m, parsed.as_ref().unwrap(), running && Some(mi) == last_assistant, cx),
+            _ => match &m.tool {
+                Some(tool) => self.tool_card(tool, cx),
+                None if m.notice.as_deref() == Some("noWatch") => self.no_watch_notice(m),
+                None => system_line(&m.id, &m.text),
+            },
+        };
+        let actions = parsed.as_ref().map(|p| p.actions.as_slice()).unwrap_or(&[]);
+        let badges = collect_repo_badges(actions, &m.text, &self.git_sources);
+        row.child(if badges.is_empty() { msg } else { div().flex().flex_col().gap(px(4.)).child(msg).child(self.badge_row(mi, &badges)).into_any_element() }).into_any_element()
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session_by_agent.get(&self.active_agent).map(|s| s.chars().take(8).collect::<String>());
         div()
@@ -1397,7 +1422,7 @@ impl ChatPane {
                         this.generation += 1;
                         this.restore(entry.clone());
                         this.history = None;
-                        this.scroll.scroll_to_bottom();
+                        this.transcript.set_follow_mode(gpui::FollowMode::Tail);
                         cx.notify();
                     })),
             );
@@ -2460,8 +2485,9 @@ fn form_complete(fields: &[blocks::QuestionField], values: &[(String, String)]) 
 
 /// The first GitHub pull-request URL in free text (`prUrlFromText`).
 fn pr_url_from_text(text: &str) -> Option<String> {
-    let re = regex::Regex::new(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+").ok()?;
-    re.find(text).map(|m| m.as_str().to_string())
+    // Compiled once: this runs for every message on every chat render.
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+").unwrap());
+    RE.find(text).map(|m| m.as_str().to_string())
 }
 
 /// `collectRepoBadges`: a badge per proposeRepoFix source's repo (unlinked),
