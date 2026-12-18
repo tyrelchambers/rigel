@@ -212,7 +212,11 @@ fn removed_api(h: &Hit, server: Release, links: &GitLinks) -> Issue {
             } else {
                 format!("Revision {revision} of Helm release {release} renders {} {} as {}, which Kubernetes {gone} stops serving. After that upgrade, Helm will refuse to upgrade this release.", f.kind, f.name, f.api_version)
             };
-            let next = format!("Upgrade the chart to a version that renders {}. {move_to}", if r.replacement.is_empty() { "without it".into() } else { r.replacement.clone() });
+            let next = match (&r.advice, r.replacement.is_empty()) {
+                (Some(a), _) => format!("Upgrade the chart to a version that no longer renders {}. {a}", f.api_version),
+                (None, false) => format!("Upgrade the chart to a version that renders {} (served since {}), then upgrade the release.", r.replacement, r.replacement_since),
+                (None, true) => format!("Upgrade the chart to a version that no longer renders {}.", f.api_version),
+            };
             (subject, "Helm release uses a removed API", wrong, next, format!("Helm release {release}, revision {revision}"), None)
         }
         Origin::LastApplied { .. } => {

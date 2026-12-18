@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::actions::{Action, RunResult, execute, find_program};
 use crate::app::RigelApp;
 use crate::theme as t;
-use crate::ui::{self, icon, mono, sans};
+use crate::ui::{self, icon, sans};
 
 pub const GIT_SOURCES_CONFIGMAP: &str = "rigel-git-sources";
 pub const GITHUB_SECRET: &str = "rigel-github";
@@ -547,25 +547,6 @@ fn start(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     cx.notify();
 }
 
-fn diff_view(diff: &str) -> AnyElement {
-    let mut col = div().id("fix-diff").flex().flex_col().max_h(px(360.)).overflow_y_scroll().p(px(10.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
-    for line in diff.lines().take(2000) {
-        let color = if line.starts_with("+++") || line.starts_with("---") {
-            t::fg3()
-        } else if line.starts_with('+') {
-            t::ok()
-        } else if line.starts_with('-') {
-            t::bad()
-        } else if line.starts_with("@@") {
-            t::accent()
-        } else {
-            t::fg2()
-        };
-        col = col.child(mono(11.).whitespace_nowrap().text_color(color).child(if line.is_empty() { " ".to_string() } else { line.to_string() }));
-    }
-    col.into_any_element()
-}
-
 /// When the repository can't take the change (no plain manifest for the
 /// workload), a resources edit can still go straight to the cluster.
 fn cluster_fallback(a: &Action) -> Option<Action> {
@@ -620,12 +601,12 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
         Phase::Diffing => body = body.child(sans(12.).text_color(t::fg2()).child("Cloning repo and computing diff…")),
         Phase::Invalid(e) => body = body.child(sans(12.).text_color(t::bad()).child(e.clone())),
         Phase::Preview(d) => {
-            body = body.child(diff_view(d));
+            body = body.child(ui::diff_view("fix-diff", d, 360.));
             can_open = true;
         }
-        Phase::Opening(d) => body = body.child(diff_view(d)),
+        Phase::Opening(d) => body = body.child(ui::diff_view("fix-diff", d, 360.)),
         Phase::Done(r, d) => {
-            body = body.child(diff_view(d));
+            body = body.child(ui::diff_view("fix-diff", d, 360.));
             body = body.child(match r {
                 Ok(o) => {
                     let url = o.url.clone();

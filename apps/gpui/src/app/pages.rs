@@ -64,6 +64,8 @@ pub(crate) struct Pages {
     pub(crate) gitops: Entity<GitOps>,
     /// The shared View YAML / Edit YAML sheet.
     pub(crate) yaml: Entity<YamlSheet>,
+    /// The Compare sheet (row and drawer menus' "Compare with…").
+    pub(crate) compare: Entity<crate::compare::CompareSheet>,
     pub(crate) rbac: Entity<RbacPage>,
     pub(crate) config_editors: Entity<ConfigEditors>,
     pub(crate) issues_page: Entity<IssuesPage>,
@@ -96,6 +98,7 @@ impl Pages {
             rightsizing: page(cx.new(RightSizing::new), subs, window, cx),
             gitops: page(cx.new(|cx| GitOps::new(window, cx)), subs, window, cx),
             yaml: page(cx.new(|cx| YamlSheet::new(window, cx)), subs, window, cx),
+            compare: page(cx.new(crate::compare::CompareSheet::new), subs, window, cx),
             rbac: page(cx.new(RbacPage::new), subs, window, cx),
             config_editors: page(cx.new(|cx| ConfigEditors::new(window, cx)), subs, window, cx),
             issues_page: page(cx.new(IssuesPage::new), subs, window, cx),
@@ -316,6 +319,8 @@ impl RigelApp {
         // Modal: these take every key while open; Escape closes them.
         let modal = if !confirm && !batch && !fix && p.yaml.read(cx).is_open() {
             Some(esc.then(|| p.yaml.update(cx, |y, cx| y.close(cx))))
+        } else if !confirm && !batch && p.compare.read(cx).is_open() {
+            Some(esc.then(|| p.compare.update(cx, |c, cx| c.close(cx))))
         } else if !purge && !confirm && p.catalog.read(cx).has_overlay() {
             Some(esc.then(|| p.catalog.update(cx, |c, cx| c.escape(cx))))
         } else if !purge && !confirm && p.config_editors.read(cx).has_overlay() {
