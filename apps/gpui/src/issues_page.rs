@@ -992,12 +992,19 @@ impl IssuesPage {
 
     /// For the Overview's version chip: unmuted upgrade findings at the
     /// cluster's chosen target, and that target.
-    pub fn upgrade_summary(&mut self, store: &Store, context: &str, demo: bool, cx: &mut Context<Self>) -> (usize, Option<String>) {
+    /// The upgrade findings at the cluster's chosen target (title, subject),
+    /// and that target's release.
+    pub fn upgrade_summary(&mut self, store: &Store, context: &str, demo: bool, cx: &mut Context<Self>) -> (Vec<(String, String)>, Option<String>) {
         self.ensure_mutes(context, demo, cx);
         let now = Utc::now();
-        let n = self.checks(store, context).iter().filter(|i| i.category == "upgrade" && !issues::is_muted(&self.check_mutes, &i.fingerprint, now)).count();
+        let found = self
+            .checks(store, context)
+            .into_iter()
+            .filter(|i| i.category == "upgrade" && !issues::is_muted(&self.check_mutes, &i.fingerprint, now))
+            .map(|i| (i.title, i.subject.label()))
+            .collect();
         let target = store.server_version.as_deref().and_then(crate::api_removals::parse_release).map(|s| crate::api_removals::label(self.target(context).release(s)));
-        (n, target)
+        (found, target)
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
