@@ -64,6 +64,11 @@ const MIN_MEM_SLACK: f64 = 128.0 * MIB;
 const MIN_CPU_SLACK: f64 = 0.1;
 const MIN_CPU_REQUEST: f64 = 0.01;
 const MIN_MEM_REQUEST: f64 = 1.0;
+/// A new CPU limit never goes below this (cores) or CPU_LIMIT_REQUEST_RATIO x
+/// the request: startup bursts far past steady usage, and a throttled app can
+/// miss its liveness probe and be killed before it ever comes up.
+const MIN_CPU_LIMIT: f64 = 1.0;
+const CPU_LIMIT_REQUEST_RATIO: f64 = 4.0;
 pub const CPU_MARGIN_ANNOTATION: &str = "rigel.dev/cpu-margin";
 pub const MEMORY_MARGIN_ANNOTATION: &str = "rigel.dev/memory-margin";
 pub const SOURCE_REPO_ANNOTATION: &str = "rigel.dev/source-repo";
@@ -191,7 +196,7 @@ pub fn analyze(container: &str, now: Values, st: Stats, margins: Margins, oom_ki
         let changes = Values {
             cpu_req: now.cpu_req.is_none().then_some(cpu_need),
             mem_req: now.mem_req.is_none().then(|| if oom_killed { mem_need.max(st.mem_peak) } else { mem_need }),
-            cpu_lim: now.cpu_lim.is_none().then(|| cpu_room(now.cpu_req.unwrap_or(cpu_need))),
+            cpu_lim: now.cpu_lim.is_none().then(|| cpu_room((now.cpu_req.unwrap_or(cpu_need) * CPU_LIMIT_REQUEST_RATIO).max(MIN_CPU_LIMIT))),
             mem_lim: now.mem_lim.is_none().then(|| mem_room(now.mem_req.unwrap_or(mem_need))),
         };
         return base(

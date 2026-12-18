@@ -83,6 +83,9 @@ pub struct RightSizing {
     /// The workload's object from the API server, for Raw spec: (key, json or error).
     raw_spec: Option<(String, Result<serde_json::Value, String>)>,
     last_context: String,
+    /// Workloads the user set aside (`rightsizing-ignored.json`, per context).
+    ignored: HashSet<String>,
+    ignored_for: Option<String>,
     drawer_scroll: gpui::ScrollHandle,
     // data
     choice: Option<Backend>,
@@ -122,6 +125,27 @@ fn save_choice(context: &str, b: Option<&Backend>) {
     let _ = std::fs::write(choice_path(), serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
+fn ignored_path() -> std::path::PathBuf {
+    crate::settings_page::rigel_dir().join("rightsizing-ignored.json")
+}
+
+fn load_ignored(context: &str) -> HashSet<String> {
+    std::fs::read_to_string(ignored_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v[context].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()))
+        .unwrap_or_default()
+}
+
+fn save_ignored(context: &str, keys: &HashSet<String>) {
+    let mut v: serde_json::Value = std::fs::read_to_string(ignored_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
+    let mut list: Vec<&String> = keys.iter().collect();
+    list.sort();
+    v[context] = serde_json::json!(list);
+    let _ = std::fs::create_dir_all(crate::settings_page::rigel_dir());
+    let _ = std::fs::write(ignored_path(), serde_json::to_string_pretty(&v).unwrap_or_default());
+}
+
 impl RightSizing {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextInput::new("Search name or namespace", cx));
@@ -148,6 +172,8 @@ impl RightSizing {
             slide: Default::default(),
             raw_spec: None,
             last_context: String::new(),
+            ignored: HashSet::new(),
+            ignored_for: None,
             drawer_scroll: gpui::ScrollHandle::new(),
             choice: None,
             backends: Vec::new(),
@@ -310,7 +336,12 @@ impl RightSizing {
     pub fn render_page(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_loaded(&context, ns.as_ref(), demo, cx);
         self.last_context = context.clone();
-        let all = self.workloads(store, ns.as_ref());
+        if self.ignored_for.as_deref() != Some(context.as_str()) {
+            self.ignored = load_ignored(&context);
+            self.ignored_for = Some(context.clone());
+        }
+        let everything = self.workloads(store, ns.as_ref());
+        let (set_aside, all): (Vec<Workload>, Vec<Workload>) = everything.iter().cloned().partition(|w| self.ignored.contains(&w.key()));
         let q = self.search.read(cx).text().trim().to_lowercase();
         let mut matched: Vec<&Workload> = all.iter().filter(|w| q.is_empty() || w.name.to_lowercase().contains(&q) || w.namespace.to_lowercase().contains(&q)).collect();
         let by_name = |a: &&Workload, b: &&Workload| a.name.cmp(&b.name).then(a.namespace.cmp(&b.namespace));
@@ -327,7 +358,9 @@ impl RightSizing {
             counts[w.worst.group()] += 1;
         }
         let shown: Vec<&Workload> = matched.iter().copied().filter(|w| self.filter.is_none_or(|f| w.worst == f)).collect();
-        let selected = self.selected.as_ref().and_then(|k| all.iter().find(|w| &w.key() == k)).cloned();
+        let q_match = |w: &&Workload| q.is_empty() || w.name.to_lowercase().contains(&q) || w.namespace.to_lowercase().contains(&q);
+        let set_aside: Vec<&Workload> = if self.filter.is_none() { set_aside.iter().filter(q_match).collect() } else { Vec::new() };
+        let selected = self.selected.as_ref().and_then(|k| everything.iter().find(|w| &w.key() == k)).cloned();
         if self.selected.is_some() && selected.is_none() && self.usage.is_some() {
             self.selected = None;
         }
@@ -342,7 +375,7 @@ impl RightSizing {
                 let warming = !all.is_empty() && all.iter().all(|w| w.containers.iter().all(|c| c.stats.hours < rs::MIN_HOURS));
                 let max_hours = all.iter().map(|w| w.hours()).max().unwrap_or(0);
                 let flavor = u.backend.as_ref().map(|b| b.flavor).unwrap_or("");
-                let list = self.render_list(&shown, store, all.is_empty(), warming, max_hours, flavor, cx);
+                let list = self.render_list(&shown, &set_aside, store, all.is_empty(), warming, max_hours, flavor, cx);
                 div()
                     .flex()
                     .flex_col()
@@ -360,7 +393,7 @@ impl RightSizing {
             }
         };
         let overlay = self.render_overlay(&context, cx);
-        let row_menu = self.render_row_menu(&all, store, cx);
+        let row_menu = self.render_row_menu(&everything, store, cx);
         let drawer = selected.filter(|_| self.usage.as_ref().is_some_and(|u| u.available)).map(|w| self.render_drawer(&w, store, cx));
         let drawer = self.slide.wrap("rs", drawer);
         div()
@@ -381,6 +414,14 @@ impl RightSizing {
         match act {
             RowAct::Emit(ev) => cx.emit(ev),
             RowAct::Margins(w) => self.open_margins(&w, cx),
+            RowAct::Ignore(key, on) => {
+                if on {
+                    self.ignored.insert(key);
+                } else {
+                    self.ignored.remove(&key);
+                }
+                save_ignored(&self.last_context, &self.ignored);
+            }
         }
         cx.notify();
     }
@@ -393,7 +434,7 @@ impl RightSizing {
             this.row_menu = None;
             cx.notify();
         }));
-        for (gi, group) in row_menu(w, store).menu.into_iter().enumerate() {
+        for (gi, group) in row_menu(w, store, self.ignored.contains(key)).menu.into_iter().enumerate() {
             if gi > 0 {
                 menu = menu.child(ui::menu_separator());
             }
@@ -556,7 +597,7 @@ impl RightSizing {
             .into_any_element()
     }
 
-    fn render_list(&self, shown: &[&Workload], store: &Store, none_here: bool, warming: bool, max_hours: i64, flavor: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(&self, shown: &[&Workload], set_aside: &[&Workload], store: &Store, none_here: bool, warming: bool, max_hours: i64, flavor: &str, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().id("rs-list").flex_1().min_w(px(0.)).overflow_y_scroll().flex().flex_col().pb(px(20.));
         if warming {
             list = list.child(
@@ -576,7 +617,7 @@ impl RightSizing {
                     ))),
             );
         }
-        if shown.is_empty() {
+        if shown.is_empty() && set_aside.is_empty() {
             return list
                 .child(div().p(px(20.)).child(sans(12.).text_color(t::fg2()).child(if none_here { "No workloads to look at here" } else { "No workloads match your filters" })))
                 .into_any_element();
@@ -601,6 +642,9 @@ impl RightSizing {
                 }
             }
         }
+        if !set_aside.is_empty() {
+            sections.push((IGNORED.to_string(), set_aside.to_vec()));
+        }
         // The drawer floats over the list (slide_drawer), so the columns stay put.
         let narrow = false;
         for (si, (label, ws)) in sections.into_iter().enumerate() {
@@ -611,7 +655,7 @@ impl RightSizing {
             // limits, since a limit set alone makes Kubernetes copy it into the request.
             let bulk = ws.first().map(|w| w.worst).filter(|v| matches!(v, Verdict::Unset | Verdict::OverProvisioned));
             let fill_all: Vec<Action> = match bulk {
-                Some(v) if !self.by_namespace && ws.iter().all(|w| w.worst == v) => {
+                Some(v) if !self.by_namespace && label != IGNORED && ws.iter().all(|w| w.worst == v) => {
                     ws.iter().flat_map(|w| w.containers.iter().filter(|c| c.verdict == v).map(|c| rs::apply_action(w, c, store))).collect()
                 }
                 _ => Vec::new(),
@@ -666,7 +710,7 @@ impl RightSizing {
     fn render_row(&self, w: &Workload, store: &Store, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let key = w.key();
         let group = gpui::SharedString::from(format!("rs-g-{key}"));
-        let menu = row_menu(w, store);
+        let menu = row_menu(w, store, self.ignored.contains(&key));
         let menu_open = self.row_menu.as_ref().is_some_and(|(k, _)| *k == key);
         let mut actions = div().flex().flex_none().items_center().opacity(if menu_open { 1. } else { 0. }).group_hover(group.clone(), |s| s.opacity(1.));
         for (qi, (ic, _label, act)) in menu.quick.into_iter().enumerate() {
@@ -1476,7 +1520,12 @@ impl RightSizing {
 enum RowAct {
     Emit(RightSizingEvent),
     Margins(Workload),
+    /// Set a workload aside (true) or bring it back (false).
+    Ignore(String, bool),
 }
+
+/// The section that holds workloads set aside with "Ignore".
+const IGNORED: &str = "Ignored";
 
 struct RowMenu {
     quick: Vec<(&'static str, String, RowAct)>,
@@ -1487,7 +1536,7 @@ struct RowMenu {
 /// GitOps-linked workload, when its only container has a change) and
 /// rightSizingMenu: Ask Rigel, the same apply, then Safety margin, Edit YAML
 /// and View YAML.
-fn row_menu(w: &Workload, store: &Store) -> RowMenu {
+fn row_menu(w: &Workload, store: &Store, ignored: bool) -> RowMenu {
     let sole = (w.containers.len() == 1 && !w.containers[0].changes.is_empty()).then(|| &w.containers[0]);
     let label = if w.linked_source.is_some() { "Open pull request" } else { "Apply suggestion" };
     let apply = sole.map(|c| RowAct::Emit(RightSizingEvent::Confirm(rs::apply_action(w, c, store))));
@@ -1501,6 +1550,11 @@ fn row_menu(w: &Workload, store: &Store) -> RowMenu {
         ("file-code", "Edit YAML…".to_string(), RowAct::Emit(RightSizingEvent::Yaml(yaml(true)))),
         ("eye", "View YAML…".to_string(), RowAct::Emit(RightSizingEvent::Yaml(yaml(false)))),
     ]);
+    menu.push(vec![if ignored {
+        ("eye", "Stop ignoring".to_string(), RowAct::Ignore(w.key(), false))
+    } else {
+        ("eye-off", "Ignore in right-sizing".to_string(), RowAct::Ignore(w.key(), true))
+    }]);
     RowMenu { quick: apply.map(|a| ("check", label.to_string(), a)).into_iter().collect(), menu }
 }
 
