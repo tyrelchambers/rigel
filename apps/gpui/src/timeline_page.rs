@@ -125,13 +125,100 @@ pub const RANGES: [(&str, i64); 4] = [("Last hour", 1), ("Last 6 hours", 6), ("L
 
 /// The workload a row belongs to: a pod's warnings go under its Deployment.
 pub fn group_of(store: &Store, row: &Row) -> (String, String, String) {
-    if row.kind == "pods" {
-        let dep = store.pods.get(&(row.ns.clone(), row.name.clone())).and_then(|p| p.deployment_name().map(str::to_string)).or_else(|| pod_owner_guess(&row.name));
+    owner_of(store, &row.kind, &row.ns, &row.name)
+}
+
+/// A pod's Deployment, or the object itself.
+fn owner_of(store: &Store, kind: &str, ns: &str, name: &str) -> ObjKey {
+    if kind == "pods" {
+        let dep = store.pods.get(&(ns.to_string(), name.to_string())).and_then(|p| p.deployment_name().map(str::to_string)).or_else(|| pod_owner_guess(name));
         if let Some(d) = dep {
-            return ("deployments".into(), row.ns.clone(), d);
+            return ("deployments".into(), ns.to_string(), d);
         }
     }
-    (row.kind.clone(), row.ns.clone(), row.name.clone())
+    (kind.to_string(), ns.to_string(), name.to_string())
+}
+
+// ---------------------------------------------------------------- issues
+
+/// (store kind, namespace, name)
+pub type ObjKey = (String, String, String);
+
+/// How long before an issue started a change still counts as a suspect.
+pub const SUSPECT_WINDOW_MS: i64 = 30 * 60 * 1000;
+
+/// The objects whose changes could explain an issue: its subjects, a pod's
+/// Deployment, and the ConfigMaps and Secrets those workloads use. Subjects
+/// are (store kind, namespace, name).
+pub fn suspect_objects(store: &Store, subjects: &[ObjKey]) -> Vec<ObjKey> {
+    let mut out: Vec<ObjKey> = Vec::new();
+    let mut add = |o: ObjKey, out: &mut Vec<ObjKey>| {
+        if !out.contains(&o) {
+            out.push(o);
+        }
+    };
+    for (kind, ns, name) in subjects {
+        let key = (ns.clone(), name.clone());
+        add((kind.clone(), ns.clone(), name.clone()), &mut out);
+        let owner = owner_of(store, kind, ns, name);
+        add(owner.clone(), &mut out);
+        let mut specs: Vec<(&str, std::sync::Arc<Value>)> = Vec::new();
+        if kind == "pods" {
+            if let Some(p) = store.pods.get(&key) {
+                specs.push(("pods", p.raw.clone()));
+            }
+        }
+        let okey = (owner.1.clone(), owner.2.clone());
+        match owner.0.as_str() {
+            "deployments" => specs.extend(store.deployments.get(&okey).map(|d| ("deployments", d.raw.clone()))),
+            k @ ("statefulsets" | "daemonsets" | "cronjobs") => specs.extend(static_kind(k).and_then(|sk| store.of(sk).get(&okey)).map(|v| (k, std::sync::Arc::new(v.clone())))),
+            _ => {}
+        }
+        for (k, raw) in specs {
+            for r in crate::config_usage::referenced(crate::config_usage::pod_spec(k, &raw)) {
+                let rk = match r.kind {
+                    "configmap" => "configmaps",
+                    "secret" => "secrets",
+                    "pvc" => "persistentvolumeclaims",
+                    _ => continue,
+                };
+                add((rk.into(), ns.clone(), r.name), &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// Changes to `objs` in the half hour before `onset_ms` (and the minute
+/// after, for clock skew), newest first. Changes found at launch are left
+/// out: when they happened isn't known.
+pub fn suspects(rows: &[Row], objs: &[ObjKey], onset_ms: i64) -> Vec<Row> {
+    let mut out: Vec<Row> = rows
+        .iter()
+        .filter(|r| r.op.is_change() && !r.op.while_closed() && r.t >= onset_ms - SUSPECT_WINDOW_MS && r.t <= onset_ms + 60_000)
+        .filter(|r| objs.iter().any(|(k, n, m)| *k == r.kind && *n == r.ns && *m == r.name))
+        .cloned()
+        .collect();
+    out.sort_by(|a, b| b.t.cmp(&a.t));
+    out
+}
+
+/// "ConfigMap app-config changed 4 min before this started".
+pub fn suspect_line(row: &Row, onset_ms: i64) -> String {
+    let kind = crate::kinds::KINDS.iter().find(|k| k.name == row.kind).map(|k| k.kind).unwrap_or(row.kind.as_str());
+    let verb = match row.op {
+        Op::Created => "was created",
+        Op::Deleted => "was deleted",
+        _ => "changed",
+    };
+    let mins = (onset_ms - row.t) / 60_000;
+    let when = match mins {
+        m if m < 0 => "just after this started".to_string(),
+        0 => "right before this started".to_string(),
+        1 => "1 min before this started".to_string(),
+        m => format!("{m} min before this started"),
+    };
+    format!("{kind} {} {verb} {when}", row.name)
 }
 
 /// "web-6774d4bdfd-jdwk8" → "web": a Deployment's pod name is
@@ -523,6 +610,46 @@ mod tests {
         assert_eq!(gaps(&[], 0, 10 * m), vec![(0, 10 * m)]);
         assert_eq!(gaps(&[(2 * m, 4 * m)], 0, 10 * m), vec![(0, 2 * m), (5 * m, 10 * m)]);
         assert_eq!(gaps(&[(0, 10 * m)], m, 9 * m), vec![]);
+    }
+
+    fn row(t: i64, op: Op, kind: &str, name: &str) -> Row {
+        Row { t, op, kind: kind.into(), ns: "apps".into(), name: name.into(), summary: String::new(), by: None, action: None, uid: None, has_obj: true, day: String::new(), offset: t as u64 }
+    }
+
+    #[test]
+    fn suspects_are_recent_changes_to_related_objects() {
+        let m = 60_000;
+        let onset = 100 * m;
+        let rows = vec![
+            row(onset - 4 * m, Op::Changed, "configmaps", "app-config"),
+            row(onset - 40 * m, Op::Changed, "configmaps", "app-config"),
+            row(onset - 2 * m, Op::Changed, "configmaps", "other"),
+            row(onset - m, Op::Warning, "pods", "web-6774d4bdfd-jdwk8"),
+            row(onset - 3 * m, Op::ChangedWhileClosed, "deployments", "web"),
+            row(onset - 10 * m, Op::Changed, "deployments", "web"),
+        ];
+        let objs = vec![("deployments".into(), "apps".into(), "web".into()), ("configmaps".into(), "apps".into(), "app-config".into())];
+        let got: Vec<i64> = suspects(&rows, &objs, onset).iter().map(|r| r.t).collect();
+        assert_eq!(got, vec![onset - 4 * m, onset - 10 * m]);
+        assert_eq!(suspect_line(&rows[0], onset), "ConfigMap app-config changed 4 min before this started");
+    }
+
+    #[test]
+    fn suspect_objects_follow_pods_to_their_config() {
+        use crate::model::{Deployment, Pod};
+        use crate::source::{Obj, Update};
+        let mut store = Store::default();
+        let dep = serde_json::json!({"metadata": {"name": "web", "namespace": "apps"}, "spec": {"template": {"spec": {
+            "containers": [{"name": "c", "envFrom": [{"configMapRef": {"name": "app-config"}}]}],
+            "volumes": [{"name": "s", "secret": {"secretName": "web-tls"}}]}}}});
+        let pod = serde_json::json!({"metadata": {"name": "web-6774d4bdfd-jdwk8", "namespace": "apps",
+            "ownerReferences": [{"kind": "ReplicaSet", "name": "web-6774d4bdfd"}]}, "spec": {"containers": [{"name": "c"}]}});
+        store.apply(Update::Snapshot("deployments", vec![Obj::Deployment(Deployment::from_json(&dep))]));
+        store.apply(Update::Snapshot("pods", vec![Obj::Pod(Pod::from_json(&pod))]));
+        let got = suspect_objects(&store, &[("pods".into(), "apps".into(), "web-6774d4bdfd-jdwk8".into())]);
+        for want in [("deployments", "web"), ("configmaps", "app-config"), ("secrets", "web-tls")] {
+            assert!(got.iter().any(|(k, n, m)| k == want.0 && n == "apps" && m == want.1), "{want:?} in {got:?}");
+        }
     }
 
     #[test]

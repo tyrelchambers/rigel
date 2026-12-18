@@ -97,6 +97,7 @@ mod source;
 mod store;
 mod terminal;
 mod timeline;
+mod timeline_cli;
 mod timeline_page;
 mod timeline_store;
 mod theme;

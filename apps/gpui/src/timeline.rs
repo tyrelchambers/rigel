@@ -442,7 +442,6 @@ pub fn clear(ctx: &str) {
 }
 
 /// Bumped whenever any index changes.
-#[allow(dead_code)]
 pub fn generation() -> u64 {
     shared().generation.load(Ordering::Relaxed)
 }
@@ -679,10 +678,19 @@ impl Recorder {
         // Changed while closed: diff against the newest stored version when
         // there is one, and drop the row if nothing really changed.
         // A deletion while closed keeps the newest stored version, so it can be restored.
-        let stored = if matches!(op, Op::ChangedWhileClosed | Op::DeletedWhileClosed) { self.last_version(ctx, kind, ns, name) } else { None };
-        if op == Op::ChangedWhileClosed && stored.is_some() && stored == after {
+        let key = (kind.to_string(), ns.to_string(), name.to_string());
+        let last_deleted = self.cluster(ctx).last.get(&key).is_some_and(|r| r.op.is_delete());
+        // The saved hashes can lag the store by up to a minute (they're written
+        // on the heartbeat), so a change recorded just before quitting would be
+        // found again at launch: skip what the store already has.
+        if op == Op::DeletedWhileClosed && last_deleted {
             return;
         }
+        let stored = if op.while_closed() { self.last_version(ctx, kind, ns, name) } else { None };
+        if matches!(op, Op::ChangedWhileClosed | Op::CreatedWhileClosed) && !last_deleted && stored.is_some() && stored == after {
+            return;
+        }
+        let stored = stored.filter(|_| op != Op::CreatedWhileClosed);
         let before = before.or(stored.as_ref());
         let summary = match (op, before, after.as_ref()) {
             (Op::ChangedWhileClosed, Some(b), Some(a)) => format!("{} while Rigel was closed", summarize(kind, b, a)),
@@ -983,6 +991,21 @@ mod tests {
         let mut r3 = Recorder::new(r.root.clone());
         r3.snapshot(&ctx, "configmaps", vec![cm("3")]);
         assert_eq!(rows(&r3, &ctx).len(), idx.len());
+    }
+
+    #[test]
+    fn changes_just_before_quitting_arent_found_again() {
+        let (mut r, ctx) = recorder();
+        let cm = |name: &str| json!({"metadata": {"name": name, "namespace": "a"}, "data": {"k": "1"}});
+        r.snapshot(&ctx, "configmaps", vec![cm("one")]);
+        r.beat(now_ms());
+        // Saved state still has "one" and lacks "two": both happened after the last beat.
+        r.delete(&ctx, "configmaps", cm("one"));
+        r.apply(&ctx, "configmaps", cm("two"));
+        let before = rows(&r, &ctx).len();
+        let mut r2 = Recorder::new(r.root.clone());
+        r2.snapshot(&ctx, "configmaps", vec![cm("two")]);
+        assert_eq!(rows(&r2, &ctx).len(), before);
     }
 
     #[test]
