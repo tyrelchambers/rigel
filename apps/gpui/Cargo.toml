@@ -43,6 +43,11 @@ sha2 = "0.11"
 # CompletionItem / Hover / Diagnostic for the editor's schema features (gpui-component's own version).
 lsp-types = "0.97"
 
+[features]
+# Hot reload for development: `dx serve --hot-patch --features hot-reload` patches view
+# renders in place without restarting or losing state (debug builds only).
+hot-reload = ["gpui/hot-reload"]
+
 [profile.dev]
 # GPUI is painfully slow unoptimised; keep our crate debuggable but optimise deps.
 opt-level = 1
