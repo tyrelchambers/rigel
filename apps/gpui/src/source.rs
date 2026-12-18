@@ -520,7 +520,8 @@ mod demo {
 
     fn dep_json(d: &Dep) -> Value {
         json!({
-            "metadata": {"namespace": d.ns, "name": d.name, "creationTimestamp": ts(d.age), "generation": 3},
+            "metadata": {"namespace": d.ns, "name": d.name, "creationTimestamp": ts(d.age), "generation": 3,
+                         "uid": format!("uid-{}-{}", d.ns, d.name), "annotations": {"deployment.kubernetes.io/revision": "3"}},
             "spec": {"replicas": d.replicas, "paused": d.paused,
                      "selector": {"matchLabels": {"app": d.name}},
                      "template": {"spec": {"containers": [{"name": d.name, "image": d.image, "env": d.env}]}}},
@@ -553,6 +554,30 @@ mod demo {
                                               "state": state,
                                               "lastState": if broken == Some("CrashLoopBackOff") {json!({"terminated": {"reason": "OOMKilled"}})} else {json!({})}}]}
         })
+    }
+
+    /// Revisions 2 and 3 of prod/web-frontend, so Compare's "Previous
+    /// revision" has something to show: revision 2 ran the previous image
+    /// with debug logging.
+    fn replica_sets(deps: &[Dep]) -> Vec<Obj> {
+        let Some(d) = deps.iter().rev().find(|d| d.ns == "prod" && d.name == "web-frontend") else { return Vec::new() };
+        let rs = |rev: &str, hash: &str, container: Value| {
+            let name = format!("{}-{hash}", d.name);
+            Obj::Raw(
+                (d.ns.to_string(), name.clone()),
+                json!({
+                    "metadata": {"namespace": d.ns, "name": name, "creationTimestamp": ts(d.age),
+                                 "annotations": {"deployment.kubernetes.io/revision": rev},
+                                 "ownerReferences": [{"kind": "Deployment", "name": d.name, "uid": format!("uid-{}-{}", d.ns, d.name)}]},
+                    "spec": {"replicas": if rev == "3" { d.replicas } else { 0 },
+                             "template": {"metadata": {"labels": {"pod-template-hash": hash}}, "spec": {"containers": [container]}}}
+                }),
+            )
+        };
+        vec![
+            rs("3", &d.hash, json!({"name": d.name, "image": d.image})),
+            rs("2", "5f7d8c9b4", json!({"name": d.name, "image": "acme/web:v4.1.9", "env": [{"name": "LOG_LEVEL", "value": "debug"}]})),
+        ]
     }
 
     pub fn run(total_pods: usize, tx: Tx) {
@@ -678,6 +703,11 @@ mod demo {
             placed += replicas;
             n += 1;
         }
+        // Compare: web-frontend in staging runs a release candidate ahead of prod.
+        if let Some(p) = deps.iter().rev().find(|d| d.ns == "prod" && d.name == "web-frontend") {
+            let staging = mk("staging", p.name.clone(), "acme/web:v4.3.0-rc.1", 2, 5 * 3600);
+            deps.push(staging);
+        }
         let _ = tx.unbounded_send(Update::Snapshot(
             "deployments",
             deps.iter()
@@ -724,6 +754,7 @@ mod demo {
             .collect();
         let _ = tx.unbounded_send(Update::Snapshot("services", services));
         let _ = tx.unbounded_send(Update::Status("services", "live".into()));
+        let _ = tx.unbounded_send(Update::Snapshot("replicasets", replica_sets(&deps)));
         let mut events: Vec<Obj> = Vec::new();
         for k in 0..400 {
             events.push(Obj::Event(fake_event(&deps, k, rng.random_range(5..7200))));
