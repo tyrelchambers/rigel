@@ -37,8 +37,7 @@ GPUI 0.3 can patch view `render` code into a running debug build, keeping app st
 It uses Dioxus's `dx` CLI, which must match GPUI's `subsecond` version (0.7.10):
 
 ```sh
-cargo install dioxus-cli --version 0.7.10 --locked
-dx serve --hot-patch --desktop --features hot-reload --args "--demo"
+scripts/dev.sh --demo   # installs dioxus-cli 0.7.10 on first run, then runs `dx serve --hot-patch`
 ```
 
 Edits inside `render` functions apply on save. Changes to struct fields, new
