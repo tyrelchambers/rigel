@@ -21,6 +21,7 @@ use serde::Deserialize;
 use crate::{
     actions::{self, Action, RunResult, shell_quote},
     catalog_updates::{self as cu, Target, UpdateResult, Via, Wl},
+    catalog_upgrade::{Plan, Upgrade},
     helm_page::{Source, install_commands},
     input::{InputEvent, TextInput},
     model::PodState,
@@ -824,6 +825,12 @@ pub struct Catalog {
     /// app id → the image its [Update] moves it to, until the watch shows it.
     pending_updates: HashMap<String, String>,
     targets: Option<(u64, Vec<Target>)>,
+    /// The scanned workloads and context behind `targets`, for lockstep images
+    /// and migrate Jobs an update moves too.
+    wls: Vec<Wl>,
+    context: String,
+    /// A required stop short of the newest tag, by target key (stepped apps).
+    next_stops: HashMap<String, String>,
     pub link: Option<LinkPicker>,
     _subs: Vec<Subscription>,
 }
@@ -855,6 +862,9 @@ impl Catalog {
             updated_images: HashSet::new(),
             pending_updates: HashMap::new(),
             targets: None,
+            wls: Vec::new(),
+            context: String::new(),
+            next_stops: HashMap::new(),
             link: None,
             _subs: subs,
         }
@@ -1398,7 +1408,9 @@ impl Catalog {
             let wls = cu::scan(store);
             let t = cu::targets(catalog(), &wls, &cu::pod_digests(store));
             self.targets = Some((store.generation, t));
+            self.wls = wls;
         }
+        self.context = store.context.clone();
         let targets = self.targets.as_ref().map(|t| t.1.clone()).unwrap_or_default();
         self.pending_updates.retain(|app, img| {
             if targets.iter().any(|t| &t.app_id == app && &t.image == img) {
@@ -1426,24 +1438,33 @@ impl Catalog {
                     Via::Helm(h) => cu::check_chart(h, &ctx),
                     _ => cu::check_image(&t.image, t.running_digest.as_deref()),
                 };
-                // The releases between running and target, for the confirm sheet.
-                // Image updates only: a chart's version isn't the app's release tag.
-                let notes = match (&t.via, r.update_available, &r.current_tag, &r.latest) {
-                    (Via::Image, true, Some(cur), Some(latest)) => catalog()
-                        .iter()
-                        .find(|a| a.id == t.app_id)
-                        .and_then(|a| a.repo_url.as_deref())
-                        .and_then(|url| crate::catalog_upgrade::fetch_release_notes(url, cur, latest)),
+                let app = catalog().iter().find(|a| a.id == t.app_id);
+                // An app that must stop on the way: the furthest tag allowed now.
+                let stop = match (&t.via, r.update_available, r.kind, &r.current_tag) {
+                    (Via::Image, true, "version", Some(cur)) => app
+                        .and_then(|a| a.install.as_ref()?.upgrade.as_ref())
+                        .filter(|u| u.steps.is_some())
+                        .and_then(|u| crate::catalog_upgrade::next_stop(u, cur, &cu::image_tags(&t.image)?)),
                     _ => None,
                 };
-                (r, notes)
+                // The releases between running and target, for the confirm sheet.
+                // Image updates only: a chart's version isn't the app's release tag.
+                let notes = match (&t.via, r.update_available, &r.current_tag, stop.as_ref().or(r.latest.as_ref())) {
+                    (Via::Image, true, Some(cur), Some(to)) => app.and_then(|a| a.repo_url.as_deref()).and_then(|url| crate::catalog_upgrade::fetch_release_notes(url, cur, to)),
+                    _ => None,
+                };
+                (r, notes, stop)
             });
             cx.spawn(async move |this, cx| {
-                let (r, notes) = task.await;
+                let (r, notes, stop) = task.await;
                 let _ = this.update(cx, |this, cx| {
                     match notes {
                         Some(n) => this.release_notes.insert(key.clone(), n),
                         None => this.release_notes.remove(&key),
+                    };
+                    match stop {
+                        Some(s) => this.next_stops.insert(key.clone(), s),
+                        None => this.next_stops.remove(&key),
                     };
                     this.updates.insert(key, (Instant::now(), Some(r)));
                     cx.notify();
@@ -1472,33 +1493,90 @@ impl Catalog {
     fn start_update(&mut self, t: &Target, latest: &str, cx: &mut Context<Self>) {
         let current = self.updates.get(&t.key()).and_then(|(_, r)| r.as_ref()).and_then(|r| r.current_tag.clone());
         // The app's own upgrade rules replace the generic major-version warning.
-        let upgrade = catalog().iter().find(|a| a.id == t.app_id).and_then(|a| a.install.as_ref()).and_then(|i| i.upgrade.as_ref());
+        let upgrade = catalog().iter().find(|a| a.id == t.app_id).and_then(|a| a.install.as_ref()).and_then(|i| i.upgrade.clone());
         let notes = self.release_notes.get(&t.key()).cloned();
-        let rules = |container: Option<&str>| upgrade.map(|u| crate::catalog_upgrade::notice(u, current.as_deref(), latest, container, notes.as_ref()));
+        // A stepped app goes to its next required stop, not straight to the newest tag.
+        let stop = self.next_stops.get(&t.key()).cloned().filter(|_| matches!(t.via, Via::Image));
+        let to = stop.clone().unwrap_or_else(|| latest.to_string());
+        let mut plan = Plan { then_latest: stop.map(|_| latest.to_string()), ..Plan::default() };
         let action = match &t.via {
             Via::Helm(h) => {
+                let rules = upgrade.as_ref().map(|u| crate::catalog_upgrade::notice(u, current.as_deref(), latest, None, notes.as_ref(), &plan));
                 Action {
                     label: Some(format!("Upgrade {} chart to {latest}", t.app_id)),
                     name: Some(h.release.clone()),
                     namespace: Some(h.namespace.clone()),
                     helm_chart: Some((h.repo_url.clone(), h.chart.clone(), latest.to_string())),
-                    notice: rules(None).or_else(|| current.as_ref().and_then(|c| cu::major_upgrade_warning(&format!("chart:{c}"), latest))),
+                    notice: rules.or_else(|| current.as_ref().and_then(|c| cu::major_upgrade_warning(&format!("chart:{c}"), latest))),
                     ..Action::new("ui:helmUpgrade")
                 }
             }
             Via::Image => {
-                let image = cu::with_tag(&t.image, latest);
+                let image = cu::with_tag(&t.image, &to);
                 self.pending_updates.insert(t.app_id.clone(), image.clone());
-                Action {
-                    label: Some(format!("Update {} to {latest}", t.app_id)),
+                let main = Action {
+                    label: Some(format!("Update {} to {to}", t.app_id)),
                     name: Some(t.workload_name.clone()),
                     namespace: Some(t.namespace.clone()),
                     resource_kind: Some(t.workload_kind.to_string()),
                     container: Some(t.container.clone()),
                     image: Some(image),
-                    notice: rules(Some(&t.container)).or_else(|| cu::major_upgrade_warning(&t.image, latest)),
                     ..Action::new("setImage")
+                };
+                let Some(u) = upgrade else {
+                    let notice = cu::major_upgrade_warning(&t.image, &to);
+                    cx.emit(CatalogEvent::Confirm(Action { notice, ..main }));
+                    return;
+                };
+                let lockstep = lockstep_actions(&u, t, &self.wls, &to);
+                plan.lockstep_moved = !lockstep.is_empty();
+                if u.jobs.is_empty() {
+                    let notice = Some(crate::catalog_upgrade::notice(&u, current.as_deref(), &to, Some(&t.container), notes.as_ref(), &plan));
+                    let mut list = vec![Action { notice, ..main }];
+                    if lockstep.is_empty() {
+                        cx.emit(CatalogEvent::Confirm(list.remove(0)));
+                    } else {
+                        list.extend(lockstep);
+                        cx.emit(CatalogEvent::Batch(list));
+                    }
+                    return;
                 }
+                // Migrate Jobs: read the live ones, then review everything in one batch.
+                let instance = self.wls.iter().find(|w| w.name == t.workload_name && w.namespace == t.namespace).and_then(|w| w.labels["app.kubernetes.io/instance"].as_str().map(str::to_string));
+                let (context, t2) = (self.context.clone(), t.clone());
+                let comps: Vec<String> = u.jobs.iter().map(|j| j.component.clone()).collect();
+                let task = cx.background_spawn(async move { live_jobs(&context, &t2.namespace, instance.as_deref(), &comps) });
+                let t = t.clone();
+                cx.spawn(async move |this, cx| {
+                    let found = task.await;
+                    let _ = this.update(cx, |_, cx| {
+                        let mut repos = vec![t.image.clone()];
+                        repos.extend(u.lockstep.iter().cloned());
+                        let mut before = Vec::new();
+                        let mut after = Vec::new();
+                        for j in &u.jobs {
+                            let Some(live) = found.iter().find(|(c, _)| c == &j.component).map(|(_, v)| v) else { continue };
+                            let Some(steps) = job_rerun_actions(live, &repos, &to) else { continue };
+                            plan.jobs_rerun.push(j.component.clone());
+                            if j.when == "after" { after.extend(steps) } else { before.extend(steps) }
+                        }
+                        let notice = Some(crate::catalog_upgrade::notice(&u, current.as_deref(), &to, Some(&t.container), notes.as_ref(), &plan));
+                        let mut list = before;
+                        list.push(Action { notice, ..main });
+                        list.extend(lockstep);
+                        if !after.is_empty() {
+                            list.push(Action {
+                                label: Some(format!("Wait for {} to roll out", t.workload_name)),
+                                args: Some(vec!["rollout".into(), "status".into(), format!("{}/{}", t.workload_kind, t.workload_name), "-n".into(), t.namespace.clone(), "--timeout=10m".into()]),
+                                ..Action::new("command")
+                            });
+                            list.extend(after);
+                        }
+                        cx.emit(CatalogEvent::Batch(list));
+                    });
+                })
+                .detach();
+                return;
             }
             Via::Blocked(_) => return,
         };
@@ -1528,6 +1606,7 @@ impl Catalog {
             (None, false) => row.child(sans(11.).text_color(t::fg3()).child("Not checked")),
             (Some(r), _) if r.update_available && r.latest.is_some() => {
                 let latest = r.latest.clone().unwrap_or_default();
+                let stop = self.next_stops.get(&t.key()).cloned();
                 let tt = t.clone();
                 row.child(chip(t::warn(), t::warn().alpha(0.1), t::warn().alpha(0.3), "arrow-up", format!("{} → {latest}", r.current_tag.as_deref().unwrap_or("?"))))
                     .child(
@@ -1546,7 +1625,7 @@ impl Catalog {
                             .cursor_pointer()
                             .hover(|s| s.bg(t::warn().alpha(0.12)).border_color(t::warn().alpha(0.5)))
                             .child(icon("rotate-cw", 11., t::warn()))
-                            .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::warn()).child("Update"))
+                            .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::warn()).child(stop.map(|s| format!("Update to {s}")).unwrap_or_else(|| "Update".into())))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.start_update(&tt, &latest, cx);
@@ -2503,6 +2582,83 @@ fn group_by<T, K: Ord, F: Fn(&T) -> K>(v: Vec<T>, f: F) -> BTreeMap<K, Vec<T>> {
     m
 }
 
+/// setImage for the other images that must move with `t` (the app's lockstep
+/// list), in the same namespace and, where labelled, the same instance.
+fn lockstep_actions(u: &Upgrade, t: &Target, wls: &[Wl], tag: &str) -> Vec<Action> {
+    let main_repo = image_repo_path(&t.image);
+    let inst = |w: &Wl| w.labels["app.kubernetes.io/instance"].as_str().map(str::to_string);
+    let main_inst = wls.iter().find(|w| w.name == t.workload_name && w.namespace == t.namespace).and_then(inst);
+    let mut out = Vec::new();
+    for l in &u.lockstep {
+        let lp = image_repo_path(l);
+        if repo_paths_match(&main_repo, &lp) {
+            continue;
+        }
+        for w in wls.iter().filter(|w| w.namespace == t.namespace && (main_inst.is_none() || inst(w) == main_inst)) {
+            for (c, img) in &w.containers {
+                if (w.name == t.workload_name && *c == t.container) || !repo_paths_match(&image_repo_path(img), &lp) {
+                    continue;
+                }
+                out.push(Action {
+                    label: Some(format!("Move {}/{} to {tag}", w.name, c)),
+                    name: Some(w.name.clone()),
+                    namespace: Some(w.namespace.clone()),
+                    resource_kind: Some(w.kind.to_string()),
+                    container: Some(c.clone()),
+                    image: Some(cu::with_tag(img, tag)),
+                    ..Action::new("setImage")
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Delete the finished Job, apply it again with the new tag, and wait for it.
+fn job_rerun_actions(live: &serde_json::Value, repos: &[String], tag: &str) -> Option<Vec<Action>> {
+    let job = crate::catalog_upgrade::rerun_job(live, repos, tag)?;
+    let name = job["metadata"]["name"].as_str()?.to_string();
+    let ns = job["metadata"]["namespace"].as_str()?.to_string();
+    Some(vec![
+        Action { label: Some(format!("Remove the finished {name} Job")), resource_kind: Some("job".into()), ..Action::named("ui:deleteIfPresent", &ns, &name) },
+        Action {
+            label: Some(format!("Run {name} with {tag}")),
+            namespace: Some(ns.clone()),
+            manifest: Some(serde_json::to_string_pretty(&job).ok()?),
+            apply_source: Some(actions::CATALOG_UPDATE.into()),
+            ..Action::new("applyManifest")
+        },
+        Action {
+            label: Some(format!("Wait for {name} to finish")),
+            args: Some(vec!["wait".into(), "--for=condition=complete".into(), format!("job/{name}"), "-n".into(), ns, "--timeout=15m".into()]),
+            ..Action::new("command")
+        },
+    ])
+}
+
+/// The app's Jobs by component label (`app.kubernetes.io/component`), read
+/// live. Blocking: call from a background task.
+fn live_jobs(context: &str, ns: &str, instance: Option<&str>, components: &[String]) -> Vec<(String, serde_json::Value)> {
+    let mut sel = format!("app.kubernetes.io/component in ({})", components.join(","));
+    if let Some(i) = instance {
+        sel.push_str(&format!(",app.kubernetes.io/instance={i}"));
+    }
+    let mut cmd = actions::command("kubectl");
+    if !context.is_empty() {
+        cmd.args(["--context", context]);
+    }
+    let Ok(out) = cmd.args(["get", "jobs", "-n", ns, "-l", &sel, "-o", "json"]).output() else { return vec![] };
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    v["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|j| j["metadata"]["ownerReferences"].as_array().is_none_or(|o| o.is_empty()))
+        .filter_map(|j| Some((j["metadata"]["labels"]["app.kubernetes.io/component"].as_str()?.to_string(), j.clone())))
+        .collect()
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2588,5 +2744,38 @@ mod tests {
     fn resources_summary() {
         let r = summarize_resources("kind: Secret\n---\nkind: Service\n---\nkind: Service\n  kind: nested\n");
         assert_eq!(r, vec![("Secret".to_string(), 1), ("Service".to_string(), 2)]);
+    }
+
+    #[test]
+    fn lockstep_moves_the_other_images_of_the_same_instance() {
+        let wl = |name: &str, inst: &str, img: &str| Wl {
+            kind: "deployment",
+            name: name.into(),
+            namespace: "media".into(),
+            labels: serde_json::json!({"app.kubernetes.io/instance": inst}),
+            annotations: serde_json::Value::Null,
+            containers: vec![("main".into(), img.into())],
+        };
+        let wls = vec![
+            wl("photos", "photos", "ghcr.io/immich-app/immich-server:v2.7.5"),
+            wl("photos-ml", "photos", "ghcr.io/immich-app/immich-machine-learning:v2.7.5"),
+            wl("other-ml", "other", "ghcr.io/immich-app/immich-machine-learning:v2.7.5"),
+            wl("photos-redis", "photos", "redis:7-alpine"),
+        ];
+        let t = Target {
+            app_id: "immich".into(),
+            image: "ghcr.io/immich-app/immich-server:v2.7.5".into(),
+            workload_name: "photos".into(),
+            workload_kind: "deployment",
+            namespace: "media".into(),
+            container: "main".into(),
+            running_digest: None,
+            via: Via::Image,
+        };
+        let u = catalog().iter().find(|a| a.id == "immich").and_then(|a| a.install.as_ref()?.upgrade.clone()).unwrap();
+        let acts = lockstep_actions(&u, &t, &wls, "v2.8.0");
+        assert_eq!(acts.len(), 1);
+        assert_eq!(acts[0].name.as_deref(), Some("photos-ml"));
+        assert_eq!(acts[0].image.as_deref(), Some("ghcr.io/immich-app/immich-machine-learning:v2.8.0"));
     }
 }

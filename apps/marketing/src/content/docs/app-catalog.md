@@ -18,7 +18,7 @@ Apps are grouped by category so you can find what you need:
 
 * **Dev tools**: e.g. Gitea.
 * **Productivity**: e.g. Nextcloud, n8n.
-* **Databases**: e.g. MinIO.
+* **Databases**: e.g. Supabase, Baserow.
 * **Media**: e.g. Immich, Jellyfin.
 * **Networking**: e.g. Vaultwarden.
 * **Observability**: e.g. Uptime Kuma, Plausible, Metabase.
@@ -45,5 +45,5 @@ Every app ships with **CPU/memory presets** that work, so you're not guessing at
 ## Notes & limitations
 
 * Apps install to **your** cluster. This is self-hosting on your own hardware, not a Rigel-hosted or managed service.
-* The catalog currently covers **58 apps** across the categories above.
+* The catalog currently covers **56 apps** across the categories above.
 * Presets and defaults are a sensible starting point; adjust namespace, hostname, storage, and resources to fit your environment.
