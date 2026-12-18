@@ -386,23 +386,11 @@ impl TimelinePage {
                 (Some(s), true) => format!("Recording since {}. Shaded stretches on the strip are times Rigel wasn't running.", stamp(s)),
                 (None, true) => "Recording starts once the cluster's objects have loaded.".to_string(),
             }));
-        let hidden = timeline::prefs().hidden.len();
         let open = self.settings_open;
-        let cov_line = cov_line.child(div().flex_1()).child(
-            div()
-                .id("tl-settings-toggle")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .cursor_pointer()
-                .child(icon("settings", 13., t::fg2()))
-                .child(sans(12.).text_color(t::fg2()).child(if hidden > 0 { format!("History settings · {hidden} hidden") } else { "History settings".to_string() }))
-                .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t::fg3()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.settings_open = !this.settings_open;
-                    cx.notify();
-                })),
-        );
+        let cov_line = cov_line.child(div().flex_1()).child(ui::button("tl-settings-toggle", Some("settings"), "History settings").on_click(cx.listener(|this, _, _, cx| {
+            this.settings_open = !this.settings_open;
+            cx.notify();
+        })));
         let settings = open.then(|| div().px(px(20.)).pb(px(12.)).child(self.render_settings(&context, cx)));
         let body: AnyElement = if demo {
             empty("The demo cluster has no change history. Connect a real cluster and Rigel records every change it sees.")
