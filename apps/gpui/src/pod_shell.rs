@@ -122,7 +122,8 @@ pub fn running_debug(pod: &Value, target: &str) -> Option<String> {
     let statuses = pod["status"]["ephemeralContainerStatuses"].as_array();
     specs.iter().rev().find_map(|c| {
         let name = c["name"].as_str()?;
-        if c["targetContainerName"].as_str() != Some(target) {
+        // The file browser's idle busybox containers aren't shells to attach to.
+        if c["targetContainerName"].as_str() != Some(target) || name.starts_with(crate::pod_files::DEBUG_PREFIX) {
             return None;
         }
         let running = statuses?.iter().any(|s| s["name"].as_str() == Some(name) && s["state"]["running"].is_object());

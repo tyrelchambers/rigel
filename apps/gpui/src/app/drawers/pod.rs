@@ -1,6 +1,6 @@
 //! The pod drawer (PodDrawer.tsx in DetailDrawer.tsx): status chip and
 //! problem card, Logs (the Logs page), Shell and View YAML, the "…" menu (Ask
-//! Rigel, Delete), then Usage, Containers (each with Shell and Debug), Details
+//! Rigel, Delete), then Usage, Containers (each with Shell, Files and Debug), Details
 //! (owner, node, pod IP), Related, Labels, Annotations and Raw spec.
 
 use chrono::Utc;
@@ -182,6 +182,8 @@ impl RigelApp {
             let t = target.clone();
             row = row.child(small(ui::button(("pod-container-shell", i), Some("terminal"), "Shell")).on_click(cx.listener(move |this, _, window, cx| this.open_pod_shell(t.clone(), window, cx))));
         }
+        let (key, name) = ((target.namespace.clone(), target.pod.clone()), target.container.clone());
+        row = row.child(small(ui::button(("pod-container-files", i), Some("folder-open"), "Files")).on_click(cx.listener(move |this, _, _, cx| this.open_files(key.clone(), name.clone(), cx))));
         row = match (attach, blocked) {
             (Some(debug), _) => {
                 let t = target.clone();

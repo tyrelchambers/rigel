@@ -61,6 +61,8 @@ mod nav;
 mod nodes;
 mod overview_nodes;
 mod panels;
+mod pod_files;
+mod pod_files_sheet;
 mod pod_shell;
 mod pods;
 mod plugins;
