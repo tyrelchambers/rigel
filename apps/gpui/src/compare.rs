@@ -30,6 +30,8 @@ pub enum Right {
     Revision,
     /// The object's manifest in its linked GitOps repo.
     Git,
+    /// A version the change timeline recorded, with its label ("Dec 18, 10:42").
+    Version(String, Value),
 }
 
 enum GitLoad {
@@ -102,6 +104,13 @@ impl CompareSheet {
         let f = gpui::Focusable::focus_handle(self.search.read(cx), cx);
         window.focus(&f, cx);
         cx.notify();
+    }
+
+    /// Open on `left` already compared with `right` (History's "Compare with current").
+    pub fn open_with(&mut self, left: RowId, context: String, right: Right, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(left, context, window, cx);
+        self.right = Some(right);
+        self.picking = false;
     }
 
     fn load_git(&mut self, store: &Store, cx: &mut Context<Self>) {
@@ -320,6 +329,7 @@ impl CompareSheet {
                 }
                 None => return note("There is no earlier revision of this Deployment in the cluster any more."),
             },
+            Right::Version(label, v) => (format!("{left_label} (current)"), format!("recorded {label}"), compare_objects(kind, left, v, ctx)),
             Right::Git => match &self.git {
                 None | Some(GitLoad::Loading) => return note("Reading the manifest from Git…"),
                 Some(GitLoad::Failed(e)) => return error(e.clone()),

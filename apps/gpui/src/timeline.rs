@@ -74,66 +74,34 @@ pub fn set_prefs(p: Prefs) {
 
 // ---------------------------------------------------------------- cleaning
 
-/// The object as it would be applied: status, server-set metadata and the
-/// last-applied annotation removed, apiVersion and kind filled in.
+/// The object as it would be applied: `clean::clean` (status and server-set
+/// fields gone, Secret values hashed, keys sorted), plus apiVersion and kind
+/// filled in (list items come without them) and old-style leader-election
+/// annotations dropped, since they're rewritten every few seconds.
 pub fn clean(kind: &str, v: &Value) -> Value {
-    let mut v = v.clone();
+    let mut v = crate::clean::clean(kind, v);
     let Some(o) = v.as_object_mut() else { return v };
-    o.remove("status");
     if let Some(spec) = crate::kinds::spec(kind) {
         let api = if spec.group.is_empty() { spec.version.to_string() } else { format!("{}/{}", spec.group, spec.version) };
         o.insert("apiVersion".into(), Value::String(api));
         o.insert("kind".into(), Value::String(spec.kind.into()));
     }
     if let Some(m) = o.get_mut("metadata").and_then(|m| m.as_object_mut()) {
-        for k in ["managedFields", "resourceVersion", "uid", "generation", "creationTimestamp", "selfLink", "deletionTimestamp", "deletionGracePeriodSeconds"] {
-            m.remove(k);
-        }
+        m.remove("deletionTimestamp");
+        m.remove("deletionGracePeriodSeconds");
         if let Some(a) = m.get_mut("annotations").and_then(|a| a.as_object_mut()) {
-            for k in [
-                "kubectl.kubernetes.io/last-applied-configuration",
-                "deployment.kubernetes.io/revision",
-                // Old-style leader election rewrites this every few seconds.
-                "control-plane.alpha.kubernetes.io/leader",
-            ] {
-                a.remove(k);
-            }
+            a.remove("control-plane.alpha.kubernetes.io/leader");
             if a.is_empty() {
                 m.remove("annotations");
             }
         }
     }
-    if kind == "secrets" {
-        hash_secret_values(o);
-    }
-    // apiVersion, kind and metadata first: list items come without the first
-    // two, and the YAML of two versions should line up.
-    let mut rest = std::mem::take(o);
-    for k in ["apiVersion", "kind", "metadata"] {
-        if let Some(x) = rest.remove(k) {
-            o.insert(k.into(), x);
-        }
-    }
-    o.extend(rest);
-    v
+    crate::clean::sorted(&v)
 }
 
 fn short_hash(s: &[u8]) -> String {
     let h = Sha256::digest(s);
     h.iter().take(8).map(|b| format!("{b:02x}")).collect()
-}
-
-/// Replace every Secret value with `sha256:<hash>`, so changes are visible by
-/// key without the value ever being stored.
-fn hash_secret_values(o: &mut Map<String, Value>) {
-    for field in ["data", "stringData"] {
-        if let Some(d) = o.get_mut(field).and_then(|d| d.as_object_mut()) {
-            for (_, val) in d.iter_mut() {
-                let raw = val.as_str().unwrap_or_default().as_bytes().to_vec();
-                *val = Value::String(format!("sha256:{}", short_hash(&raw)));
-            }
-        }
-    }
 }
 
 /// A hash of the object that doesn't depend on key order (serde_json may keep
@@ -338,76 +306,6 @@ pub fn summarize(kind: &str, before: &Value, after: &Value) -> String {
     }
     parts.truncate(3);
     parts.join(", ")
-}
-
-// ---------------------------------------------------------------- diffs
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum DiffLine {
-    Same(String),
-    Added(String),
-    Removed(String),
-    /// Unchanged lines left out between hunks.
-    Skipped(usize),
-}
-
-/// A line diff of two texts with three lines of context around each change.
-pub fn line_diff(before: &str, after: &str) -> Vec<DiffLine> {
-    let a: Vec<&str> = before.lines().collect();
-    let b: Vec<&str> = after.lines().collect();
-    // Trim the common head and tail so the LCS table only covers the middle.
-    let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
-    let (am, bm) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
-    let mut full: Vec<DiffLine> = a[..head].iter().map(|l| DiffLine::Same(l.to_string())).collect();
-    if am.len() * bm.len() > 4_000_000 {
-        full.extend(am.iter().map(|l| DiffLine::Removed(l.to_string())));
-        full.extend(bm.iter().map(|l| DiffLine::Added(l.to_string())));
-    } else {
-        let (n, m) = (am.len(), bm.len());
-        let mut lcs = vec![vec![0u32; m + 1]; n + 1];
-        for i in (0..n).rev() {
-            for j in (0..m).rev() {
-                lcs[i][j] = if am[i] == bm[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
-            }
-        }
-        let (mut i, mut j) = (0, 0);
-        while i < n || j < m {
-            if i < n && j < m && am[i] == bm[j] {
-                full.push(DiffLine::Same(am[i].to_string()));
-                i += 1;
-                j += 1;
-            } else if i < n && (j == m || lcs[i + 1][j] >= lcs[i][j + 1]) {
-                full.push(DiffLine::Removed(am[i].to_string()));
-                i += 1;
-            } else {
-                full.push(DiffLine::Added(bm[j].to_string()));
-                j += 1;
-            }
-        }
-    }
-    full.extend(a[a.len() - tail..].iter().map(|l| DiffLine::Same(l.to_string())));
-    // Keep three lines of context around changes.
-    let changed: Vec<bool> = full.iter().map(|l| !matches!(l, DiffLine::Same(_))).collect();
-    let len = full.len();
-    let near = |i: usize| (i.saturating_sub(3)..(i + 4).min(len)).any(|k| changed[k]);
-    let mut out = Vec::new();
-    let mut skipped = 0;
-    for (i, l) in full.into_iter().enumerate() {
-        if near(i) {
-            if skipped > 0 {
-                out.push(DiffLine::Skipped(skipped));
-                skipped = 0;
-            }
-            out.push(l);
-        } else {
-            skipped += 1;
-        }
-    }
-    if skipped > 0 {
-        out.push(DiffLine::Skipped(skipped));
-    }
-    out
 }
 
 // ---------------------------------------------------------------- the recorder
@@ -985,7 +883,7 @@ mod tests {
         let c = clean("secrets", &s);
         let text = c.to_string();
         assert!(!text.contains("aHVudGVyMg==") && !text.contains("admin"));
-        assert!(c["data"]["password"].as_str().unwrap().starts_with("sha256:"));
+        assert_ne!(c["data"]["password"], s["data"]["password"]);
         let mut s2 = s.clone();
         s2["data"]["password"] = json!("b3RoZXI=");
         assert_eq!(summarize("secrets", &c, &clean("secrets", &s2)), "key password changed");
@@ -1092,18 +990,6 @@ mod tests {
         let idx = rows(&r, &ctx);
         assert_eq!(idx.len(), 1);
         assert_eq!((idx[0].op, idx[0].name.as_str()), (Op::Deleted, "two"));
-    }
-
-    #[test]
-    fn diff_keeps_context() {
-        let a = (1..=20).map(|i| format!("l{i}")).collect::<Vec<_>>().join("\n");
-        let b = a.replace("l10", "L10");
-        let d = line_diff(&a, &b);
-        assert_eq!(d[0], DiffLine::Skipped(6));
-        let i = d.iter().position(|l| *l == DiffLine::Removed("l10".into())).unwrap();
-        assert_eq!(d[i + 1], DiffLine::Added("L10".into()));
-        assert_eq!(*d.last().unwrap(), DiffLine::Skipped(7));
-        assert_eq!(line_diff("a\nb", "a\nb"), vec![DiffLine::Skipped(2)]);
     }
 
     #[test]

@@ -6,14 +6,20 @@
 use chrono::Utc;
 
 use super::*;
-use crate::timeline::{self, DiffLine};
+use crate::diff::{self, Context as DiffContext};
+use crate::timeline;
 use crate::timeline_store::{Op, Row};
 
 /// An expanded row's diff and the manifest to restore it.
 pub struct HistoryDiff {
-    pub lines: Vec<DiffLine>,
+    /// Unified diff text for `ui::diff_view`.
+    pub text: String,
+    /// The recorded object, for Compare with current.
+    pub obj: Option<serde_json::Value>,
     /// None when the version can't be restored (a Secret, or no object kept).
     pub restore: Option<String>,
+    /// The version before the change, to roll it back (not for Secrets).
+    pub rollback: Option<String>,
     /// Why there's no diff ("No earlier version was recorded").
     pub note: Option<&'static str>,
 }
@@ -23,18 +29,20 @@ const MAX_ROWS: usize = 50;
 fn work_out(ctx: &str, row: &Row) -> HistoryDiff {
     let entry = timeline::entry(ctx, row);
     let obj = entry.as_ref().and_then(|e| e.obj.clone());
+    let obj_for_compare = obj.clone();
     let restore = obj.as_ref().filter(|_| row.kind != "secrets").map(ui::to_yaml);
     let after = if row.op.is_delete() { None } else { obj.as_ref().map(ui::to_yaml) };
     let before = timeline::previous(ctx, row).map(|v| ui::to_yaml(&v));
-    match (before, after) {
-        (Some(b), Some(a)) => HistoryDiff { lines: timeline::line_diff(&b, &a), restore, note: None },
-        (None, Some(a)) => HistoryDiff {
-            lines: a.lines().map(|l| DiffLine::Added(l.to_string())).collect(),
-            restore,
-            note: Some(if row.op == Op::ChangedWhileClosed { "Changed while Rigel was closed, so there's no diff. This is the version found at launch." } else { "No earlier version was recorded. This is the version after the change." }),
-        },
-        _ => HistoryDiff { lines: Vec::new(), restore, note: Some("The object was deleted.") },
-    }
+    let rollback = before.clone().filter(|_| row.kind != "secrets" && !row.op.is_delete());
+    let (text, note) = match (before, after) {
+        (Some(b), Some(a)) => (diff::diff(&b, &a, DiffContext::Lines(3)).text, None),
+        (None, Some(a)) => (
+            diff::diff("", &a, DiffContext::Full).text,
+            Some(if row.op == Op::ChangedWhileClosed { "Changed while Rigel was closed, and no earlier version was recorded. This is the version found at launch." } else { "No earlier version was recorded. This is the version after the change." }),
+        ),
+        _ => (String::new(), Some("The object was deleted. This is the last version Rigel saw.")),
+    };
+    HistoryDiff { text, obj: obj_for_compare, restore, rollback, note }
 }
 
 fn who(row: &Row) -> Option<String> {
@@ -45,28 +53,12 @@ fn who(row: &Row) -> Option<String> {
     }
 }
 
-pub(super) fn diff_view(lines: &[DiffLine]) -> gpui::Div {
-    let mut d = div().flex().flex_col().py(px(6.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border()).overflow_hidden();
-    for l in lines {
-        let (mark, text, fg, bg) = match l {
-            DiffLine::Same(s) => (" ", s.clone(), t::fg2(), None),
-            DiffLine::Added(s) => ("+", s.clone(), t::ok(), Some(gpui::rgba(0x10b98122))),
-            DiffLine::Removed(s) => ("-", s.clone(), t::bad(), Some(gpui::rgba(0xef444422))),
-            DiffLine::Skipped(n) => ("", format!("… {n} unchanged line{}", if *n == 1 { "" } else { "s" }), t::fg3(), None),
-        };
-        d = d.child(
-            div()
-                .flex()
-                .px(px(8.))
-                .when_some(bg, |d, bg| d.bg(bg))
-                .child(mono(11.).w(px(14.)).flex_none().text_color(fg).child(mark))
-                .child(mono(11.).min_w(px(0.)).text_color(fg).whitespace_nowrap().child(text)),
-        );
-    }
-    d
-}
-
 impl RigelApp {
+    /// The `'static` kind name for a recorded kind.
+    fn row_kind(&self, kind: &str) -> Option<&'static str> {
+        timeline::RECORDED.iter().copied().find(|k| *k == kind)
+    }
+
     pub(in crate::app) fn history_section(&self, kind: &str, key: &Key, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !timeline::recorded(kind) || self.source.demo {
             return None;
@@ -142,19 +134,34 @@ impl RigelApp {
             }
             let diff = &cache.as_ref().unwrap().1;
             d = d.children(diff.note.map(|n| sans(11.).text_color(t::fg3()).child(n)));
-            if !diff.lines.is_empty() {
-                d = d.child(div().id(SharedString::from(format!("hist-diff-{}", row.offset))).max_h(px(320.)).overflow_scroll().child(diff_view(&diff.lines)));
+            if !diff.text.is_empty() {
+                d = d.child(ui::diff_view(SharedString::from(format!("hist-diff-{}-{}", row.day, row.offset)), &diff.text, 320.));
             }
-            let mut buttons = div().flex().gap(px(8.));
-            if let Some(yaml) = diff.restore.clone() {
-                let label = format!("Restore {} to the version from {}", row.name, when.with_timezone(&chrono::Local).format("%b %-d, %H:%M"));
-                buttons = buttons.child(ui::button(SharedString::from(format!("hist-restore-{}", row.offset)), Some("rotate-ccw"), "Restore this version").on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        let a = Action { kind: "applyManifest".into(), label: Some(label.clone()), manifest: Some(yaml.clone()), apply_source: Some("timeline-restore".into()), ..Default::default() };
-                        actions::open_confirm(this, a, window, cx);
-                    },
-                )));
-            } else if row.kind == "secrets" {
+            let mut buttons = div().flex().flex_wrap().gap(px(8.));
+            let stamp = when.with_timezone(&chrono::Local).format("%b %-d, %H:%M").to_string();
+            let newest = i == 0;
+            let apply = |label: String, yaml: String| Action { kind: "applyManifest".into(), label: Some(label), manifest: Some(yaml), apply_source: Some("timeline-restore".into()), ..Default::default() };
+            if let Some(yaml) = diff.rollback.clone() {
+                let a = apply(format!("Roll back {}: {}", row.name, row.summary), yaml);
+                buttons = buttons.child(ui::button(SharedString::from(format!("hist-rollback-{}", row.offset)), Some("rotate-ccw"), "Roll back this change").on_click(cx.listener(move |this, _, window, cx| {
+                    actions::open_confirm(this, a.clone(), window, cx);
+                })));
+            }
+            if let (Some(obj), false) = (diff.obj.clone().filter(|_| !newest), row.op.is_delete()) {
+                let (kind, key, label) = (self.row_kind(&row.kind), (row.ns.clone(), row.name.clone()), stamp.clone());
+                if let Some(kind) = kind {
+                    buttons = buttons.child(ui::button(SharedString::from(format!("hist-compare-{}", row.offset)), Some("arrow-right-left"), "Compare with current").on_click(cx.listener(
+                        move |this, _, window, cx| this.open_compare_version((kind, key.clone()), label.clone(), obj.clone(), window, cx),
+                    )));
+                }
+            }
+            if let Some(yaml) = diff.restore.clone().filter(|_| !newest || row.op.is_delete()) {
+                let a = apply(format!("Restore {} to the version from {stamp}", row.name), yaml);
+                buttons = buttons.child(ui::button(SharedString::from(format!("hist-restore-{}", row.offset)), Some("history"), "Restore this version").on_click(cx.listener(move |this, _, window, cx| {
+                    actions::open_confirm(this, a.clone(), window, cx);
+                })));
+            }
+            if row.kind == "secrets" {
                 d = d.child(sans(11.).text_color(t::fg3()).child("Secret values are never stored, so a Secret can't be restored from History."));
             }
             d = d.child(buttons);

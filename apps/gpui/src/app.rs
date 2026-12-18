@@ -1122,6 +1122,12 @@ impl RigelApp {
         self.pages.compare.update(cx, |c, cx| c.open(id, ctx, window, cx));
     }
 
+    /// Compare an object with a version the change timeline recorded.
+    pub(crate) fn open_compare_version(&mut self, id: crate::panels::RowId, label: String, version: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
+        let ctx = self.kube_context();
+        self.pages.compare.update(cx, |c, cx| c.open_with(id, ctx, crate::compare::Right::Version(label, version), window, cx));
+    }
+
     pub(crate) fn is_demo(&self) -> bool {
         self.source.demo
     }
