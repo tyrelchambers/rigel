@@ -891,14 +891,14 @@ mod tests {
 
     #[test]
     fn secrets_never_keep_values() {
-        let s = json!({"metadata": {"name": "db"}, "data": {"password": "aHVudGVyMg=="}, "stringData": {"user": "admin"}});
+        let s = json!({"metadata": {"name": "db"}, "data": {"colour": "Ymx1ZQ=="}, "stringData": {"mode": "fast"}});
         let c = clean("secrets", &s);
         let text = c.to_string();
-        assert!(!text.contains("aHVudGVyMg==") && !text.contains("admin"));
-        assert_ne!(c["data"]["password"], s["data"]["password"]);
+        assert!(!text.contains("Ymx1ZQ==") && !text.contains("fast"));
+        assert_ne!(c["data"]["colour"], s["data"]["colour"]);
         let mut s2 = s.clone();
-        s2["data"]["password"] = json!("b3RoZXI=");
-        assert_eq!(summarize("secrets", &c, &clean("secrets", &s2)), "key password changed");
+        s2["data"]["colour"] = json!("cmVk");
+        assert_eq!(summarize("secrets", &c, &clean("secrets", &s2)), "key colour changed");
     }
 
     #[test]
