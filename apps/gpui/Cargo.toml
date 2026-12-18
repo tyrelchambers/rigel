@@ -33,6 +33,9 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 alacritty_terminal = "0.26"
 flate2 = "1.1.11"
 regex = "1"
+# Used on render paths instead of regex: regex keeps a per-thread cache pool
+# that crashes when hot reload patches the code that calls it.
+regex-lite = "0.1"
 yaml-rust2 = { version = "0.13.2", default-features = false }
 # The code/YAML editor (tree-sitter highlighting, line numbers, folding, search).
 gpui-component = { version = "1.0.0", features = ["syntect"] }
@@ -42,6 +45,11 @@ gpui-base = "1.0.0"
 sha2 = "0.11"
 # CompletionItem / Hover / Diagnostic for the editor's schema features (gpui-component's own version).
 lsp-types = "0.97"
+
+[features]
+# Hot reload for development: `dx serve --hot-patch --features hot-reload` patches view
+# renders in place without restarting or losing state (debug builds only).
+hot-reload = ["gpui/hot-reload"]
 
 [profile.dev]
 # GPUI is painfully slow unoptimised; keep our crate debuggable but optimise deps.

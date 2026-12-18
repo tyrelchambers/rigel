@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled,
-    Transformation, Window, div, percentage, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled,
+    TimedTransformation, Transformation, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::theme as t;
@@ -262,9 +262,9 @@ fn chip(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .border_color(t::accent().alpha(0.36))
 }
 
-fn spinner(id: &'static str, glyph: &'static str, size: f32, color: gpui::Rgba) -> AnyElement {
+fn spinner(glyph: &'static str, size: f32, color: gpui::Rgba) -> AnyElement {
     icon(glyph, size, color)
-        .with_animation(id, Animation::new(Duration::from_millis(900)).repeat(), |s, d| s.with_transformation(Transformation::rotate(percentage(d))))
+        .with_timed_transformation(TimedTransformation::rotation(Duration::from_millis(900), Transformation::default()))
         .into_any_element()
 }
 
@@ -301,7 +301,7 @@ impl Render for UpdateChip {
             }
             Status::Downloading(p) => chip("app-update")
                 .gap(px(8.))
-                .child(spinner("app-update-spin", "loader-circle", 13., t::accent()))
+                .child(spinner("loader-circle", 13., t::accent()))
                 .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(gpui::rgb(SOFT)).child("Downloading"))
                 .child(bar(Some(46.), 4., *p))
                 .child(mono(10.).text_color(t::accent()).child(format!("{p}%")))
@@ -403,7 +403,7 @@ pub fn settings_card(e: &Entity<AppUpdate>, cx: &mut App) -> AnyElement {
         .text_color(t::fg2())
         .cursor_pointer()
         .hover(|s| s.text_color(t::fg()))
-        .child(if checking { spinner("set-check-spin", "refresh-cw", 14., t::fg2()) } else { icon("refresh-cw", 14., t::fg2()).into_any_element() })
+        .child(if checking { spinner("refresh-cw", 14., t::fg2()) } else { icon("refresh-cw", 14., t::fg2()).into_any_element() })
         .child("Check for updates")
         .on_click(move |_, _, cx| e1.update(cx, |this, cx| this.check(true, cx)));
 
@@ -454,7 +454,7 @@ pub fn settings_card(e: &Entity<AppUpdate>, cx: &mut App) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(spinner("set-update-spin", "loader-circle", 16., t::accent()))
+                    .child(spinner("loader-circle", 16., t::accent()))
                     .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(format!("Downloading {version}…")))
                     .child(div().flex_1())
                     .child(mono(12.).text_color(t::accent()).child(format!("{p}%"))),
@@ -537,7 +537,7 @@ pub fn settings_card(e: &Entity<AppUpdate>, cx: &mut App) -> AnyElement {
         }
         Status::Idle | Status::Checking => {
             let (glyph, tint, title, detail): (AnyElement, _, &str, String) = if checking {
-                (spinner("set-check-row-spin", "loader-circle", 18., t::accent()), t::ok(), "Checking for updates…", "Looking for a newer release.".into())
+                (spinner("loader-circle", 18., t::accent()), t::ok(), "Checking for updates…", "Looking for a newer release.".into())
             } else if u.check_failed {
                 (icon("triangle-alert", 18., t::warn()).into_any_element(), t::warn(), "Couldn't check for updates", "Try again in a moment, or download from the website.".into())
             } else {

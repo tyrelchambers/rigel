@@ -153,7 +153,7 @@ impl RigelApp {
                             .when(!key.0.is_empty(), |d| d.child(ns_pill(key.0.clone())))
                             .children(chip)
                             .child(div().flex_1())
-                            .child(icon_button("close", "x", 26., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                            .child(icon_button("close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                                 this.select(None);
                                 cx.notify();
                             }))),

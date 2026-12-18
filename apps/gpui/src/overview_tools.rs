@@ -524,7 +524,7 @@ impl OverviewTools {
                     .child(icon("trash-2", 16., t::bad()))
                     .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Purge an app"))
                     .child(div().flex_1())
-                    .child(ui::icon_button("ov-purge-close", "x", 26., t::fg2()).on_click(cx.listener(|this, _, _, cx| this.escape(cx)))),
+                    .child(ui::icon_button("ov-purge-close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| this.escape(cx)))),
             )
             .child(sans(13.).text_color(t::fg2()).child("Pick a deployment to remove. The next step previews every resource and requires you to type the app name."))
             .child(
