@@ -463,6 +463,15 @@ pub fn input_box(e: &gpui::Entity<crate::input::TextInput>, mono_font: bool, cx:
         .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
 }
 
+/// A one-line tooltip.
+pub struct TextTip(pub SharedString);
+
+impl gpui::Render for TextTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        sans(11.).px(px(8.)).py(px(4.)).rounded(px(6.)).bg(t::raised()).border_1().border_color(t::white_a(0x14)).text_color(t::fg()).child(self.0.clone())
+    }
+}
+
 /// A unified diff (git, `kubectl diff` or `diff::diff` output), coloured by
 /// line: additions green, removals red, hunk headers accent. Scrolls past
 /// `max_h`; at most 2000 lines are drawn.
