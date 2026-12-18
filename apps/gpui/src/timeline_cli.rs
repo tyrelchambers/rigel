@@ -176,7 +176,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
     let q = parse(args)?;
     let context = std::env::var("RIGEL_CONTEXT").ok().filter(|c| !c.is_empty()).ok_or("no cluster: this command only works inside a Rigel chat")?;
     if !crate::timeline::prefs().enabled {
-        return Err("change history is turned off in Rigel's Settings, so nothing was recorded".into());
+        return Err("change history is turned off in Rigel's Timeline settings, so nothing was recorded".into());
     }
     let root = default_root().ok_or("no app data folder")?;
     Ok(report(&ClusterStore::new(cluster_dir(&root, &context)), &q, chrono::Utc::now().timestamp_millis()))

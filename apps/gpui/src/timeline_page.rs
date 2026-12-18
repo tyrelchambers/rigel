@@ -308,6 +308,8 @@ pub struct TimelinePage {
     diff: Option<((String, u64), HistoryDiff)>,
     /// Runs of repeated changes shown in full, by their newest row.
     runs_open: std::collections::HashSet<(String, u64)>,
+    /// History settings, under the coverage line.
+    settings_open: bool,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -322,7 +324,7 @@ impl TimelinePage {
                 cx.notify();
             }
         })];
-        TimelinePage { filter: Filter::All, range: 2, search, open: None, diff: None, runs_open: Default::default(), scroll: ScrollHandle::new(), _subs: subs }
+        TimelinePage { filter: Filter::All, range: 2, search, open: None, diff: None, runs_open: Default::default(), settings_open: false, scroll: ScrollHandle::new(), _subs: subs }
     }
 
     pub fn render_page(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
@@ -380,10 +382,28 @@ impl TimelinePage {
             .pb(px(12.))
             .child(icon("history", 13., t::fg3()))
             .child(sans(12.).text_color(t::fg3()).child(match (since, timeline::prefs().enabled) {
-                (_, false) => "Recording is off. Turn it on in Settings, Change history.".to_string(),
+                (_, false) => "Recording is off. Turn it on in History settings.".to_string(),
                 (Some(s), true) => format!("Recording since {}. Shaded stretches on the strip are times Rigel wasn't running.", stamp(s)),
                 (None, true) => "Recording starts once the cluster's objects have loaded.".to_string(),
             }));
+        let hidden = timeline::prefs().hidden.len();
+        let open = self.settings_open;
+        let cov_line = cov_line.child(div().flex_1()).child(
+            div()
+                .id("tl-settings-toggle")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .child(icon("settings", 13., t::fg2()))
+                .child(sans(12.).text_color(t::fg2()).child(if hidden > 0 { format!("History settings · {hidden} hidden") } else { "History settings".to_string() }))
+                .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t::fg3()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings_open = !this.settings_open;
+                    cx.notify();
+                })),
+        );
+        let settings = open.then(|| div().px(px(20.)).pb(px(12.)).child(self.render_settings(&context, cx)));
         let body: AnyElement = if demo {
             empty("The demo cluster has no change history. Connect a real cluster and Rigel records every change it sees.")
         } else if !loaded {
@@ -404,7 +424,89 @@ impl TimelinePage {
             }
             div().flex().flex_col().flex_1().min_h(px(0.)).child(strip).child(list).into_any_element()
         };
-        div().flex().flex_col().size_full().child(header).child(cov_line).child(body).into_any_element()
+        div().flex().flex_col().size_full().child(header).child(cov_line).children(settings).child(body).into_any_element()
+    }
+
+    /// History settings: recording on or off, how long to keep it, hidden
+    /// objects, and clearing it.
+    fn render_settings(&mut self, context: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let p = timeline::prefs();
+        let mut retention = div().flex().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
+        for days in timeline::RETENTION_CHOICES {
+            let on = p.retention_days == days;
+            let label = if days == 1 { "1 day".to_string() } else { format!("{days} days") };
+            retention = retention.child(
+                div()
+                    .id(gpui::ElementId::Name(format!("tl-keep-{days}").into()))
+                    .h(px(24.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.8))
+                    .cursor_pointer()
+                    .bg(if on { t::white_a(0x14) } else { t::transparent() })
+                    .child(sans(12.).text_color(if on { t::fg() } else { t::fg2() }).child(label))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        timeline::set_prefs(timeline::Prefs { retention_days: days, ..timeline::prefs() });
+                        cx.notify();
+                    })),
+            );
+        }
+        let ctx = context.to_string();
+        let row = |label: &'static str, hint: &'static str| {
+            div().flex().flex_col().gap(px(2.)).child(sans(13.).font_weight(FontWeight::MEDIUM).child(label)).child(sans(11.).text_color(t::fg3()).child(hint))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(18.))
+            .rounded(px(13.2))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border())
+            .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Change history"))
+            .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child(
+                "Rigel keeps every spec change it sees to workloads, config, services and nodes on this machine, so drawers can show History and roll back. Secret values are never stored, only which keys changed.",
+            ))
+            .child(
+                div().flex().items_center().gap(px(12.)).child(row("Record changes", "Watches the recorded kinds from launch. Takes effect on the next connect.")).child(div().flex_1()).child(crate::settings_page::switch("tl-enabled".into(), p.enabled).on_click(cx.listener(|_, _, _, cx| {
+                    let p = timeline::prefs();
+                    timeline::set_prefs(timeline::Prefs { enabled: !p.enabled, ..p });
+                    cx.notify();
+                }))),
+            )
+            .child(div().flex().items_center().gap(px(12.)).child(row("Keep history for", "Older days are deleted at launch.")).child(div().flex_1()).child(retention))
+            .children((!p.hidden.is_empty()).then(|| {
+                let mut list = div().flex().flex_col().gap(px(6.));
+                for (i, key) in p.hidden.iter().enumerate() {
+                    let k = key.clone();
+                    let label = match crate::timeline_store::parse_state_key(key) {
+                        Some((kind, ns, name)) => {
+                            let kind = crate::kinds::KINDS.iter().find(|x| x.name == kind).map_or(kind, |x| x.kind);
+                            if ns.is_empty() { format!("{kind} {name}") } else { format!("{kind} {ns}/{name}") }
+                        }
+                        None => key.clone(),
+                    };
+                    list = list.child(
+                        div().flex().items_center().gap(px(10.)).child(mono(12.).text_color(t::fg2()).flex_1().min_w(px(0.)).truncate().child(label)).child(
+                            ui::button(gpui::ElementId::NamedInteger("tl-unhide".into(), i as u64), Some("eye"), "Show again").on_click(cx.listener(move |_, _, _, cx| {
+                                let mut p = timeline::prefs();
+                                p.hidden.retain(|h| *h != k);
+                                timeline::set_prefs(p);
+                                cx.notify();
+                            })),
+                        ),
+                    );
+                }
+                div().flex().flex_col().gap(px(8.)).child(row("Hidden objects", "Their changes aren't recorded or shown.")).child(list)
+            }))
+            .child(
+                div().flex().items_center().gap(px(12.)).child(row("Clear history", "Deletes this cluster's recorded changes.")).child(div().flex_1()).child(ui::button("tl-clear", Some("trash-2"), "Clear history").on_click(cx.listener(move |_, _, _, cx| {
+                    timeline::clear(&ctx);
+                    cx.notify();
+                }))),
+            )
     }
 
     fn render_header(&self, header: gpui::Div, counts: [usize; 4], cx: &mut Context<Self>) -> gpui::Div {
@@ -534,7 +636,7 @@ impl TimelinePage {
         let (hk, hn, hm) = key.clone();
         head = head.child(
             ui::icon_button(SharedString::from(format!("tl-hide-{kind}-{ns}-{name}")), "eye-off", 24., t::fg3())
-                .tooltip(|_, cx| cx.new(|_| crate::ui::TextTip("Hide this object's changes. Settings can bring them back.".into())).into())
+                .tooltip(|_, cx| cx.new(|_| crate::ui::TextTip("Hide this object's changes. History settings can bring them back.".into())).into())
                 .on_click(cx.listener(move |_, _, _, cx| {
                     timeline::set_hidden(&hk, &hn, &hm, true);
                     cx.notify();
