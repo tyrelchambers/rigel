@@ -293,7 +293,7 @@ impl AssistantPage {
                     .border_1()
                     .border_color(t::warn().alpha(0.3))
                     .bg(t::warn().alpha(0.1))
-                    .child(sans(12.).text_color(gpui::rgb(0xfcd34d)).child("This cluster's live permissions differ from your saved policy."))
+                    .child(sans(12.).text_color(crate::theme::warn_soft()).child("This cluster's live permissions differ from your saved policy."))
                     .child(ui::button("as-perm-reapply", None, "Re-apply").on_click(cx.listener(move |this, _, _, cx| this.push_policy(&rns, &policy, std::slice::from_ref(&tgt), cx)))),
             );
         }
@@ -817,7 +817,7 @@ impl AssistantPage {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .children(diff.added.iter().map(|c| mono(12.).text_color(gpui::rgb(0x22c55e)).child(format!("+ {}", humanize_cell(c)))))
+            .children(diff.added.iter().map(|c| mono(12.).text_color(crate::theme::ok()).child(format!("+ {}", humanize_cell(c)))))
             .children(diff.removed.iter().map(|c| mono(12.).text_color(crate::theme::bad_soft()).child(format!("− {}", humanize_cell(c)))))
     }
 
@@ -910,7 +910,7 @@ impl AssistantPage {
         let mut list = div().flex().flex_col().gap(px(8.));
         for (i, e) in audit.iter().enumerate() {
             let (glyph, color): (&str, Rgba) = match e.outcome.as_str() {
-                "success" => ("✓", gpui::rgb(0x4ade80)),
+                "success" => ("✓", crate::theme::ok_soft()),
                 "failure" => ("✗", crate::theme::bad_soft()),
                 "queued" => ("▸", crate::theme::warn_soft()),
                 _ => ("•", t::fg3()),

@@ -40,10 +40,10 @@ const LINE_H: f32 = 16.;
 const PAD_X: f32 = 10.;
 const PAD_Y: f32 = 6.;
 const MIN_HEIGHT: f32 = crate::prefs::TERMINAL_MIN_HEIGHT;
-const BG: u32 = 0x0a0a0c;
-const FG: u32 = 0xe4e4e7;
-const CURSOR: u32 = 0x7dd3fc;
-const SELECTION: u32 = 0x264f78;
+const BG: u32 = 0x0e0f11;
+const FG: u32 = 0xf4f4f5;
+const CURSOR: u32 = 0xcad8ff;
+const SELECTION: u32 = 0x3a4259;
 
 #[cfg(target_os = "macos")]
 const FONT: &str = "Menlo";
@@ -859,7 +859,7 @@ impl Render for Terminal {
                     .px(px(12.))
                     .py(px(5.))
                     .border_b_1()
-                    .border_color(rgb(0x1f1f24))
+                    .border_color(crate::theme::border())
                     .child(ui::icon("terminal", 13., t::accent()))
                     .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("Terminal"))
                     .map(|d| match strip {
@@ -963,8 +963,8 @@ impl Render for Terminal {
                             .gap(px(12.))
                             .py(px(10.))
                             .border_t_1()
-                            .border_color(rgb(0x1f1f24))
-                            .bg(gpui::rgba(0x0a0a0cf2))
+                            .border_color(crate::theme::border())
+                            .bg(crate::theme::elevated())
                             .child(div().text_size(px(12.)).text_color(t::fg2()).child(msg))
                             .when_some(no_shell, |d, target| {
                                 d.child(ui::button("terminal-debug", Some("bug"), "Debug with a debug container").on_click(cx.listener(

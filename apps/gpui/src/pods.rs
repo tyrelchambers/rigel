@@ -19,12 +19,12 @@ use crate::theme as t;
 /// podSortOptions: Name first so it is the default; CPU and Mem only with metrics.
 pub const SORTS: [&str; 8] = ["Name", "Namespace", "Phase", "Restarts", "Age", "Node", "CPU", "Mem"];
 
-/// --chart-1 and --chart-2, the CPU and memory sparkline colours.
+/// The CPU and memory sparkline colours: the first two chart series.
 pub fn cpu_color() -> Rgba {
-    gpui::rgb(0x60a5fa)
+    gpui::rgb(crate::theme::SERIES[0])
 }
 pub fn mem_color() -> Rgba {
-    gpui::rgb(0x34d399)
+    gpui::rgb(crate::theme::SERIES[1])
 }
 
 /// How many of `SORTS` the page offers now.

@@ -1875,7 +1875,7 @@ impl RbacPage {
 // ── small pieces ────────────────────────────────────────────────────────────
 
 fn rgb_d4() -> Rgba {
-    gpui::rgb(0xd4d4d8)
+    crate::theme::fg()
 }
 
 fn chip(text: String, c: Rgba) -> gpui::Div {

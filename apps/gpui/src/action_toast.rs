@@ -128,7 +128,7 @@ impl ActionToasts {
         let sub = match &t.status {
             Status::Running => sans(11.).text_color(t::fg3()).child("Running…"),
             Status::Done => sans(11.).text_color(t::fg3()).child(format!("Done · {n} line{}", if n == 1 { "" } else { "s" })),
-            Status::Error(e) => mono(11.).line_height(px(15.)).text_color(gpui::rgb(0xfca5a5)).child(e.clone()),
+            Status::Error(e) => mono(11.).line_height(px(15.)).text_color(crate::theme::bad_soft()).child(e.clone()),
         };
         let id = t.id;
         let mut card = card(id).child(

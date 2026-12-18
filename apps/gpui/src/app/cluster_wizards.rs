@@ -1239,7 +1239,7 @@ fn status_row(ok: bool, ok_text: String, bad_text: String, bad_sub: &'static str
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(sans(14.).font_weight(FontWeight::MEDIUM).text_color(if ok { t::fg() } else { gpui::rgb(0xd4d4d8) }).child(if ok { ok_text } else { bad_text }))
+                .child(sans(14.).font_weight(FontWeight::MEDIUM).text_color(if ok { t::fg() } else { t::fg2() }).child(if ok { ok_text } else { bad_text }))
                 .when(!ok, |d| d.child(sans(12.).text_color(t::fg2()).child(bad_sub))),
         )
         .child(div().flex_1())

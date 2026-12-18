@@ -1274,7 +1274,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                         .rounded(px(8.4))
                         .bg(crate::theme::deep())
                         .border_1()
-                        .border_color(gpui::rgb(0x26272b))
+                        .border_color(t::border())
                         .when(!mono_font, |d| d.child(icon("server", 12., t::fg2())))
                         .child(if mono_font { mono(12.).text_color(t::fg()).child(target) } else { sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(target) }),
                 ),
@@ -1351,7 +1351,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .rounded(px(10.8))
                 .bg(crate::theme::deep())
                 .border_1()
-                .border_color(gpui::rgb(0x26272b))
+                .border_color(t::border())
                 .child(
                     div()
                         .id("confirm-cmd")
@@ -1379,7 +1379,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                         .rounded(px(6.))
                         .cursor_pointer()
                         .hover(|d| d.bg(t::white_a(0x0d)))
-                        .child(icon(if copied { "check" } else { "copy" }, 12., if copied { gpui::rgb(0x28c840) } else { t::fg3() }))
+                        .child(icon(if copied { "check" } else { "copy" }, 12., if copied { t::ok() } else { t::fg3() }))
                         .child(sans(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(if copied { "Copied" } else { "Copy" }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));

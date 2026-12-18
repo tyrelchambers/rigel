@@ -77,9 +77,30 @@ pub fn kbd(text: impl Into<SharedString>) -> Div {
         .child(text)
 }
 
-/// Secondary button: white 5% fill, strong border.
+/// Secondary button: the primary colour as a faint fill and border, with
+/// primary text.
 pub fn button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
-    button_unhovered(id, icon_name, label).hover(|s| s.bg(t::white_a(0x17)))
+    button_unhovered(id, icon_name, label).hover(|s| s.bg(t::accent_a(0x29)))
+}
+
+/// Primary button: Rigel blue fill, dark text. One per view.
+pub fn primary_button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
+    sans(12.8)
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(30.))
+        .px(px(10.))
+        .rounded(px(6.))
+        .bg(t::accent())
+        .border_1()
+        .border_color(t::accent())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t::inverse())
+        .cursor_pointer()
+        .children(icon_name.map(|n| icon(n, 14., t::inverse())))
+        .child(label.into())
 }
 
 /// [`button`] without its hover style, for callers that set their own
@@ -92,14 +113,14 @@ pub fn button_unhovered(id: impl Into<gpui::ElementId>, icon_name: Option<&'stat
         .gap(px(6.))
         .h(px(30.))
         .px(px(10.))
-        .rounded(px(4.8))
-        .bg(t::white_a(0x0d))
+        .rounded(px(6.))
+        .bg(t::accent_dim())
         .border_1()
-        .border_color(t::border_strong())
+        .border_color(t::accent_line())
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(t::fg())
+        .text_color(t::accent())
         .cursor_pointer()
-        .children(icon_name.map(|n| icon(n, 14., t::fg())))
+        .children(icon_name.map(|n| icon(n, 14., t::accent())))
         .child(label.into())
 }
 

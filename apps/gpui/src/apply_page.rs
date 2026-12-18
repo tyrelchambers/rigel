@@ -182,11 +182,8 @@ impl ApplyYaml {
                     })),
             )
             .child(
-                ui::button_unhovered("apply-go", Some("play"), "Apply…")
-                    .bg(t::accent())
-                    .border_color(t::accent())
-                    .text_color(t::inverse())
-                    .hover(|s| s.bg(t::accent()).opacity(0.9))
+                ui::primary_button("apply-go", Some("play"), "Apply…")
+                    .hover(|s| s.bg(t::primary_hover()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let yaml = this.yaml(cx);
                         if yaml.trim().is_empty() {

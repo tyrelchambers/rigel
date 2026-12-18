@@ -732,7 +732,7 @@ fn display_runs(input: &TextInput, window: &Window) -> (SharedString, Vec<TextRu
     let style = window.text_style();
     let content = input.content.clone();
     let (display_text, text_color) = if content.is_empty() {
-        (input.placeholder.clone(), t::fg3().into())
+        (input.placeholder.clone(), t::faint().into())
     } else if input.masked {
         (SharedString::from("*".repeat(content.len())), style.color)
     } else {
@@ -834,7 +834,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), t::fg3().into())
+            (input.placeholder.clone(), t::faint().into())
         } else if input.masked {
             (SharedString::from("*".repeat(content.len())), style.color)
         } else {

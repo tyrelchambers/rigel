@@ -17,7 +17,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FollowMode, FontWeight, HighlightStyle,
     ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels, Point, Rgba, SharedString, StyledText, Subscription,
-    TimedTransformation, Transformation, UniformListScrollHandle, Window, anchored, deferred, div, list, px, rgb, rgba, uniform_list,
+    TimedTransformation, Transformation, UniformListScrollHandle, Window, anchored, deferred, div, list, px, rgb, uniform_list,
 };
 use regex::{Regex, RegexBuilder};
 
@@ -31,7 +31,7 @@ use crate::ui::{icon, mono, sans};
 /// Max retained lines; the oldest drop past this (logDisplay MAX_LINES).
 pub const MAX_LINES: usize = 5000;
 const KINDS: [(&str, &str); 4] = [("deployments", "Deploy"), ("statefulsets", "STS"), ("daemonsets", "DS"), ("pods", "Pods")];
-const POD_COLORS: [u32; 8] = [0x60a5fa, 0x34d399, 0xfb923c, 0xa855f7, 0xec4899, 0x22d3ee, 0xfacc15, 0x2dd4bf];
+const POD_COLORS: [u32; 6] = t::SERIES;
 const TAILS: [i64; 3] = [200, 500, 1000];
 const SINCES: [(&str, &str); 3] = [("", "All time"), ("5m", "5m"), ("1h", "1h")];
 
@@ -42,7 +42,7 @@ fn pod_color(name: &str) -> Rgba {
         h ^= b as u32;
         h = h.wrapping_mul(0x01000193);
     }
-    rgb(POD_COLORS[(h % 8) as usize])
+    rgb(POD_COLORS[(h % 6) as usize])
 }
 
 /// "big-o-6c9f-r929r" → "r929r" (shortPodId).
@@ -1274,13 +1274,13 @@ impl LogsPage {
         let (label, badge_bg, badge_fg, text_fg) = match l.level {
             Some(Level::Error) => ("ERROR", crate::theme::bad_a(0x29), crate::theme::bad_soft(), crate::theme::bad_soft()),
             Some(Level::Warn) => ("WARN", crate::theme::warn_a(0x29), crate::theme::warn_soft(), crate::theme::warn_soft()),
-            Some(Level::Info) => ("INFO", t::accent_dim(), rgb(0x7dd3fc), t::fg2()),
+            Some(Level::Info) => ("INFO", t::accent_dim(), t::accent(), t::fg2()),
             Some(Level::Debug) => ("DEBUG", t::white_a(0x0d), t::fg3(), t::fg2()),
             None => ("LOG", t::white_a(0x0d), t::fg3(), t::fg2()),
         };
         let pod = self.pod_name(l.pod).to_string();
         let ranges = self.query.ranges(&l.text);
-        let mark = HighlightStyle { color: Some(rgb(0x000000).into()), background_color: Some(rgba(0xfacc15cc).into()), ..Default::default() };
+        let mark = HighlightStyle { color: Some(t::inverse().into()), background_color: Some(t::accent().into()), ..Default::default() };
         let text = StyledText::new(l.text.clone()).with_highlights(ranges.into_iter().map(|r| (r, mark)));
         let multi = self.line_pods.len() > 1;
         let ts = format_ts(l.ts, true);
