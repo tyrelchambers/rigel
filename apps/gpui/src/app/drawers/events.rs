@@ -86,7 +86,7 @@ impl RigelApp {
                                     .when(e.warning, |d| d.child(ui::status_chip("Warning", tone.color(), false))),
                             ),
                     )
-                    .child(icon_button("close", "x", 26., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                    .child(icon_button("close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                         this.select(None);
                         cx.notify();
                     }))),

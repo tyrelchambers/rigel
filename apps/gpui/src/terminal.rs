@@ -830,6 +830,7 @@ impl Render for Terminal {
             .flex()
             .flex_col()
             .flex_none()
+            .w_full()
             .h(px(self.height))
             .border_t_1()
             .border_color(t::border())

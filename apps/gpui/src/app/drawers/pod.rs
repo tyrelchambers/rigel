@@ -87,7 +87,8 @@ impl RigelApp {
         // Containers: a dot for each one's state, its image and restarts.
         let containers = raw["spec"]["containers"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         let statuses = raw["status"]["containerStatuses"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-        let kubelet = s.nodes.iter().find(|(k, _)| k.1 == p.node).and_then(|(_, n)| crate::pod_shell::kubelet_version(&n.raw).map(str::to_string));
+        // The API server's version, else the pod's node's kubelet (never newer than the server).
+        let kubelet = s.server_version.clone().or_else(|| s.nodes.iter().find(|(k, _)| k.1 == p.node).and_then(|(_, n)| crate::pod_shell::kubelet_version(&n.raw).map(str::to_string)));
         let blocked = crate::pod_shell::debug_blocked(raw, kubelet.as_deref());
         let mut list = div().flex().flex_col().gap(px(10.));
         for (ci, c) in containers.iter().enumerate() {

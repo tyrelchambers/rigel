@@ -479,7 +479,7 @@ impl Settings {
             .flex()
             .items_center()
             .gap(px(18.))
-            .child(div().size(px(72.)).rounded(px(18.)).flex().items_center().justify_center().bg(t::elevated()).border_1().border_color(t::border()).child(icon("rigel", 40., t::accent())))
+            .child(div().size(px(72.)).rounded(px(18.)).flex().items_center().justify_center().bg(t::elevated()).border_1().border_color(t::border()).child(icon("rigel", 40., t::fg())))
             .child(
                 div()
                     .flex()

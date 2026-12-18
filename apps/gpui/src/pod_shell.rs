@@ -151,8 +151,8 @@ pub fn kubelet_version(node: &Value) -> Option<&str> {
 }
 
 /// Why a debug container can't be added to this pod, if it can't. `kubelet`
-/// is the pod's node's kubelet version: ephemeral containers need 1.25 there
-/// (and the API server is never older than its kubelets).
+/// is the API server's version, or the pod's node's kubelet version when that
+/// isn't known yet: ephemeral containers need 1.25.
 pub fn debug_blocked(pod: &Value, kubelet: Option<&str>) -> Option<&'static str> {
     if pod["metadata"]["annotations"]["kubernetes.io/config.mirror"].is_string() {
         return Some("Static pods can't take a debug container.");
@@ -160,18 +160,12 @@ pub fn debug_blocked(pod: &Value, kubelet: Option<&str>) -> Option<&'static str>
     if matches!(pod["status"]["phase"].as_str(), Some("Succeeded" | "Failed")) {
         return Some("The pod has stopped.");
     }
-    if kubelet.and_then(minor).is_some_and(|m| m < 25) {
+    if kubelet.and_then(crate::api_removals::parse_release).is_some_and(|r| r < (1, 25)) {
         return Some("Debug containers need Kubernetes 1.25 or later.");
     }
     None
 }
 
-/// The minor version of "v1.34.2" or "v1.24.17+k3s1".
-fn minor(version: &str) -> Option<u32> {
-    let mut parts = version.trim_start_matches('v').split('.');
-    (parts.next()? == "1").then_some(())?;
-    parts.next()?.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
-}
 
 // ── the custom image saved in Settings ─────────────────────────────────────
 

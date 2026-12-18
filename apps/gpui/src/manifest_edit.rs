@@ -31,9 +31,41 @@ const CONTAINER_PATHS: [&[&str]; 3] = [
 
 /// The file to change and its whole new content, or the refusal sentence.
 pub fn plan(files: &Files, target: &Target, edit: &Value) -> Result<(String, String), String> {
+    let (fi, s, e) = locate(files, target)?;
+    let named = named(target);
+    let (path, content) = &files[fi];
+    let mut doc = Doc { lines: content.lines().map(String::from).collect(), start: s, end: e };
+    apply(&mut doc, edit, &named)?;
+    let mut out = doc.lines.join("\n");
+    if content.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok((path.clone(), out))
+}
+
+/// The file that defines `target` and that document's text, for reading it
+/// (Compare's Git copy). Refuses like `plan` when none or several match.
+pub fn find(files: &Files, target: &Target) -> Result<(String, String), String> {
+    let (fi, s, e) = locate(files, target)?;
+    let (path, content) = &files[fi];
+    Ok((path.clone(), content.lines().skip(s).take(e - s).collect::<Vec<_>>().join("\n")))
+}
+
+fn named(target: &Target) -> String {
+    format!("{} {} in namespace {}", target.kind, target.name, target.namespace)
+}
+
+/// (file index, doc start, doc end) of the one document defining `target`.
+fn locate(files: &Files, target: &Target) -> Result<(usize, usize, usize), String> {
     let mut unparsed: Vec<&str> = Vec::new();
     let mut hits: Vec<(usize, usize, usize)> = Vec::new(); // file, doc start, doc end
+    let mut any_manifest = false;
     for (fi, (path, content)) in files.iter().enumerate() {
+        // CI workflows and other non-Kubernetes YAML are neither targets nor templated manifests.
+        if path.starts_with(".github/") || !content.contains("kind:") {
+            continue;
+        }
+        any_manifest = true;
         if content.contains("{{") {
             unparsed.push(path);
             continue;
@@ -45,8 +77,11 @@ pub fn plan(files: &Files, target: &Target, edit: &Value) -> Result<(String, Str
             }
         }
     }
-    let named = format!("{} {} in namespace {}", target.kind, target.name, target.namespace);
+    let named = named(target);
     let searched = if target.dir == "." || target.dir.is_empty() { "in the repository".to_string() } else { format!("under {}", target.dir) };
+    if hits.is_empty() && !any_manifest {
+        return Err(format!("There are no Kubernetes manifests {searched}, so a pull request has nothing to change for {named}."));
+    }
     if hits.is_empty() {
         let templated = if unparsed.is_empty() {
             String::new()
@@ -62,15 +97,7 @@ pub fn plan(files: &Files, target: &Target, edit: &Value) -> Result<(String, Str
         let where_: Vec<&str> = hits.iter().map(|h| files[h.0].0.as_str()).collect();
         return Err(format!("More than one manifest defines {named} ({}), so Rigel will not guess which one to change.", where_.join(", ")));
     }
-    let (fi, s, e) = hits[0];
-    let (path, content) = &files[fi];
-    let mut doc = Doc { lines: content.lines().map(String::from).collect(), start: s, end: e };
-    apply(&mut doc, edit, &named)?;
-    let mut out = doc.lines.join("\n");
-    if content.ends_with('\n') {
-        out.push('\n');
-    }
-    Ok((path.clone(), out))
+    Ok(hits[0])
 }
 
 // ── reading ─────────────────────────────────────────────────────────────────
@@ -423,6 +450,7 @@ fn apply(doc: &mut Doc, edit: &Value, named: &str) -> Result<(), String> {
         "setImage" => image(doc, edit, named),
         "scale" => replicas(doc, &edit["replicas"], named),
         "setResources" => resources(doc, edit, named),
+        "apiVersion" => api_version(doc, &edit["to"], named),
         other => Err(format!("Unknown manifest edit \"{other}\".")),
     }
 }
@@ -546,6 +574,17 @@ fn replicas(doc: &mut Doc, v: &Value, named: &str) -> Result<(), String> {
     doc.set(root, &["spec", "replicas"], &r.to_string())
 }
 
+/// Move the document to another apiVersion (for an API a Kubernetes release
+/// stops serving). Only the apiVersion line changes.
+fn api_version(doc: &mut Doc, v: &Value, named: &str) -> Result<(), String> {
+    let Some(to) = v.as_str().filter(|s| !s.is_empty()) else { return Err("An apiVersion edit needs the version to move to.".into()) };
+    let root = doc.root();
+    if doc.get(&["apiVersion"]).as_deref() == Some(to) {
+        return Err(format!("The {named} already uses {to}, so there is nothing to change."));
+    }
+    doc.set(root, &["apiVersion"], &quote(to))
+}
+
 /// Every .yaml/.yml file under `base/dir`, as (path relative to base, content).
 pub fn read_tree(base: &std::path::Path, dir: &str) -> Vec<(String, String)> {
     fn walk(base: &std::path::Path, at: &std::path::Path, out: &mut Vec<(String, String)>) {
@@ -613,6 +652,9 @@ mod tests {
     fn other_ops() {
         let out = run(json!({"op":"setImage","container":"side","image":"busybox:1.36"})).unwrap();
         assert_eq!(changed(DEP, &out), vec!["        image: busybox:1.36"]);
+        let out = run(json!({"op":"apiVersion","to":"apps/v2"})).unwrap();
+        assert_eq!(changed(DEP, &out), vec!["apiVersion: apps/v2"]);
+        assert!(run(json!({"op":"apiVersion","to":"apps/v1"})).unwrap_err().contains("already uses apps/v1"));
         let out = run(json!({"op":"scale","replicas":3})).unwrap();
         assert_eq!(changed(DEP, &out), vec!["  replicas: 3"]);
         let out = run(json!({"op":"annotate","annotations":{"rigel.dev/cpu-margin":"30"}})).unwrap();

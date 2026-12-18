@@ -10,6 +10,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod actions;
+mod api_removals;
+mod checks;
 mod app;
 mod app_update;
 mod updater;
@@ -18,6 +20,9 @@ mod rigel_mark;
 mod forwards;
 mod platform;
 mod gitops;
+mod clean;
+mod compare;
+mod diff;
 mod gitops_page;
 mod assistant;
 mod assistant_model;

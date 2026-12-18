@@ -70,6 +70,8 @@ pub enum Update {
     LogLines(u64, Vec<String>),
     Status(Kind, String),
     Context(String),
+    /// The API server's gitVersion ("v1.31.4+k3s1").
+    ServerVersion(String),
 }
 
 pub type Tx = UnboundedSender<Update>;
@@ -144,6 +146,7 @@ impl Source {
         if self.demo {
             let n = self.demo_pods;
             let _ = tx.unbounded_send(Update::Context("demo".into()));
+            let _ = tx.unbounded_send(Update::ServerVersion(demo::SERVER_VERSION.into()));
             thread::spawn(move || demo::run(n, tx));
             return;
         }
@@ -199,6 +202,14 @@ impl Source {
             let wanted: Vec<Kind> = me.inner.wanted.lock().unwrap().iter().copied().collect();
             for k in CORE_KINDS.into_iter().chain(wanted) {
                 me.watch(k);
+            }
+            {
+                let (client, feed) = (client.clone(), feed.clone());
+                me.spawn(async move {
+                    if let Ok(v) = client.apiserver_version().await {
+                        feed.send(Update::ServerVersion(v.git_version));
+                    }
+                });
             }
             me.spawn(metrics_loop(client, feed));
         });
@@ -461,6 +472,41 @@ async fn metrics_loop(client: Client, feed: Feed) {
 mod demo {
     use super::*;
 
+    /// The demo cluster's API server. One minor before the last release that
+    /// removed APIs, so the Checks tab has an upgrade to show.
+    pub const SERVER_VERSION: &str = "v1.31.6";
+
+    /// Two Helm releases whose stored manifests use removed APIs: one gone
+    /// at the next minor, one already gone.
+    fn helm_fixtures() -> Vec<Obj> {
+        use base64::Engine;
+        use std::io::Write;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let release = |ns: &str, name: &str, rev: i64, chart: &str, version: &str, manifest: &str| {
+            let payload = json!({
+                "name": name, "namespace": ns, "version": rev,
+                "info": {"status": "deployed", "last_deployed": ts(86400 * 200), "description": "Upgrade complete"},
+                "chart": {"metadata": {"name": chart, "version": version, "appVersion": version}},
+                "manifest": manifest, "config": {}
+            });
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            gz.write_all(payload.to_string().as_bytes()).unwrap();
+            let inner = b64.encode(gz.finish().unwrap());
+            Obj::parse("secrets", json!({
+                "apiVersion": "v1", "kind": "Secret", "type": "helm.sh/release.v1",
+                "metadata": {"name": format!("sh.helm.release.v1.{name}.v{rev}"), "namespace": ns, "resourceVersion": "1",
+                             "creationTimestamp": ts(86400 * 200), "labels": {"owner": "helm", "name": name, "status": "deployed"}},
+                "data": {"release": b64.encode(inner)}
+            }))
+        };
+        vec![
+            release("platform", "api-priority", 3, "api-priority", "0.4.1",
+                "---\n# Source: api-priority/templates/flowschema.yaml\napiVersion: flowcontrol.apiserver.k8s.io/v1beta3\nkind: FlowSchema\nmetadata:\n  name: batch-jobs\nspec:\n  priorityLevelConfiguration:\n    name: workload-low\n---\n# Source: api-priority/templates/plc.yaml\napiVersion: flowcontrol.apiserver.k8s.io/v1beta3\nkind: PriorityLevelConfiguration\nmetadata:\n  name: workload-low\n"),
+            release("monitoring", "legacy-exporter", 7, "legacy-exporter", "1.2.0",
+                "---\n# Source: legacy-exporter/templates/pdb.yaml\napiVersion: policy/v1beta1\nkind: PodDisruptionBudget\nmetadata:\n  name: legacy-exporter\nspec:\n  minAvailable: 1\n---\n# Source: legacy-exporter/templates/deployment.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: legacy-exporter\n"),
+        ]
+    }
+
     const NAMESPACES: [&str; 10] = [
         "prod",
         "staging",
@@ -515,14 +561,16 @@ mod demo {
         broken: Option<&'static str>,
         hash: String,
         age: i64,
+        env: Value,
     }
 
     fn dep_json(d: &Dep) -> Value {
         json!({
-            "metadata": {"namespace": d.ns, "name": d.name, "creationTimestamp": ts(d.age), "generation": 3},
+            "metadata": {"namespace": d.ns, "name": d.name, "creationTimestamp": ts(d.age), "generation": 3,
+                         "uid": format!("uid-{}-{}", d.ns, d.name), "annotations": {"deployment.kubernetes.io/revision": "3"}},
             "spec": {"replicas": d.replicas, "paused": d.paused,
                      "selector": {"matchLabels": {"app": d.name}},
-                     "template": {"spec": {"containers": [{"name": d.name, "image": d.image}]}}},
+                     "template": {"spec": {"containers": [{"name": d.name, "image": d.image, "env": d.env}]}}},
             "status": {"readyReplicas": d.ready, "updatedReplicas": d.updated, "availableReplicas": d.ready,
                        "observedGeneration": 3,
                        "conditions": [{"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable",
@@ -546,12 +594,36 @@ mod demo {
             "metadata": {"namespace": d.ns, "name": format!("{}-{}-{:05x}", d.name, d.hash, i * 7919 % 0xfffff),
                          "creationTimestamp": ts(age), "labels": {"app": d.name},
                          "ownerReferences": [{"kind": "ReplicaSet", "name": format!("{}-{}", d.name, d.hash)}]},
-            "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image}]},
+            "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image, "env": d.env}]},
             "status": {"phase": if broken.is_some() {"Pending"} else {"Running"}, "podIP": format!("10.42.{}.{}", i / 250 % 250, i % 250),
                        "containerStatuses": [{"name": d.name, "ready": broken.is_none(), "restartCount": restarts,
                                               "state": state,
                                               "lastState": if broken == Some("CrashLoopBackOff") {json!({"terminated": {"reason": "OOMKilled"}})} else {json!({})}}]}
         })
+    }
+
+    /// Revisions 2 and 3 of prod/web-frontend, so Compare's "Previous
+    /// revision" has something to show: revision 2 ran the previous image
+    /// with debug logging.
+    fn replica_sets(deps: &[Dep]) -> Vec<Obj> {
+        let Some(d) = deps.iter().rev().find(|d| d.ns == "prod" && d.name == "web-frontend") else { return Vec::new() };
+        let rs = |rev: &str, hash: &str, container: Value| {
+            let name = format!("{}-{hash}", d.name);
+            Obj::Raw(
+                (d.ns.to_string(), name.clone()),
+                json!({
+                    "metadata": {"namespace": d.ns, "name": name, "creationTimestamp": ts(d.age),
+                                 "annotations": {"deployment.kubernetes.io/revision": rev},
+                                 "ownerReferences": [{"kind": "Deployment", "name": d.name, "uid": format!("uid-{}-{}", d.ns, d.name)}]},
+                    "spec": {"replicas": if rev == "3" { d.replicas } else { 0 },
+                             "template": {"metadata": {"labels": {"pod-template-hash": hash}}, "spec": {"containers": [container]}}}
+                }),
+            )
+        };
+        vec![
+            rs("3", &d.hash, json!({"name": d.name, "image": d.image})),
+            rs("2", "5f7d8c9b4", json!({"name": d.name, "image": "acme/web:v4.1.9", "env": [{"name": "LOG_LEVEL", "value": "debug"}]})),
+        ]
     }
 
     pub fn run(total_pods: usize, tx: Tx) {
@@ -575,7 +647,7 @@ mod demo {
                     "spec": {"unschedulable": i == 17, "podCIDR": format!("10.244.{i}.0/24"), "taints": taints},
                     "status": {"allocatable": {"cpu": cpu, "memory": mem},
                                "capacity": {"cpu": cpu, "memory": mem, "pods": if i < 3 { "110" } else { "250" }, "ephemeral-storage": "100Gi"},
-                               "nodeInfo": {"kubeletVersion": "v1.34.2", "osImage": "Talos (v1.11.0)", "kernelVersion": "6.12.45-talos",
+                               "nodeInfo": {"kubeletVersion": if i >= 22 { "v1.27.12" } else { SERVER_VERSION }, "osImage": "Talos (v1.11.0)", "kernelVersion": "6.12.45-talos",
                                             "containerRuntimeVersion": "containerd://2.1.4", "architecture": "amd64"},
                                "addresses": [{"type": "InternalIP", "address": format!("10.0.0.{}", 10 + i)}],
                                "conditions": [{"type": "Ready", "status": if i == 21 {"False"} else {"True"}},
@@ -601,6 +673,7 @@ mod demo {
                 rand::rng().random_range(0x6b8c9d000u64..0x6f8c9dfffu64)
             ),
             age,
+            env: json!([]),
         };
         let mut d = mk(
             "prod",
@@ -645,6 +718,10 @@ mod demo {
         d.ready = 0;
         d.updated = 0;
         deps.push(d);
+        // Points at a Service that doesn't exist (the env-var hostname check).
+        let mut d = mk("payments", "orders-api".into(), "acme/orders:v1.4.0", 2, 3 * 86400);
+        d.env = json!([{"name": "DATABASE_URL", "value": "postgres://orders@orders-db:5432/orders"}]);
+        deps.push(d);
         let mut placed: i64 = deps.iter().map(|d| d.replicas).sum();
         let mut n = 0;
         while (placed as usize) < total_pods {
@@ -671,6 +748,11 @@ mod demo {
             ));
             placed += replicas;
             n += 1;
+        }
+        // Compare: web-frontend in staging runs a release candidate ahead of prod.
+        if let Some(p) = deps.iter().rev().find(|d| d.ns == "prod" && d.name == "web-frontend") {
+            let staging = mk("staging", p.name.clone(), "acme/web:v4.3.0-rc.1", 2, 5 * 3600);
+            deps.push(staging);
         }
         let _ = tx.unbounded_send(Update::Snapshot(
             "deployments",
@@ -706,11 +788,26 @@ mod demo {
             }
         }
         let _ = tx.unbounded_send(Update::Snapshot("pods", pods));
+        let services = deps
+            .iter()
+            .map(|d| {
+                Obj::parse(
+                    "services",
+                    json!({"metadata": {"namespace": d.ns, "name": d.name, "creationTimestamp": ts(d.age)},
+                           "spec": {"type": "ClusterIP", "selector": {"app": d.name}, "ports": [{"name": "http", "port": 80, "targetPort": 8080}]}}),
+                )
+            })
+            .collect();
+        let _ = tx.unbounded_send(Update::Snapshot("services", services));
+        let _ = tx.unbounded_send(Update::Status("services", "live".into()));
+        let _ = tx.unbounded_send(Update::Snapshot("replicasets", replica_sets(&deps)));
         let mut events: Vec<Obj> = Vec::new();
         for k in 0..400 {
             events.push(Obj::Event(fake_event(&deps, k, rng.random_range(5..7200))));
         }
         let _ = tx.unbounded_send(Update::Snapshot("events", events));
+        let _ = tx.unbounded_send(Update::Snapshot("secrets", helm_fixtures()));
+        let _ = tx.unbounded_send(Update::Status("secrets", "live".into()));
         for k in CORE_KINDS {
             let _ = tx.unbounded_send(Update::Status(k, "live".into()));
         }
