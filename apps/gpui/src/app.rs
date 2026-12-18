@@ -89,6 +89,8 @@ pub struct RigelApp {
     ns: Option<String>,
     ns_open: bool,
     launcher_open: bool,
+    /// The Overview version chip's upgrade popover is open.
+    version_pop: bool,
     palette: Option<launcher::Palette>,
     pickers: launcher::Pickers,
     /// UI state saved across launches, and the copy last written.
@@ -336,6 +338,7 @@ impl RigelApp {
             ns: ui.namespace.clone(),
             ns_open: false,
             launcher_open: false,
+            version_pop: false,
             palette: None,
             pickers,
             ui_saved: ui.clone(),
@@ -1904,15 +1907,13 @@ impl RigelApp {
         for p in &pods {
             by_group[panels::pod_group(p)] += 1;
         }
-        // Room for the stat bar on one row; it wraps (StatBar's flex-wrap) below that.
-        let room = self.viewport_w - if self.chat_open { self.chat_w } else { 0. } - 120.;
-        let narrow = self.viewport_w > 0. && room < 860.;
         let stat = |id: &'static str, ic: &'static str, value: String, label: &'static str, extra: Option<AnyElement>, to: Panel| {
             div()
                 .id(id)
                 .flex()
-                .when(!narrow, |d| d.flex_1().justify_center())
-                .when(narrow, |d| d.flex_none())
+                .flex_grow(1.)
+                .flex_shrink_0()
+                .justify_center()
                 .items_center()
                 .gap(px(10.))
                 .h(px(36.))
@@ -1926,7 +1927,6 @@ impl RigelApp {
                     cx.notify();
                 }))
         };
-        let vsep = || div().flex_none().w(px(1.)).h(px(24.)).bg(t::border());
         let pod_dots = div()
             .flex()
             .gap(px(3.))
@@ -1934,11 +1934,15 @@ impl RigelApp {
             .child(dot(t::warn(), false).size(px(6.)).when(by_group[1] == 0, |d| d.bg(t::border_strong())))
             .child(dot(t::bad(), false).size(px(6.)).when(by_group[0] == 0, |d| d.bg(t::border_strong())))
             .into_any_element();
-        // StatBar: wraps rather than overflowing when the pane is narrow.
+        // StatBar: each stat keeps its natural width and the row wraps like
+        // flex-wrap when the pane is too narrow; no separators, since they would
+        // dangle at the end of a wrapped row.
         let strip = div()
             .flex()
-            .when(narrow, |d| d.flex_wrap().justify_between().gap(px(8.)).px(px(16.)))
-            .when(!narrow, |d| d.px(px(12.)))
+            .flex_wrap()
+            .gap_x(px(32.))
+            .gap_y(px(4.))
+            .px(px(20.))
             .items_center()
             .py(px(10.))
             .rounded(px(10.8))
@@ -1946,13 +1950,9 @@ impl RigelApp {
             .border_1()
             .border_color(t::border())
             .child(stat("s1", "layers", deps.to_string(), "Deployments", None, Panel::Deployments))
-            .child(vsep())
             .child(stat("s2", "box", pods.len().to_string(), "Pods", Some(pod_dots), Panel::Pods))
-            .child(vsep())
             .child(stat("s3", "server", format!("{ready_nodes}/{}", s.nodes.len()), "Nodes", None, Panel::Nodes))
-            .child(vsep())
             .child(stat("s4", "database", dbs.to_string(), "Databases", None, Panel::Databases))
-            .child(vsep())
             .child(stat("s5", "activity", s.events.len().to_string(), "Events", None, Panel::Events));
 
         // Nodes card: cluster capacity on one line, then one row per node.
@@ -2132,16 +2132,16 @@ impl RigelApp {
         bar
     }
 
-    /// The API server's version beside the Overview title. Amber with a count
-    /// when the upgrade check finds something at the chosen target; either
-    /// way it opens Issues → Checks.
+    /// The API server's version beside the Overview title, with the upgrade
+    /// target ("v1.31.6 → 1.32"). Clicking it opens a short list of what would
+    /// break on that upgrade, with a way into Issues → Checks.
     fn version_chip(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let raw = self.store.server_version.clone()?;
         let (ctx, demo) = (self.kube_context(), self.is_demo());
         let store = &self.store;
-        let (n, target) = self.pages.issues_page.update(cx, |p, cx| p.upgrade_summary(store, &ctx, demo, cx));
+        let (found, target) = self.pages.issues_page.update(cx, |p, cx| p.upgrade_summary(store, &ctx, demo, cx));
         let short = raw.split('+').next().unwrap_or(&raw).to_string();
-        let color = if n > 0 { t::warn() } else { t::fg2() };
+        let open = self.version_pop;
         let mut chip = div()
             .id("ov-version")
             .flex()
@@ -2149,22 +2149,80 @@ impl RigelApp {
             .gap(px(6.))
             .h(px(24.))
             .px(px(8.))
-            .rounded(px(5.))
+            .rounded(px(6.))
             .border_1()
-            .border_color(if n > 0 { t::warn() } else { t::border() })
-            .bg(t::sunken())
+            .border_color(t::border())
+            .bg(if open { t::selected() } else { t::sunken() })
+            .hover(|s| s.bg(t::hover()))
             .cursor_pointer()
-            .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(color).child(short));
-        if n > 0 {
+            .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(short.clone()));
+        if let Some(target) = target.clone() {
             chip = chip
-                .child(icon("triangle-alert", 11., t::warn()))
-                .child(sans(11.).font_weight(FontWeight::BOLD).text_color(t::warn()).child(format!("{n} before {}", target.unwrap_or_default())));
+                .child(icon("arrow-right", 11., t::fg3()))
+                .child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child(target));
         }
-        Some(chip.on_click(cx.listener(|this, _, _, cx| {
-            this.navigate(Panel::Issues);
-            this.pages.issues_page.update(cx, |p, cx| p.set_tab(crate::issues_page::Tab::Checks, cx));
+        let chip = chip.on_click(cx.listener(|this, _, _, cx| {
+            this.version_pop = !this.version_pop;
             cx.notify();
-        })))
+        }));
+        if !open {
+            return Some(div().id("ov-version-wrap").child(chip));
+        }
+        let to = target.unwrap_or_else(|| "the next release".into());
+        let summary = match found.len() {
+            0 => format!("Nothing found that would break when you upgrade to {to}."),
+            1 => format!("1 thing would break when you upgrade to {to}."),
+            n => format!("{n} things would break when you upgrade to {to}."),
+        };
+        let mut list = div().flex().flex_col().gap(px(8.));
+        for (title, subject) in found.iter().take(5) {
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(title.clone()))
+                    .child(mono(11.).text_color(t::fg2()).truncate().child(subject.clone())),
+            );
+        }
+        let more = found.len().saturating_sub(5);
+        let pop = ui::menu_box("ov-version-pop", 320.)
+            .w(px(340.))
+            .p(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.version_pop = false;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(format!("Kubernetes {short} → {to}")))
+                    .child(sans(12.5).text_color(t::fg2()).line_height(px(17.)).child(summary)),
+            )
+            .when(!found.is_empty(), |d| d.child(list))
+            .when(more > 0, |d| d.child(sans(12.).text_color(t::fg2()).child(format!("and {more} more"))))
+            .child(
+                div().flex().child(
+                    ui::button("ov-version-checks", Some("circle-check"), "Open Checks").on_click(cx.listener(|this, _, _, cx| {
+                        this.version_pop = false;
+                        this.navigate(Panel::Issues);
+                        this.pages.issues_page.update(cx, |p, cx| p.set_tab(crate::issues_page::Tab::Checks, cx));
+                        cx.notify();
+                    })),
+                ),
+            );
+        Some(
+            div().id("ov-version-wrap").relative().child(chip).child(
+                div().absolute().top(gpui::relative(1.)).left_0().child(
+                    gpui::deferred(gpui::anchored().anchor(gpui::Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(div().pt(px(6.)).child(pop))).with_priority(2),
+                ),
+            ),
+        )
     }
 
     fn action_button_owned(&self, id: impl Into<gpui::ElementId>, ic: &'static str, label: String, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {

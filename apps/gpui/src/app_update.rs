@@ -279,7 +279,7 @@ fn bar(w: Option<f32>, h: f32, pct: u8) -> gpui::Div {
 }
 
 /// --accent-soft
-const SOFT: u32 = 0x7dd3fc;
+const SOFT: u32 = 0xcad8ff;
 
 impl Render for UpdateChip {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

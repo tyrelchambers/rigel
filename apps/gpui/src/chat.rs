@@ -1269,7 +1269,7 @@ impl Render for ChatPane {
                             .bg(t::elevated())
                             .shadow(crate::theme::popover_shadow())
                             .cursor_pointer()
-                            .hover(|s| s.bg(gpui::rgb(0x232428)))
+                            .hover(|s| s.bg(t::selected()))
                             .child(icon("arrow-down", 16., t::fg()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.transcript.set_follow_mode(gpui::FollowMode::Tail);
@@ -1517,7 +1517,7 @@ impl ChatPane {
             let key = (msg_id.to_string(), i);
             let state = self.alert_saves.get(&key);
             let saved = matches!(state, Some(Ok(())));
-            let (color, bg, border) = if saved { (gpui::rgb(0x22c55e), gpui::rgba(0x22c55e26), gpui::rgba(0x22c55e66)) } else { (gpui::rgb(0x38bdf8), t::accent_dim(), crate::theme::accent_a(0x66)) };
+            let (color, bg, border) = if saved { (t::ok(), t::ok_a(0x26), t::ok_a(0x66)) } else { (t::accent(), t::accent_dim(), crate::theme::accent_a(0x66)) };
             let pending = self.alert_pending;
             let raw = a.raw.clone();
             let mut btn = sans(12.)
@@ -1794,7 +1794,7 @@ impl ChatPane {
         for (bi, (slug, href)) in badges.iter().enumerate() {
             let status = href.as_ref().and_then(|h| self.pr_status.get(h).copied().flatten());
             let (color, hover) = match status.map(|s| s.1) {
-                Some("open") => (gpui::rgb(0xf59e0b), gpui::rgb(0xf59e0b)),
+                Some("open") => (t::warn(), t::warn()),
                 Some("merged") => (crate::theme::violet(), crate::theme::violet()),
                 _ => (t::fg3(), t::fg()),
             };
@@ -2206,7 +2206,7 @@ impl ChatPane {
             .py(px(8.))
             .rounded(px(8.4))
             .cursor_pointer()
-            .text_color(if active { t::fg() } else { gpui::rgb(0xc9c9cf) })
+            .text_color(if active { t::fg() } else { t::fg2() })
             .when(active, |d| d.bg(with_alpha(t::accent(), 0x14)))
             .hover(|s| s.bg(t::hover()))
     }

@@ -880,7 +880,7 @@ impl AssistantPage {
         let (st_icon, st_color) = match e.outcome.as_str() {
             "success" | "skipped" => ("circle-check", t::ok()),
             "failure" => ("circle-alert", t::bad()),
-            _ => ("triangle-alert", gpui::rgb(0xe2b33e)),
+            _ => ("triangle-alert", crate::theme::warn_soft()),
         };
         let can_expand = m::can_expand(&e.detail, e.analysis.as_deref());
         let synopsis = e.analysis.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| e.detail.clone());
@@ -896,7 +896,7 @@ impl AssistantPage {
             let l = condition.to_lowercase();
             ["crash", "oom", "fatal", "panic", "backoff"].iter().any(|w| l.contains(w))
         };
-        let cond_color = if crash { gpui::rgb(0xff8a8a) } else { gpui::rgb(0xe2b33e) };
+        let cond_color = if crash { crate::theme::bad_soft() } else { crate::theme::warn_soft() };
         let silence_fp = e.fingerprint.clone();
         let silence_ns = ns.to_string();
         let row_id = id.clone();
@@ -1067,7 +1067,7 @@ impl AssistantPage {
                 };
                 let (bg, fg) = match kind {
                     "Deployment" | "Pod" => (t::accent().alpha(0.12), t::accent()),
-                    "ServiceAccount" | "ClusterRole" | "ClusterRoleBinding" => (crate::theme::violet().alpha(0.12), gpui::rgb(0xc084fc)),
+                    "ServiceAccount" | "ClusterRole" | "ClusterRoleBinding" => (crate::theme::white_a(0x14), crate::theme::fg2()),
                     "Secret" => (t::warn().alpha(0.12), t::warn()),
                     _ => (t::white_a(0x12), t::fg2()),
                 };

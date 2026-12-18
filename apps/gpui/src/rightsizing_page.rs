@@ -1380,6 +1380,7 @@ impl RightSizing {
                         ui::button_unhovered("rs-rm-go", None, gpui::SharedString::from(label))
                             .bg(t::bad())
                             .border_color(t::bad())
+                            .text_color(t::fg())
                             .hover(|s| s.bg(t::bad()).opacity(0.9))
                             .child(icon("trash-2", 13., t::fg()))
                             .flex_row_reverse()

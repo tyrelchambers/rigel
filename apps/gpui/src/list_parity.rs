@@ -238,9 +238,9 @@ pub fn meter_color(fraction: f64) -> Rgba {
     } else if fraction >= 0.7 {
         t::warn()
     } else {
-        // Usage under the warn line is a quantity, not a health state: accent,
-        // the same as the Overview's node table.
-        t::accent()
+        // Usage under the warn line is a quantity, not a health state: a
+        // neutral grey, so only amber and red stand out.
+        t::fg2()
     }
 }
 

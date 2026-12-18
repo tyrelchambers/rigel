@@ -267,7 +267,7 @@ fn source_meta(source: &str) -> (String, &'static str, Rgba) {
     match source {
         "compose-migration" => ("Compose migration".into(), "boxes", t::accent()),
         "catalog-install" => ("Catalog install".into(), "package", crate::theme::violet()),
-        "apply-yaml" => ("Apply YAML".into(), "file-code", gpui::rgb(0x2dd4bf)),
+        "apply-yaml" => ("Apply YAML".into(), "file-code", crate::theme::fg2()),
         "timeline-restore" => ("Restored from history".into(), "history", t::accent()),
         other => (other.to_string(), "layers", t::fg2()),
     }
@@ -301,7 +301,7 @@ pub struct RecentDeploys {
 impl EventEmitter<RecentEvent> for RecentDeploys {}
 
 const STALE: Duration = Duration::from_secs(30);
-const BORDER: u32 = 0x26272b;
+const BORDER: u32 = 0x2a2b30;
 
 impl RecentDeploys {
     pub fn new(_cx: &mut Context<Self>) -> Self {
@@ -536,6 +536,7 @@ impl RecentDeploys {
                         ui::button_unhovered("undo-go", None, format!("Delete {count} resources"))
                             .bg(t::bad())
                             .border_color(t::bad())
+                            .text_color(t::fg())
                             .hover(|s| s.bg(t::bad()).opacity(0.9))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let Some(b) = this.undo.take() else { return };

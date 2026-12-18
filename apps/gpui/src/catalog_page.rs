@@ -1354,7 +1354,7 @@ impl Catalog {
             .border_1()
             .border_color(t::border_strong())
             .cursor_pointer()
-            .hover(|s| s.border_color(gpui::rgb(0x45464c)))
+            .hover(|s| s.border_color(crate::theme::border_strong()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.detail = Some(open2.clone());
                 this.detail_node = None;

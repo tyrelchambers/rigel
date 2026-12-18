@@ -29,11 +29,11 @@ use serde_json::json;
 
 // ── rigel-dark (setup.ts) ───────────────────────────────────────────────────
 
-const BACKGROUND: &str = "#0b0c0e";
+const BACKGROUND: &str = "#0e0f11";
 const FOREGROUND: u32 = 0xe6e7eb;
 const LINE_NUMBER: u32 = 0x3a3b42;
 const ACTIVE_LINE: &str = "#15161a";
-const SELECTION: u32 = 0x38bdf833;
+const SELECTION: u32 = 0xcad8ff33;
 const INDENT_GUIDE: &str = "#1e1f24";
 /// Monaco's fontSize in YamlEditor.tsx.
 const FONT_SIZE: f32 = 13.;
@@ -92,7 +92,7 @@ fn rigel_highlight(base: &HighlightTheme) -> Arc<HighlightTheme> {
         ("editor.foreground", "#e6e7eb"),
         ("editor.active_line.background", ACTIVE_LINE),
         ("editor.line_number", "#3a3b42"),
-        ("editor.active_line_number", "#38bdf8"),
+        ("editor.active_line_number", "#cad8ff"),
         ("editor.invisible", INDENT_GUIDE),
     ] {
         style[k] = json!(c);
@@ -103,7 +103,7 @@ fn rigel_highlight(base: &HighlightTheme) -> Arc<HighlightTheme> {
         ("editor_foreground", "#e6e7eb"),
         ("editor_active_line", ACTIVE_LINE),
         ("editor_line_number", "#3a3b42"),
-        ("editor_active_line_number", "#38bdf8"),
+        ("editor_active_line_number", "#cad8ff"),
         ("editor_invisible", INDENT_GUIDE),
     ] {
         style[k] = json!(c);

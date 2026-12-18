@@ -288,11 +288,8 @@ impl ComposeMigrate {
         let dry_pending = matches!(self.dry_run, DryRun::Pending);
         let (ctx1, ctx2) = (context.clone(), context);
         let primary = |id: &'static str, icon_name: &'static str, label: &'static str, enabled: bool| {
-            ui::button_unhovered(id, Some(icon_name), label)
-                .bg(t::accent())
-                .border_color(t::accent())
-                .text_color(t::inverse())
-                .hover(|s| s.bg(t::accent()).opacity(0.9))
+            ui::primary_button(id, Some(icon_name), label)
+                .hover(|s| s.bg(t::primary_hover()))
                 .when(!enabled, |b| b.opacity(0.5).cursor_default())
         };
         let buttons = div()

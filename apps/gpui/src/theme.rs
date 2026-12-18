@@ -1,28 +1,54 @@
-//! Rigel design tokens (midnight palette), copied from apps/web/src/index.css,
-//! plus the two bundled typefaces the web app uses.
+//! Rigel design tokens: the graphite palette (design/rigel.pen, "Graphite ·
+//! Colour legend"), plus the two bundled typefaces.
+//!
+//! The UI is graphite: three backgrounds, two borders, three text greys.
+//! One hue, Rigel blue (the star's colour, #CAD8FF), marks the primary action,
+//! focus, links and selection; status colours appear only where they carry
+//! meaning. Third-party brand colours and syntax palettes are exempt.
 
 use gpui::{Rgba, rgb, rgba};
 
-pub fn surface() -> Rgba { rgb(0x121315) }
-pub fn elevated() -> Rgba { rgb(0x1b1c1f) }
-pub fn sunken() -> Rgba { rgb(0x0c0d0f) }
-pub fn fg() -> Rgba { rgb(0xffffff) }
+/// Wells, tracks, code, logs and the terminal.
+pub fn sunken() -> Rgba { rgb(0x0e0f11) }
+/// Page background.
+pub fn surface() -> Rgba { rgb(0x131416) }
+/// Cards, sidebar, drawers, menus and popovers.
+pub fn elevated() -> Rgba { rgb(0x1a1b1e) }
+/// Headings, names, values.
+pub fn fg() -> Rgba { rgb(0xf4f4f5) }
+/// Everything secondary: body copy, cells, labels, timestamps, icons.
 pub fn fg2() -> Rgba { rgb(0xa1a1aa) }
-pub fn fg3() -> Rgba { rgb(0x6b6b73) }
-pub fn fg_dim() -> Rgba { rgb(0x8c8c95) }
-pub fn inverse() -> Rgba { rgb(0x0a0a0a) }
-pub fn border() -> Rgba { rgb(0x26272b) }
-pub fn border_strong() -> Rgba { rgb(0x34353a) }
-pub fn accent() -> Rgba { rgb(0x38bdf8) }
-pub fn accent_dim() -> Rgba { rgba(0x38bdf826) }
-pub fn accent_faint() -> Rgba { rgba(0x38bdf81f) }
-pub fn accent_line() -> Rgba { rgba(0x38bdf84d) }
-pub fn ok() -> Rgba { rgb(0x10b981) }
+/// Legacy tier, now the same grey as [`fg2`]: hierarchy comes from size and weight.
+pub fn fg3() -> Rgba { fg2() }
+pub fn fg_dim() -> Rgba { fg2() }
+/// Placeholders and disabled controls only, never content.
+pub fn faint() -> Rgba { rgb(0x5a5a63) }
+/// Text and icons on a primary fill.
+pub fn inverse() -> Rgba { rgb(0x0b0c0e) }
+pub fn border() -> Rgba { rgb(0x2a2b30) }
+/// Inputs and emphasised edges.
+pub fn border_strong() -> Rgba { rgb(0x3f3f46) }
+/// Primary: Rigel blue. The one filled button per view, focus, links, selection.
+pub fn accent() -> Rgba { rgb(0xcad8ff) }
+pub fn primary() -> Rgba { accent() }
+pub fn primary_hover() -> Rgba { rgb(0xdce5ff) }
+pub fn accent_dim() -> Rgba { accent_a(0x1a) }
+pub fn accent_faint() -> Rgba { accent_a(0x14) }
+pub fn accent_line() -> Rgba { accent_a(0x59) }
+pub fn ok() -> Rgba { rgb(0x22c55e) }
 pub fn warn() -> Rgba { rgb(0xf59e0b) }
 pub fn bad() -> Rgba { rgb(0xef4444) }
-pub fn sudo() -> Rgba { rgb(0xe879f9) }
-pub fn white_a(a: u8) -> Rgba { rgba(0xffffff00 | a as u32) }
+/// Elevated privilege reads as a warning.
+pub fn sudo() -> Rgba { warn() }
+/// White overlays come in three steps: hover 4%, selected 8%, pressed 12%.
+/// Any alpha is snapped to the nearest step.
+pub fn white_a(a: u8) -> Rgba {
+    let step = match a { 0..=0x0b => 0x0a, 0x0c..=0x16 => 0x14, _ => 0x1f };
+    rgba(0xffffff00 | step)
+}
 pub fn hover() -> Rgba { rgba(0xffffff0a) }
+pub fn selected() -> Rgba { rgba(0xffffff14) }
+pub fn pressed() -> Rgba { rgba(0xffffff1f) }
 pub fn transparent() -> Rgba { rgba(0x00000000) }
 
 /// Manrope: UI text. Geist: names, values, numbers (the web app's `font-mono`).
@@ -41,25 +67,30 @@ pub const FONTS: [&[u8]; 9] = [
     include_bytes!("../assets/fonts/Geist-Bold.ttf"),
 ];
 
-// Tints and one-off shades that used to be inlined across the app.
-pub fn accent_a(a: u8) -> Rgba { rgba(0x38bdf800 | a as u32) }
-pub fn ok_a(a: u8) -> Rgba { rgba(0x10b98100 | a as u32) }
+// Tints of the primary and status colours.
+pub fn accent_a(a: u8) -> Rgba { rgba(0xcad8ff00 | a as u32) }
+pub fn ok_a(a: u8) -> Rgba { rgba(0x22c55e00 | a as u32) }
 pub fn warn_a(a: u8) -> Rgba { rgba(0xf59e0b00 | a as u32) }
 pub fn bad_a(a: u8) -> Rgba { rgba(0xef444400 | a as u32) }
 pub fn black_a(a: u8) -> Rgba { rgba(a as u32) }
+/// Dialog and sheet scrim.
+pub fn scrim() -> Rgba { black_a(0x8f) }
 /// A text field's fill: whatever it sits on, darkened a little, so fields read
 /// as recessed without the near-black of `sunken`.
 pub fn input_bg() -> Rgba { black_a(0x38) }
-/// red-400 / amber-400: error and warning text on dark tinted fills.
+/// Status text on dark fills.
+pub fn ok_soft() -> Rgba { rgb(0x4ade80) }
 pub fn bad_soft() -> Rgba { rgb(0xf87171) }
 pub fn warn_soft() -> Rgba { rgb(0xfbbf24) }
-/// Below sunken: terminal and log backgrounds.
-pub fn deep() -> Rgba { rgb(0x08080a) }
-/// zinc-900: menus and tooltips raised over the surface.
-pub fn raised() -> Rgba { rgb(0x18181b) }
-pub fn violet() -> Rgba { rgb(0xa855f7) }
-/// zinc-500: quiet link text.
-pub fn fg_muted() -> Rgba { rgb(0x71717a) }
+/// Terminal and log backgrounds (same as sunken).
+pub fn deep() -> Rgba { sunken() }
+/// Menus and tooltips (same as elevated; they lift with a border and shadow).
+pub fn raised() -> Rgba { elevated() }
+/// No purple in the palette: what used to be violet is secondary text.
+pub fn violet() -> Rgba { fg2() }
+pub fn fg_muted() -> Rgba { fg2() }
+/// Chart series and log-stream colours. Never for state, buttons or text.
+pub const SERIES: [u32; 6] = [0x7aa2f7, 0x5fc9a8, 0xe0a458, 0xc792ea, 0xe37f9b, 0x9ab86a];
 
 /// The drop shadow under everything that floats over the app (popovers,
 /// menus, dialogs, toasts): a wide soft shadow plus a tight one that lifts

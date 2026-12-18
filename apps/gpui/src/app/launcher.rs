@@ -417,12 +417,12 @@ impl RigelApp {
                             .flex_col()
                             .flex_1()
                             .min_w(px(0.))
-                            .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if on { t::inverse() } else { gpui::rgb(0xe4e4e7) }).truncate().child(e.title.clone()))
+                            .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if on { t::inverse() } else { t::fg() }).truncate().child(e.title.clone()))
                             .when(!e.subtitle.is_empty(), |d| {
-                                d.child(mono(10.).mt(px(1.)).text_color(if on { gpui::rgba(0x0a0a0aa6) } else { t::fg3() }).truncate().child(e.subtitle.clone()))
+                                d.child(mono(10.).mt(px(1.)).text_color(if on { t::inverse() } else { t::fg3() }).truncate().child(e.subtitle.clone()))
                             }),
                     )
-                    .child(mono(10.).flex_none().text_color(if on { gpui::rgba(0x0a0a0a99) } else { gpui::rgb(0x4b4b55) }).child(e.group.to_uppercase()))
+                    .child(mono(10.).flex_none().text_color(if on { t::inverse() } else { t::faint() }).child(e.group.to_uppercase()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_target(target.clone());
                         this.after_navigate(window, cx);
@@ -460,7 +460,7 @@ impl RigelApp {
                     .rounded(px(10.8))
                     .bg(t::elevated())
                     .border_1()
-                    .border_color(gpui::rgb(0x2a2a2e))
+                    .border_color(t::border())
                     .shadow(crate::theme::popover_shadow())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
@@ -472,7 +472,7 @@ impl RigelApp {
                             .px(px(14.))
                             .py(px(12.))
                             .border_b_1()
-                            .border_color(gpui::rgb(0x2a2a2e))
+                            .border_color(t::border())
                             .child(icon("search", 14., t::fg3()))
                             .child(div().flex_1().text_size(px(14.)).child(self.palette_input.clone()))
                             .child(mono(10.).text_color(t::fg3()).bg(t::sunken()).px(px(5.)).py(px(2.)).rounded(px(4.8)).child(crate::shortcuts::label(crate::shortcuts::Cmd::PaletteOpen))),

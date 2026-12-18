@@ -26,18 +26,18 @@ use crate::{
 /// The page asks for the confirm sheet (the Signal bridge deploy).
 pub type ChannelsEvent = crate::app::PageEvent;
 
-// The wizard's verbatim greys (MatrixWizardParts.tsx).
+// The wizard's greys, folded into the graphite text tiers.
 fn sub() -> Rgba {
-    rgb(0x8c8c95)
+    t::fg2()
 }
 fn label_c() -> Rgba {
-    rgb(0x9a9aa2)
+    t::fg2()
 }
 fn caption() -> Rgba {
-    rgb(0x6e6e77)
+    t::fg2()
 }
 fn step_txt() -> Rgba {
-    rgb(0xc9c9cf)
+    t::fg()
 }
 fn hairline() -> Rgba {
     t::white_a(0x12)
@@ -1068,7 +1068,7 @@ impl ChannelsPage {
                     .px(px(12.))
                     .py(px(10.))
                     .child(icon("terminal", 13., caption()).mt(px(2.)))
-                    .child(mono(11.).flex_1().min_w(px(0.)).text_color(rgb(0xb6b6be)).line_height(px(15.4)).child(info.detail.clone())),
+                    .child(mono(11.).flex_1().min_w(px(0.)).text_color(t::fg2()).line_height(px(15.4)).child(info.detail.clone())),
             );
         let footer = wiz_footer(
             back_btn("wiz-err-back", "Back", Some("chevron-left"), false).on_click(cx.listener(|this, _, _, cx| {
@@ -1102,7 +1102,7 @@ impl ChannelsPage {
                 .border_color(if selected { t::accent() } else { t::white_a(0x14) })
                 .when(selected, |d| d.border_2().p(px(15.)))
                 .when(disabled, |d| d.opacity(0.55))
-                .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(rgb(0x1e1e21))))
+                .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(t::hover())))
                 .child(div().size(px(40.)).flex_none().rounded(px(10.8)).flex().items_center().justify_center().bg(tint).child(icon(ic, 20., fg)))
                 .child(
                     div()
@@ -1227,8 +1227,8 @@ impl ChannelsPage {
                             .flex_col()
                             .flex_1()
                             .gap(px(3.))
-                            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xf4c77a)).child("This server isn't yours"))
-                            .child(sans(12.).text_color(rgb(0xc9a56a)).line_height(px(17.4)).child("On a homeserver you don't run, your cluster chatter isn't private to you. Use your own or an in-cluster homeserver for sensitive clusters.")),
+                            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::warn_soft()).child("This server isn't yours"))
+                            .child(sans(12.).text_color(t::warn_soft()).line_height(px(17.4)).child("On a homeserver you don't run, your cluster chatter isn't private to you. Use your own or an in-cluster homeserver for sensitive clusters.")),
                     ),
             );
         }
@@ -1298,7 +1298,7 @@ impl ChannelsPage {
             .flex_col()
             .gap(px(4.))
             .rounded(px(10.8))
-            .bg(rgb(0x17181b))
+            .bg(t::elevated())
             .border_1()
             .border_color(hairline())
             .px(px(16.))
@@ -1363,7 +1363,7 @@ impl ChannelsPage {
             ("Bot", self.bot_handle()),
             ("Allowed senders", if senders.is_empty() { "@you:example.com".into() } else { senders }),
         ];
-        let mut table = div().flex().flex_col().rounded(px(10.8)).bg(rgb(0x17181b)).border_1().border_color(hairline()).px(px(16.)).py(px(4.));
+        let mut table = div().flex().flex_col().rounded(px(10.8)).bg(t::elevated()).border_1().border_color(hairline()).px(px(16.)).py(px(4.));
         for (i, (k, v)) in rows.into_iter().enumerate() {
             if i > 0 {
                 table = table.child(div().h(px(1.)).bg(t::white_a(0x0d)));
@@ -1378,7 +1378,7 @@ impl ChannelsPage {
                 .gap(px(16.))
                 .py(px(12.))
                 .child(div().flex().flex_col().gap(px(2.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child("Channel")).child(sans(11.).text_color(sub()).child("Enabled and listening")))
-                .child(div().w(px(40.)).h(px(24.)).p(px(3.)).rounded_full().flex().justify_end().bg(t::ok()).child(div().size(px(18.)).rounded_full().bg(rgb(0xffffff)))),
+                .child(div().w(px(40.)).h(px(24.)).p(px(3.)).rounded_full().flex().justify_end().bg(t::ok()).child(div().size(px(18.)).rounded_full().bg(t::fg()))),
         );
         let body = wiz_body(16.)
             .child(sans(12.).text_color(sub()).line_height(px(18.)).child("Rigel is reachable over Matrix. Message the bot from Element any time to query or act on your cluster."))
@@ -1475,7 +1475,7 @@ fn switch(on: bool, disabled: bool) -> gpui::Div {
         .when(on, |d| d.justify_end())
         .bg(if on { t::accent() } else { t::white_a(0x26) })
         .when(disabled, |d| d.opacity(0.5))
-        .child(div().size(px(16.)).rounded_full().bg(rgb(0xffffff)))
+        .child(div().size(px(16.)).rounded_full().bg(t::fg()))
 }
 
 fn button_base(id: impl Into<gpui::ElementId>, disabled: bool) -> gpui::Stateful<gpui::Div> {
@@ -1653,7 +1653,7 @@ fn back_btn(id: &'static str, label: &str, ic: Option<&'static str>, disabled: b
 }
 
 fn primary_btn(id: &'static str, label: &str, ic: &'static str, disabled: bool, busy: bool) -> gpui::Stateful<gpui::Div> {
-    let dark = rgb(0x0a0a0a);
+    let dark = t::inverse();
     sans(14.)
         .id(id)
         .flex()
@@ -1683,7 +1683,7 @@ fn tracker_row(state: Track, title: &str, sub_text: &str, right: Option<AnyEleme
     let glyph = match state {
         Track::Active => spinner(18., t::accent()),
         Track::Done => icon("circle-check", 18., t::ok()).into_any_element(),
-        Track::Pending => icon("circle", 18., rgb(0x48484f)).into_any_element(),
+        Track::Pending => icon("circle", 18., t::faint()).into_any_element(),
     };
     div()
         .flex()

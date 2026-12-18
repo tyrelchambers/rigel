@@ -726,10 +726,8 @@ impl FilesSheet {
         }
         if p.editing {
             buttons = buttons.child(
-                ui::button("pf-save", Some("upload"), "Save…")
-                    .bg(t::accent())
-                    .border_color(t::accent())
-                    .text_color(t::inverse())
+                ui::primary_button("pf-save", Some("upload"), "Save…")
+                    .hover(|s| s.bg(t::primary_hover()))
                     .when(!changed, |d| d.opacity(0.5))
                     .when(changed, |d| d.on_click(cx.listener(|this, _, _, cx| this.save_preview(cx)))),
             );

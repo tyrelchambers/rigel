@@ -156,7 +156,7 @@ impl RigelApp {
                     .min_w(px(0.))
                     .truncate()
                     .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                    .text_color(if active { t::fg() } else { rgb_hex(0xd4d4d8) })
+                    .text_color(if active { t::fg() } else { t::fg2() })
                     .child(p.title()),
             )
             .child(pin)
@@ -285,7 +285,7 @@ impl RigelApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover()))
                     .child(icon(group_icon(title), 15., if holds_active && !open { t::accent() } else { t::fg3() }))
-                    .child(sans(13.).flex_1().min_w(px(0.)).truncate().font_weight(FontWeight::MEDIUM).text_color(rgb_hex(0xd4d4d8)).child(title))
+                    .child(sans(13.).flex_1().min_w(px(0.)).truncate().font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(title))
                     .when(!open && n > 0, |d| d.child(badge(n, crit)))
                     .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3()))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -554,7 +554,7 @@ impl RigelApp {
                     .when(active, |d| d.bg(t::accent_a(0x1a)))
                     .when(!active, |d| d.hover(|s| s.bg(t::hover())))
                     .child(icon(p.info().icon, 14., if active { t::accent() } else { t::fg3() }))
-                    .child(sans(12.5).flex_1().truncate().font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if active { t::fg() } else { rgb_hex(0xd4d4d8) }).child(p.title()))
+                    .child(sans(12.5).flex_1().truncate().font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if active { t::fg() } else { t::fg2() }).child(p.title()))
                     .children(badges.get(&p).map(|(n, c)| badge(*n, *c)))
                     .on_click(cx.listener(move |this, _, window, cx| this.nav_to(p, window, cx))),
             );
@@ -686,7 +686,7 @@ impl RigelApp {
                         .flex()
                         .flex_col()
                         .gap(px(1.))
-                        .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(rgb_hex(0xd4d4d8)).child(label))
+                        .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(label))
                         .child(sans(11.).text_color(t::fg3()).child(sub)),
                 )
         };
@@ -802,9 +802,6 @@ fn cluster_tile(asset: &'static str, size: f32, status: Option<Rgba>) -> Div {
         .children(status.map(|c| div().absolute().right(px(-2.)).bottom(px(-2.)).size(px(10.)).rounded_full().bg(c).border_2().border_color(t::sunken())))
 }
 
-fn rgb_hex(v: u32) -> Rgba {
-    gpui::rgb(v)
-}
 
 fn eid(prefix: &str, name: &str) -> gpui::ElementId {
     gpui::ElementId::Name(format!("{prefix}-{name}").into())

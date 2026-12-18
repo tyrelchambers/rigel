@@ -442,7 +442,7 @@ impl Plugins {
             .bg(t::elevated())
             .border_1()
             .border_color(t::border_strong())
-            .hover(|s| s.border_color(gpui::rgb(0x45464c)))
+            .hover(|s| s.border_color(crate::theme::border_strong()))
             .child(
                 div()
                     .flex()
