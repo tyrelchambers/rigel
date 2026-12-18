@@ -864,9 +864,19 @@ impl ChatPane {
                     cx.notify();
                 });
                 if alive.is_err() {
-                    break;
+                    return;
                 }
             }
+            // The channel closed without Done or Error: the agent's thread died
+            // (a panic). Say so instead of spinning forever.
+            let _ = this.update(cx, |pane, cx| {
+                if pane.turn.is_some() && pane.generation == generation {
+                    pane.apply(AgentEvent::Error("The assistant stopped unexpectedly before replying. Send your message again.".into()));
+                    pane.turn = None;
+                    pane.after_turn(true, cx);
+                    cx.notify();
+                }
+            });
         })
         .detach();
         cx.notify();
