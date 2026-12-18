@@ -994,15 +994,17 @@ impl IssuesPage {
     /// cluster's chosen target, and that target.
     /// The upgrade findings at the cluster's chosen target (title, subject),
     /// and that target's release.
-    pub fn upgrade_summary(&mut self, store: &Store, context: &str, demo: bool, cx: &mut Context<Self>) -> (Vec<(String, String)>, Option<String>) {
+    pub fn upgrade_summary(&mut self, store: &Store, context: &str, demo: bool, cx: &mut Context<Self>) -> (Vec<(String, String, usize)>, Option<String>) {
         self.ensure_mutes(context, demo, cx);
         let now = Utc::now();
         let found = self
             .checks(store, context)
             .into_iter()
             .filter(|i| i.category == "upgrade" && !issues::is_muted(&self.check_mutes, &i.fingerprint, now))
-            .map(|i| (i.title, i.subject.label()))
-            .collect();
+            .map(|i| (i.title, i.subject.label(), i.severity))
+            .collect::<Vec<_>>();
+        let mut found = found;
+        found.sort_by_key(|f| f.2);
         let target = store.server_version.as_deref().and_then(crate::api_removals::parse_release).map(|s| crate::api_removals::label(self.target(context).release(s)));
         (found, target)
     }

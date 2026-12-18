@@ -2175,57 +2175,32 @@ impl RigelApp {
         if !open {
             return Some(div().id("ov-version-wrap").child(chip));
         }
-        let to = target.unwrap_or_else(|| "the next release".into());
-        let summary = match found.len() {
-            0 => format!("Nothing found that would break when you upgrade to {to}."),
-            1 => format!("1 thing would break when you upgrade to {to}."),
-            n => format!("{n} things would break when you upgrade to {to}."),
-        };
-        let mut list = div().flex().flex_col().gap(px(8.));
-        for (title, subject) in found.iter().take(5) {
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(title.clone()))
-                    .child(mono(11.).text_color(t::fg2()).truncate().child(subject.clone())),
-            );
-        }
-        let more = found.len().saturating_sub(5);
-        let changes = self.changelog_section(&to, cx);
-        let pop = ui::menu_box("ov-version-pop", 320.)
-            .w(px(360.))
-            .max_h(px(640.))
-            .p(px(14.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
+        let to = target.unwrap_or_else(|| "next".into());
+        let pop = ui::menu_box("ov-version-pop", 380.)
+            .w(px(392.))
+            .max_h(px(680.))
+            .p(px(0.))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.version_pop = false;
                 cx.notify();
             }))
             .child(
+                // Header: the upgrade in one line, versions in mono.
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(format!("Kubernetes {short} → {to}")))
-                    .child(sans(12.5).text_color(t::fg2()).line_height(px(17.)).child(summary)),
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(16.))
+                    .pt(px(14.))
+                    .pb(px(12.))
+                    .child(sans(14.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(format!("Upgrade to {to}")))
+                    .child(div().flex_1())
+                    .child(mono(11.5).text_color(t::fg2()).child(short.clone()))
+                    .child(icon("arrow-right", 12., t::fg2()))
+                    .child(mono(11.5).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child(to.clone())),
             )
-            .when(!found.is_empty(), |d| d.child(list))
-            .when(more > 0, |d| d.child(sans(12.).text_color(t::fg2()).child(format!("and {more} more"))))
-            .child(
-                div().flex().child(
-                    ui::button("ov-version-checks", Some("circle-check"), "Open Checks").on_click(cx.listener(|this, _, _, cx| {
-                        this.version_pop = false;
-                        this.navigate(Panel::Issues);
-                        this.pages.issues_page.update(cx, |p, cx| p.set_tab(crate::issues_page::Tab::Checks, cx));
-                        cx.notify();
-                    })),
-                ),
-            )
-            .children(changes);
+            .child(self.upgrade_blockers(&found, cx))
+            .children(self.changelog_section(&to, cx));
         Some(
             div().id("ov-version-wrap").relative().child(chip).child(
                 div().absolute().top(gpui::relative(1.)).left_0().child(
@@ -2252,59 +2227,153 @@ impl RigelApp {
         .detach();
     }
 
-    /// "What changes in 1.32": urgent notes (or the first deprecations), the
-    /// change counts, and a link to the full upstream changelog.
+    /// "Before you upgrade": the top three findings at the target, each on
+    /// its own row in a sunken well, and a link to the full list in Checks.
+    fn upgrade_blockers(&self, found: &[(String, String, usize)], cx: &mut Context<Self>) -> gpui::Div {
+        let n = found.len();
+        let (ic, color, head) = match n {
+            0 => ("circle-check", t::ok(), "Nothing blocks this upgrade".to_string()),
+            1 => ("triangle-alert", t::warn(), "1 issue to fix first".to_string()),
+            n => ("triangle-alert", t::warn(), format!("{n} issues to fix first")),
+        };
+        let mut well = div().flex().flex_col().rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border());
+        for (i, (title, subject, sev)) in found.iter().take(3).enumerate() {
+            let c = match sev { 0 => t::bad(), 1 => t::warn(), _ => t::fg2() };
+            well = well.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(12.))
+                    .py(px(9.))
+                    .when(i > 0, |d| d.border_t_1().border_color(t::border()))
+                    .child(div().flex_none().size(px(7.)).rounded_full().bg(c))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(t::fg()).truncate().child(title.clone()))
+                            .child(mono(11.).text_color(t::fg2()).truncate().child(subject.clone())),
+                    ),
+            );
+        }
+        let link = |label: String| {
+            div()
+                .id("ov-version-checks")
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .cursor_pointer()
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child(label))
+                .child(icon("arrow-right", 12., t::accent()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.version_pop = false;
+                    this.navigate(Panel::Issues);
+                    this.pages.issues_page.update(cx, |p, cx| p.set_tab(crate::issues_page::Tab::Checks, cx));
+                    cx.notify();
+                }))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .px(px(16.))
+            .pb(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon(ic, 14., color))
+                    .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(head))
+                    .child(div().flex_1())
+                    .child(link(if n > 3 { format!("All {n} in Checks") } else { "Open Checks".into() })),
+            )
+            .when(n > 0, |d| d.child(well))
+    }
+
+    /// "What's new in 1.32": a tinted band with the release's change counts
+    /// as three figures, its urgent notes (or first deprecations), and a link
+    /// to the full upstream changelog.
     fn changelog_section(&self, minor: &str, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let state = self.changelogs.get(minor)?;
         let url = crate::k8s_changelog::url(minor);
         let mut sec = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .pt(px(12.))
+            .gap(px(12.))
+            .px(px(16.))
+            .py(px(14.))
+            .bg(t::accent_a(0x0d))
             .border_t_1()
-            .border_color(t::border())
-            .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(format!("What changes in {minor}")));
+            .border_color(t::accent_a(0x33))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon("tag", 14., t::accent()))
+                    .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(format!("What's new in {minor}"))),
+            );
         let note = |s: String| sans(12.).text_color(t::fg2()).line_height(px(17.)).child(s);
         match state {
-            None => sec = sec.child(note("Loading the release notes…".into())),
+            None => sec = sec.child(div().flex().items_center().gap(px(8.)).child(icon("loader-circle", 13., t::fg2())).child(note("Reading the release notes…".into()))),
             Some(Err(e)) => sec = sec.child(note(e.clone())),
             Some(Ok(s)) => {
-                let (head, items) = if s.urgent.is_empty() {
-                    ("No urgent upgrade notes. Deprecations:", &s.deprecations)
-                } else {
-                    ("Urgent upgrade notes:", &s.urgent)
+                let figure = |value: usize, label: &'static str| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .gap(px(2.))
+                        .px(px(12.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .bg(t::elevated())
+                        .border_1()
+                        .border_color(t::border())
+                        .child(mono(18.).font_weight(FontWeight::BOLD).text_color(t::fg()).child(value.to_string()))
+                        .child(sans(11.5).text_color(t::fg2()).child(label))
                 };
-                sec = sec.child(note(format!(
-                    "{} deprecations, {} API changes and {} new features.",
-                    s.deprecations.len(),
-                    s.api_changes,
-                    s.features
-                )));
+                sec = sec.child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(figure(s.deprecations.len(), "Deprecations"))
+                        .child(figure(s.api_changes, "API changes"))
+                        .child(figure(s.features, "Features")),
+                );
+                let (head, items, c) = if s.urgent.is_empty() {
+                    ("Deprecated in this release", &s.deprecations, t::fg2())
+                } else {
+                    ("Read before upgrading", &s.urgent, t::warn())
+                };
+                if s.urgent.is_empty() {
+                    sec = sec.child(div().flex().items_center().gap(px(6.)).child(icon("circle-check", 13., t::ok())).child(note("No urgent upgrade notes".into())));
+                }
                 if !items.is_empty() {
-                    sec = sec.child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(head));
-                    for it in items.iter().take(3) {
-                        sec = sec.child(
+                    let mut list = div().flex().flex_col().gap(px(8.)).child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(head));
+                    for it in items.iter().take(2) {
+                        list = list.child(
                             div()
                                 .flex()
-                                .gap(px(8.))
-                                .child(div().flex_none().mt(px(7.)).size(px(4.)).rounded_full().bg(t::fg2()))
+                                .gap(px(10.))
+                                .child(div().flex_none().w(px(2.)).rounded(px(1.)).bg(c))
                                 .child(div().flex_1().min_w_0().child(note(it.clone()))),
                         );
                     }
+                    sec = sec.child(list);
                 }
             }
         }
         Some(sec.child(
-            div()
-                .id("ov-changelog-link")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .cursor_pointer()
-                .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child(format!("Full {minor} changelog")))
-                .child(icon("external-link", 12., t::accent()))
-                .on_click(move |_, _, cx| cx.open_url(&url)),
+            div().flex().child(
+                ui::button("ov-changelog-link", Some("external-link"), format!("Read the {minor} changelog"))
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            ),
         ))
     }
 
