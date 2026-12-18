@@ -24,8 +24,24 @@ impl RigelApp {
             return None;
         }
         let ctx = self.kube_context();
-        let rows = timeline::history(&ctx, kind, &key.0, &key.1);
         let open = self.open_sections.contains("history");
+        if timeline::is_hidden(kind, &key.0, &key.1) {
+            let (k, ns, name) = (kind.to_string(), key.0.clone(), key.1.clone());
+            let own = timeline::prefs().hidden.contains(&crate::timeline_store::state_key(kind, &key.0, &key.1));
+            let body = div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(sans(12.).text_color(t::fg3()).child(if own { "This object's changes are hidden, so they aren't recorded." } else { "This is Rigel's own bookkeeping, rewritten as the assistant works, so its changes aren't recorded." }))
+                .when(own, |d| {
+                    d.child(div().flex().child(ui::button("hist-unhide", Some("eye"), "Record its changes again").on_click(cx.listener(move |_, _, _, cx| {
+                        timeline::set_hidden(&k, &ns, &name, false);
+                        cx.notify();
+                    }))))
+                });
+            return Some(collapsible("history", "History", None, open, body, cx));
+        }
+        let rows = timeline::history(&ctx, kind, &key.0, &key.1);
         let mut body = div().flex().flex_col();
         if open {
             if rows.is_empty() {
@@ -40,6 +56,15 @@ impl RigelApp {
             let now = Utc::now();
             for (i, row) in rows.iter().take(MAX_ROWS).enumerate() {
                 body = body.child(self.history_row(&ctx, i, row, now, cx));
+            }
+            if !rows.is_empty() {
+                let (k, ns, name) = (kind.to_string(), key.0.clone(), key.1.clone());
+                body = body.child(
+                    div().flex().pt(px(8.)).child(ui::button("hist-hide", Some("eye-off"), "Hide this object's changes").on_click(cx.listener(move |_, _, _, cx| {
+                        timeline::set_hidden(&k, &ns, &name, true);
+                        cx.notify();
+                    }))),
+                );
             }
             if rows.len() > MAX_ROWS {
                 body = body.child(sans(11.).text_color(t::fg3()).pt(px(8.)).child(format!("{} older changes not shown", rows.len() - MAX_ROWS)));

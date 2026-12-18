@@ -549,6 +549,30 @@ impl Settings {
                 }))),
             )
             .child(div().flex().items_center().gap(px(12.)).child(row("Keep history for", "Older days are deleted at launch.")).child(div().flex_1()).child(retention))
+            .children((!p.hidden.is_empty()).then(|| {
+                let mut list = div().flex().flex_col().gap(px(6.));
+                for (i, key) in p.hidden.iter().enumerate() {
+                    let k = key.clone();
+                    let label = match crate::timeline_store::parse_state_key(key) {
+                        Some((kind, ns, name)) => {
+                            let kind = crate::kinds::KINDS.iter().find(|x| x.name == kind).map_or(kind, |x| x.kind);
+                            if ns.is_empty() { format!("{kind} {name}") } else { format!("{kind} {ns}/{name}") }
+                        }
+                        None => key.clone(),
+                    };
+                    list = list.child(
+                        div().flex().items_center().gap(px(10.)).child(mono(12.).text_color(t::fg2()).flex_1().min_w(px(0.)).truncate().child(label)).child(
+                            ui::button(gpui::ElementId::NamedInteger("tl-unhide".into(), i as u64), Some("eye"), "Show again").on_click(cx.listener(move |_, _, _, cx| {
+                                let mut p = crate::timeline::prefs();
+                                p.hidden.retain(|h| *h != k);
+                                crate::timeline::set_prefs(p);
+                                cx.notify();
+                            })),
+                        ),
+                    );
+                }
+                div().flex().flex_col().gap(px(8.)).child(row("Hidden objects", "Their changes aren't recorded or shown.")).child(list)
+            }))
             .child(
                 div().flex().items_center().gap(px(12.)).child(row("Clear history", "Deletes this cluster's recorded changes.")).child(div().flex_1()).child(ui::button("tl-clear", Some("trash-2"), "Clear history").on_click(cx.listener(move |_, _, _, cx| {
                     crate::timeline::clear(&ctx);

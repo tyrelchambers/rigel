@@ -51,12 +51,39 @@ const RIGEL_WINDOW_MS: i64 = 2 * 60 * 1000;
 pub struct Prefs {
     pub enabled: bool,
     pub retention_days: u32,
+    /// Objects whose changes aren't recorded or shown ("kind/ns/name").
+    pub hidden: Vec<String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { enabled: true, retention_days: 7 }
+        Prefs { enabled: true, retention_days: 7, hidden: Vec::new() }
     }
+}
+
+/// The in-cluster assistant's own bookkeeping (its state and backups
+/// ConfigMaps): rewritten as it works, and not a change to the cluster.
+const BOOKKEEPING: [&str; 2] = ["assistant-state", "assistant-backups"];
+
+/// Whether an object's changes are left out: hidden by the user, or Rigel's
+/// own bookkeeping.
+pub fn is_hidden(kind: &str, ns: &str, name: &str) -> bool {
+    is_hidden_in(&shared().prefs.read().unwrap(), kind, ns, name)
+}
+
+pub fn is_hidden_in(p: &Prefs, kind: &str, ns: &str, name: &str) -> bool {
+    (kind == "configmaps" && BOOKKEEPING.contains(&name)) || p.hidden.iter().any(|k| parse_state_key(k) == Some((kind, ns, name)))
+}
+
+/// Stop (or start again) recording and showing an object's changes.
+pub fn set_hidden(kind: &str, ns: &str, name: &str, hide: bool) {
+    let mut p = prefs();
+    let key = state_key(kind, ns, name);
+    p.hidden.retain(|k| *k != key);
+    if hide {
+        p.hidden.push(key);
+    }
+    set_prefs(p);
 }
 
 const PREFS_FILE: &str = "gpui-timeline.json";
@@ -674,6 +701,9 @@ impl Recorder {
 
     #[allow(clippy::too_many_arguments)]
     fn record(&mut self, ctx: &str, kind: &str, op: Op, ns: &str, name: &str, before: Option<&Value>, after: Option<Value>, raw: Option<&Value>) {
+        if is_hidden(kind, ns, name) {
+            return;
+        }
         let has_version = self.cluster(ctx).last.contains_key(&(kind.to_string(), ns.to_string(), name.to_string()));
         // Changed while closed: diff against the newest stored version when
         // there is one, and drop the row if nothing really changed.
@@ -1006,6 +1036,21 @@ mod tests {
         let mut r2 = Recorder::new(r.root.clone());
         r2.snapshot(&ctx, "configmaps", vec![cm("two")]);
         assert_eq!(rows(&r2, &ctx).len(), before);
+    }
+
+    #[test]
+    fn bookkeeping_and_hidden_objects_arent_recorded() {
+        let (mut r, ctx) = recorder();
+        let cm = |name: &str, v: &str| json!({"metadata": {"name": name, "namespace": "a"}, "data": {"k": v}});
+        r.snapshot(&ctx, "configmaps", vec![cm("assistant-state", "1"), cm("app", "1")]);
+        r.apply(&ctx, "configmaps", cm("assistant-state", "2"));
+        r.apply(&ctx, "configmaps", cm("app", "2"));
+        let names: Vec<String> = rows(&r, &ctx).into_iter().map(|r| r.name).collect();
+        assert_eq!(names, vec!["app"]);
+        let p = Prefs { hidden: vec![state_key("configmaps", "a", "app")], ..Prefs::default() };
+        assert!(is_hidden_in(&p, "configmaps", "a", "app"));
+        assert!(!is_hidden_in(&p, "configmaps", "b", "app"));
+        assert!(is_hidden_in(&Prefs::default(), "configmaps", "rigel", "assistant-backups"));
     }
 
     #[test]

@@ -195,7 +195,7 @@ pub fn suspect_objects(store: &Store, subjects: &[ObjKey]) -> Vec<ObjKey> {
 pub fn suspects(rows: &[Row], objs: &[ObjKey], onset_ms: i64) -> Vec<Row> {
     let mut out: Vec<Row> = rows
         .iter()
-        .filter(|r| r.op.is_change() && !r.op.while_closed() && r.t >= onset_ms - SUSPECT_WINDOW_MS && r.t <= onset_ms + 60_000)
+        .filter(|r| r.op.is_change() && !r.op.while_closed() && r.t >= onset_ms - SUSPECT_WINDOW_MS && r.t <= onset_ms + 60_000 && !timeline::is_hidden(&r.kind, &r.ns, &r.name))
         .filter(|r| objs.iter().any(|(k, n, m)| *k == r.kind && *n == r.ns && *m == r.name))
         .cloned()
         .collect();
@@ -239,12 +239,35 @@ pub fn matches(row: &Row, f: Filter, store: &Store) -> bool {
     }
 }
 
+/// Every word must match one of the row's fields; a word starting with `-`
+/// must match none ("-assistant" hides the assistant's changes).
 pub fn search_ok(row: &Row, q: &str) -> bool {
-    q.is_empty()
-        || [row.name.as_str(), row.ns.as_str(), row.kind.as_str(), row.summary.as_str(), row.by.as_deref().unwrap_or(""), row.action.as_deref().unwrap_or("")]
-            .iter()
-            .any(|f| f.to_lowercase().contains(q))
+    let fields = [row.name.as_str(), row.ns.as_str(), row.kind.as_str(), row.summary.as_str(), row.by.as_deref().unwrap_or(""), row.action.as_deref().unwrap_or("")];
+    let hit = |w: &str| fields.iter().any(|f| f.to_lowercase().contains(w));
+    q.split_whitespace().all(|w| match w.strip_prefix('-') {
+        Some("") => true,
+        Some(not) => !hit(not),
+        None => hit(w),
+    })
 }
+
+/// Runs of rows that are the same kind of change to the same object by the
+/// same writer (a controller rewriting a ConfigMap all day): (start, len),
+/// rows newest first. A run shows as its newest row plus "N more like this".
+pub fn runs(rows: &[Row]) -> Vec<(usize, usize)> {
+    let same = |a: &Row, b: &Row| a.op == Op::Changed && b.op == Op::Changed && a.kind == b.kind && a.ns == b.ns && a.name == b.name && a.by == b.by && a.action.is_none() && b.action.is_none();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        match out.last_mut() {
+            Some((s, n)) if same(&rows[*s + *n - 1], r) => *n += 1,
+            _ => out.push((i, 1)),
+        }
+    }
+    out
+}
+
+/// Runs shorter than this show every row.
+const RUN_MIN: usize = 4;
 
 /// The parts of [start, end] that no coverage span covers.
 pub fn gaps(spans: &[(i64, i64)], start: i64, end: i64) -> Vec<(i64, i64)> {
@@ -283,6 +306,8 @@ pub struct TimelinePage {
     /// The expanded row, by (day, offset), and its diff.
     open: Option<(String, u64)>,
     diff: Option<((String, u64), HistoryDiff)>,
+    /// Runs of repeated changes shown in full, by their newest row.
+    runs_open: std::collections::HashSet<(String, u64)>,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -291,13 +316,13 @@ impl EventEmitter<TimelineEvent> for TimelinePage {}
 
 impl TimelinePage {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new("Search name, kind, change", cx));
+        let search = cx.new(|cx| TextInput::new("Search, or -word to hide", cx));
         let subs = vec![cx.subscribe(&search, |_: &mut Self, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Changed) {
                 cx.notify();
             }
         })];
-        TimelinePage { filter: Filter::All, range: 2, search, open: None, diff: None, scroll: ScrollHandle::new(), _subs: subs }
+        TimelinePage { filter: Filter::All, range: 2, search, open: None, diff: None, runs_open: Default::default(), scroll: ScrollHandle::new(), _subs: subs }
     }
 
     pub fn render_page(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
@@ -307,7 +332,13 @@ impl TimelinePage {
         let idx = timeline::index(&context);
         let (in_range, coverage, loaded): (Vec<Row>, Vec<(i64, i64)>, bool) = {
             let r = idx.read().unwrap();
-            let rows = r.rows.iter().filter(|row| row.t >= start && ns.as_ref().is_none_or(|n| &row.ns == n) && search_ok(row, &q)).cloned().collect();
+            let p = timeline::prefs();
+            let rows = r
+                .rows
+                .iter()
+                .filter(|row| row.t >= start && ns.as_ref().is_none_or(|n| &row.ns == n) && !timeline::is_hidden_in(&p, &row.kind, &row.ns, &row.name) && search_ok(row, &q))
+                .cloned()
+                .collect();
             (rows, r.coverage.clone(), r.loaded)
         };
         let count = |f: Filter| in_range.iter().filter(|r| matches(r, f, store)).count();
@@ -326,7 +357,8 @@ impl TimelinePage {
         for r in in_range.into_iter().filter(|r| matches(r, self.filter, store)) {
             groups.entry(group_of(store, &r)).or_default().push(r);
         }
-        let mut groups: Vec<((String, String, String), Vec<Row>)> = groups.into_iter().collect();
+        let hidden = timeline::prefs();
+        let mut groups: Vec<((String, String, String), Vec<Row>)> = groups.into_iter().filter(|((k, n, m), _)| !timeline::is_hidden_in(&hidden, k, n, m)).collect();
         for (_, rows) in &mut groups {
             rows.sort_by(|a, b| b.t.cmp(&a.t).then(b.offset.cmp(&a.offset)));
             // Recently deleted: each object once, at its latest deletion.
@@ -499,15 +531,62 @@ impl TimelinePage {
             .when(gone, |d| d.child(sans(11.).text_color(t::fg3()).child("gone")))
             .child(div().flex_1())
             .child(mono(11.).text_color(t::fg3()).child(rows.len().to_string()));
+        let (hk, hn, hm) = key.clone();
+        head = head.child(
+            ui::icon_button(SharedString::from(format!("tl-hide-{kind}-{ns}-{name}")), "eye-off", 24., t::fg3())
+                .tooltip(|_, cx| cx.new(|_| crate::ui::TextTip("Hide this object's changes. Settings can bring them back.".into())).into())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    timeline::set_hidden(&hk, &hn, &hm, true);
+                    cx.notify();
+                })),
+        );
         if let (Some((panel, id)), false) = (target.clone(), gone) {
             head = head.child(ui::icon_button(SharedString::from(format!("tl-open-{kind}-{ns}-{name}")), "arrow-right", 24., t::fg2()).on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(TimelineEvent::Open(panel, id.clone()));
             })));
         }
         let mut col = div().flex().flex_none().flex_col().rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border()).overflow_hidden().child(head);
-        for (i, row) in rows.iter().enumerate() {
-            let is_newest = newest.get(&(row.kind.clone(), row.ns.clone(), row.name.clone())) == Some(&(row.t, row.offset));
-            col = col.child(self.render_row(store, ctx, i, row, is_newest, cx));
+        let mut i = 0;
+        for (start, len) in runs(rows) {
+            let first = &rows[start];
+            let run_id = (first.day.clone(), first.offset);
+            let fold = len >= RUN_MIN && !self.runs_open.contains(&run_id);
+            for row in &rows[start..start + if fold { 1 } else { len }] {
+                let is_newest = newest.get(&(row.kind.clone(), row.ns.clone(), row.name.clone())) == Some(&(row.t, row.offset));
+                col = col.child(self.render_row(store, ctx, i, row, is_newest, cx));
+                i += 1;
+            }
+            if len >= RUN_MIN {
+                let oldest = rows[start + len - 1].t;
+                let label = if fold {
+                    format!("{} more changes like this{} since {}", len - 1, first.by.as_ref().map(|b| format!(" by {b}")).unwrap_or_default(), stamp(oldest))
+                } else {
+                    "Fold these repeats".to_string()
+                };
+                col = col.child(
+                    div()
+                        .id(SharedString::from(format!("tl-run-{}-{}", first.day, first.offset)))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(14.))
+                        .py(px(7.))
+                        .pl(px(37.))
+                        .border_t_1()
+                        .border_color(t::border())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t::hover()))
+                        .child(icon(if fold { "chevron-right" } else { "chevron-down" }, 12., t::fg3()))
+                        .child(sans(11.5).text_color(t::fg2()).child(label))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.runs_open.remove(&run_id) {
+                                this.runs_open.insert(run_id.clone());
+                            }
+                            cx.notify();
+                        })),
+                );
+                i += 1;
+            }
         }
         col.into_any_element()
     }
@@ -650,6 +729,29 @@ mod tests {
         for want in [("deployments", "web"), ("configmaps", "app-config"), ("secrets", "web-tls")] {
             assert!(got.iter().any(|(k, n, m)| k == want.0 && n == "apps" && m == want.1), "{want:?} in {got:?}");
         }
+    }
+
+    #[test]
+    fn search_words_and_exclusions() {
+        let mut r = row(0, Op::Changed, "configmaps", "app-config");
+        r.by = Some("rigel-assistant".into());
+        assert!(search_ok(&r, ""));
+        assert!(search_ok(&r, "app config"));
+        assert!(!search_ok(&r, "app -assistant"));
+        assert!(search_ok(&r, "-web"));
+        assert!(search_ok(&r, "-"));
+    }
+
+    #[test]
+    fn repeats_fold_into_runs() {
+        let mut rows: Vec<Row> = (0..5).map(|i| row(100 - i, Op::Changed, "configmaps", "state")).collect();
+        rows.push(row(10, Op::Changed, "configmaps", "other"));
+        rows.push(row(9, Op::Deleted, "configmaps", "state"));
+        rows.push(row(8, Op::Changed, "configmaps", "state"));
+        assert_eq!(runs(&rows), vec![(0, 5), (5, 1), (6, 1), (7, 1)]);
+        let mut by_rigel = rows[..2].to_vec();
+        by_rigel[1].action = Some("Scale".into());
+        assert_eq!(runs(&by_rigel), vec![(0, 1), (1, 1)]);
     }
 
     #[test]
