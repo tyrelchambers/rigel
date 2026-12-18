@@ -1591,7 +1591,7 @@ impl ChatPane {
                         })),
                 );
             }
-            list = list.child(row.child(div().flex_1().child(self.action_button(mi, ai, a, streaming, cx))));
+            list = list.child(row.child(div().flex_1().min_w_0().child(self.action_button(mi, ai, a, streaming, cx))));
         }
         if show_batch {
             let mini = |id: &'static str, label: String, disabled: bool| {
@@ -1662,6 +1662,7 @@ impl ChatPane {
             .flex()
             .items_center()
             .gap(px(6.))
+            .w_full()
             .px(px(10.))
             .py(px(7.))
             .rounded(px(4.8))
@@ -1672,9 +1673,9 @@ impl ChatPane {
             .font_weight(FontWeight::SEMIBOLD)
             .when(!streaming, |d| d.cursor_pointer().hover(move |s| s.bg(with_alpha(color, bg_hover))))
             .when(streaming, |d| d.opacity(0.5))
-            .child(icon(action_icon(&a.kind), 11., color))
-            .child(div().flex_1().child(a.label.clone()))
-            .child(div().opacity(0.6).child(icon("arrow-right", 9., color)))
+            .child(div().flex_none().child(icon(action_icon(&a.kind), 11., color)))
+            .child(div().flex_1().min_w_0().child(a.label.clone()))
+            .child(div().flex_none().opacity(0.6).child(icon("arrow-right", 9., color)))
             .on_click(cx.listener(move |_, _, _, cx| {
                 if !streaming {
                     cx.emit(ChatPaneEvent::RunAction(action.clone()));
@@ -2475,7 +2476,7 @@ fn question_row(id: (&'static str, usize), glyph: &'static str, glyph_opacity: f
         .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(crate::theme::accent_a(0x38))))
         .when(disabled && glyph == "circle", |d| d.opacity(0.5))
         .child(div().flex_none().opacity(glyph_opacity).child(icon(glyph, 10., t::accent())))
-        .child(div().flex_1().child(label.to_string()))
+        .child(div().flex_1().min_w_0().child(label.to_string()))
 }
 
 /// Every required field has a non-blank value.
