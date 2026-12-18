@@ -24,7 +24,7 @@ pub const LABEL_VALUE: &str = "apply-batch";
 pub const NAME_PREFIX: &str = "rigel-apply-";
 pub const DATA_KEY: &str = "batch.json";
 pub const DEFAULT_NAMESPACE: &str = "default";
-pub const SOURCES: [&str; 3] = ["compose-migration", "catalog-install", "apply-yaml"];
+pub const SOURCES: [&str; 4] = ["compose-migration", "catalog-install", "apply-yaml", "timeline-restore"];
 const WINDOW_SECS: i64 = 14 * 24 * 60 * 60;
 
 pub fn ledger_name(batch_id: &str) -> String {
@@ -268,6 +268,7 @@ fn source_meta(source: &str) -> (String, &'static str, Rgba) {
         "compose-migration" => ("Compose migration".into(), "boxes", t::accent()),
         "catalog-install" => ("Catalog install".into(), "package", crate::theme::violet()),
         "apply-yaml" => ("Apply YAML".into(), "file-code", gpui::rgb(0x2dd4bf)),
+        "timeline-restore" => ("Restored from history".into(), "history", t::accent()),
         other => (other.to_string(), "layers", t::fg2()),
     }
 }

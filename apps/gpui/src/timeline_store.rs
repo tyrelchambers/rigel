@@ -147,6 +147,7 @@ impl ClusterStore {
         ClusterStore { dir }
     }
 
+    #[cfg(test)]
     pub fn dir(&self) -> &Path {
         &self.dir
     }

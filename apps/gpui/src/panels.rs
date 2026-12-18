@@ -32,6 +32,7 @@ pub enum Panel {
     Access,
     Nodes,
     Events,
+    Timeline,
     Certificates,
     Connectivity,
     Orders,
@@ -59,7 +60,7 @@ pub struct PanelInfo {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 31] = [
+    pub const ALL: [Panel; 32] = [
         Panel::Overview,
         Panel::Issues,
         Panel::Assistant,
@@ -75,6 +76,7 @@ impl Panel {
         Panel::Access,
         Panel::Nodes,
         Panel::Events,
+        Panel::Timeline,
         Panel::Certificates,
         Panel::Connectivity,
         Panel::Orders,
@@ -111,6 +113,7 @@ impl Panel {
             Panel::Access => i("Access", "user-lock", "Cluster", "Search user, group, service account"),
             Panel::Nodes => i("Nodes", "server", "Cluster", "Search name, label, IP"),
             Panel::Events => i("Events", "activity", "Cluster", "Search reason, object, message"),
+            Panel::Timeline => i("Timeline", "history", "Cluster", ""),
             Panel::Certificates => i("Certificates", "shield-check", "Network", "Search name or domain"),
             Panel::Connectivity => i("Connectivity", "workflow", "Network", "Search host, service, pod"),
             Panel::Orders => i("Orders", "receipt", "Network", "Search name, certificate, state"),
@@ -135,7 +138,7 @@ impl Panel {
     }
 
     pub fn is_list(self) -> bool {
-        !matches!(self, Panel::Overview | Panel::Issues | Panel::Assistant | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::GitOps | Panel::Compose | Panel::RightSizing | Panel::Logs | Panel::Accounts | Panel::Settings | Panel::Access)
+        !matches!(self, Panel::Timeline | Panel::Overview | Panel::Issues | Panel::Assistant | Panel::Apps | Panel::Plugins | Panel::Apply | Panel::GitOps | Panel::Compose | Panel::RightSizing | Panel::Logs | Panel::Accounts | Panel::Settings | Panel::Access)
     }
 
     /// Kinds this page needs watched.
@@ -183,6 +186,7 @@ impl Panel {
             Panel::GitOps => &["configmaps", "secrets"],
             Panel::Plugins => crate::plugins_page::KINDS,
             Panel::Accounts => &["secrets"],
+            Panel::Timeline => &crate::timeline_page::KINDS,
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
             Panel::Assistant => &["configmaps", "secrets", "namespaces", "serviceaccounts", "clusterroles", "clusterrolebindings"],

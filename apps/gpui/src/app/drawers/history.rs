@@ -6,52 +6,12 @@
 use chrono::Utc;
 
 use super::*;
-use crate::diff::{self, Context as DiffContext};
 use crate::timeline;
-use crate::timeline_store::{Op, Row};
-
-/// An expanded row's diff and the manifest to restore it.
-pub struct HistoryDiff {
-    /// Unified diff text for `ui::diff_view`.
-    pub text: String,
-    /// The recorded object, for Compare with current.
-    pub obj: Option<serde_json::Value>,
-    /// None when the version can't be restored (a Secret, or no object kept).
-    pub restore: Option<String>,
-    /// The version before the change, to roll it back (not for Secrets).
-    pub rollback: Option<String>,
-    /// Why there's no diff ("No earlier version was recorded").
-    pub note: Option<&'static str>,
-}
+use crate::timeline_page::{apply_action, op_look, stamp, who, work_out};
+pub use crate::timeline_page::HistoryDiff;
+use crate::timeline_store::Row;
 
 const MAX_ROWS: usize = 50;
-
-fn work_out(ctx: &str, row: &Row) -> HistoryDiff {
-    let entry = timeline::entry(ctx, row);
-    let obj = entry.as_ref().and_then(|e| e.obj.clone());
-    let obj_for_compare = obj.clone();
-    let restore = obj.as_ref().filter(|_| row.kind != "secrets").map(ui::to_yaml);
-    let after = if row.op.is_delete() { None } else { obj.as_ref().map(ui::to_yaml) };
-    let before = timeline::previous(ctx, row).map(|v| ui::to_yaml(&v));
-    let rollback = before.clone().filter(|_| row.kind != "secrets" && !row.op.is_delete());
-    let (text, note) = match (before, after) {
-        (Some(b), Some(a)) => (diff::diff(&b, &a, DiffContext::Lines(3)).text, None),
-        (None, Some(a)) => (
-            diff::diff("", &a, DiffContext::Full).text,
-            Some(if row.op == Op::ChangedWhileClosed { "Changed while Rigel was closed, and no earlier version was recorded. This is the version found at launch." } else { "No earlier version was recorded. This is the version after the change." }),
-        ),
-        _ => (String::new(), Some("The object was deleted. This is the last version Rigel saw.")),
-    };
-    HistoryDiff { text, obj: obj_for_compare, restore, rollback, note }
-}
-
-fn who(row: &Row) -> Option<String> {
-    match (&row.by, &row.action) {
-        (Some(_), Some(a)) => Some(format!("{a}, from Rigel")),
-        (Some(b), None) => Some(format!("by {b}")),
-        _ => None,
-    }
-}
 
 impl RigelApp {
     /// The `'static` kind name for a recorded kind.
@@ -92,12 +52,7 @@ impl RigelApp {
         let id = (row.day.clone(), row.offset);
         let open = self.history_open.as_ref() == Some(&id);
         let when = chrono::DateTime::from_timestamp_millis(row.t).unwrap_or(now);
-        let (ic, color) = match row.op {
-            Op::Warning => ("triangle-alert", t::warn()),
-            Op::Deleted | Op::DeletedWhileClosed => ("trash-2", t::bad()),
-            Op::Created | Op::CreatedWhileClosed => ("plus", t::ok()),
-            _ => ("history", t::fg2()),
-        };
+        let (ic, color) = op_look(row.op);
         let toggle = id.clone();
         let mut d = div().flex().flex_col().gap(px(8.)).py(px(8.)).when(i > 0, |d| d.border_t_1().border_color(t::border())).child(
             div()
@@ -138,9 +93,9 @@ impl RigelApp {
                 d = d.child(ui::diff_view(SharedString::from(format!("hist-diff-{}-{}", row.day, row.offset)), &diff.text, 320.));
             }
             let mut buttons = div().flex().flex_wrap().gap(px(8.));
-            let stamp = when.with_timezone(&chrono::Local).format("%b %-d, %H:%M").to_string();
+            let stamp = stamp(row.t);
             let newest = i == 0;
-            let apply = |label: String, yaml: String| Action { kind: "applyManifest".into(), label: Some(label), manifest: Some(yaml), apply_source: Some("timeline-restore".into()), ..Default::default() };
+            let apply = apply_action;
             if let Some(yaml) = diff.rollback.clone() {
                 let a = apply(format!("Roll back {}: {}", row.name, row.summary), yaml);
                 buttons = buttons.child(ui::button(SharedString::from(format!("hist-rollback-{}", row.offset)), Some("rotate-ccw"), "Roll back this change").on_click(cx.listener(move |this, _, window, cx| {

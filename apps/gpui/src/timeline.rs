@@ -315,7 +315,7 @@ enum Msg {
     Apply { ctx: String, kind: String, obj: Value },
     Delete { ctx: String, kind: String, obj: Value },
     Event { ctx: String, obj: Value },
-    RigelWrite { ctx: String, title: String, ns: Option<String>, names: Vec<String>, at: i64 },
+    RigelWrite { ctx: String, title: String, ns: Option<String>, names: Vec<String>, deletes: bool, at: i64 },
     Clear { ctx: String },
     Prune,
 }
@@ -420,9 +420,11 @@ pub fn observe_event(ctx: &str, obj: &Value) {
 
 /// Rigel is about to change the named objects: credit changes to them in the
 /// next two minutes to it.
-pub fn note_rigel_write(ctx: &str, title: &str, ns: Option<&str>, names: Vec<String>) {
+/// `deletes`: the action removes objects, so it's credited with deletions
+/// rather than changes.
+pub fn note_rigel_write(ctx: &str, title: &str, ns: Option<&str>, names: Vec<String>, deletes: bool) {
     if enabled() && !names.is_empty() {
-        send(Msg::RigelWrite { ctx: ctx.into(), title: title.into(), ns: ns.map(Into::into), names, at: now_ms() });
+        send(Msg::RigelWrite { ctx: ctx.into(), title: title.into(), ns: ns.map(Into::into), names, deletes, at: now_ms() });
     }
 }
 
@@ -440,6 +442,7 @@ pub fn clear(ctx: &str) {
 }
 
 /// Bumped whenever any index changes.
+#[allow(dead_code)]
 pub fn generation() -> u64 {
     shared().generation.load(Ordering::Relaxed)
 }
@@ -504,6 +507,7 @@ struct Pending {
     title: String,
     ns: Option<String>,
     names: Vec<String>,
+    deletes: bool,
     at: i64,
 }
 
@@ -606,10 +610,10 @@ impl Recorder {
             Msg::Apply { ctx, kind, obj } => self.apply(&ctx, &kind, obj),
             Msg::Delete { ctx, kind, obj } => self.delete(&ctx, &kind, obj),
             Msg::Event { ctx, obj } => self.event(&ctx, obj),
-            Msg::RigelWrite { ctx, title, ns, names, at } => {
+            Msg::RigelWrite { ctx, title, ns, names, deletes, at } => {
                 let c = self.cluster(&ctx);
                 c.pending.retain(|p| at - p.at < RIGEL_WINDOW_MS);
-                c.pending.push(Pending { title, ns, names, at });
+                c.pending.push(Pending { title, ns, names, deletes, at });
             }
             Msg::Clear { ctx } => {
                 self.store(&ctx).clear();
@@ -637,11 +641,11 @@ impl Recorder {
 
     /// Who made a change seen now: Rigel, if it ran an action on this object
     /// in the last two minutes; else the field manager.
-    fn attribute(&mut self, ctx: &str, ns: &str, name: &str, raw: Option<&Value>) -> (Option<String>, Option<String>) {
+    fn attribute(&mut self, ctx: &str, ns: &str, name: &str, deleted: bool, raw: Option<&Value>) -> (Option<String>, Option<String>) {
         let now = now_ms();
         let c = self.cluster(ctx);
         c.pending.retain(|p| now - p.at < RIGEL_WINDOW_MS);
-        let hit = c.pending.iter().rposition(|p| p.names.iter().any(|n| n == name) && p.ns.as_deref().is_none_or(|n| n.is_empty() || n == ns));
+        let hit = c.pending.iter().rposition(|p| p.deletes == deleted && p.names.iter().any(|n| n == name) && p.ns.as_deref().is_none_or(|n| n.is_empty() || n == ns));
         if let Some(i) = hit {
             return (Some("Rigel".into()), Some(c.pending[i].title.clone()));
         }
@@ -682,7 +686,7 @@ impl Recorder {
         let before = before.or(stored.as_ref());
         let summary = match (op, before, after.as_ref()) {
             (Op::ChangedWhileClosed, Some(b), Some(a)) => format!("{} while Rigel was closed", summarize(kind, b, a)),
-            (Op::Changed | Op::ChangedWhileClosed, Some(b), Some(a)) => summarize(kind, b, a),
+            (Op::Changed, Some(b), Some(a)) => summarize(kind, b, a),
             (Op::ChangedWhileClosed, _, _) => "changed while Rigel was closed".into(),
             (Op::Created, ..) => "created".into(),
             (Op::CreatedWhileClosed, ..) => "created while Rigel was closed".into(),
@@ -690,7 +694,7 @@ impl Recorder {
             (Op::DeletedWhileClosed, ..) => "deleted while Rigel was closed".into(),
             _ => "changed".into(),
         };
-        let (by, action) = if op.while_closed() { (raw.and_then(field_manager), None) } else { self.attribute(ctx, ns, name, raw) };
+        let (by, action) = if op.while_closed() { (raw.and_then(field_manager), None) } else { self.attribute(ctx, ns, name, op.is_delete(), raw) };
         let prev = match (op, before) {
             (Op::Changed, Some(b)) if !has_version => Some(b.clone()),
             _ => None,
@@ -937,7 +941,7 @@ mod tests {
     fn rigel_writes_are_credited() {
         let (mut r, ctx) = recorder();
         r.snapshot(&ctx, "deployments", vec![dep("nginx:1.27", 2, json!([]))]);
-        r.handle(Msg::RigelWrite { ctx: ctx.clone(), title: "Scale web to 3".into(), ns: Some("shop".into()), names: vec!["web".into()], at: now_ms() });
+        r.handle(Msg::RigelWrite { ctx: ctx.clone(), title: "Scale web to 3".into(), ns: Some("shop".into()), names: vec!["web".into()], deletes: false, at: now_ms() });
         r.apply(&ctx, "deployments", dep("nginx:1.27", 3, json!([])));
         let idx = rows(&r, &ctx);
         assert_eq!(idx[0].by.as_deref(), Some("Rigel"));

@@ -51,6 +51,8 @@ pub enum PageEvent {
     ManageAssistant,
     /// Open the GitOps sync sheet for the deployment this slug names.
     SyncSource(String),
+    /// Compare an object with a version the change timeline recorded (label, object).
+    CompareVersion(RowId, String, serde_json::Value),
 }
 
 pub(crate) struct Pages {
@@ -61,6 +63,7 @@ pub(crate) struct Pages {
     pub(crate) settings: Entity<Settings>,
     pub(crate) assistant: Entity<AssistantPage>,
     pub(crate) rightsizing: Entity<RightSizing>,
+    pub(crate) timeline: Entity<crate::timeline_page::TimelinePage>,
     pub(crate) gitops: Entity<GitOps>,
     /// The shared View YAML / Edit YAML sheet.
     pub(crate) yaml: Entity<YamlSheet>,
@@ -96,6 +99,7 @@ impl Pages {
             settings,
             assistant: page(cx.new(AssistantPage::new), subs, window, cx),
             rightsizing: page(cx.new(RightSizing::new), subs, window, cx),
+            timeline: page(cx.new(crate::timeline_page::TimelinePage::new), subs, window, cx),
             gitops: page(cx.new(|cx| GitOps::new(window, cx)), subs, window, cx),
             yaml: page(cx.new(|cx| YamlSheet::new(window, cx)), subs, window, cx),
             compare: page(cx.new(crate::compare::CompareSheet::new), subs, window, cx),
@@ -154,6 +158,7 @@ impl RigelApp {
                 // An install may have written to the apply ledger.
                 self.recent.update(cx, |r, cx| r.mark_stale(cx));
             }
+            PageEvent::CompareVersion(id, label, v) => self.open_compare_version(id.clone(), label.clone(), v.clone(), window, cx),
             PageEvent::GrantRole(ns) => self.pages.rbac.update(cx, |r, cx| r.open_grant(ns, cx)),
             PageEvent::ManageAssistant => {
                 self.navigate(Panel::Assistant);
@@ -216,6 +221,12 @@ impl RigelApp {
                 let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
                 let store = &self.store;
                 pages.rightsizing.update(cx, |r, cx| r.render_page(store, ns, ctx, demo, header, cx))
+            }
+            Panel::Timeline => {
+                let header = self.page_title("Timeline", None);
+                let (ctx, demo, ns) = (self.kube_context(), self.is_demo(), self.ns.clone());
+                let store = &self.store;
+                pages.timeline.update(cx, |p, cx| p.render_page(store, ns, ctx, demo, header, cx))
             }
             Panel::GitOps => {
                 let header = self.page_title("GitOps", None);

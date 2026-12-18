@@ -1020,7 +1020,9 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
     if let Some(m) = &a.manifest {
         targets.extend(crate::timeline::manifest_names(m));
     }
-    crate::timeline::note_rigel_write(&c.context, &a.title(), a.namespace.as_deref(), targets);
+    let k = a.kind.to_lowercase();
+    let deletes = ["delete", "purge", "uninstall"].iter().any(|w| k.contains(w));
+    crate::timeline::note_rigel_write(&c.context, &a.title(), a.namespace.as_deref(), targets, deletes);
     let argv_shown = argv.clone();
     let stdin = if matches!(a.kind.as_str(), "applyManifest" | "ui:deleteManifest") { a.manifest.clone() } else { None };
     let ledger = a.apply_source.clone().filter(|_| a.kind == "applyManifest").map(|src| (c.context.clone(), src));
