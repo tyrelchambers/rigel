@@ -1904,31 +1904,26 @@ impl RigelApp {
         for p in &pods {
             by_group[panels::pod_group(p)] += 1;
         }
-        // Room for the stat bar on one row; it wraps (StatBar's flex-wrap) below that.
-        let room = self.viewport_w - if self.chat_open { self.chat_w } else { 0. } - self.sidebar_width() - 64.;
-        let narrow = self.viewport_w > 0. && room < 900.;
         let stat = |id: &'static str, ic: &'static str, value: String, label: &'static str, extra: Option<AnyElement>, to: Panel| {
             div()
                 .id(id)
                 .flex()
-                .flex_1()
+                .flex_grow(1.)
+                .flex_shrink_0()
                 .justify_center()
                 .items_center()
-                .gap(px(if narrow { 6. } else { 10. }))
+                .gap(px(10.))
                 .h(px(36.))
                 .cursor_pointer()
-                .when(!narrow, |d| d.child(icon(ic, 16., t::fg3())))
-                .child(mono(if narrow { 17. } else { 20. }).font_weight(FontWeight::BOLD).child(value))
-                .child(sans(if narrow { 13. } else { 14. }).text_color(t::fg2()).child(label))
+                .child(icon(ic, 16., t::fg3()))
+                .child(mono(20.).font_weight(FontWeight::BOLD).child(value))
+                .child(sans(14.).text_color(t::fg2()).child(label))
                 .children(extra)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.navigate(to);
                     cx.notify();
                 }))
         };
-        // Narrow panes drop the icons and shrink the type so the five stats
-        // still share one row; the separators then mark the gaps.
-        let vsep = || div().flex_none().w(px(1.)).h(px(24.)).bg(t::border());
         let pod_dots = div()
             .flex()
             .gap(px(3.))
@@ -1936,12 +1931,15 @@ impl RigelApp {
             .child(dot(t::warn(), false).size(px(6.)).when(by_group[1] == 0, |d| d.bg(t::border_strong())))
             .child(dot(t::bad(), false).size(px(6.)).when(by_group[0] == 0, |d| d.bg(t::border_strong())))
             .into_any_element();
-        // StatBar: compact when the pane is narrow, and wraps only if even that
-        // doesn't fit.
+        // StatBar: each stat keeps its natural width and the row wraps like
+        // flex-wrap when the pane is too narrow; no separators, since they would
+        // dangle at the end of a wrapped row.
         let strip = div()
             .flex()
             .flex_wrap()
-            .px(px(if narrow { 8. } else { 12. }))
+            .gap_x(px(32.))
+            .gap_y(px(4.))
+            .px(px(20.))
             .items_center()
             .py(px(10.))
             .rounded(px(10.8))
@@ -1949,13 +1947,9 @@ impl RigelApp {
             .border_1()
             .border_color(t::border())
             .child(stat("s1", "layers", deps.to_string(), "Deployments", None, Panel::Deployments))
-            .child(vsep())
             .child(stat("s2", "box", pods.len().to_string(), "Pods", Some(pod_dots), Panel::Pods))
-            .child(vsep())
             .child(stat("s3", "server", format!("{ready_nodes}/{}", s.nodes.len()), "Nodes", None, Panel::Nodes))
-            .child(vsep())
             .child(stat("s4", "database", dbs.to_string(), "Databases", None, Panel::Databases))
-            .child(vsep())
             .child(stat("s5", "activity", s.events.len().to_string(), "Events", None, Panel::Events));
 
         // Nodes card: cluster capacity on one line, then one row per node.
