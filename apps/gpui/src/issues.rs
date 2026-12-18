@@ -29,7 +29,7 @@ pub const CATEGORIES: [(&str, &str); 7] = [
 ];
 
 pub fn category_label(id: &str) -> &'static str {
-    CATEGORIES.iter().find(|c| c.0 == id).map_or("", |c| c.1)
+    CATEGORIES.iter().find(|c| c.0 == id).map_or_else(|| crate::checks::section_label(id), |c| c.1)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -40,10 +40,10 @@ pub struct Subject {
 }
 
 impl Subject {
-    fn new(kind: &str, namespace: &str, name: &str) -> Self {
+    pub(crate) fn new(kind: &str, namespace: &str, name: &str) -> Self {
         Subject { kind: kind.into(), namespace: namespace.into(), name: name.into() }
     }
-    fn of(kind: &str, o: &Value) -> Self {
+    pub(crate) fn of(kind: &str, o: &Value) -> Self {
         Subject::new(kind, text(&o["metadata"]["namespace"]).unwrap_or(""), text(&o["metadata"]["name"]).unwrap_or(""))
     }
     pub fn key(&self) -> String {
@@ -63,8 +63,20 @@ impl Subject {
 pub struct Fix {
     pub label: String,
     pub destructive: bool,
-    /// kubectl args, verb onward.
+    /// kubectl args, verb onward. Run when `action` is None.
     pub command: Vec<String>,
+    /// A full confirm-sheet action (a typed repo fix, a Helm upgrade, …),
+    /// opened instead of the kubectl command.
+    pub action: Option<Box<crate::actions::Action>>,
+}
+
+impl Fix {
+    pub(crate) fn command(label: &str, destructive: bool, command: Vec<String>) -> Self {
+        Fix { label: label.into(), destructive, command, action: None }
+    }
+    pub(crate) fn action(label: &str, action: crate::actions::Action) -> Self {
+        Fix { label: label.into(), destructive: action.destructive.unwrap_or(false), command: Vec::new(), action: Some(Box::new(action)) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,7 +100,7 @@ pub struct Issue {
 
 impl Issue {
     #[allow(clippy::too_many_arguments)]
-    fn new(rule: &'static str, title: &str, category: &'static str, severity: usize, subject: Subject, cause: &str, whats_wrong: String, next_step: &str) -> Self {
+    pub(crate) fn new(rule: &'static str, title: &str, category: &'static str, severity: usize, subject: Subject, cause: &str, whats_wrong: String, next_step: &str) -> Self {
         Issue {
             fingerprint: String::new(),
             rule,
@@ -106,19 +118,19 @@ impl Issue {
             agent: false,
         }
     }
-    fn evidence(mut self, e: Option<&str>) -> Self {
+    pub(crate) fn evidence(mut self, e: Option<&str>) -> Self {
         self.evidence = e.map(str::to_string);
         self
     }
-    fn onset(mut self, t: Option<&str>) -> Self {
+    pub(crate) fn onset(mut self, t: Option<&str>) -> Self {
         self.onset_at = t.map(str::to_string);
         self
     }
-    fn related(mut self, r: Vec<Subject>) -> Self {
+    pub(crate) fn related(mut self, r: Vec<Subject>) -> Self {
         self.related = r;
         self
     }
-    fn fix(mut self, f: Option<Fix>) -> Self {
+    pub(crate) fn fix(mut self, f: Option<Fix>) -> Self {
         self.fix = f;
         self
     }
@@ -280,11 +292,11 @@ fn start_time(pod: &Value) -> Option<&str> {
 }
 
 fn restart_fix(kind: &str, name: &str, ns: &str) -> Fix {
-    Fix { label: "Restart rollout".into(), destructive: false, command: vec![s("rollout"), s("restart"), format!("{kind}/{name}"), s("-n"), s(ns)] }
+    Fix::command("Restart rollout", false, vec![s("rollout"), s("restart"), format!("{kind}/{name}"), s("-n"), s(ns)])
 }
 
 fn delete_fix(label: &str, kind: &str, name: &str, ns: &str) -> Fix {
-    Fix { label: label.into(), destructive: true, command: vec![s("delete"), s(kind), s(name), s("-n"), s(ns)] }
+    Fix::command(label, true, vec![s("delete"), s(kind), s(name), s("-n"), s(ns)])
 }
 
 fn deployment_owner(pod: &Value, input: &Input) -> Option<String> {
@@ -573,7 +585,7 @@ fn zero_replicas(o: &Value) -> Option<Issue> {
         return None;
     }
     let subject = Subject::of("Deployment", o);
-    let fix = Fix { label: "Scale to 1".into(), destructive: false, command: vec![s("scale"), format!("deployment/{}", subject.name), s("--replicas=1"), s("-n"), subject.namespace.clone()] };
+    let fix = Fix::command("Scale to 1", false, vec![s("scale"), format!("deployment/{}", subject.name), s("--replicas=1"), s("-n"), subject.namespace.clone()]);
     let what = format!("Deployment {}/{} is scaled to zero replicas, so nothing is serving it.", subject.namespace, subject.name);
     Some(Issue::new("zeroReplicas", "Scaled to zero", "runtime", WARNING, subject, "Deployment scaled to zero replicas", what, "Scale the deployment back up if it is meant to be running.").fix(Some(fix)))
 }
@@ -1356,11 +1368,11 @@ mod tests {
     fn scale_edit_for_fix_in_git() {
         let mut i = Issue::new("r", "t", "Runtime", 1, Subject::new("Deployment", "a", "web"), "c", String::new(), "n");
         assert_eq!(repo_scale_edit(&i), None);
-        i.fix = Some(Fix { label: "Scale".into(), destructive: false, command: vec!["scale".into(), "deployment/web".into(), "--replicas=2".into()] });
+        i.fix = Some(Fix::command("Scale", false, vec!["scale".into(), "deployment/web".into(), "--replicas=2".into()]));
         assert_eq!(repo_scale_edit(&i), Some(2));
         i.fix.as_mut().unwrap().command[2] = "--replicas=-1".into();
         assert_eq!(repo_scale_edit(&i), None);
-        i.fix = Some(Fix { label: "Restart".into(), destructive: false, command: vec!["rollout".into(), "--replicas=2".into()] });
+        i.fix = Some(Fix::command("Restart", false, vec!["rollout".into(), "--replicas=2".into()]));
         assert_eq!(repo_scale_edit(&i), None);
     }
     use serde_json::json;
