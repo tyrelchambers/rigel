@@ -1,6 +1,6 @@
 //! The pod drawer (PodDrawer.tsx in DetailDrawer.tsx): status chip and
 //! problem card, Logs (the Logs page) and View YAML, the "…" menu (Ask Rigel,
-//! Delete), then Usage, Containers, Details (owner, node, pod IP), Related,
+//! Delete), then Usage, Containers (each with Files, the file browser), Details (owner, node, pod IP), Related,
 //! Labels, Annotations and Raw spec.
 
 use chrono::Utc;
@@ -115,7 +115,11 @@ impl RigelApp {
                             .children(last.map(|l| mono(10.).text_color(t::fg3()).child(format!("{} ago", crate::pods::compact_age(Some(l), chrono::Utc::now())))))
                             .child(icon("rotate-cw", 10., if recent { t::warn() } else { t::fg3() }))
                             .child(mono(11.).text_color(if recent { t::warn() } else { t::fg3() }).child(restarts.to_string())),
-                    ),
+                    )
+                    .child({
+                        let (fkey, fname) = (key.clone(), name.to_string());
+                        files_button(SharedString::from(format!("pod-files-{name}"))).on_click(cx.listener(move |this, _, _, cx| this.open_files(fkey.clone(), fname.clone(), cx)))
+                    }),
             );
         }
         body.push(section(if containers.len() > 1 { "Containers" } else { "Container" }, list).into_any_element());
@@ -160,4 +164,24 @@ impl RigelApp {
         let ns = if p.namespace.is_empty() { "default" } else { p.namespace.as_str() };
         self.list_frame(&p.name, ns, &sm, subtitle, toolbar, None, ask, body, cx)
     }
+}
+
+/// The small Files button on a container row: opens the pod file browser.
+fn files_button(id: SharedString) -> gpui::Stateful<gpui::Div> {
+    sans(11.)
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .h(px(22.))
+        .px(px(7.))
+        .rounded(px(4.8))
+        .border_1()
+        .border_color(t::border_strong())
+        .text_color(t::fg2())
+        .cursor_pointer()
+        .hover(|s| s.bg(t::hover()))
+        .child(icon("folder-open", 11., t::fg2()))
+        .child("Files")
 }

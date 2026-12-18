@@ -107,6 +107,10 @@ pub struct Action {
     /// never by chat blocks).
     #[serde(skip)]
     pub steps: Option<Vec<Vec<String>>>,
+    /// ui:podUpload only: the ephemeral container the copy runs through, when
+    /// the target image has no tar (set by the file browser, never by chat blocks).
+    #[serde(skip)]
+    pub via: Option<String>,
 }
 
 /// The cluster wizards' kubeconfig writes: they run on this machine, not
@@ -164,6 +168,12 @@ impl Action {
             "ui:helmRollback" => format!("Roll back {t} to revision {}?", self.revision.unwrap_or(0)),
             "ui:helmUninstall" => format!("Uninstall {t}?"),
             "ui:expandClaim" => format!("Expand {t}"),
+            "ui:podUpload" => format!(
+                "Upload {} to {}",
+                self.file_path.as_deref().and_then(|p| p.rsplit('/').next()).unwrap_or("file"),
+                self.pod.as_deref().unwrap_or("")
+            ),
+            "ui:podDebugFiles" => format!("Add a file browser container to {}", self.pod.as_deref().unwrap_or("")),
             "ui:newNamespace" => "New namespace".into(),
             k => k.to_string(),
         }
@@ -438,6 +448,18 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
         "ui:deleteManifest" => {
             need(a.manifest.as_deref(), "manifest")?;
             vec![s("delete"), s("-f"), s("-"), s("--ignore-not-found")]
+        }
+        // Page-only (the pod file browser): copy a local file into a container.
+        "ui:podUpload" => {
+            let ns = a.namespace.as_deref().filter(|n| !n.is_empty()).unwrap_or("default");
+            let (pod, container) = (need(a.pod.as_deref(), "pod")?, need(a.container.as_deref(), "container")?);
+            let (local, remote) = (need(a.source.as_deref(), "source")?, need(a.file_path.as_deref(), "filePath")?);
+            return crate::pod_files::upload_args(ns, &pod, &container, a.via.as_deref(), &local, &remote);
+        }
+        // Page-only (the pod file browser): a busybox container sharing the target's processes.
+        "ui:podDebugFiles" => {
+            let ns = a.namespace.as_deref().filter(|n| !n.is_empty()).unwrap_or("default");
+            return crate::pod_files::debug_args(ns, &need(a.pod.as_deref(), "pod")?, &need(a.container.as_deref(), "container")?, &need(a.name.as_deref(), "name")?);
         }
         // Page-only (Overview's Undo): delete one recorded resource, if it's still there.
         "ui:deleteIfPresent" => {
@@ -1885,5 +1907,23 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].name.as_deref(), Some("api"));
         assert_eq!(v[1].manifest.as_deref(), Some("kind: Namespace\nmetadata:\n  name: x"));
+    }
+
+    #[test]
+    fn pod_file_actions() {
+        let up = Action {
+            pod: Some("web-1".into()),
+            namespace: Some("apps".into()),
+            container: Some("app".into()),
+            source: Some("/tmp/a.conf".into()),
+            file_path: Some("/data/a.conf".into()),
+            ..Action::new("ui:podUpload")
+        };
+        assert_eq!(full_argv(&up, "ctx").unwrap().join(" "), "kubectl --context ctx cp -c app /tmp/a.conf apps/web-1:/data/a.conf");
+        assert_eq!(up.title(), "Upload a.conf to web-1");
+        let dbg = Action { name: Some("rigel-files-1".into()), source: None, file_path: None, ..up.clone() };
+        let dbg = Action { kind: "ui:podDebugFiles".into(), ..dbg };
+        assert!(full_argv(&dbg, "").unwrap().join(" ").starts_with("kubectl debug web-1 -n apps --target=app"));
+        assert!(!dbg.destructive());
     }
 }

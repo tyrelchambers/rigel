@@ -314,7 +314,9 @@ impl RigelApp {
         let esc = key == "escape";
         let (confirm, batch, fix, purge) = (self.confirm.is_some(), self.batch.is_some(), self.fix.is_some(), self.purge.is_some());
         // Modal: these take every key while open; Escape closes them.
-        let modal = if !confirm && !batch && !fix && p.yaml.read(cx).is_open() {
+        let modal = if !confirm && !batch && !fix && self.files.read(cx).is_open() {
+            Some(esc.then(|| self.files.update(cx, |f, cx| f.escape(cx))))
+        } else if !confirm && !batch && !fix && p.yaml.read(cx).is_open() {
             Some(esc.then(|| p.yaml.update(cx, |y, cx| y.close(cx))))
         } else if !purge && !confirm && p.catalog.read(cx).has_overlay() {
             Some(esc.then(|| p.catalog.update(cx, |c, cx| c.escape(cx))))

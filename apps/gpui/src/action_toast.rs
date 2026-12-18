@@ -35,6 +35,8 @@ struct Toast {
     scroll: ScrollHandle,
     /// A finished plain toast's description in place of "Done.".
     desc: Option<String>,
+    /// A saved file: the toast offers "Show in folder".
+    saved: Option<std::path::PathBuf>,
 }
 
 #[derive(Default)]
@@ -53,7 +55,7 @@ impl ActionToasts {
     /// Show a running toast; returns its id for `line` and `finish`.
     pub fn start(&mut self, label: String, streamed: bool, cx: &mut Context<Self>) -> u64 {
         self.next += 1;
-        self.items.push(Toast { id: self.next, label, streamed, lines: Vec::new(), status: Status::Running, expanded: true, scroll: ScrollHandle::new(), desc: None });
+        self.items.push(Toast { id: self.next, label, streamed, lines: Vec::new(), status: Status::Running, expanded: true, scroll: ScrollHandle::new(), desc: None, saved: None });
         cx.notify();
         self.next
     }
@@ -83,6 +85,8 @@ impl ActionToasts {
     pub fn finish(&mut self, id: u64, error: Option<String>, cx: &mut Context<Self>) {
         let Some(t) = self.items.iter_mut().find(|t| t.id == id) else { return };
         let ok = error.is_none();
+        // A saved file's toast stays longer, for its Show in folder link.
+        let secs = if t.saved.is_some() { 10 } else { 4 };
         t.status = match error {
             None => Status::Done,
             Some(e) => Status::Error(e),
@@ -90,11 +94,22 @@ impl ActionToasts {
         cx.notify();
         if ok {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(4)).await;
+                cx.background_executor().timer(Duration::from_secs(secs)).await;
                 let _ = this.update(cx, |this, cx| this.dismiss(id, cx));
             })
             .detach();
         }
+    }
+
+    /// A download finished: "Saved to <folder>/<name>" with a Show in folder link.
+    pub fn finish_saved(&mut self, id: u64, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        if let Some(t) = self.items.iter_mut().find(|t| t.id == id) {
+            let folder = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            t.desc = Some(format!("Saved to {folder}/{name}"));
+            t.saved = Some(path);
+        }
+        self.finish(id, None, cx);
     }
 
     fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -183,7 +198,25 @@ impl ActionToasts {
                     .items_start()
                     .gap(px(8.))
                     .child(div().mt(px(2.)).flex_none().child(glyph))
-                    .child(div().flex().flex_col().gap(px(2.)).flex_1().min_w(px(0.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(title)).children(desc.map(|d| sans(12.).text_color(t::fg2()).line_height(px(16.)).child(d))))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(title))
+                            .children(desc.map(|d| sans(12.).text_color(t::fg2()).line_height(px(16.)).child(d)))
+                            .children(t.saved.clone().filter(|_| t.status == Status::Done).map(|path| {
+                                sans(12.)
+                                    .id(("toast-reveal", id as usize))
+                                    .text_color(t::accent())
+                                    .cursor_pointer()
+                                    .hover(|s| s.underline())
+                                    .child("Show in folder")
+                                    .on_click(move |_, _, cx| cx.reveal_path(&path))
+                            })),
+                    )
                     .when(t.status != Status::Running, |d| d.child(toast_button(("toast-dismiss", id as usize), "x").on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))))),
             )
             .into_any_element()

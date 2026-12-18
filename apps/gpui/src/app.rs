@@ -110,6 +110,8 @@ pub struct RigelApp {
     pub(crate) chat_action: Option<String>,
     /// Progress toasts for confirmed actions running in the background.
     pub(crate) toasts: Entity<crate::action_toast::ActionToasts>,
+    /// The pod file browser sheet.
+    pub(crate) files: Entity<crate::pod_files_sheet::FilesSheet>,
     pub(crate) confirm: Option<actions::Confirm>,
     pub(crate) batch: Option<actions::BatchConfirm>,
     pub(crate) purge: Option<crate::purge::PurgeSheet>,
@@ -264,6 +266,9 @@ impl RigelApp {
         let forwards = cx.new(Forwards::new);
         subs.push(cx.observe(&forwards, |_, _, cx| cx.notify()));
         let toasts = cx.new(|_| crate::action_toast::ActionToasts::default());
+        let files = cx.new(|cx| crate::pod_files_sheet::FilesSheet::new(toasts.clone(), cx));
+        subs.push(cx.observe(&files, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe_in(&files, window, |this, _, ev: &pages::PageEvent, window, cx| this.on_page_event(ev, window, cx)));
         let chat = cx.new(|cx| ChatPane::new(source.context.clone(), window, cx));
         // The status bar's "watching" chip follows the chat's watches; repaint
         // only when its state changes, not on every streamed token.
@@ -354,6 +359,7 @@ impl RigelApp {
             chat,
             chat_action: None,
             toasts,
+            files,
             query: String::new(),
             search_active: false,
             search_input,
@@ -964,6 +970,10 @@ impl Render for RigelApp {
         if let Some(o) = self.pages.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
             root = root.child(o);
         }
+        let store = &self.store;
+        if let Some(o) = self.files.update(cx, |f, cx| f.render_sheet(store, cx)) {
+            root = root.child(o);
+        }
         if let Some(o) = self.render_forward_dialog(window, cx) {
             root = root.child(o);
         }
@@ -1100,6 +1110,12 @@ impl RigelApp {
     pub(crate) fn open_yaml(&mut self, target: crate::yaml_sheet::YamlTarget, cx: &mut Context<Self>) {
         let ctx = self.kube_context();
         self.pages.yaml.update(cx, |y, cx| y.open(target, ctx, cx));
+    }
+
+    /// Open the pod file browser on one container.
+    pub(crate) fn open_files(&mut self, key: crate::model::Key, container: String, cx: &mut Context<Self>) {
+        let (ctx, demo) = (self.kube_context(), self.is_demo());
+        self.files.update(cx, |f, cx| f.open(key, container, ctx, demo, cx));
     }
 
     pub(crate) fn is_demo(&self) -> bool {
