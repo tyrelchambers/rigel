@@ -125,6 +125,7 @@ impl RigelApp {
             .gap(px(8.))
             .child(self.action_button_owned("node-cordon", if cordoned { "play" } else { "ban" }, if cordoned { "Uncordon" } else { "Cordon" }.into(), toggle.clone(), cx))
             .child(self.action_button_owned("node-drain", "log-out", "Drain".into(), drain, cx))
+            .child(self.action_button_owned("node-shell", "terminal", "Shell".into(), crate::pod_shell::node_debug_action(&name, ""), cx))
             .child(self.view_yaml_button("nodes", key, cx));
         let problem_action = (!cordoned).then(|| self.action_button_owned("node-problem-cordon", "ban", "Cordon".into(), toggle, cx).into_any_element());
 

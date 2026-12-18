@@ -165,6 +165,8 @@ impl Action {
             "ui:helmUninstall" => format!("Uninstall {t}?"),
             "ui:expandClaim" => format!("Expand {t}"),
             "ui:newNamespace" => "New namespace".into(),
+            "debugContainer" => format!("Debug {}", self.pod.as_deref().or(self.name.as_deref()).unwrap_or("")),
+            "ui:debugNode" => format!("Shell on node {}", self.node.as_deref().unwrap_or("")),
             k => k.to_string(),
         }
     }
@@ -466,6 +468,7 @@ pub fn build_args(a: &Action) -> Result<Vec<String>, String> {
             }
             return Ok(ssh::argv(&host, &command, sudo));
         }
+        "debugContainer" | "ui:debugNode" => return crate::pod_shell::debug_args(a),
         "purge" => return Err("purge opens its own sheet".into()),
         "proposeRepoFix" | "adoptWorkload" => return Err("a repo fix opens its own sheet".into()),
         // A squash merge through the GitHub API; the token goes in on stdin.
@@ -877,7 +880,7 @@ pub fn is_batchable(a: &Action) -> bool {
     if a.kind == "applyManifest" && a.apply_source.as_deref() == Some(CATALOG_UPDATE) {
         return true;
     }
-    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix" | "adoptWorkload" | "mergePullRequest") && !(a.kind == "sshCommand" && a.sudo == Some(true))
+    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix" | "adoptWorkload" | "mergePullRequest" | "debugContainer" | "ui:debugNode") && !(a.kind == "sshCommand" && a.sudo == Some(true))
 }
 
 /// `apply_source` of the Job a catalog update re-runs: it runs inside the
@@ -937,6 +940,13 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         crate::repo_fix::open(app, action, window, cx);
         return;
     }
+    let mut action = action;
+    if crate::pod_shell::is_interactive(&action.kind) {
+        if action.image.as_deref().is_none_or(|i| i.trim().is_empty()) {
+            action.image = Some(crate::pod_shell::custom_image().unwrap_or_else(|| crate::pod_shell::DEFAULT_IMAGE.into()));
+        }
+        action.notice = Some(crate::pod_shell::debug_notice(&action.kind).into());
+    }
     let mut subs = Vec::new();
     let replicas = matches!(action.kind.as_str(), "scale" | "ui:expandClaim" | "ui:newNamespace").then(|| {
         let input = cx.new(|cx| {
@@ -947,7 +957,7 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         });
         subs.push(cx.subscribe_in(&input, window, |this: &mut RigelApp, _, ev: &InputEvent, window, cx| {
             match ev {
-                InputEvent::Submit => run(this, cx),
+                InputEvent::Submit => run(this, window, cx),
                 InputEvent::Cancel => close(this, window, cx),
                 _ => {}
             }
@@ -965,7 +975,7 @@ pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx:
         });
         subs.push(cx.subscribe_in(&input, window, |this: &mut RigelApp, _, ev: &InputEvent, window, cx| {
             match ev {
-                InputEvent::Submit => run(this, cx),
+                InputEvent::Submit => run(this, window, cx),
                 InputEvent::Cancel => close(this, window, cx),
                 _ => {}
             }
@@ -1000,7 +1010,7 @@ pub fn close(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>
     cx.notify();
 }
 
-pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
+pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) {
     let Some(c) = app.confirm.as_mut() else { return };
     if !matches!(c.state, RunState::Ready) || c.demo {
         return;
@@ -1013,6 +1023,15 @@ pub fn run(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
         app.confirm = None;
         app.run_cluster_write(a, cx);
         cx.notify();
+        return;
+    }
+    // A debug container is interactive: it runs in a terminal session, not in the background.
+    if crate::pod_shell::is_interactive(&a.kind) {
+        app.confirm = None;
+        if app.chat_action.is_some() {
+            app.action_finished(&shell_quote(&argv), true, "Opened in the terminal drawer.", cx);
+        }
+        app.open_terminal_session(a.title(), argv, None, window, cx);
         return;
     }
     let argv_shown = argv.clone();
@@ -1124,6 +1143,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     let can_run = argv.is_ok() && !c.demo && matches!(c.state, RunState::Ready);
 
     let is_apply = c.action.kind == "applyManifest";
+    let interactive = crate::pod_shell::is_interactive(&c.action.kind);
     let ssh_host = c.action.host.clone().filter(|_| c.action.kind == "sshCommand");
     let sudo = c.password.is_some();
     let (risk, neutral) = if cluster_write {
@@ -1136,6 +1156,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         ("NEEDS SUDO", false)
     } else if ssh_host.is_some() {
         ("REMOTE", true)
+    } else if interactive {
+        ("CHANGES POD", false)
     } else {
         ("SAFE", false)
     };
@@ -1147,6 +1169,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         "triangle-alert"
     } else if sudo {
         "lock"
+    } else if interactive {
+        "bug"
     } else {
         "terminal"
     };
@@ -1256,6 +1280,10 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 )
                 .when(c.action.kind == "ui:expandClaim", |d| d.child(sans(12.).text_color(t::fg2()).child("GiB"))),
         );
+    }
+
+    if interactive {
+        body = body.child(image_picker(c, cx));
     }
 
     if let (Some(pw), Some(h)) = (&c.password, c.action.host.as_ref()) {
@@ -1410,10 +1438,12 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
             "Apply"
         } else if sudo {
             "Run as root"
+        } else if interactive {
+            "Open session"
         } else {
             "Execute"
         })
-        .on_click(cx.listener(|this, _, _, cx| run(this, cx)));
+        .on_click(cx.listener(|this, _, window, cx| run(this, window, cx)));
 
     let footer = div()
         .flex()
@@ -1471,6 +1501,49 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .child(body)
                 .child(footer),
         )
+        .into_any_element()
+}
+
+/// The debug sheet's image choice: busybox, netshoot, or the custom image saved in Settings.
+fn image_picker(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
+    let current = c.action.image.clone().unwrap_or_default();
+    let mut options: Vec<(String, String)> = crate::pod_shell::IMAGES.iter().map(|(l, i)| (l.to_string(), i.to_string())).collect();
+    if let Some(custom) = crate::pod_shell::custom_image().filter(|ci| !options.iter().any(|(_, i)| i == ci)) {
+        options.push((custom.clone(), custom));
+    }
+    if !current.is_empty() && !options.iter().any(|(_, i)| *i == current) {
+        options.push((current.clone(), current.clone()));
+    }
+    let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
+    for (i, (label, image)) in options.into_iter().enumerate() {
+        let on = image == current;
+        row = row.child(
+            div()
+                .id(("debug-image", i))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .border_1()
+                .cursor_pointer()
+                .when(on, |d| d.bg(t::accent().alpha(0.14)).border_color(t::accent().alpha(0.5)).text_color(t::fg()))
+                .when(!on, |d| d.bg(t::sunken()).border_color(t::border()).text_color(t::fg2()))
+                .child(mono(12.).child(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(c) = this.confirm.as_mut() {
+                        c.action.image = Some(image.clone());
+                    }
+                    cx.notify();
+                })),
+        );
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(sans(12.).text_color(t::fg2()).w(px(70.)).flex_none().child("Image"))
+        .child(row)
+        .child(div().flex_1())
+        .child(sans(11.).text_color(t::fg3()).flex_none().child("Custom: Settings › App defaults"))
         .into_any_element()
 }
 

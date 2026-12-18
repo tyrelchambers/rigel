@@ -1773,7 +1773,7 @@ impl ChatPane {
                     .hover(move |s| s.text_color(hover))
                     .when(href.is_some(), |d| d.cursor_pointer())
                     .child(gpui::svg().path(SharedString::new_static(crate::assets::icon_path("brand-github"))).size(px(16.)).text_color(color))
-                    .tooltip(move |_, cx| cx.new(|_| Tip(label.clone().into())).into())
+                    .tooltip(move |_, cx| cx.new(|_| crate::ui::TextTip(label.clone().into())).into())
                     .on_click(move |_, _, cx| {
                         if let Some(h) = &href {
                             cx.open_url(h);
@@ -2485,14 +2485,6 @@ fn collect_repo_badges(actions: &[SuggestedAction], text: &str, sources: &[crate
     out
 }
 
-/// A one-line tooltip.
-struct Tip(SharedString);
-
-impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        sans(11.).px(px(8.)).py(px(4.)).rounded(px(6.)).bg(crate::theme::raised()).border_1().border_color(t::white_a(0x14)).text_color(t::fg()).child(self.0.clone())
-    }
-}
 
 // ── markdown ───────────────────────────────────────────────────────────────
 

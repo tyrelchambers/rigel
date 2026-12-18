@@ -55,6 +55,7 @@ mod nav;
 mod nodes;
 mod overview_nodes;
 mod panels;
+mod pod_shell;
 mod pods;
 mod plugins;
 mod prefs;

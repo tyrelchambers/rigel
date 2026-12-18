@@ -1,7 +1,8 @@
 //! Terminal drawer: an interactive shell docked under the page, the port of
-//! Electron's TerminalDrawer + server/terminal.ts. One PTY, started on first
-//! open and kept alive while the drawer is hidden (that persistence is why it's
-//! a drawer and not a page). Same shell as Electron: $HELMSMAN_SHELL or
+//! Electron's TerminalDrawer + server/terminal.ts. The local shell's PTY starts
+//! on first open and is kept alive while the drawer is hidden (that
+//! persistence is why it's a drawer and not a page). Pod shells and debug
+//! containers (pod_shell.rs) run as more sessions beside it, one tab each. Same shell as Electron: $HELMSMAN_SHELL or
 //! /bin/bash, run with -i, TERM=xterm-256color, cwd $HOME, so kubectl/helm see
 //! the same kubeconfig as the rest of the app ($SHELL on Linux and PowerShell
 //! over ConPTY on Windows, see `platform::shell`).
@@ -29,6 +30,9 @@ use gpui::{
     StyledText, TextRun, Window, canvas, div, point, prelude::*, px, rgb,
 };
 
+use std::time::{Duration, Instant};
+
+use crate::pod_shell::PodTarget;
 use crate::{theme as t, ui};
 
 const FONT_SIZE: f32 = 13.;
@@ -104,24 +108,44 @@ impl Drop for Session {
     }
 }
 
+/// One session in the drawer: the local shell, or a command such as a pod shell.
+struct Tab {
+    /// Changes on every (re)start, so a dead session's events are dropped.
+    id: u64,
+    title: SharedString,
+    /// Program and args; None runs the local shell.
+    command: Option<Vec<String>>,
+    session: Option<Session>,
+    ended: Option<String>,
+    started: Instant,
+    /// A pod shell: offered a debug container when the image has no shell.
+    pod: Option<PodTarget>,
+    no_shell: bool,
+}
+
 pub struct Terminal {
     focus: FocusHandle,
-    session: Option<Session>,
+    tabs: Vec<Tab>,
+    active: usize,
     size: Size,
     cell_w: f32,
     /// The grid's top-left on screen, from the last paint: turns mouse positions into cells.
     origin: Rc<StdCell<gpui::Point<Pixels>>>,
     pub height: f32,
-    ended: Option<String>,
     scroll_acc: f32,
     selecting: bool,
     drag: Option<(f32, f32)>,
-    generation: u64,
+    next_id: u64,
 }
 
 pub enum TerminalEvent {
     Close,
+    /// A pod shell found no shell in the image: offer a debug container on it.
+    Debug(PodTarget),
 }
+
+/// A session that ends this soon with an exec error never had a shell.
+const NO_SHELL_WINDOW: Duration = Duration::from_secs(3);
 
 impl gpui::EventEmitter<TerminalEvent> for Terminal {}
 
@@ -135,16 +159,16 @@ impl Terminal {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
-            session: None,
+            tabs: Vec::new(),
+            active: 0,
             size: Size { cols: 80, rows: 24 },
             cell_w: 8.,
             origin: Rc::new(StdCell::new(point(px(0.), px(0.)))),
             height: crate::prefs::TERMINAL_DEFAULT_HEIGHT,
-            ended: None,
             scroll_acc: 0.,
             selecting: false,
             drag: None,
-            generation: 0,
+            next_id: 0,
         }
     }
 
@@ -152,41 +176,82 @@ impl Terminal {
         WindowSize { num_lines: self.size.rows, num_cols: self.size.cols, cell_width: self.cell_w as u16, cell_height: LINE_H as u16 }
     }
 
-    /// Spawn the shell if none is running. Called when the drawer first opens.
+    /// The active session, if it's running.
+    fn session(&self) -> Option<&Session> {
+        self.tabs.get(self.active).and_then(|t| t.session.as_ref())
+    }
+
+    /// Start the local shell if the drawer has no session yet. Called when the drawer opens.
     pub fn start(&mut self, cx: &mut Context<Self>) {
-        if self.session.is_some() {
+        if self.tabs.is_empty() {
+            self.add_tab("Shell".into(), None, None, cx);
+        }
+    }
+
+    /// Run `argv` (program first) in a new session and show it. A session that
+    /// exits cleanly closes its tab; one that fails stays to show why.
+    pub fn run(&mut self, title: String, argv: Vec<String>, pod: Option<PodTarget>, cx: &mut Context<Self>) {
+        if argv.is_empty() {
             return;
         }
-        let (shell, args) = crate::platform::shell();
+        self.add_tab(title.into(), Some(argv), pod, cx);
+    }
+
+    /// Another local shell beside the open sessions (the tab strip's +).
+    fn new_shell(&mut self, cx: &mut Context<Self>) {
+        let n = self.tabs.iter().filter(|t| t.command.is_none()).count();
+        self.add_tab(if n == 0 { "Shell".into() } else { format!("Shell {}", n + 1).into() }, None, None, cx);
+    }
+
+    fn add_tab(&mut self, title: SharedString, command: Option<Vec<String>>, pod: Option<PodTarget>, cx: &mut Context<Self>) {
+        self.tabs.push(Tab { id: 0, title, command, session: None, ended: None, started: Instant::now(), pod, no_shell: false });
+        self.active = self.tabs.len() - 1;
+        self.spawn(self.active, cx);
+        cx.notify();
+    }
+
+    fn spawn(&mut self, idx: usize, cx: &mut Context<Self>) {
+        self.next_id += 1;
+        let id = self.next_id;
+        let window = self.window_size();
+        let size = self.size;
+        let Some(tab) = self.tabs.get_mut(idx) else { return };
+        tab.id = id;
+        tab.session = None;
+        tab.ended = None;
+        tab.no_shell = false;
+        tab.started = Instant::now();
+        let (program, args) = match &tab.command {
+            Some(argv) => (crate::actions::find_program(&argv[0]).to_string_lossy().into_owned(), argv[1..].to_vec()),
+            None => crate::platform::shell(),
+        };
         let home = Some(crate::platform::home_dir());
         let mut env = HashMap::new();
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
         let opts = tty::Options {
-            shell: Some(tty::Shell::new(shell.clone(), args)),
+            shell: Some(tty::Shell::new(program, args)),
             working_directory: home,
-            drain_on_exit: false,
+            drain_on_exit: true,
             env,
             ..Default::default()
         };
         let (etx, mut erx) = mpsc::unbounded();
         let proxy = Proxy(etx);
         let config = Config { scrolling_history: 5000, ..Config::default() };
-        let term = Arc::new(FairMutex::new(Term::new(config, &self.size, proxy.clone())));
-        let started = tty::new(&opts, self.window_size(), 0).and_then(|pty| EventLoop::new(term.clone(), proxy, pty, false, false));
+        let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
+        let started = tty::new(&opts, window, 0).and_then(|pty| EventLoop::new(term.clone(), proxy, pty, true, false));
         let el = match started {
             Ok(el) => el,
             Err(e) => {
-                self.ended = Some(format!("failed to start shell: {e}"));
+                tab.ended = Some(format!("Failed to start: {e}"));
                 cx.notify();
                 return;
             }
         };
         let tx = el.channel();
         el.spawn();
-        self.session = Some(Session { term, tx });
-        self.ended = None;
-        let generation = self.generation;
+        tab.session = Some(Session { term, tx });
         cx.spawn(async move |this, cx| {
             while let Some(first) = erx.next().await {
                 // Coalesce a burst of output into one repaint.
@@ -196,11 +261,11 @@ impl Terminal {
                 }
                 let alive = this
                     .update(cx, |this, cx| {
-                        if this.generation != generation {
+                        if !this.tabs.iter().any(|t| t.id == id) {
                             return false;
                         }
                         for e in batch {
-                            this.on_term_event(e, cx);
+                            this.on_term_event(id, e, cx);
                         }
                         cx.notify();
                         true
@@ -214,8 +279,11 @@ impl Terminal {
         .detach();
     }
 
-    fn on_term_event(&mut self, e: TermEvent, cx: &mut Context<Self>) {
-        let Some(s) = &self.session else { return };
+    fn on_term_event(&mut self, id: u64, e: TermEvent, cx: &mut Context<Self>) {
+        let size = self.window_size();
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let tab = &mut self.tabs[idx];
+        let Some(s) = &tab.session else { return };
         match e {
             TermEvent::PtyWrite(text) => s.write(text.into_bytes()),
             TermEvent::ClipboardStore(_, text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -223,31 +291,57 @@ impl Terminal {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                 s.write(fmt(&text).into_bytes());
             }
-            TermEvent::TextAreaSizeRequest(fmt) => s.write(fmt(self.window_size()).into_bytes()),
+            TermEvent::TextAreaSizeRequest(fmt) => s.write(fmt(size).into_bytes()),
             TermEvent::ColorRequest(i, fmt) => {
                 let c = s.term.lock().colors()[i].unwrap_or_else(|| default_rgb(i));
                 s.write(fmt(c).into_bytes());
             }
             TermEvent::ChildExit(status) => {
                 let code = status.code().unwrap_or(0);
-                self.ended = Some(if code != 0 { format!("Session ended (exit {code}).") } else { "Session ended.".into() });
-                self.session = None;
+                if code == 0 && tab.command.is_some() {
+                    self.close_tab(idx, cx);
+                    return;
+                }
+                if tab.pod.is_some() && tab.started.elapsed() < NO_SHELL_WINDOW && crate::pod_shell::no_shell(&screen_text(&s.term.lock())) {
+                    tab.no_shell = true;
+                    tab.ended = Some("This image has no shell.".into());
+                } else {
+                    tab.ended = Some(if code != 0 { format!("Session ended (exit {code}).") } else { "Session ended.".into() });
+                }
+                // The session stays so its screen (and any error on it) stays readable.
             }
             TermEvent::Exit => {
-                if self.ended.is_none() {
-                    self.ended = Some("Session ended.".into());
+                if tab.ended.is_none() {
+                    tab.ended = Some("Session ended.".into());
                 }
-                self.session = None;
             }
             _ => {}
         }
     }
 
+    /// Close one session; closing the last hides the drawer.
+    fn close_tab(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(idx);
+        if self.active >= idx && self.active > 0 {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        if self.tabs.is_empty() {
+            cx.emit(TerminalEvent::Close);
+        }
+        cx.notify();
+    }
+
+    /// Start the active session again (the header's restart button).
     pub fn restart(&mut self, cx: &mut Context<Self>) {
-        self.session = None;
-        self.generation += 1;
-        self.ended = None;
-        self.start(cx);
+        if self.tabs.is_empty() {
+            self.start(cx);
+            return;
+        }
+        self.spawn(self.active, cx);
         cx.notify();
     }
 
@@ -257,8 +351,9 @@ impl Terminal {
         self.drag.is_some()
     }
 
+    /// Kill every session (app quit).
     pub fn stop(&mut self) {
-        self.session = None;
+        self.tabs.clear();
     }
 
     fn resize_to(&mut self, bounds: Bounds<Pixels>, cell_w: f32) {
@@ -270,21 +365,22 @@ impl Terminal {
             return;
         }
         self.size = size;
-        if let Some(s) = &self.session {
+        let ws = self.window_size();
+        for s in self.tabs.iter().filter_map(|t| t.session.as_ref()) {
             s.term.lock().resize(size);
-            let _ = s.tx.send(Msg::Resize(self.window_size()));
+            let _ = s.tx.send(Msg::Resize(ws));
         }
     }
 
     fn mode(&self) -> TermMode {
-        self.session.as_ref().map(|s| *s.term.lock().mode()).unwrap_or_default()
+        self.session().map(|s| *s.term.lock().mode()).unwrap_or_default()
     }
 
     fn input(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() {
             return;
         }
-        if let Some(s) = &self.session {
+        if let Some(s) = self.session() {
             {
                 let mut term = s.term.lock();
                 term.scroll_display(Scroll::Bottom);
@@ -306,7 +402,7 @@ impl Terminal {
     }
 
     fn copy(&self, cx: &mut Context<Self>) -> bool {
-        let Some(s) = &self.session else { return false };
+        let Some(s) = self.session() else { return false };
         let Some(text) = s.term.lock().selection_to_string() else { return false };
         if text.is_empty() {
             return false;
@@ -353,7 +449,7 @@ impl Terminal {
         let col = ((x / self.cell_w) as usize).min(self.size.cols.saturating_sub(1) as usize);
         let row = ((y / LINE_H) as usize).min(self.size.rows.saturating_sub(1) as usize);
         let side = if (x / self.cell_w).fract() < 0.5 { Side::Left } else { Side::Right };
-        let offset = self.session.as_ref().map_or(0, |s| s.term.lock().grid().display_offset());
+        let offset = self.session().map_or(0, |s| s.term.lock().grid().display_offset());
         (GridPoint::new(Line(row as i32 - offset as i32), Column(col)), side)
     }
 
@@ -365,7 +461,7 @@ impl Terminal {
             3 => SelectionType::Lines,
             _ => SelectionType::Simple,
         };
-        if let Some(s) = &self.session {
+        if let Some(s) = self.session() {
             s.term.lock().selection = Some(Selection::new(ty, p, side));
         }
         self.selecting = true;
@@ -377,7 +473,7 @@ impl Terminal {
             return;
         }
         let (p, side) = self.cell_at(ev.position);
-        if let Some(s) = &self.session {
+        if let Some(s) = self.session() {
             if let Some(sel) = s.term.lock().selection.as_mut() {
                 sel.update(p, side);
             }
@@ -387,7 +483,7 @@ impl Terminal {
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.selecting = false;
-        if let Some(s) = &self.session {
+        if let Some(s) = self.session() {
             let mut term = s.term.lock();
             if term.selection.as_ref().is_some_and(|sel| sel.is_empty()) {
                 term.selection = None;
@@ -397,13 +493,16 @@ impl Terminal {
     }
 
     fn on_scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = &self.session else { return };
+        if self.session().is_none() {
+            return;
+        }
         self.scroll_acc += f32::from(ev.delta.pixel_delta(px(LINE_H)).y);
         let lines = (self.scroll_acc / LINE_H) as i32;
         if lines == 0 {
             return;
         }
         self.scroll_acc -= lines as f32 * LINE_H;
+        let Some(s) = self.session() else { return };
         let mode = *s.term.lock().mode();
         if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
             // Full-screen apps (less, vim) get arrow keys, like xterm.js.
@@ -422,7 +521,7 @@ impl Terminal {
     }
 
     fn render_rows(&self, focused: bool) -> Vec<gpui::AnyElement> {
-        let Some(s) = &self.session else { return Vec::new() };
+        let Some(s) = self.session() else { return Vec::new() };
         let term = s.term.lock();
         let content = term.renderable_content();
         let colors = content.colors;
@@ -525,6 +624,13 @@ impl Terminal {
             .chain(hollow)
             .collect()
     }
+}
+
+/// Everything the session has printed that is still in its scrollback.
+fn screen_text(term: &Term<Proxy>) -> String {
+    let start = GridPoint::new(term.topmost_line(), Column(0));
+    let end = GridPoint::new(term.bottommost_line(), term.last_column());
+    term.bounds_to_string(start, end)
 }
 
 fn default_rgb(i: usize) -> Rgb {
@@ -647,6 +753,53 @@ fn key_bytes(key: &str, key_char: Option<&str>, m: gpui::Modifiers, mode: TermMo
     Some(b)
 }
 
+impl Terminal {
+    /// One chip per session, shown when there's more than one.
+    fn tab_strip(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let mut row = div().flex().items_center().gap(px(4.)).min_w_0().overflow_hidden();
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let on = i == self.active;
+            let id = tab.id;
+            let dead = tab.ended.is_some();
+            row = row.child(
+                div()
+                    .id(("terminal-tab", id as usize))
+                    .flex()
+                    .flex_shrink(1.)
+                    .min_w(px(60.))
+                    .max_w(px(260.))
+                    .items_center()
+                    .gap(px(6.))
+                    .pl(px(8.))
+                    .pr(px(4.))
+                    .py(px(2.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(t::white_a(0x14)))
+                    .when(!on, |d| d.hover(|d| d.bg(t::white_a(0x0a))))
+                    .child(ui::icon(if tab.pod.is_some() || tab.command.is_some() { "box" } else { "terminal" }, 11., if dead { t::fg3() } else if on { t::accent() } else { t::fg2() }))
+                    .child(div().text_size(px(11.)).min_w_0().truncate().text_color(if on { t::fg() } else { t::fg2() }).child(tab.title.clone()))
+                    .child(
+                        ui::icon_button(("terminal-tab-close", id as usize), "x", 11., t::fg3()).on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                this.close_tab(i, cx);
+                            }
+                        })),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                            this.active = i;
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        row.into_any_element()
+    }
+}
+
 impl Render for Terminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
@@ -661,7 +814,16 @@ impl Render for Terminal {
         let me = cx.entity().downgrade();
         let me2 = me.clone();
         let origin = self.origin.clone();
-        let ended = self.ended.clone();
+        let tab = self.tabs.get(self.active);
+        let ended = tab.and_then(|t| t.ended.clone());
+        let is_command = tab.is_some_and(|t| t.command.is_some());
+        let no_shell = tab.filter(|t| t.no_shell).and_then(|t| t.pod.clone());
+        let active_id = tab.map_or(0, |t| t.id);
+        let subtitle: SharedString = match tab {
+            Some(t) if t.command.is_some() => t.title.clone(),
+            _ => "interactive cluster shell".into(),
+        };
+        let strip = (self.tabs.len() > 1).then(|| self.tab_strip(cx));
         let dragging = self.drag.is_some();
         div()
             .id("terminal-drawer")
@@ -699,8 +861,18 @@ impl Render for Terminal {
                     .border_color(rgb(0x1f1f24))
                     .child(ui::icon("terminal", 13., t::accent()))
                     .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("Terminal"))
-                    .child(div().text_size(px(10.)).text_color(t::fg3()).child("interactive cluster shell"))
+                    .map(|d| match strip {
+                        Some(strip) => d.child(strip),
+                        None => d.child(div().text_size(px(10.)).text_color(t::fg3()).min_w_0().truncate().child(subtitle)),
+                    })
                     .child(div().flex_1())
+                    .child(
+                        ui::icon_button("terminal-new", "plus", 13., t::fg3())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.new_shell(cx);
+                                window.focus(&this.focus, cx);
+                            })),
+                    )
                     .child(
                         ui::icon_button("terminal-restart", "rotate-cw", 13., t::fg3())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -781,19 +953,38 @@ impl Render for Terminal {
                     .children(ended.map(|msg| {
                         div()
                             .absolute()
-                            .inset_0()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
                             .flex()
                             .items_center()
                             .justify_center()
                             .gap(px(12.))
-                            .bg(gpui::rgba(0x0a0a0cd1))
+                            .py(px(10.))
+                            .border_t_1()
+                            .border_color(rgb(0x1f1f24))
+                            .bg(gpui::rgba(0x0a0a0cf2))
                             .child(div().text_size(px(12.)).text_color(t::fg2()).child(msg))
-                            .child(ui::button("terminal-restart-big", Some("rotate-cw"), "Restart shell").on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.restart(cx);
-                                    window.focus(&this.focus, cx);
-                                },
-                            )))
+                            .when_some(no_shell, |d, target| {
+                                d.child(ui::button("terminal-debug", Some("bug"), "Debug with a debug container").on_click(cx.listener(
+                                    move |_, _, _, cx| cx.emit(TerminalEvent::Debug(target.clone())),
+                                )))
+                            })
+                            .child(
+                                ui::button("terminal-restart-big", Some("rotate-cw"), if is_command { "Run again" } else { "Restart shell" }).on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.restart(cx);
+                                        window.focus(&this.focus, cx);
+                                    },
+                                )),
+                            )
+                            .when(is_command, |d| {
+                                d.child(ui::button("terminal-close-tab", Some("x"), "Close").on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(i) = this.tabs.iter().position(|t| t.id == active_id) {
+                                        this.close_tab(i, cx);
+                                    }
+                                })))
+                            })
                     })),
             )
     }

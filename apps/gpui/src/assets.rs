@@ -173,6 +173,7 @@ icons![
     "bot",
     "x",
     "flask-conical",
+    "bug",
     "share-2",
     "upload",
     "unlink",
