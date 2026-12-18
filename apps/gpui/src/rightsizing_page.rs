@@ -606,6 +606,14 @@ impl RightSizing {
         for (si, (label, ws)) in sections.into_iter().enumerate() {
             let collapsed = self.collapsed.contains(&label);
             let key = label.clone();
+            // Missing limits: apply every suggested value in one reviewed batch.
+            // Missing requests go too: a limit set alone makes Kubernetes copy
+            // it into the request.
+            let fill_all: Vec<Action> = if !self.by_namespace && ws.iter().all(|w| w.worst == Verdict::Unset) {
+                ws.iter().flat_map(|w| w.containers.iter().filter(|c| c.verdict == Verdict::Unset).map(|c| rs::apply_action(w, c, store))).collect()
+            } else {
+                Vec::new()
+            };
             let mut sec = div().mx(px(20.)).mt(px(12.)).flex().flex_col().child(
                 div()
                     .id(("rs-sec", si))
@@ -622,6 +630,18 @@ impl RightSizing {
                     .child(icon(if collapsed { "chevron-right" } else { "chevron-down" }, 12., t::fg2()))
                     .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(label))
                     .child(mono(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(ws.len().to_string()))
+                    .child(div().flex_1())
+                    .when(!fill_all.is_empty(), |d| {
+                        let n = fill_all.len();
+                        d.child(
+                            pill("rs-fill-all", "check", "Apply recommended")
+                                .child(mono(11.).text_color(t::fg2()).child(n.to_string()))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(RightSizingEvent::Batch(fill_all.clone()));
+                                })),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.collapsed.remove(&key) {
                             this.collapsed.insert(key.clone());

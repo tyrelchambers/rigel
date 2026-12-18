@@ -744,7 +744,8 @@ pub fn summary(w: &Workload) -> (Option<String>, Option<String>) {
 pub fn resource_change(w: &Workload, cpu: bool) -> (String, String, Option<String>) {
     let (req, lim, label) = if cpu { (Field::CpuReq, Field::CpuLim, "CPU") } else { (Field::MemReq, Field::MemLim, "Memory") };
     let changed = |f: Field| w.containers.iter().any(|c| c.changes.get(f).is_some());
-    let field = if !changed(req) && changed(lim) { lim } else { req };
+    // A missing limit is the change people look for, so it wins the column.
+    let field = if changed(lim) { lim } else { req };
     let fmt = |v: f64| if cpu { fmt_cpu(v) } else { fmt_mem(v) };
     let total = |vals: Vec<Option<f64>>| {
         let set: Vec<f64> = vals.into_iter().flatten().collect();
