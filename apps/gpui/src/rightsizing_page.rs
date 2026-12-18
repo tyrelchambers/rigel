@@ -606,13 +606,15 @@ impl RightSizing {
         for (si, (label, ws)) in sections.into_iter().enumerate() {
             let collapsed = self.collapsed.contains(&label);
             let key = label.clone();
-            // Missing limits: apply every suggested value in one reviewed batch.
-            // Missing requests go too: a limit set alone makes Kubernetes copy
-            // it into the request.
-            let fill_all: Vec<Action> = if !self.by_namespace && ws.iter().all(|w| w.worst == Verdict::Unset) {
-                ws.iter().flat_map(|w| w.containers.iter().filter(|c| c.verdict == Verdict::Unset).map(|c| rs::apply_action(w, c, store))).collect()
-            } else {
-                Vec::new()
+            // Missing limits and Reserving too much: apply every suggestion in
+            // the section in one reviewed batch. Missing requests go with missing
+            // limits, since a limit set alone makes Kubernetes copy it into the request.
+            let bulk = ws.first().map(|w| w.worst).filter(|v| matches!(v, Verdict::Unset | Verdict::OverProvisioned));
+            let fill_all: Vec<Action> = match bulk {
+                Some(v) if !self.by_namespace && ws.iter().all(|w| w.worst == v) => {
+                    ws.iter().flat_map(|w| w.containers.iter().filter(|c| c.verdict == v).map(|c| rs::apply_action(w, c, store))).collect()
+                }
+                _ => Vec::new(),
             };
             let mut sec = div().mx(px(20.)).mt(px(12.)).flex().flex_col().child(
                 div()
@@ -634,7 +636,7 @@ impl RightSizing {
                     .when(!fill_all.is_empty(), |d| {
                         let n = fill_all.len();
                         d.child(
-                            pill("rs-fill-all", "check", "Apply recommended")
+                            pill(("rs-fill-all", si), "check", "Apply recommended")
                                 .child(mono(11.).text_color(t::fg2()).child(n.to_string()))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
