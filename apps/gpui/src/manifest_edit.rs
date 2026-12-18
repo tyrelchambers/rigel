@@ -31,6 +31,32 @@ const CONTAINER_PATHS: [&[&str]; 3] = [
 
 /// The file to change and its whole new content, or the refusal sentence.
 pub fn plan(files: &Files, target: &Target, edit: &Value) -> Result<(String, String), String> {
+    let (fi, s, e) = locate(files, target)?;
+    let named = named(target);
+    let (path, content) = &files[fi];
+    let mut doc = Doc { lines: content.lines().map(String::from).collect(), start: s, end: e };
+    apply(&mut doc, edit, &named)?;
+    let mut out = doc.lines.join("\n");
+    if content.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok((path.clone(), out))
+}
+
+/// The file that defines `target` and that document's text, for reading it
+/// (Compare's Git copy). Refuses like `plan` when none or several match.
+pub fn find(files: &Files, target: &Target) -> Result<(String, String), String> {
+    let (fi, s, e) = locate(files, target)?;
+    let (path, content) = &files[fi];
+    Ok((path.clone(), content.lines().skip(s).take(e - s).collect::<Vec<_>>().join("\n")))
+}
+
+fn named(target: &Target) -> String {
+    format!("{} {} in namespace {}", target.kind, target.name, target.namespace)
+}
+
+/// (file index, doc start, doc end) of the one document defining `target`.
+fn locate(files: &Files, target: &Target) -> Result<(usize, usize, usize), String> {
     let mut unparsed: Vec<&str> = Vec::new();
     let mut hits: Vec<(usize, usize, usize)> = Vec::new(); // file, doc start, doc end
     for (fi, (path, content)) in files.iter().enumerate() {
@@ -45,7 +71,7 @@ pub fn plan(files: &Files, target: &Target, edit: &Value) -> Result<(String, Str
             }
         }
     }
-    let named = format!("{} {} in namespace {}", target.kind, target.name, target.namespace);
+    let named = named(target);
     let searched = if target.dir == "." || target.dir.is_empty() { "in the repository".to_string() } else { format!("under {}", target.dir) };
     if hits.is_empty() {
         let templated = if unparsed.is_empty() {
@@ -62,15 +88,7 @@ pub fn plan(files: &Files, target: &Target, edit: &Value) -> Result<(String, Str
         let where_: Vec<&str> = hits.iter().map(|h| files[h.0].0.as_str()).collect();
         return Err(format!("More than one manifest defines {named} ({}), so Rigel will not guess which one to change.", where_.join(", ")));
     }
-    let (fi, s, e) = hits[0];
-    let (path, content) = &files[fi];
-    let mut doc = Doc { lines: content.lines().map(String::from).collect(), start: s, end: e };
-    apply(&mut doc, edit, &named)?;
-    let mut out = doc.lines.join("\n");
-    if content.ends_with('\n') {
-        out.push('\n');
-    }
-    Ok((path.clone(), out))
+    Ok(hits[0])
 }
 
 // ── reading ─────────────────────────────────────────────────────────────────

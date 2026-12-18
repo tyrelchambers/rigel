@@ -457,3 +457,29 @@ pub fn input_box(e: &gpui::Entity<crate::input::TextInput>, mono_font: bool, cx:
         .cursor_text()
         .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(e.clone()))
 }
+
+/// A unified diff (git, `kubectl diff` or `diff::diff` output), coloured by
+/// line: additions green, removals red, hunk headers accent. Scrolls past
+/// `max_h`; at most 2000 lines are drawn.
+pub fn diff_view(id: impl Into<gpui::ElementId>, diff: &str, max_h: f32) -> Stateful<Div> {
+    let mut col = div().flex().flex_col().min_w_full();
+    for line in diff.lines().take(2000) {
+        let (color, tint) = if line.starts_with("+++") || line.starts_with("---") {
+            (t::fg3(), None)
+        } else if line.starts_with('+') {
+            (t::ok(), Some(t::ok().alpha(0.08)))
+        } else if line.starts_with('-') {
+            (t::bad(), Some(t::bad().alpha(0.08)))
+        } else if line.starts_with("@@") {
+            (t::accent(), None)
+        } else {
+            (t::fg2(), None)
+        };
+        let row = mono(11.).px(px(12.)).whitespace_nowrap().text_color(color).child(if line.is_empty() { " ".to_string() } else { line.to_string() });
+        col = col.child(match tint {
+            Some(bg) => row.bg(bg),
+            None => row,
+        });
+    }
+    div().id(id).max_h(px(max_h)).overflow_y_scroll().py(px(10.)).rounded(px(8.4)).bg(t::deep()).border_1().border_color(t::border()).child(col)
+}

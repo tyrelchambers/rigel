@@ -970,6 +970,10 @@ impl Render for RigelApp {
         if let Some(o) = self.pages.yaml.update(cx, |y, cx| y.render_sheet(cx)) {
             root = root.child(o);
         }
+        let store = &self.store;
+        if let Some(o) = self.pages.compare.update(cx, |c, cx| c.render_sheet(store, cx)) {
+            root = root.child(o);
+        }
         if let Some(o) = self.render_forward_dialog(window, cx) {
             root = root.child(o);
         }
@@ -1106,6 +1110,16 @@ impl RigelApp {
     pub(crate) fn open_yaml(&mut self, target: crate::yaml_sheet::YamlTarget, cx: &mut Context<Self>) {
         let ctx = self.kube_context();
         self.pages.yaml.update(cx, |y, cx| y.open(target, ctx, cx));
+    }
+
+    /// Open the Compare sheet on a row ("Compare with…").
+    pub(crate) fn open_compare(&mut self, id: crate::panels::RowId, window: &mut Window, cx: &mut Context<Self>) {
+        if id.0 == "deployments" {
+            // Previous revision reads the Deployment's ReplicaSets.
+            self.source.ensure("replicasets");
+        }
+        let ctx = self.kube_context();
+        self.pages.compare.update(cx, |c, cx| c.open(id, ctx, window, cx));
     }
 
     pub(crate) fn is_demo(&self) -> bool {
