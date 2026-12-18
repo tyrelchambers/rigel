@@ -76,6 +76,12 @@ Additional kinds:
   Caveats: hosts with sudo `timestamp_timeout=0` fail the `sudo -n` step, and
   `sudo -v` asks for a password unless every sudoers entry for the user is
   NOPASSWD, so a host that is NOPASSWD only for some commands still needs one.
+- `debugContainer` (native app only) — add an ephemeral debug container to a
+  pod and open an interactive session on it in the terminal drawer. Fields
+  `pod`, `namespace`, `container` (the target, whose processes it shares) and
+  optional `image` (default `busybox:1.37`). The app runs
+  `kubectl debug -it <pod> --target=<container> --image=<image> --profile=general -n <ns>`
+  after the confirm sheet, where the image can still be changed.
 - `applyManifest` — install/self-host a new app. The `action` block is
   IMMEDIATELY followed by a ` ```yaml ` block; the parser attaches it as
   `manifest` and the app applies it via `kubectl apply -f -`.

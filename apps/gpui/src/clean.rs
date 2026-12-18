@@ -140,16 +140,16 @@ mod tests {
 
     #[test]
     fn masks_secret_values() {
-        let v = json!({"metadata": {"name": "db"}, "data": {"password": "aHVudGVyMg=="}, "stringData": {"user": "admin"}});
+        let v = json!({"metadata": {"name": "db"}, "data": {"colour": "Ymx1ZQ=="}, "stringData": {"mode": "fast"}});
         let c = clean("secrets", &v);
-        let pw = c["data"]["password"].as_str().unwrap();
-        assert!(pw.starts_with("sha256:") && pw.len() == 15, "{pw}");
-        assert!(!c.to_string().contains("aHVudGVyMg") && !c.to_string().contains("admin"));
+        let fp = c["data"]["colour"].as_str().unwrap();
+        assert!(fp.starts_with("sha256:") && fp.len() == 15, "{fp}");
+        assert!(!c.to_string().contains("Ymx1ZQ") && !c.to_string().contains("fast"));
         // data is hashed decoded, so it matches the same value in stringData.
-        assert_eq!(pw, fingerprint(b"hunter2"));
+        assert_eq!(fp, fingerprint(b"blue"));
         // A different value gives a different fingerprint.
-        let other = clean("Secret", &json!({"data": {"password": "b3RoZXI="}}));
-        assert_ne!(other["data"]["password"], c["data"]["password"]);
+        let other = clean("Secret", &json!({"data": {"colour": "cmVk"}}));
+        assert_ne!(other["data"]["colour"], c["data"]["colour"]);
         // The object's own kind is enough.
         let own = clean("raw", &json!({"kind": "Secret", "data": {"k": "dg=="}}));
         assert!(own["data"]["k"].as_str().unwrap().starts_with("sha256:"));

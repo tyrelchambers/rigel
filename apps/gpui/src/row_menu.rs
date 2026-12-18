@@ -38,6 +38,8 @@ pub enum Act {
     Deployment(crate::deployment_dialogs::Dialog),
     /// Opens another row on its own page ("Open service").
     Open(RowId),
+    /// A shell in this pod container (pod_shell.rs).
+    Shell(String),
     /// The Compare sheet, starting from this row ("Compare with…").
     Compare,
 }
@@ -269,11 +271,19 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             let p = store.pods.get(key)?;
             let failing = lp::pod_summary(&p.raw, now).group == 0;
             let del = delete_pod(ns, name);
+            let shell = crate::pod_shell::default_container(&p.raw).filter(|c| crate::pod_shell::container_running(&p.raw, c));
             m.quick.push(e("scroll-text", "View logs", Act::Logs));
             m.quick.push(Entry { icon: "trash-2", label: "Delete".into(), act: Act::Confirm(del.clone()), destructive: false });
             m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("pod", name, Some(ns), failing)))]);
-            // podMenu: the toolbar group is View logs and View YAML, both drawer buttons.
-            m.menu.push(if drawer { vec![compare()] } else { vec![e("scroll-text", "View logs", Act::Logs), view_yaml(), compare()] });
+            // podMenu: the toolbar group is View logs, Shell and View YAML, all drawer buttons.
+            if drawer {
+                m.menu.push(vec![compare()]);
+            } else {
+                let mut group = vec![e("scroll-text", "View logs", Act::Logs)];
+                group.extend(shell.map(|c| e("terminal", "Shell", Act::Shell(c))));
+                group.extend([view_yaml(), compare()]);
+                m.menu.push(group);
+            }
             m.menu.push(delete_entry(del));
         }
         "nodes" => {
@@ -291,7 +301,11 @@ pub fn for_row(store: &Store, id: &RowId, now: DateTime<Utc>, drawer: bool) -> O
             m.quick.push(toggle_entry(false));
             m.menu.push(vec![e("rigel", "Ask Rigel", Act::Ask(lp::handoff_prompt("node", name, None, crate::panels::node_group(n) == 0)))]);
             // nodeMenu: the drawer's toolbar has Cordon and View YAML, so its "…" leaves them out.
-            m.menu.push(if drawer { vec![compare()] } else { vec![toggle_entry(true), view_yaml(), compare()] });
+            m.menu.push(if drawer {
+                vec![compare()]
+            } else {
+                vec![toggle_entry(true), e("terminal", "Shell on node…", Act::Confirm(crate::pod_shell::node_debug_action(name, ""))), view_yaml(), compare()]
+            });
             m.menu.push(vec![Entry { icon: "log-out", label: "Drain…".into(), act: Act::Confirm(drain), destructive: true }]);
         }
         "namespaces" => {
@@ -515,7 +529,7 @@ mod tests {
         store.nodes.insert((String::new(), "n1".into()), crate::model::Node::from_json(&v));
         let id: RowId = ("nodes", (String::new(), "n1".into()));
         let m = for_row(&store, &id, Utc::now(), false).unwrap();
-        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Uncordon…", "View YAML…", "Compare with…"], vec!["Drain…"]]);
+        assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Uncordon…", "Shell on node…", "View YAML…", "Compare with…"], vec!["Drain…"]]);
         assert_eq!(m.quick.iter().map(|e| (e.icon, e.label.to_string())).collect::<Vec<_>>(), [("play", "Uncordon".to_string())]);
         let m = for_row(&store, &id, Utc::now(), true).unwrap();
         assert_eq!(labels(&m.menu), vec![vec!["Ask Rigel"], vec!["Compare with…"], vec!["Drain…"]]);

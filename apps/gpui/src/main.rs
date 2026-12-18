@@ -10,6 +10,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod actions;
+mod api_removals;
+mod checks;
 mod app;
 mod app_update;
 mod updater;
@@ -51,6 +53,7 @@ mod helm_page;
 mod input;
 mod issues;
 mod issues_page;
+mod posture;
 mod list_empty;
 mod list_parity;
 mod model;
@@ -58,6 +61,9 @@ mod nav;
 mod nodes;
 mod overview_nodes;
 mod panels;
+mod pod_files;
+mod pod_files_sheet;
+mod pod_shell;
 mod pods;
 mod plugins;
 mod prefs;

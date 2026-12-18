@@ -450,6 +450,7 @@ fn apply(doc: &mut Doc, edit: &Value, named: &str) -> Result<(), String> {
         "setImage" => image(doc, edit, named),
         "scale" => replicas(doc, &edit["replicas"], named),
         "setResources" => resources(doc, edit, named),
+        "apiVersion" => api_version(doc, &edit["to"], named),
         other => Err(format!("Unknown manifest edit \"{other}\".")),
     }
 }
@@ -573,6 +574,17 @@ fn replicas(doc: &mut Doc, v: &Value, named: &str) -> Result<(), String> {
     doc.set(root, &["spec", "replicas"], &r.to_string())
 }
 
+/// Move the document to another apiVersion (for an API a Kubernetes release
+/// stops serving). Only the apiVersion line changes.
+fn api_version(doc: &mut Doc, v: &Value, named: &str) -> Result<(), String> {
+    let Some(to) = v.as_str().filter(|s| !s.is_empty()) else { return Err("An apiVersion edit needs the version to move to.".into()) };
+    let root = doc.root();
+    if doc.get(&["apiVersion"]).as_deref() == Some(to) {
+        return Err(format!("The {named} already uses {to}, so there is nothing to change."));
+    }
+    doc.set(root, &["apiVersion"], &quote(to))
+}
+
 /// Every .yaml/.yml file under `base/dir`, as (path relative to base, content).
 pub fn read_tree(base: &std::path::Path, dir: &str) -> Vec<(String, String)> {
     fn walk(base: &std::path::Path, at: &std::path::Path, out: &mut Vec<(String, String)>) {
@@ -640,6 +652,9 @@ mod tests {
     fn other_ops() {
         let out = run(json!({"op":"setImage","container":"side","image":"busybox:1.36"})).unwrap();
         assert_eq!(changed(DEP, &out), vec!["        image: busybox:1.36"]);
+        let out = run(json!({"op":"apiVersion","to":"apps/v2"})).unwrap();
+        assert_eq!(changed(DEP, &out), vec!["apiVersion: apps/v2"]);
+        assert!(run(json!({"op":"apiVersion","to":"apps/v1"})).unwrap_err().contains("already uses apps/v1"));
         let out = run(json!({"op":"scale","replicas":3})).unwrap();
         assert_eq!(changed(DEP, &out), vec!["  replicas: 3"]);
         let out = run(json!({"op":"annotate","annotations":{"rigel.dev/cpu-margin":"30"}})).unwrap();
