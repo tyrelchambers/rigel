@@ -12,7 +12,15 @@
           "kind": "user",
           "required": true
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "reversible": false,
+        "notes": "Migrations run on start. Back up /data (database, keys, attachments) first; downgrades after a migration aren't supported.",
+        "docsURL": "https://github.com/dani-garcia/vaultwarden/wiki",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["vaultwarden/server"],
     "name": "Vaultwarden",
@@ -81,7 +89,18 @@
           "description": "Login password for the Studio admin UI.",
           "kind": "user"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "required",
+        "reversible": false,
+        "deps": [
+          { "image": "supabase/postgres", "note": "Postgres 17 needs pg_upgrade; data isn't compatible." }
+        ],
+        "notes": "Supabase ships as one tested set of images per release; move all services together, never one container. Stay on Postgres 15 unless you run the 15 to 17 upgrade script.",
+        "docsURL": "https://supabase.com/docs/guides/self-hosting/updating",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "supabase/studio",
@@ -148,7 +167,23 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "manual",
+        "steps": ["2.1.5", "3.0.1"],
+        "backup": "required",
+        "reversible": false,
+        "deps": [
+          {
+            "image": "clickhouse/clickhouse-server",
+            "minVersion": "24.12",
+            "note": "Also set CLICKHOUSE_SKIP_USER_SETUP=1."
+          }
+        ],
+        "notes": "ClickHouse must be upgraded before Plausible 3. Go 2.1.5, then 3.0.1 (not 3.0.0), then latest.",
+        "docsURL": "https://github.com/plausible/community-edition",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["plausible/community-edition"],
     "name": "Plausible",
@@ -192,7 +227,16 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "stepped",
+        "steps": "each-major",
+        "backup": "required",
+        "reversible": false,
+        "notes": "Nextcloud can't skip a major: move one major at a time, each to its latest point release. The image runs occ upgrade on start; afterwards run occ db:add-missing-indices.",
+        "docsURL": "https://docs.nextcloud.com/server/stable/admin_manual/maintenance/upgrade.html",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["nextcloud"],
     "name": "Nextcloud",
@@ -238,7 +282,15 @@
           "length": 64,
           "format": "hex"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "reversible": false,
+        "notes": "Gitea migrates its database on every start; the first start after a big jump can take a while. Versions jumped from 1.x to 28.x at 28.0, so the next release after 1.27 is 28.0.",
+        "docsURL": "https://docs.gitea.com/upgrade/upgrade-from-gitea",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["gitea/gitea"],
     "name": "Gitea",
@@ -266,7 +318,15 @@
     "id": "uptime-kuma",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  selector:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 3001\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: uptime-kuma\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: uptime-kuma\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      containers:\n        - name: uptime-kuma\n          image: louislam/uptime-kuma:1\n          ports:\n            - containerPort: 3001\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 3001\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /app/data\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  selector:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 3001\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: uptime-kuma\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: uptime-kuma\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      containers:\n        - name: uptime-kuma\n          image: louislam/uptime-kuma:1\n          ports:\n            - containerPort: 3001\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 3001\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /app/data\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: uptime-kuma\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "required",
+        "reversible": false,
+        "notes": "The 1 to 2 migration can take hours and must not be interrupted; relax liveness probes while it runs. No downgrade.",
+        "docsURL": "https://github.com/louislam/uptime-kuma/wiki/Migration-From-v1-To-v2",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["louislam/uptime-kuma"],
     "name": "Uptime Kuma",
@@ -311,7 +371,14 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "notes": "Database migrations run on start.",
+        "docsURL": "https://docs.linkwarden.app/self-hosting/installation",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["ghcr.io/linkwarden/linkwarden"],
     "name": "Linkwarden",
@@ -339,7 +406,19 @@
     "id": "memos",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 5230\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: memos\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: memos\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      containers:\n        - name: memos\n          image: neosmemo/memos:0.22\n          ports:\n            - containerPort: 5230\n          env:\n            - name: MEMOS_MODE\n              value: prod\n            - name: MEMOS_PORT\n              value: \"5230\"\n            - name: MEMOS_DATA\n              value: /var/opt/memos\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 300m\n              memory: 256Mi\n          readinessProbe:\n            httpGet:\n              path: /healthz\n              port: 5230\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /var/opt/memos\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 5230\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: memos\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: memos\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      containers:\n        - name: memos\n          image: neosmemo/memos:0.22\n          ports:\n            - containerPort: 5230\n          env:\n            - name: MEMOS_MODE\n              value: prod\n            - name: MEMOS_PORT\n              value: \"5230\"\n            - name: MEMOS_DATA\n              value: /var/opt/memos\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 300m\n              memory: 256Mi\n          readinessProbe:\n            httpGet:\n              path: /healthz\n              port: 5230\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /var/opt/memos\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: memos\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "stepped",
+        "steps": ["0.31.0"],
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          { "at": "0.30", "note": "An empty MEMOS_INSTANCE_URL now means private mode." }
+        ],
+        "notes": "Migrations run on start and can't be undone. From 0.22 to 0.30, go to 0.31.0 and start it once before moving on. Versions switched to calendar numbering (26.x) after 0.31.",
+        "docsURL": "https://usememos.com/docs/operations/upgrade",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["neosmemo/memos"],
     "name": "Memos",
@@ -367,7 +446,14 @@
     "id": "freshrss",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: freshrss\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: freshrss\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 33\n        fsGroup: 33\n      containers:\n        - name: freshrss\n          image: freshrss/freshrss:1.29.1-alpine\n          ports:\n            - containerPort: 80\n          env:\n            - name: TZ\n              value: UTC\n            - name: CRON_MIN\n              value: \"*/15\"\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 80\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /var/www/FreshRSS/data\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: freshrss\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: freshrss\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 33\n        fsGroup: 33\n      containers:\n        - name: freshrss\n          image: freshrss/freshrss:1.29.1-alpine\n          ports:\n            - containerPort: 80\n          env:\n            - name: TZ\n              value: UTC\n            - name: CRON_MIN\n              value: \"*/15\"\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 80\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /var/www/FreshRSS/data\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: freshrss\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "notes": "Schema updates apply automatically after the new version starts. Back up the data and extensions volume first.",
+        "docsURL": "https://freshrss.github.io/FreshRSS/en/admins/04_Updating.html",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["freshrss/freshrss"],
     "name": "FreshRSS",
@@ -412,7 +498,20 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "stepped",
+        "lockstep": ["penpotapp/backend", "penpotapp/frontend", "penpotapp/exporter"],
+        "steps": "each-minor",
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          { "at": "2.19", "note": "Adds a required admin-console service and a file-data migration." }
+        ],
+        "notes": "Backend, frontend and exporter must share a tag. When several versions behind, step one minor at a time.",
+        "docsURL": "https://help.penpot.app/technical-guide/getting-started/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["penpotapp/frontend", "penpotapp/backend"],
     "name": "Penpot",
@@ -460,7 +559,23 @@
           "kind": "user",
           "required": true
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "stepped",
+        "steps": "each-major",
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          {
+            "at": "34",
+            "note": "Needs ClickHouse 25.8.16 or newer and runs pods as UID 999 (chown the volumes)."
+          },
+          { "at": "36", "note": "Kafka moves to KRaft; snapshot Kafka volumes first." }
+        ],
+        "notes": "Upgrade one chart major at a time and read each major's notes. The chart runs migrations as Helm hooks, so never use --no-hooks.",
+        "docsURL": "https://github.com/sentry-kubernetes/charts/blob/develop/CHANGELOG.md",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "getsentry/sentry",
@@ -502,7 +617,19 @@
       "repoURL": "https://charts.signoz.io",
       "chart": "signoz",
       "version": "0.127.0",
-      "values": "# SigNoz ({{instance}}) — OpenTelemetry observability via the official signoz/signoz chart.\n# Only the SigNoz UI/API is ingressed; the OTLP ingest ports (4317 gRPC, 4318 HTTP)\n# stay internal — expose them via a Tailscale Service if remote ingestion is needed.\nsignoz:\n  replicaCount: 1\n  ingress:\n    enabled: true\n    className: traefik\n    annotations:\n      cert-manager.io/cluster-issuer: {{clusterIssuer}}\n      traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n      traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\n    hosts:\n      - host: {{hostname}}\n        paths:\n          - path: /\n            pathType: Prefix\n            port: 8080\n    tls:\n      - secretName: {{instance}}-tls\n        hosts:\n          - {{hostname}}\n  service:\n    type: ClusterIP\notelCollector:\n  replicaCount: 1\n  ingress:\n    enabled: false\nclickhouse:\n  enabled: true\n  zookeeper:\n    enabled: true\n  persistence:\n    enabled: true\n    accessModes:\n      - ReadWriteOnce\n    size: {{storage}}Gi\ntelemetryStoreMigrator:\n  enabled: true\npostgresql:\n  enabled: false\nredpanda:\n  enabled: false\nsignoz-otel-gateway:\n  enabled: false\n"
+      "values": "# SigNoz ({{instance}}) — OpenTelemetry observability via the official signoz/signoz chart.\n# Only the SigNoz UI/API is ingressed; the OTLP ingest ports (4317 gRPC, 4318 HTTP)\n# stay internal — expose them via a Tailscale Service if remote ingestion is needed.\nsignoz:\n  replicaCount: 1\n  ingress:\n    enabled: true\n    className: traefik\n    annotations:\n      cert-manager.io/cluster-issuer: {{clusterIssuer}}\n      traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n      traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\n    hosts:\n      - host: {{hostname}}\n        paths:\n          - path: /\n            pathType: Prefix\n            port: 8080\n    tls:\n      - secretName: {{instance}}-tls\n        hosts:\n          - {{hostname}}\n  service:\n    type: ClusterIP\notelCollector:\n  replicaCount: 1\n  ingress:\n    enabled: false\nclickhouse:\n  enabled: true\n  zookeeper:\n    enabled: true\n  persistence:\n    enabled: true\n    accessModes:\n      - ReadWriteOnce\n    size: {{storage}}Gi\ntelemetryStoreMigrator:\n  enabled: true\npostgresql:\n  enabled: false\nredpanda:\n  enabled: false\nsignoz-otel-gateway:\n  enabled: false\n",
+      "upgrade": {
+        "strategy": "stepped",
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          { "at": "0.131", "note": "ClickHouse must reach 25.12.5." },
+          { "at": "1.0.0", "note": "Chart 1.0.0 moves values keys; plan downtime." }
+        ],
+        "notes": "Required SigNoz app stops from here: 0.131, 0.135, then 0.152 (chart 1.0.0). Check upstream's upgrade path tool when more than one release behind.",
+        "docsURL": "https://signoz.io/docs/operate/migration/upgrade-standard/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["signoz/signoz"],
     "name": "SigNoz",
@@ -534,7 +661,14 @@
       "repoURL": "https://posthog.github.io/charts-clickhouse/",
       "chart": "posthog",
       "version": "30.46.0",
-      "values": "cloud: \"private\"\n\nsiteUrl: https://{{hostname}}\n\ningress:\n  enabled: true\n  type: traefik\n  hostname: {{hostname}}\n  letsencrypt: false\n  nginx:\n    enabled: false\n  annotations:\n    kubernetes.io/ingress.class: traefik\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\n  secretName: {{instance}}-tls\n\nweb:\n  replicacount: 1\n  resources:\n    requests:\n      cpu: 300m\n      memory: 512Mi\n    limits:\n      cpu: 1500m\n      memory: 1536Mi\n\nworker:\n  replicacount: 1\n  resources:\n    requests:\n      cpu: 300m\n      memory: 512Mi\n    limits:\n      cpu: 1500m\n      memory: 1536Mi\n\nplugins:\n  replicacount: 1\n  resources:\n    requests:\n      cpu: 300m\n      memory: 512Mi\n    limits:\n      cpu: 1000m\n      memory: 1Gi\n\npostgresql:\n  enabled: true\n  persistence:\n    enabled: true\n    size: 10Gi\n\nredis:\n  enabled: true\n\nkafka:\n  enabled: true\n\nzookeeper:\n  enabled: true\n\nclickhouse:\n  enabled: true\n  persistence:\n    enabled: true\n    size: {{storage}}Gi\n"
+      "values": "cloud: \"private\"\n\nsiteUrl: https://{{hostname}}\n\ningress:\n  enabled: true\n  type: traefik\n  hostname: {{hostname}}\n  letsencrypt: false\n  nginx:\n    enabled: false\n  annotations:\n    kubernetes.io/ingress.class: traefik\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\n  secretName: {{instance}}-tls\n\nweb:\n  replicacount: 1\n  resources:\n    requests:\n      cpu: 300m\n      memory: 512Mi\n    limits:\n      cpu: 1500m\n      memory: 1536Mi\n\nworker:\n  replicacount: 1\n  resources:\n    requests:\n      cpu: 300m\n      memory: 512Mi\n    limits:\n      cpu: 1500m\n      memory: 1536Mi\n\nplugins:\n  replicacount: 1\n  resources:\n    requests:\n      cpu: 300m\n      memory: 512Mi\n    limits:\n      cpu: 1000m\n      memory: 1Gi\n\npostgresql:\n  enabled: true\n  persistence:\n    enabled: true\n    size: 10Gi\n\nredis:\n  enabled: true\n\nkafka:\n  enabled: true\n\nzookeeper:\n  enabled: true\n\nclickhouse:\n  enabled: true\n  persistence:\n    enabled: true\n    size: {{storage}}Gi\n",
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "required",
+        "notes": "PostHog no longer supports Kubernetes and the chart is unmaintained. Back up and migrate off rather than upgrading.",
+        "docsURL": "https://posthog.com/blog/sunsetting-helm-support-posthog",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "posthog/posthog",
@@ -571,7 +705,13 @@
     "id": "excalidraw",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: excalidraw\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  selector:\n    app.kubernetes.io/name: excalidraw\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: excalidraw\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 2\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxSurge: 1\n      maxUnavailable: 0\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: excalidraw\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: excalidraw\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 101\n        runAsGroup: 101\n        fsGroup: 101\n      containers:\n        - name: excalidraw\n          image: excalidraw/excalidraw:sha-4bfc5bb\n          imagePullPolicy: Always\n          ports:\n            - containerPort: 80\n          resources:\n            requests:\n              cpu: 25m\n              memory: 32Mi\n            limits:\n              cpu: 200m\n              memory: 128Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 80\n            initialDelaySeconds: 3\n            periodSeconds: 10\n          livenessProbe:\n            httpGet:\n              path: /\n              port: 80\n            initialDelaySeconds: 3\n            periodSeconds: 10\n          securityContext:\n            readOnlyRootFilesystem: true\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: nginx-cache\n              mountPath: /var/cache/nginx\n            - name: nginx-run\n              mountPath: /var/run\n            - name: tmp\n              mountPath: /tmp\n      volumes:\n        - name: nginx-cache\n          emptyDir: {}\n        - name: nginx-run\n          emptyDir: {}\n        - name: tmp\n          emptyDir: {}\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: excalidraw\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: excalidraw\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  selector:\n    app.kubernetes.io/name: excalidraw\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: excalidraw\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 2\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxSurge: 1\n      maxUnavailable: 0\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: excalidraw\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: excalidraw\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 101\n        runAsGroup: 101\n        fsGroup: 101\n      containers:\n        - name: excalidraw\n          image: excalidraw/excalidraw:sha-4bfc5bb\n          imagePullPolicy: Always\n          ports:\n            - containerPort: 80\n          resources:\n            requests:\n              cpu: 25m\n              memory: 32Mi\n            limits:\n              cpu: 200m\n              memory: 128Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 80\n            initialDelaySeconds: 3\n            periodSeconds: 10\n          livenessProbe:\n            httpGet:\n              path: /\n              port: 80\n            initialDelaySeconds: 3\n            periodSeconds: 10\n          securityContext:\n            readOnlyRootFilesystem: true\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: nginx-cache\n              mountPath: /var/cache/nginx\n            - name: nginx-run\n              mountPath: /var/run\n            - name: tmp\n              mountPath: /tmp\n      volumes:\n        - name: nginx-cache\n          emptyDir: {}\n        - name: nginx-run\n          emptyDir: {}\n        - name: tmp\n          emptyDir: {}\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: excalidraw\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "notes": "Stateless: drawings live in the browser. Upstream only maintains the latest tag, so pin by digest and update when the digest changes.",
+        "docsURL": "https://github.com/excalidraw/excalidraw",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["excalidraw/excalidraw"],
     "name": "Excalidraw",
@@ -643,7 +783,22 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image+job",
+        "steps": "each-minor",
+        "jobs": [
+          { "component": "migrate", "when": "before" }
+        ],
+        "backup": "required",
+        "reversible": false,
+        "deps": [
+          { "image": "postgres", "minVersion": "15" }
+        ],
+        "notes": "Server, worker and the migrate Job must all use the same tag. Upstream says jumps are direct from 1.23 on, but in practice hop one minor at a time and check `yarn command:prod upgrade:status` after each. The full upgrade command is `yarn command:prod upgrade`; `database:migrate:prod` only covers core tables.",
+        "docsURL": "https://docs.twenty.com/developers/self-host/capabilities/upgrade-guide",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["twentycrm/twenty"],
     "name": "Twenty",
@@ -688,7 +843,14 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "required",
+        "notes": "Since 2.12 Postiz needs a Temporal service, which this install doesn't include. Don't move past 2.12 until it does.",
+        "docsURL": "https://docs.postiz.com/installation/migration",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["ghcr.io/gitroomhq/postiz-app"],
     "name": "Postiz",
@@ -726,7 +888,22 @@
           "length": 32,
           "format": "alphanumeric"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "stepped",
+        "steps": ["2.50"],
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          {
+            "at": "3.0",
+            "note": "binaryData renamed to storage and several env vars removed; see the v3 breaking-changes page."
+          }
+        ],
+        "notes": "Migrations run on start. Before 3.x, reach the latest 2.x and run Settings > Migration Report there.",
+        "docsURL": "https://docs.n8n.io/hosting/installation/updating/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": ["n8nio/n8n"],
     "name": "n8n",
@@ -754,7 +931,15 @@
     "id": "jellyfin",
     "install": {
       "mode": "manifest",
-      "manifest": "# Jellyfin config/metadata PVC ({{storage}}Gi). RWO, holds settings + library metadata.\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-config\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: config\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\n# Media PVC. Defaults to 100Gi RWO — edit the size below, or change claimName in the\n# Deployment to point at an existing media PVC instead of creating this one.\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-media\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: media\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: 100Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 8096\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: jellyfin\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: jellyfin\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      containers:\n        - name: jellyfin\n          image: jellyfin/jellyfin:10.11.11\n          ports:\n            - containerPort: 8096\n          env:\n            - name: JELLYFIN_PublishedServerUrl\n              value: https://{{hostname}}\n          resources:\n            requests:\n              cpu: 250m\n              memory: 256Mi\n            limits:\n              cpu: 2000m\n              memory: 2Gi\n          readinessProbe:\n            httpGet:\n              path: /health\n              port: 8096\n            initialDelaySeconds: 20\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: config\n              mountPath: /config\n            - name: cache\n              mountPath: /cache\n            - name: media\n              mountPath: /media\n              readOnly: true\n      volumes:\n        - name: config\n          persistentVolumeClaim:\n            claimName: {{instance}}-config\n        - name: cache\n          emptyDir: {}\n        - name: media\n          persistentVolumeClaim:\n            claimName: {{instance}}-media\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "# Jellyfin config/metadata PVC ({{storage}}Gi). RWO, holds settings + library metadata.\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-config\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: config\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\n# Media PVC. Defaults to 100Gi RWO — edit the size below, or change claimName in the\n# Deployment to point at an existing media PVC instead of creating this one.\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-media\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: media\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: 100Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 8096\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: jellyfin\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: jellyfin\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      containers:\n        - name: jellyfin\n          image: jellyfin/jellyfin:10.11.11\n          ports:\n            - containerPort: 8096\n          env:\n            - name: JELLYFIN_PublishedServerUrl\n              value: https://{{hostname}}\n          resources:\n            requests:\n              cpu: 250m\n              memory: 256Mi\n            limits:\n              cpu: 2000m\n              memory: 2Gi\n          readinessProbe:\n            httpGet:\n              path: /health\n              port: 8096\n            initialDelaySeconds: 20\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: config\n              mountPath: /config\n            - name: cache\n              mountPath: /cache\n            - name: media\n              mountPath: /media\n              readOnly: true\n      volumes:\n        - name: config\n          persistentVolumeClaim:\n            claimName: {{instance}}-config\n        - name: cache\n          emptyDir: {}\n        - name: media\n          persistentVolumeClaim:\n            claimName: {{instance}}-media\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: jellyfin\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "required",
+        "reversible": false,
+        "notes": "12.x rewrites the database on first start and can't be undone. Remove third-party plugins first and don't stop the server mid-migration.",
+        "docsURL": "https://jellyfin.org/docs/general/administration/upgrading",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "jellyfin/jellyfin",
@@ -800,7 +985,22 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "lockstep": ["ghcr.io/immich-app/immich-server", "ghcr.io/immich-app/immich-machine-learning"],
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          {
+            "at": "3.0",
+            "note": "Removes deprecated machine-learning env vars and needs an x86-64-v2 CPU. Update mobile clients first."
+          }
+        ],
+        "notes": "Migrations run on start and reindexing can take a while. The server and machine-learning images must always run the same version, and the mobile app must match the server's major version.",
+        "docsURL": "https://docs.immich.app/install/upgrading",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/immich-app/immich-server"
@@ -835,7 +1035,14 @@
     "id": "audiobookshelf",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-config\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\n# Library volume for your audio files. Repoint claimName at an existing PVC\n# if you already have a library, or resize this to fit your collection.\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-library\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: library\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: 50Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  selector:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: audiobookshelf\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: audiobookshelf\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: audiobookshelf\n          image: ghcr.io/advplyr/audiobookshelf:2.35.1\n          ports:\n            - containerPort: 80\n          env:\n            - name: PORT\n              value: \"80\"\n            - name: CONFIG_PATH\n              value: /config\n            - name: METADATA_PATH\n              value: /metadata\n          resources:\n            requests:\n              cpu: 100m\n              memory: 256Mi\n            limits:\n              cpu: 1000m\n              memory: 1Gi\n          readinessProbe:\n            httpGet:\n              path: /healthcheck\n              port: 80\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: config\n              mountPath: /config\n            - name: metadata\n              mountPath: /metadata\n            - name: library\n              mountPath: /audiobooks\n              readOnly: true\n      volumes:\n        - name: config\n          persistentVolumeClaim:\n            claimName: {{instance}}-config\n        - name: metadata\n          emptyDir: {}\n        - name: library\n          persistentVolumeClaim:\n            claimName: {{instance}}-library\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-config\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\n# Library volume for your audio files. Repoint claimName at an existing PVC\n# if you already have a library, or resize this to fit your collection.\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-library\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: library\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: 50Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  selector:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: audiobookshelf\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: audiobookshelf\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: audiobookshelf\n          image: ghcr.io/advplyr/audiobookshelf:2.35.1\n          ports:\n            - containerPort: 80\n          env:\n            - name: PORT\n              value: \"80\"\n            - name: CONFIG_PATH\n              value: /config\n            - name: METADATA_PATH\n              value: /metadata\n          resources:\n            requests:\n              cpu: 100m\n              memory: 256Mi\n            limits:\n              cpu: 1000m\n              memory: 1Gi\n          readinessProbe:\n            httpGet:\n              path: /healthcheck\n              port: 80\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: config\n              mountPath: /config\n            - name: metadata\n              mountPath: /metadata\n            - name: library\n              mountPath: /audiobooks\n              readOnly: true\n      volumes:\n        - name: config\n          persistentVolumeClaim:\n            claimName: {{instance}}-config\n        - name: metadata\n          emptyDir: {}\n        - name: library\n          persistentVolumeClaim:\n            claimName: {{instance}}-library\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: audiobookshelf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "notes": "Database migrations run on start. Back up /config and /metadata first.",
+        "docsURL": "https://www.audiobookshelf.org/docs",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/advplyr/audiobookshelf"
@@ -870,7 +1077,21 @@
     "id": "navidrome",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-music\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: music\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: 100Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 4533\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: navidrome\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: navidrome\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      containers:\n        - name: navidrome\n          image: deluan/navidrome:0.62.0\n          ports:\n            - containerPort: 4533\n          env:\n            - name: ND_SCANSCHEDULE\n              value: 1h\n            - name: ND_LOGLEVEL\n              value: info\n            - name: ND_BASEURL\n              value: \"\"\n            - name: ND_DATAFOLDER\n              value: /data\n            - name: ND_MUSICFOLDER\n              value: /music\n            - name: ND_PORT\n              value: \"4533\"\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /ping\n              port: 4533\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /data\n            - name: music\n              mountPath: /music\n              readOnly: true\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n        - name: music\n          persistentVolumeClaim:\n            claimName: {{instance}}-music\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-music\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: music\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: 100Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 4533\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: navidrome\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: navidrome\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      containers:\n        - name: navidrome\n          image: deluan/navidrome:0.62.0\n          ports:\n            - containerPort: 4533\n          env:\n            - name: ND_SCANSCHEDULE\n              value: 1h\n            - name: ND_LOGLEVEL\n              value: info\n            - name: ND_BASEURL\n              value: \"\"\n            - name: ND_DATAFOLDER\n              value: /data\n            - name: ND_MUSICFOLDER\n              value: /music\n            - name: ND_PORT\n              value: \"4533\"\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /ping\n              port: 4533\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /data\n            - name: music\n              mountPath: /music\n              readOnly: true\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n        - name: music\n          persistentVolumeClaim:\n            claimName: {{instance}}-music\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: navidrome\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "reversible": false,
+        "breaking": [
+          {
+            "at": "0.64",
+            "note": "Re-encodes every internal ID; Subsonic clients that cache IDs must re-sync."
+          }
+        ],
+        "notes": "Migrations run on start and can't be undone.",
+        "docsURL": "https://www.navidrome.org/docs/installation/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "deluan/navidrome",
@@ -929,7 +1150,16 @@
           "kind": "random",
           "length": 24
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "manual",
+        "steps": ["2.20.15"],
+        "backup": "required",
+        "reversible": false,
+        "notes": "Version 3 can only be reached from 2.20.15 and needs PAPERLESS_SECRET_KEY plus renamed OCR settings. Migrations run on start.",
+        "docsURL": "https://docs.paperless-ngx.com/migration-v3/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/paperless-ngx/paperless-ngx"
@@ -965,7 +1195,18 @@
     "id": "stirling-pdf",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: stirling-pdf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: stirling-pdf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 8080\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: stirling-pdf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: stirling-pdf\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: stirling-pdf\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: stirling-pdf\n          image: ghcr.io/stirling-tools/stirling-pdf:2.12.0\n          ports:\n            - containerPort: 8080\n          env:\n            - name: DOCKER_ENABLE_SECURITY\n              value: \"false\"\n            - name: SYSTEM_DEFAULTLOCALE\n              value: en-US\n          resources:\n            requests:\n              cpu: 250m\n              memory: 512Mi\n            limits:\n              cpu: 1000m\n              memory: 2Gi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 8080\n            initialDelaySeconds: 20\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: stirling-pdf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: stirling-pdf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: stirling-pdf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 8080\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: stirling-pdf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: stirling-pdf\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: stirling-pdf\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: stirling-pdf\n          image: ghcr.io/stirling-tools/stirling-pdf:2.12.0\n          ports:\n            - containerPort: 8080\n          env:\n            - name: DOCKER_ENABLE_SECURITY\n              value: \"false\"\n            - name: SYSTEM_DEFAULTLOCALE\n              value: en-US\n          resources:\n            requests:\n              cpu: 250m\n              memory: 512Mi\n            limits:\n              cpu: 1000m\n              memory: 2Gi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 8080\n            initialDelaySeconds: 20\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: stirling-pdf\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          { "at": "3.0", "note": "The admin portal moved from /portal to /processor." }
+        ],
+        "notes": "Its built-in database migrates on start. Back up /configs, including the credential encryption key; running an older version on migrated data is unsafe.",
+        "docsURL": "https://docs.stirlingpdf.com",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/stirling-tools/stirling-pdf",
@@ -1012,7 +1253,17 @@
           "length": 64,
           "format": "hex"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "breaking": [
+          { "at": "2.4", "note": "New v2 API (v1 deprecated), API tokens hashed at rest." }
+        ],
+        "notes": "Migrations run on start.",
+        "docsURL": "https://vikunja.io/docs/installing/#updating",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "vikunja/vikunja",
@@ -1048,7 +1299,18 @@
     "id": "ghost",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-content\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 2368\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: ghost\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: ghost\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      containers:\n        - name: ghost\n          image: ghost:5-alpine\n          ports:\n            - containerPort: 2368\n          env:\n            - name: url\n              value: https://{{hostname}}\n            - name: NODE_ENV\n              value: production\n            - name: database__client\n              value: sqlite3\n            - name: database__connection__filename\n              value: /var/lib/ghost/content/data/ghost.db\n            - name: database__useNullAsDefault\n              value: \"true\"\n          resources:\n            requests:\n              cpu: 200m\n              memory: 256Mi\n            limits:\n              cpu: 1000m\n              memory: 1Gi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 2368\n            initialDelaySeconds: 30\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: content\n              mountPath: /var/lib/ghost/content\n      volumes:\n        - name: content\n          persistentVolumeClaim:\n            claimName: {{instance}}-content\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-content\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 2368\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: ghost\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: ghost\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      containers:\n        - name: ghost\n          image: ghost:5-alpine\n          ports:\n            - containerPort: 2368\n          env:\n            - name: url\n              value: https://{{hostname}}\n            - name: NODE_ENV\n              value: production\n            - name: database__client\n              value: sqlite3\n            - name: database__connection__filename\n              value: /var/lib/ghost/content/data/ghost.db\n            - name: database__useNullAsDefault\n              value: \"true\"\n          resources:\n            requests:\n              cpu: 200m\n              memory: 256Mi\n            limits:\n              cpu: 1000m\n              memory: 1Gi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 2368\n            initialDelaySeconds: 30\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: content\n              mountPath: /var/lib/ghost/content\n      volumes:\n        - name: content\n          persistentVolumeClaim:\n            claimName: {{instance}}-content\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ghost\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "required",
+        "reversible": false,
+        "deps": [
+          { "image": "mysql", "minVersion": "8", "note": "Required from Ghost 6." }
+        ],
+        "notes": "Ghost 6 supports only MySQL 8 in production, and this install has no MySQL. Stay on 5.x until a database is added.",
+        "docsURL": "https://docs.ghost.org/update-major-version",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghost"
@@ -1094,7 +1356,21 @@
           "length": 64,
           "format": "alphanumeric"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          {
+            "at": "0.13.5",
+            "note": "Moves messages into a new table; the migration can be long on large instances."
+          }
+        ],
+        "notes": "Migrations run on start and can't be undone by rolling back the image; restore the backup instead. Run a single replica while migrating.",
+        "docsURL": "https://docs.openwebui.com/getting-started/updating",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/open-webui/open-webui"
@@ -1130,7 +1406,15 @@
     "id": "portainer",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n---\n# WARNING: Portainer manages the whole cluster, so this grants it cluster-admin\n# (full read/write on every resource in every namespace). Review before applying.\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata:\n  name: {{instance}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: cluster-admin\nsubjects:\n  - kind: ServiceAccount\n    name: {{instance}}\n    namespace: {{namespace}}\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: portainer\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: portainer\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      serviceAccountName: {{instance}}\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      containers:\n        - name: portainer\n          image: portainer/portainer-ce:2.39.3\n          ports:\n            - name: http\n              containerPort: 9000\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 9000\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /data\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 9000\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n---\n# WARNING: Portainer manages the whole cluster, so this grants it cluster-admin\n# (full read/write on every resource in every namespace). Review before applying.\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata:\n  name: {{instance}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: cluster-admin\nsubjects:\n  - kind: ServiceAccount\n    name: {{instance}}\n    namespace: {{namespace}}\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: portainer\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: portainer\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      serviceAccountName: {{instance}}\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      containers:\n        - name: portainer\n          image: portainer/portainer-ce:2.39.3\n          ports:\n            - name: http\n              containerPort: 9000\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 9000\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /data\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 9000\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: portainer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "reversible": false,
+        "notes": "Portainer migrates its internal database on start. Any Portainer agents should be updated to the same version.",
+        "docsURL": "https://docs.portainer.io/start/upgrade",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "portainer/portainer-ce",
@@ -1201,7 +1485,15 @@
           "description": "Comma-separated forge username(s) granted Woodpecker admin, e.g. your Gitea login.",
           "kind": "user"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "lockstep": ["woodpeckerci/woodpecker-server", "woodpeckerci/woodpecker-agent"],
+        "backup": "recommended",
+        "notes": "The server migrates its database on start. Update the server and agent together to the same version.",
+        "docsURL": "https://woodpecker-ci.org/docs/migrations",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "woodpeckerci/woodpecker-server"
@@ -1237,7 +1529,13 @@
     "id": "it-tools",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: it-tools\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: it-tools\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: it-tools\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: it-tools\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: it-tools\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 101\n        runAsGroup: 101\n      containers:\n        - name: it-tools\n          image: corentinth/it-tools:2024.10.22-7ca5933\n          ports:\n            - containerPort: 80\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 250m\n              memory: 128Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 80\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            readOnlyRootFilesystem: false\n            capabilities:\n              drop: [ALL]\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: it-tools\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: it-tools\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: it-tools\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: it-tools\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: it-tools\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: it-tools\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 101\n        runAsGroup: 101\n      containers:\n        - name: it-tools\n          image: corentinth/it-tools:2024.10.22-7ca5933\n          ports:\n            - containerPort: 80\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 250m\n              memory: 128Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 80\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            readOnlyRootFilesystem: false\n            capabilities:\n              drop: [ALL]\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: it-tools\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "notes": "Stateless static app; nothing to migrate.",
+        "docsURL": "https://github.com/CorentinTh/it-tools",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "corentinth/it-tools",
@@ -1273,7 +1571,15 @@
     "id": "ntfy",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: ntfy\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: ntfy\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      containers:\n        - name: ntfy\n          image: binwiederhier/ntfy:v2.24.0\n          command: [\"ntfy\", \"serve\"]\n          ports:\n            - containerPort: 80\n          env:\n            - name: NTFY_BASE_URL\n              value: https://{{hostname}}\n            - name: NTFY_CACHE_FILE\n              value: /var/lib/ntfy/cache.db\n            - name: NTFY_BEHIND_PROXY\n              value: \"true\"\n            - name: NTFY_ATTACHMENT_CACHE_DIR\n              value: /var/lib/ntfy/attachments\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 250m\n              memory: 256Mi\n          readinessProbe:\n            httpGet:\n              path: /v1/health\n              port: 80\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /var/lib/ntfy\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: ntfy\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: ntfy\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      containers:\n        - name: ntfy\n          image: binwiederhier/ntfy:v2.24.0\n          command: [\"ntfy\", \"serve\"]\n          ports:\n            - containerPort: 80\n          env:\n            - name: NTFY_BASE_URL\n              value: https://{{hostname}}\n            - name: NTFY_CACHE_FILE\n              value: /var/lib/ntfy/cache.db\n            - name: NTFY_BEHIND_PROXY\n              value: \"true\"\n            - name: NTFY_ATTACHMENT_CACHE_DIR\n              value: /var/lib/ntfy/attachments\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 250m\n              memory: 256Mi\n          readinessProbe:\n            httpGet:\n              path: /v1/health\n              port: 80\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /var/lib/ntfy\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: ntfy\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "reversible": false,
+        "notes": "Migrations run on start. Since 2.32 an older ntfy refuses to start on a database a newer one has migrated.",
+        "docsURL": "https://docs.ntfy.sh/releases/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "binwiederhier/ntfy"
@@ -1324,7 +1630,14 @@
           "kind": "random",
           "length": 40
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "required",
+        "notes": "Upstream no longer publishes community images. There is nothing to upgrade to; mirror the buckets (mc mirror) to a replacement store.",
+        "docsURL": "https://github.com/minio/minio",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "minio/minio",
@@ -1378,7 +1691,23 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "stepped",
+        "steps": "each-minor",
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          { "at": "2025.10", "note": "Redis is no longer used." },
+          {
+            "at": "2026.8",
+            "note": "Forwarded headers are only trusted from AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS."
+          }
+        ],
+        "notes": "Releases can't be skipped: go to the latest patch of each release line in turn. Server, worker and outposts must run the same version.",
+        "docsURL": "https://docs.goauthentik.io/install-config/upgrade/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/goauthentik/server"
@@ -1415,7 +1744,16 @@
     "id": "homepage",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-config\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 3000\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: homepage\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: homepage\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: homepage\n          image: ghcr.io/gethomepage/homepage:v1.13.2\n          ports:\n            - containerPort: 3000\n          env:\n            - name: HOMEPAGE_ALLOWED_HOSTS\n              value: {{hostname}}\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 250m\n              memory: 256Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 3000\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: config\n              mountPath: /app/config\n      volumes:\n        - name: config\n          persistentVolumeClaim:\n            claimName: {{instance}}-config\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-config\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 3000\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: homepage\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: homepage\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        runAsGroup: 1000\n        fsGroup: 1000\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: homepage\n          image: ghcr.io/gethomepage/homepage:v1.13.2\n          ports:\n            - containerPort: 3000\n          env:\n            - name: HOMEPAGE_ALLOWED_HOSTS\n              value: {{hostname}}\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 250m\n              memory: 256Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 3000\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: config\n              mountPath: /app/config\n      volumes:\n        - name: config\n          persistentVolumeClaim:\n            claimName: {{instance}}-config\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: homepage\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "breaking": [
+          { "at": "2.0", "note": "Adds optional built-in auth (HOMEPAGE_AUTH_* env vars)." }
+        ],
+        "notes": "No database; configuration is YAML files. Back up the config directory.",
+        "docsURL": "https://gethomepage.dev/installation/k8s/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/gethomepage/homepage"
@@ -1459,7 +1797,13 @@
           "kind": "user",
           "required": true
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "notes": "Nothing to migrate; the home volume persists across versions.",
+        "docsURL": "https://coder.com/docs/code-server/upgrade",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "codercom/code-server"
@@ -1504,7 +1848,14 @@
           "length": 32,
           "format": "alphanumeric"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "notes": "Migrations run on start. Back up the data volume (repositories and database).",
+        "docsURL": "https://github.com/thomiceli/opengist",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/thomiceli/opengist"
@@ -1564,7 +1915,23 @@
           "kind": "random",
           "length": 24
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image+job",
+        "commands": [
+          { "when": "before", "run": "jupyterhub upgrade-db" }
+        ],
+        "backup": "required",
+        "breaking": [
+          {
+            "at": "6.0",
+            "note": "Restricts named-server names, changes spawner options, removes statsd metrics."
+          }
+        ],
+        "notes": "Hub database upgrades don't run by themselves: run `jupyterhub upgrade-db` with the new image before starting it, or set c.JupyterHub.upgrade_db = True.",
+        "docsURL": "https://jupyterhub.readthedocs.io/en/latest/howto/upgrading.html",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "quay.io/jupyterhub/jupyterhub",
@@ -1611,7 +1978,22 @@
           "length": 32,
           "required": true
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "stepped",
+        "steps": ["2.34"],
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          {
+            "at": "2.40",
+            "note": "coderd won't start while removed CODER_AIBRIDGE_* or --hide-ai-tasks options are set."
+          }
+        ],
+        "notes": "Step through extended-support releases (such as 2.34) on long jumps. Stop old replicas first and run one replica until migrations commit. No rollback.",
+        "docsURL": "https://coder.com/docs/install/upgrade",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/coder/coder"
@@ -1646,7 +2028,14 @@
     "id": "verdaccio",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-storage\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 4873\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: verdaccio\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: verdaccio\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 10001\n        runAsGroup: 65533\n        fsGroup: 10001\n      containers:\n        - name: verdaccio\n          image: verdaccio/verdaccio:6\n          ports:\n            - containerPort: 4873\n          env:\n            - name: VERDACCIO_PUBLIC_URL\n              value: https://{{hostname}}\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /-/ping\n              port: 4873\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: storage\n              mountPath: /verdaccio/storage\n      volumes:\n        - name: storage\n          persistentVolumeClaim:\n            claimName: {{instance}}-storage\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-storage\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 4873\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: verdaccio\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: verdaccio\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 10001\n        runAsGroup: 65533\n        fsGroup: 10001\n      containers:\n        - name: verdaccio\n          image: verdaccio/verdaccio:6\n          ports:\n            - containerPort: 4873\n          env:\n            - name: VERDACCIO_PUBLIC_URL\n              value: https://{{hostname}}\n          resources:\n            requests:\n              cpu: 100m\n              memory: 128Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          readinessProbe:\n            httpGet:\n              path: /-/ping\n              port: 4873\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: storage\n              mountPath: /verdaccio/storage\n      volumes:\n        - name: storage\n          persistentVolumeClaim:\n            claimName: {{instance}}-storage\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: verdaccio\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "recommended",
+        "notes": "Version 7 changes the config file, .npmrc auth entries and middleware plugins; rewrite the config before moving.",
+        "docsURL": "https://verdaccio.org/docs/migration",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "verdaccio/verdaccio"
@@ -1691,7 +2080,18 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image+job",
+        "commands": [
+          { "when": "after", "run": "POST /api/system/migrate_db" }
+        ],
+        "backup": "required",
+        "reversible": false,
+        "notes": "After the new version starts, finish the database upgrade at /setup or with POST /api/system/migrate_db. Updates within the same year are direct; check upstream's path tool across years.",
+        "docsURL": "https://docs.sonarsource.com/sonarqube-community-build/server-update-and-maintenance/update/determine-path",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "sonarqube"
@@ -1742,7 +2142,14 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "manual",
+        "backup": "recommended",
+        "notes": "Version 3 moves the config file to /etc/distribution/config.yml and drops the oss and swift storage drivers. Blob storage keeps its layout.",
+        "docsURL": "https://distribution.github.io/distribution/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "registry"
@@ -1802,7 +2209,18 @@
           "format": "alphanumeric",
           "required": true
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "helm",
+        "backup": "required",
+        "reversible": false,
+        "breaking": [
+          { "at": "2.16", "note": "Internal Postgres moves to 18 and Redis is replaced by Valkey." }
+        ],
+        "notes": "The core migrates its database during helm upgrade. helm rollback isn't supported because the schema can't be downgraded.",
+        "docsURL": "https://goharbor.io/docs/administration/upgrade/helm-upgrade/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "goharbor/harbor-core"
@@ -1838,7 +2256,13 @@
     "id": "adminer",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: adminer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: adminer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 8080\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: adminer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: adminer\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: adminer\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      containers:\n        - name: adminer\n          image: adminer:5.4.2\n          ports:\n            - containerPort: 8080\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 250m\n              memory: 128Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 8080\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: adminer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: adminer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: adminer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 8080\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: adminer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: adminer\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: adminer\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      containers:\n        - name: adminer\n          image: adminer:5.4.2\n          ports:\n            - containerPort: 8080\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 250m\n              memory: 128Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 8080\n            initialDelaySeconds: 5\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: adminer\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "notes": "Stateless; nothing to migrate.",
+        "docsURL": "https://www.adminer.org",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "adminer"
@@ -1874,7 +2298,15 @@
     "id": "cloudbeaver",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 8978\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: cloudbeaver\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: cloudbeaver\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: cloudbeaver\n          image: dbeaver/cloudbeaver:26.1.0\n          ports:\n            - containerPort: 8978\n          resources:\n            requests:\n              cpu: 100m\n              memory: 256Mi\n            limits:\n              cpu: 500m\n              memory: 1Gi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 8978\n            initialDelaySeconds: 15\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /opt/cloudbeaver/workspace\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 8978\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: cloudbeaver\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: cloudbeaver\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n        fsGroup: 1000\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: cloudbeaver\n          image: dbeaver/cloudbeaver:26.1.0\n          ports:\n            - containerPort: 8978\n          resources:\n            requests:\n              cpu: 100m\n              memory: 256Mi\n            limits:\n              cpu: 500m\n              memory: 1Gi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 8978\n            initialDelaySeconds: 15\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [ALL]\n          volumeMounts:\n            - name: data\n              mountPath: /opt/cloudbeaver/workspace\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: cloudbeaver\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "reversible": false,
+        "notes": "The server upgrades its workspace on start. Back up the workspace volume; restoring means a fresh install on the old version.",
+        "docsURL": "https://dbeaver.com/docs/cloudbeaver/Server-Backup-and-Rollback/",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "dbeaver/cloudbeaver"
@@ -1952,7 +2384,17 @@
           "description": "The From address used on outgoing login emails, e.g. Hoppscotch <noreply@example.com>.",
           "kind": "user"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image+job",
+        "commands": [
+          { "when": "after", "run": "pnpm exec prisma migrate deploy" }
+        ],
+        "backup": "recommended",
+        "notes": "Major upgrades need `pnpm exec prisma migrate deploy` in the backend container; minor ones may not.",
+        "docsURL": "https://docs.hoppscotch.io/documentation/self-host/community-edition/deploy-and-upgrade",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "hoppscotch/hoppscotch"
@@ -1997,7 +2439,15 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "required",
+        "reversible": false,
+        "notes": "Migrations run on start. Only versions older than 40 must step through 40 first; otherwise take the latest minor of the target major.",
+        "docsURL": "https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "metabase/metabase"
@@ -2074,7 +2524,15 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "helm",
+        "backup": "required",
+        "reversible": false,
+        "notes": "The chart's migrator Job must finish; upgrade with --wait --wait-for-jobs. helm rollback doesn't undo database changes.",
+        "docsURL": "https://developers.plane.so/self-hosting/methods/kubernetes",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "makeplane/plane-backend",
@@ -2135,7 +2593,15 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "required",
+        "reversible": false,
+        "notes": "Migrations run on start; a failed migration halts the rollout. Upstream asks you to read the notes for every release between current and target.",
+        "docsURL": "https://infisical.com/docs/self-hosting/guides/upgrading-infisical",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "infisical/infisical"
@@ -2181,7 +2647,14 @@
           "length": 32,
           "format": "alphanumeric"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "notes": "The server migrates on start. Server and workers use the same image and must match. Staying on Postgres 16 is supported; moving to 18 needs a dump and restore.",
+        "docsURL": "https://www.windmill.dev/docs/advanced/self_host",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/windmill-labs/windmill"
@@ -2227,7 +2700,17 @@
           "length": 128,
           "format": "hex"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "breaking": [
+          { "at": "7.0", "note": "Moves to Rails 8; check plugins for compatibility." }
+        ],
+        "notes": "The official image runs rake db:migrate on start. Plugins only migrate when REDMINE_PLUGINS_MIGRATE is set.",
+        "docsURL": "https://www.redmine.org/projects/redmine/wiki/RedmineUpgrade",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "redmine"
@@ -2299,7 +2782,16 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "stepped",
+        "steps": "each-minor",
+        "backup": "required",
+        "reversible": false,
+        "notes": "Move through each stable release. From 4.33 a blocking permissions migration runs at start and can take an hour or more.",
+        "docsURL": "https://docs.retool.com/self-hosted/self-managed/guides/upgrade/4x/upgrade-helm",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "tryretool/backend"
@@ -2339,7 +2831,20 @@
       "repoURL": "https://charts.gitlab.io/",
       "chart": "gitlab",
       "version": "10.0.1",
-      "values": "# GitLab ({{instance}}) — cloud-native (gitlab/gitlab) chart on the homelab cluster.\n#\n# IMPORTANT (chart v10.x): the bundled PostgreSQL, Redis and MinIO subcharts were REMOVED\n# upstream. External PostgreSQL, Redis and S3-compatible object storage are now REQUIRED.\n# This artifact wires the CLUSTER's Traefik ingress + cert-manager and points GitLab at\n# external data services by name. Before installing, the operator must:\n#   1. Run an in-cluster PostgreSQL (db \"gitlabhq_production\", user \"gitlab\") reachable at\n#      {{instance}}-postgresql.{{namespace}}.svc and create Secret {{instance}}-postgresql-password\n#      with key \"postgresql-password\".\n#   2. Run an in-cluster Redis reachable at {{instance}}-redis-master.{{namespace}}.svc and create\n#      Secret {{instance}}-redis-secret with key \"secret\".\n#   3. Run S3-compatible object storage (e.g. MinIO) and create Secrets\n#      {{instance}}-object-storage (key \"connection\", a Fog/S3 connection YAML) and\n#      {{instance}}-registry-storage (key \"config\", the registry storage stanza).\n# The initial root password is auto-generated by the chart; read it after install from the\n# Secret {{instance}}-gitlab-initial-root-password (key \"password\").\nglobal:\n  edition: ce\n  hosts:\n    domain: {{hostname}}\n    https: true\n    gitlab:\n      name: {{hostname}}\n\n  # Use the cluster's Traefik + cert-manager, not the chart's bundled gateway/nginx/cert path.\n  gatewayApi:\n    enabled: false\n    configureCertmanager: false\n  ingress:\n    enabled: true\n    configureCertmanager: false\n    provider: traefik\n    class: traefik\n    tls:\n      enabled: true\n      secretName: {{instance}}-tls\n    annotations:\n      cert-manager.io/cluster-issuer: {{clusterIssuer}}\n      traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n      traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\n\n  # Kubernetes Agent Server off for a single-node homelab.\n  kas:\n    enabled: false\n\n  # External PostgreSQL (required since chart v10). Operator-provided.\n  psql:\n    host: {{instance}}-postgresql.{{namespace}}.svc\n    port: 5432\n    username: gitlab\n    database: gitlabhq_production\n    password:\n      secret: {{instance}}-postgresql-password\n      key: postgresql-password\n\n  # External Redis (required since chart v10). Operator-provided.\n  redis:\n    host: {{instance}}-redis-master.{{namespace}}.svc\n    port: 6379\n    auth:\n      enabled: true\n      secret: {{instance}}-redis-secret\n      key: secret\n\n  # External object storage (required since chart v10) via consolidated config.\n  appConfig:\n    object_store:\n      enabled: true\n      connection:\n        secret: {{instance}}-object-storage\n        key: connection\n    artifacts:\n      bucket: gitlab-artifacts\n    lfs:\n      bucket: gitlab-lfs\n    uploads:\n      bucket: gitlab-uploads\n    packages:\n      bucket: gitlab-packages\n    externalDiffs:\n      bucket: gitlab-mr-diffs\n    terraformState:\n      bucket: gitlab-terraform-state\n    dependencyProxy:\n      bucket: gitlab-dependency-proxy\n    backups:\n      bucket: gitlab-backups\n      tmpBucket: gitlab-tmp\n\n# Do NOT install the chart's bundled cluster infra — use the cluster's own Traefik + cert-manager.\ninstallCertmanager: false\ncertmanager:\n  install: false\n# The bundled Let's Encrypt ACME issuer subchart wants an email; disable it since the\n# cluster's own cert-manager + ClusterIssuer ({{clusterIssuer}}) issues the cert.\ncertmanager-issuer:\n  install: false\nnginx-ingress:\n  enabled: false\nprometheus:\n  install: false\ngitlab-runner:\n  install: false\n\n# Single-node homelab sizing.\ngitlab:\n  webservice:\n    minReplicas: 1\n    maxReplicas: 1\n    resources:\n      requests:\n        cpu: 500m\n        memory: 1500Mi\n  sidekiq:\n    minReplicas: 1\n    maxReplicas: 1\n    resources:\n      requests:\n        cpu: 250m\n        memory: 1Gi\n  gitaly:\n    persistence:\n      size: {{storage}}Gi\n  toolbox:\n    replicas: 1\n    backups:\n      objectStorage:\n        config:\n          secret: {{instance}}-object-storage\n          key: connection\n  gitlab-shell:\n    minReplicas: 1\n    maxReplicas: 1\n\n# Container registry uses external object storage too.\nregistry:\n  enabled: true\n  hpa:\n    minReplicas: 1\n    maxReplicas: 1\n  storage:\n    secret: {{instance}}-registry-storage\n    key: config"
+      "values": "# GitLab ({{instance}}) — cloud-native (gitlab/gitlab) chart on the homelab cluster.\n#\n# IMPORTANT (chart v10.x): the bundled PostgreSQL, Redis and MinIO subcharts were REMOVED\n# upstream. External PostgreSQL, Redis and S3-compatible object storage are now REQUIRED.\n# This artifact wires the CLUSTER's Traefik ingress + cert-manager and points GitLab at\n# external data services by name. Before installing, the operator must:\n#   1. Run an in-cluster PostgreSQL (db \"gitlabhq_production\", user \"gitlab\") reachable at\n#      {{instance}}-postgresql.{{namespace}}.svc and create Secret {{instance}}-postgresql-password\n#      with key \"postgresql-password\".\n#   2. Run an in-cluster Redis reachable at {{instance}}-redis-master.{{namespace}}.svc and create\n#      Secret {{instance}}-redis-secret with key \"secret\".\n#   3. Run S3-compatible object storage (e.g. MinIO) and create Secrets\n#      {{instance}}-object-storage (key \"connection\", a Fog/S3 connection YAML) and\n#      {{instance}}-registry-storage (key \"config\", the registry storage stanza).\n# The initial root password is auto-generated by the chart; read it after install from the\n# Secret {{instance}}-gitlab-initial-root-password (key \"password\").\nglobal:\n  edition: ce\n  hosts:\n    domain: {{hostname}}\n    https: true\n    gitlab:\n      name: {{hostname}}\n\n  # Use the cluster's Traefik + cert-manager, not the chart's bundled gateway/nginx/cert path.\n  gatewayApi:\n    enabled: false\n    configureCertmanager: false\n  ingress:\n    enabled: true\n    configureCertmanager: false\n    provider: traefik\n    class: traefik\n    tls:\n      enabled: true\n      secretName: {{instance}}-tls\n    annotations:\n      cert-manager.io/cluster-issuer: {{clusterIssuer}}\n      traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n      traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\n\n  # Kubernetes Agent Server off for a single-node homelab.\n  kas:\n    enabled: false\n\n  # External PostgreSQL (required since chart v10). Operator-provided.\n  psql:\n    host: {{instance}}-postgresql.{{namespace}}.svc\n    port: 5432\n    username: gitlab\n    database: gitlabhq_production\n    password:\n      secret: {{instance}}-postgresql-password\n      key: postgresql-password\n\n  # External Redis (required since chart v10). Operator-provided.\n  redis:\n    host: {{instance}}-redis-master.{{namespace}}.svc\n    port: 6379\n    auth:\n      enabled: true\n      secret: {{instance}}-redis-secret\n      key: secret\n\n  # External object storage (required since chart v10) via consolidated config.\n  appConfig:\n    object_store:\n      enabled: true\n      connection:\n        secret: {{instance}}-object-storage\n        key: connection\n    artifacts:\n      bucket: gitlab-artifacts\n    lfs:\n      bucket: gitlab-lfs\n    uploads:\n      bucket: gitlab-uploads\n    packages:\n      bucket: gitlab-packages\n    externalDiffs:\n      bucket: gitlab-mr-diffs\n    terraformState:\n      bucket: gitlab-terraform-state\n    dependencyProxy:\n      bucket: gitlab-dependency-proxy\n    backups:\n      bucket: gitlab-backups\n      tmpBucket: gitlab-tmp\n\n# Do NOT install the chart's bundled cluster infra — use the cluster's own Traefik + cert-manager.\ninstallCertmanager: false\ncertmanager:\n  install: false\n# The bundled Let's Encrypt ACME issuer subchart wants an email; disable it since the\n# cluster's own cert-manager + ClusterIssuer ({{clusterIssuer}}) issues the cert.\ncertmanager-issuer:\n  install: false\nnginx-ingress:\n  enabled: false\nprometheus:\n  install: false\ngitlab-runner:\n  install: false\n\n# Single-node homelab sizing.\ngitlab:\n  webservice:\n    minReplicas: 1\n    maxReplicas: 1\n    resources:\n      requests:\n        cpu: 500m\n        memory: 1500Mi\n  sidekiq:\n    minReplicas: 1\n    maxReplicas: 1\n    resources:\n      requests:\n        cpu: 250m\n        memory: 1Gi\n  gitaly:\n    persistence:\n      size: {{storage}}Gi\n  toolbox:\n    replicas: 1\n    backups:\n      objectStorage:\n        config:\n          secret: {{instance}}-object-storage\n          key: connection\n  gitlab-shell:\n    minReplicas: 1\n    maxReplicas: 1\n\n# Container registry uses external object storage too.\nregistry:\n  enabled: true\n  hpa:\n    minReplicas: 1\n    maxReplicas: 1\n  storage:\n    secret: {{instance}}-registry-storage\n    key: config",
+      "upgrade": {
+        "strategy": "stepped",
+        "steps": ["10.2", "10.5", "10.8"],
+        "backup": "required",
+        "reversible": false,
+        "deps": [
+          { "image": "postgres", "minVersion": "17" },
+          { "image": "redis", "minVersion": "7" }
+        ],
+        "notes": "GitLab has required upgrade stops; batched background migrations must finish at each before moving on. Migrations aren't reversible.",
+        "docsURL": "https://docs.gitlab.com/update/upgrade_paths",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "gitlab/gitlab-ce",
@@ -2382,7 +2887,16 @@
       "chart": "zammad",
       "version": "16.2.2",
       "releaseName": "acme",
-      "values": "image:\n  repository: ghcr.io/zammad/zammad\n  pullPolicy: IfNotPresent\nservice:\n  type: ClusterIP\ningress:\n  enabled: true\n  className: traefik\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\n  labels:\n    app.kubernetes.io/name: zammad\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: nginx\n  hosts:\n    - host: {{hostname}}\n      paths:\n        - path: /\n          pathType: Prefix\n  tls:\n    - secretName: {{instance}}-tls\n      hosts:\n        - {{hostname}}\ncommonLabels:\n  app.kubernetes.io/instance: {{instance}}\nautoWizard:\n  enabled: false\nzammadConfig:\n  railsserver:\n    replicas: 1\n  nginx:\n    replicas: 1\n  elasticsearch:\n    enabled: true\n  memcached:\n    enabled: true\n  postgresql:\n    enabled: true\n  redis:\n    enabled: true\n  minio:\n    enabled: false\nelasticsearch:\n  master:\n    replicaCount: 1\n    masterOnly: false\n    heapSize: 512m\n    resourcesPreset: medium\n  data:\n    replicaCount: 0\n  coordinating:\n    replicaCount: 0\n  ingest:\n    replicaCount: 0\nmemcached:\n  replicaCount: 1\npostgresql:\n  primary:\n    persistence:\n      size: 5Gi\nredis:\n  architecture: standalone\n  master:\n    persistence:\n      size: 2Gi"
+      "values": "image:\n  repository: ghcr.io/zammad/zammad\n  pullPolicy: IfNotPresent\nservice:\n  type: ClusterIP\ningress:\n  enabled: true\n  className: traefik\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\n  labels:\n    app.kubernetes.io/name: zammad\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: nginx\n  hosts:\n    - host: {{hostname}}\n      paths:\n        - path: /\n          pathType: Prefix\n  tls:\n    - secretName: {{instance}}-tls\n      hosts:\n        - {{hostname}}\ncommonLabels:\n  app.kubernetes.io/instance: {{instance}}\nautoWizard:\n  enabled: false\nzammadConfig:\n  railsserver:\n    replicas: 1\n  nginx:\n    replicas: 1\n  elasticsearch:\n    enabled: true\n  memcached:\n    enabled: true\n  postgresql:\n    enabled: true\n  redis:\n    enabled: true\n  minio:\n    enabled: false\nelasticsearch:\n  master:\n    replicaCount: 1\n    masterOnly: false\n    heapSize: 512m\n    resourcesPreset: medium\n  data:\n    replicaCount: 0\n  coordinating:\n    replicaCount: 0\n  ingest:\n    replicaCount: 0\nmemcached:\n  replicaCount: 1\npostgresql:\n  primary:\n    persistence:\n      size: 5Gi\nredis:\n  architecture: standalone\n  master:\n    persistence:\n      size: 2Gi",
+      "upgrade": {
+        "strategy": "manual",
+        "steps": "each-major",
+        "backup": "required",
+        "reversible": false,
+        "notes": "Step chart majors in order, each with hand steps: 17 replaces Postgres (dump and restore), 18 needs the ECK operator, 19 replaces MinIO.",
+        "docsURL": "https://github.com/zammad/zammad-helm/blob/main/zammad/README.md",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "ghcr.io/zammad/zammad"
@@ -2478,7 +2992,17 @@
           "description": "Your provider's end-session endpoint, e.g. https://auth.example.com/application/o/<app-slug>/end-session/.",
           "kind": "user"
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image+job",
+        "jobs": [
+          { "component": "migrate", "when": "before" }
+        ],
+        "backup": "recommended",
+        "notes": "Outline migrates on start, so the migrate Job is optional, but it must use the same tag as the app if it runs.",
+        "docsURL": "https://docs.getoutline.com/s/hosting/doc/docker-7pfeLP5a8t",
+        "verified": "2026-12-17"
+      }
     },
     "matchImages": [
       "outlinewiki/outline"
@@ -2543,7 +3067,14 @@
     "installPromptTemplate": "You are generating a Kubernetes manifest for the user's k3s cluster.\n\n## App\nBaserow ({{instance}}) — open-source no-code database (Airtable alternative). Use the all-in-one `baserow/baserow` image that bundles the backend, web-frontend, embedded PostgreSQL, Redis, and a Caddy proxy on port 80.\n\n## Target\n- Namespace: {{namespace}}\n- Ingress hostname: {{hostname}}\n- Node pin: {{nodeName}} (empty = no nodeSelector)\n- Persistent storage: {{storage}}Gi\n- Extra notes from user: {{notes}}\n\n## Cluster conventions (MUST follow)\n- Single Deployment + Service + Ingress + PersistentVolumeClaim, one YAML document each separated by `---`.\n- Image: `baserow/baserow:2.2.2`, `imagePullPolicy: IfNotPresent`. Set NO `command:` or `args:` — the image's `/baserow.sh start` entrypoint boots all bundled services.\n- 1 replica. Strategy: `Recreate` (PVC is RWO).\n- Do NOT set a non-root pod securityContext: the all-in-one image must start as root to launch its embedded PostgreSQL/Redis/Caddy and chown its data dir.\n- Env: `BASEROW_PUBLIC_URL=https://{{hostname}}` (drives login URLs and the realtime WebSocket — must be the external https URL). Do NOT set `BASEROW_CADDY_ADDRESSES` (TLS terminates at traefik).\n- PVC: `{{storage}}Gi`, default storageClass, mounted at `/baserow/data` (all state — DB, Redis, uploads, generated keys — lives here).\n- Container port 80. Service: ClusterIP exposing 80.\n- Ingress: `ingressClassName: traefik`. Annotations: `cert-manager.io/cluster-issuer: {{clusterIssuer}}`, `traefik.ingress.kubernetes.io/router.entrypoints: web,websecure`, `traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}`. DO NOT set `router.tls: \"true\"`. TLS section: `hosts: [{{hostname}}]`, `secretName: {{instance}}-tls`.\n- Resources: requests cpu 500m / mem 2Gi, limits cpu 2 / mem 4Gi (bundles many services — do not undersize or it OOMs).\n- Labels: every resource gets `app.kubernetes.io/name: baserow` and `app.kubernetes.io/instance: {{instance}}`.\n- Probes on `httpGet path=/api/_health/ port=80`: a startupProbe (periodSeconds 10, failureThreshold 30) to tolerate slow first-boot DB migrations, plus readiness + liveness.\n- Image pull secret: `imagePullSecrets: [{name: {{imagePullSecret}}}]` (cluster-wide convention).\n\n## Output\nReply with ONE fenced ```yaml code block containing the full manifest. No prose outside the fence. The YAML must apply cleanly with `kubectl apply -f -`.",
     "install": {
       "mode": "manifest",
-      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: baserow\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: baserow\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: baserow\n          image: baserow/baserow:2.2.2\n          imagePullPolicy: IfNotPresent\n          ports:\n            - name: http\n              containerPort: 80\n          env:\n            - name: BASEROW_PUBLIC_URL\n              value: https://{{hostname}}\n          resources:\n            requests:\n              cpu: 500m\n              memory: 2Gi\n            limits:\n              cpu: \"2\"\n              memory: 4Gi\n          startupProbe:\n            httpGet:\n              path: /api/_health/\n              port: 80\n            periodSeconds: 10\n            failureThreshold: 30\n          readinessProbe:\n            httpGet:\n              path: /api/_health/\n              port: 80\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          livenessProbe:\n            httpGet:\n              path: /api/_health/\n              port: 80\n            periodSeconds: 20\n            failureThreshold: 6\n          volumeMounts:\n            - name: data\n              mountPath: /baserow/data\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80"
+      "manifest": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: {{instance}}-data\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: {{storage}}Gi\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  type: ClusterIP\n  selector:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  ports:\n    - name: http\n      port: 80\n      targetPort: 80\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\nspec:\n  replicas: 1\n  strategy:\n    type: Recreate\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: baserow\n      app.kubernetes.io/instance: {{instance}}\n      app.kubernetes.io/component: app\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: baserow\n        app.kubernetes.io/instance: {{instance}}\n        app.kubernetes.io/component: app\n    spec:\n      nodeName: {{nodeName}}\n      imagePullSecrets:\n        - name: {{imagePullSecret}}\n      containers:\n        - name: baserow\n          image: baserow/baserow:2.2.2\n          imagePullPolicy: IfNotPresent\n          ports:\n            - name: http\n              containerPort: 80\n          env:\n            - name: BASEROW_PUBLIC_URL\n              value: https://{{hostname}}\n          resources:\n            requests:\n              cpu: 500m\n              memory: 2Gi\n            limits:\n              cpu: \"2\"\n              memory: 4Gi\n          startupProbe:\n            httpGet:\n              path: /api/_health/\n              port: 80\n            periodSeconds: 10\n            failureThreshold: 30\n          readinessProbe:\n            httpGet:\n              path: /api/_health/\n              port: 80\n            initialDelaySeconds: 10\n            periodSeconds: 10\n          livenessProbe:\n            httpGet:\n              path: /api/_health/\n              port: 80\n            periodSeconds: 20\n            failureThreshold: 6\n          volumeMounts:\n            - name: data\n              mountPath: /baserow/data\n      volumes:\n        - name: data\n          persistentVolumeClaim:\n            claimName: {{instance}}-data\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: {{instance}}\n  namespace: {{namespace}}\n  labels:\n    app.kubernetes.io/name: baserow\n    app.kubernetes.io/instance: {{instance}}\n    app.kubernetes.io/component: app\n  annotations:\n    cert-manager.io/cluster-issuer: {{clusterIssuer}}\n    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n    traefik.ingress.kubernetes.io/router.middlewares: {{redirectMiddleware}}\nspec:\n  ingressClassName: traefik\n  tls:\n    - hosts:\n        - {{hostname}}\n      secretName: {{instance}}-tls\n  rules:\n    - host: {{hostname}}\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: {{instance}}\n                port:\n                  number: 80",
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "notes": "The all-in-one image migrates on start, and direct jumps are supported. Back up the data volume and keep the old tag until the new one is verified.",
+        "docsURL": "https://baserow.io/docs/installation/install-with-docker",
+        "verified": "2026-12-17"
+      }
     }
   },
   {
@@ -2589,7 +3120,23 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image+job",
+        "jobs": [
+          { "component": "migrate", "when": "before" }
+        ],
+        "backup": "required",
+        "breaking": [
+          {
+            "at": "0.27",
+            "note": "The server only syncs with clients 0.26 or newer; update clients first. 0.27.4 moves data and config paths."
+          }
+        ],
+        "notes": "Run the predeploy migrate Job with the new tag before the server rolls. Read the target release's notes; never follow latest blindly.",
+        "docsURL": "https://docs.affine.pro/self-host-affine/install/upgrade",
+        "verified": "2026-12-17"
+      }
     }
   },
   {
@@ -2664,7 +3211,17 @@
           "kind": "user",
           "required": true
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "breaking": [
+          { "at": "12.4.0", "note": "Skip 12.4.0; use 12.4.1 or later." }
+        ],
+        "notes": "The official image migrates during boot.",
+        "docsURL": "https://directus.io/docs/self-hosting/upgrading",
+        "verified": "2026-12-17"
+      }
     }
   },
   {
@@ -2709,7 +3266,15 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "image",
+        "backup": "recommended",
+        "reversible": false,
+        "notes": "Migrations run on start. Needs Postgres 15 or newer.",
+        "docsURL": "https://docs.getunleash.io/deploy/upgrading-unleash",
+        "verified": "2026-12-17"
+      }
     }
   },
   {
@@ -2779,7 +3344,14 @@
           "kind": "random",
           "length": 32
         }
-      ]
+      ],
+      "upgrade": {
+        "strategy": "helm",
+        "backup": "required",
+        "notes": "Migrations run on start. Empty the Celery queues before upgrading. Direct upgrades are supported from 5.10 or the previous calendar year.",
+        "docsURL": "https://docs.weblate.org/en/latest/admin/upgrade.html",
+        "verified": "2026-12-17"
+      }
     }
   }
 ]

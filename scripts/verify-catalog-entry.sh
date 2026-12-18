@@ -14,6 +14,7 @@
 #   helm-render     --repo-name N --repo-url U --chart C [--version V] --values FILE [--namespace NS]
 #   manifest-validate --file FILE [--namespace NS] [--shape-only]
 #   image           IMAGE [IMAGE ...]
+#   upgrade         --id APP   (the entry's install.upgrade block is present and valid)
 #
 set -uo pipefail
 
@@ -200,6 +201,20 @@ PY
   return $any_fail
 }
 
+# ---- upgrade: the entry's install.upgrade rules ----------------------------
+cmd_upgrade() {
+  local id=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --id) id="$2"; shift 2;;
+      *) fail "upgrade" "unknown arg: $1"; exit 2;;
+    esac
+  done
+  [ -n "$id" ] || { fail "upgrade" "need --id"; exit 2; }
+  need bun
+  bun run "$(dirname "$0")/../packages/catalog/src/checkUpgradeRules.ts" --id "$id"
+}
+
 [ $# -ge 1 ] || usage
 sub="$1"; shift
 case "$sub" in
@@ -207,6 +222,7 @@ case "$sub" in
   helm-render)       cmd_helm_render "$@";;
   manifest-validate) cmd_manifest_validate "$@";;
   image)             cmd_image "$@";;
+  upgrade)           cmd_upgrade "$@";;
   -h|--help|help)    usage;;
   *) fail "usage" "unknown subcommand: $sub"; usage;;
 esac

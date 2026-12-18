@@ -282,7 +282,7 @@ impl UpdateResult {
 
 // ── HTTP via curl ──────────────────────────────────────────────────────────
 
-struct Resp {
+pub(crate) struct Resp {
     status: u16,
     headers: Vec<(String, String)>,
     body: String,
@@ -325,7 +325,7 @@ fn http(url: &str, headers: &[(&str, String)], head: bool) -> Result<Resp, Strin
     }
 }
 
-fn get_json(url: &str, headers: &[(&str, String)]) -> Result<(Resp, Value), String> {
+pub(crate) fn get_json(url: &str, headers: &[(&str, String)]) -> Result<(Resp, Value), String> {
     let r = http(url, headers, false)?;
     if !(200..300).contains(&r.status) {
         return Err(format!("registry returned HTTP {}", r.status));

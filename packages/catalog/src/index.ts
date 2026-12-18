@@ -9,6 +9,12 @@ export type {
   InstallMode,
   InstallDescriptor,
   CatalogApp,
+  AppUpgrade,
+  UpgradeStrategy,
+  UpgradeJob,
+  UpgradeCommand,
+  UpgradeBreaking,
+  UpgradeDep,
   DeploymentLike,
   StatefulSetLike,
   DaemonSetLike,
@@ -77,6 +83,8 @@ export {
 } from "./placeholder";
 
 export { generateSecret } from "./randomSecret";
+
+export { UPGRADE_STRATEGIES, UPGRADE_STALE_DAYS, strategyLabel, upgradeProblems, staleUpgrades, daysSinceVerified, renderUpgradeDocs } from "./upgrades";
 
 export type { ResourceCount, ResourceRef, ResourceDoc } from "./resourceSummary";
 export { summarizeResources, listResources, listResourceDocs, joinResourceDocs } from "./resourceSummary";
