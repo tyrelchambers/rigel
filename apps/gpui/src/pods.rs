@@ -366,8 +366,8 @@ mod tests {
         let labels = |drawer| -> Vec<Vec<String>> {
             for_row(&store, &id, Utc::now(), drawer).unwrap().menu.iter().map(|g| g.iter().map(|e| e.label.to_string()).collect()).collect()
         };
-        assert_eq!(labels(false), vec![vec!["Ask Rigel"], vec!["View logs", "View YAML…"], vec!["Delete…"]]);
-        assert_eq!(labels(true), vec![vec!["Ask Rigel"], vec!["Delete…"]]);
+        assert_eq!(labels(false), vec![vec!["Ask Rigel"], vec!["View logs", "View YAML…", "Compare with…"], vec!["Delete…"]]);
+        assert_eq!(labels(true), vec![vec!["Ask Rigel"], vec!["Compare with…"], vec!["Delete…"]]);
         let m = for_row(&store, &id, Utc::now(), false).unwrap();
         assert_eq!(m.quick.iter().map(|e| e.label.to_string()).collect::<Vec<_>>(), vec!["View logs", "Delete"]);
         let Act::Confirm(del) = &m.quick[1].act else { panic!() };

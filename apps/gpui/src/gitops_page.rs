@@ -1386,7 +1386,7 @@ impl GitOps {
             SyncPhase::Invalid(e) => body = body.child(error_box(e.clone())),
             SyncPhase::Preview(r) | SyncPhase::Applying(r) => {
                 if r.ok {
-                    body = body.child(diff_view(&diff_text(r)));
+                    body = body.child(ui::diff_view("gitops-diff", &diff_text(r), 320.));
                     can = matches!(s.phase, SyncPhase::Preview(_)) && !self.demo;
                     // The exact commands Apply runs.
                     let ctx = if self.context.is_empty() { "current context".to_string() } else { self.context.clone() };
@@ -1733,25 +1733,6 @@ fn fact(label: &'static str, value: impl IntoElement) -> gpui::Div {
 
 fn list_box() -> gpui::Div {
     div().flex().flex_col().overflow_hidden().rounded(px(8.4)).border_1().border_color(t::border_strong()).bg(t::white_a(0x08))
-}
-
-fn diff_view(diff: &str) -> gpui::Div {
-    let mut col = div().flex().flex_col();
-    for line in diff.lines().take(2000) {
-        let color = if line.starts_with("+++") || line.starts_with("---") {
-            t::fg3()
-        } else if line.starts_with('+') {
-            t::ok()
-        } else if line.starts_with('-') {
-            t::bad()
-        } else if line.starts_with("@@") {
-            t::accent()
-        } else {
-            t::fg2()
-        };
-        col = col.child(mono(11.).whitespace_nowrap().text_color(color).child(if line.is_empty() { " ".to_string() } else { line.to_string() }));
-    }
-    div().child(div().id("gitops-diff").max_h(px(320.)).overflow_y_scroll().p(px(12.)).rounded(px(8.4)).bg(crate::theme::deep()).border_1().border_color(t::border()).child(col))
 }
 
 fn dialog_card(title: &'static str, w: f32) -> gpui::Div {
