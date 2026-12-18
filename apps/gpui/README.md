@@ -29,7 +29,21 @@ cargo run --release -- --demo --pods 20000   # stress it
 
 The first build downloads Rust 1.100 (pinned in `rust-toolchain.toml`; GPUI 0.3 needs it)
 and compiles GPUI. Expect a few minutes for that, then seconds after. Always use
-`--reLive mode talks to the API server directly with [kube-rs](https://kube.rs), using your
+`--release` for real use.
+
+### Hot reload while developing
+
+GPUI 0.3 can patch view `render` code into a running debug build, keeping app state.
+It uses Dioxus's `dx` CLI, which must match GPUI's `subsecond` version (0.7.10):
+
+```sh
+scripts/dev.sh --demo   # installs dioxus-cli 0.7.10 on first run, then runs `dx serve --hot-patch`
+```
+
+Edits inside `render` functions apply on save. Changes to struct fields, new
+dependencies or `main` still need a restart.
+
+Live mode talks to the API server directly with [kube-rs](https://kube.rs), using your
 kubeconfig, including exec auth plugins and `HTTPS_PROXY`. It's one process: no `kubectl`
 subprocesses. Each page starts the watches it needs the first time you open it. CPU and
 memory come from `metrics.k8s.io` when metrics-server is installed, and it keeps retrying

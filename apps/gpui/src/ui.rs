@@ -79,6 +79,12 @@ pub fn kbd(text: impl Into<SharedString>) -> Div {
 
 /// Secondary button: white 5% fill, strong border.
 pub fn button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
+    button_unhovered(id, icon_name, label).hover(|s| s.bg(t::white_a(0x17)))
+}
+
+/// [`button`] without its hover style, for callers that set their own
+/// (GPUI allows one `.hover` per element; a second panics in debug builds).
+pub fn button_unhovered(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
     sans(12.8)
         .id(id)
         .flex()
@@ -93,7 +99,6 @@ pub fn button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, l
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t::fg())
         .cursor_pointer()
-        .hover(|s| s.bg(t::white_a(0x17)))
         .children(icon_name.map(|n| icon(n, 14., t::fg())))
         .child(label.into())
 }

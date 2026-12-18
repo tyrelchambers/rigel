@@ -446,7 +446,7 @@ impl AssistantPage {
             .bg(t::accent().alpha(0.08))
             .cursor_pointer()
             .hover(|s| s.bg(t::accent().alpha(0.12)))
-            .child(icon("rigel", 15., t::accent()))
+            .child(icon("rigel", 15., t::fg()))
             .child(div().flex().flex_wrap().child(sans(12.).text_color(t::fg2()).child("Prefer chat? Try ")).child(sans(12.).italic().text_color(t::accent()).child("\"text me if a pod in default restarts > 3× in 5 min\"")))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.close_tab_dialogs();

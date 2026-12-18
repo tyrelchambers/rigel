@@ -450,7 +450,7 @@ impl RigelApp {
                     .when(!ns_label.is_empty(), |d| d.child(ns_pill(ns_label.to_string())))
                     .children(sm.status.as_ref().map(|s| chip(s, sm.tone)))
                     .child(div().flex_1())
-                    .child(icon_button("close", "x", 26., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                    .child(icon_button("close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                         this.select(None);
                         cx.notify();
                     }))),

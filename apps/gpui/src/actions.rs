@@ -1564,7 +1564,13 @@ pub fn open_batch_confirm(
     app.batch = Some(BatchConfirm {
         actions: batch,
         argvs,
-        skipped: skip.iter().map(|a| a.title()).collect(),
+        skipped: skip
+            .iter()
+            .map(|a| match (a.kind.as_str(), a.name.as_deref()) {
+                ("proposeRepoFix", Some(n)) => format!("{n}: managed from a git repo, so its change goes through a pull request. Open its row to propose it."),
+                _ => a.title(),
+            })
+            .collect(),
         ran: Vec::new(),
         demo: app.is_demo(),
         state: BatchState::Ready,
@@ -1643,6 +1649,8 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
             div()
                 .flex()
                 .flex_col()
+                // Without this the cards shrink to nothing once the list scrolls.
+                .flex_none()
                 .rounded(px(8.4))
                 .border_1()
                 .border_color(t::border())
@@ -1681,7 +1689,18 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         .child(sans(15.).font_weight(FontWeight::BOLD).child(format!("Run {n} action{}", if n == 1 { "" } else { "s" })))
         .child(sans(12.).text_color(t::fg2()).child("Review each command before it runs. They run in order and stop at the first failure. This cannot be undone."))
         .child(list);
-    if let Some(n) = b.actions.iter().find_map(|a| a.notice.as_ref()) {
+    // One action's notice names its own workload; with several, say it once for all.
+    let notices: Vec<&String> = b.actions.iter().filter_map(|a| a.notice.as_ref()).collect();
+    let workloads: std::collections::HashSet<String> = b.actions.iter().map(|a| a.target().to_string()).collect();
+    let notice = match notices.first() {
+        Some(_) if workloads.len() > 1 && b.actions.iter().all(|a| a.kind == "setResources") => {
+            Some(format!("Pods in all {} workloads restart with the new settings, one workload at a time.", workloads.len()))
+        }
+        Some(first) if notices.iter().all(|n| n == first) => Some((*first).clone()),
+        Some(_) => Some("Some of these restart pods. Each command above says what it changes.".to_string()),
+        None => None,
+    };
+    if let Some(n) = notice.as_ref() {
         body = body.child(
             div()
                 .id("batch-notice")
@@ -1697,7 +1716,16 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         );
     }
     if !b.skipped.is_empty() {
-        body = body.child(sans(12.).text_color(t::fg3()).child(format!("Not in this batch (each needs its own sheet): {}", b.skipped.join(", "))));
+        let n = b.skipped.len();
+        let mut left = div().flex().flex_col().gap(px(2.)).child(sans(12.).text_color(t::fg2()).child(if n == 1 {
+            "Left out of this batch, because it needs its own review. Run it from its own row:".to_string()
+        } else {
+            format!("{n} left out of this batch, because each needs its own review. Run them from their own rows:")
+        }));
+        for s in &b.skipped {
+            left = left.child(sans(12.).text_color(t::fg3()).child(format!("• {s}")));
+        }
+        body = body.child(left);
     }
     if b.demo {
         body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));

@@ -550,6 +550,7 @@ mod demo {
         broken: Option<&'static str>,
         hash: String,
         age: i64,
+        env: Value,
     }
 
     fn dep_json(d: &Dep) -> Value {
@@ -558,7 +559,7 @@ mod demo {
                          "uid": format!("uid-{}-{}", d.ns, d.name), "annotations": {"deployment.kubernetes.io/revision": "3"}},
             "spec": {"replicas": d.replicas, "paused": d.paused,
                      "selector": {"matchLabels": {"app": d.name}},
-                     "template": {"spec": {"containers": [{"name": d.name, "image": d.image}]}}},
+                     "template": {"spec": {"containers": [{"name": d.name, "image": d.image, "env": d.env}]}}},
             "status": {"readyReplicas": d.ready, "updatedReplicas": d.updated, "availableReplicas": d.ready,
                        "observedGeneration": 3,
                        "conditions": [{"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable",
@@ -582,7 +583,7 @@ mod demo {
             "metadata": {"namespace": d.ns, "name": format!("{}-{}-{:05x}", d.name, d.hash, i * 7919 % 0xfffff),
                          "creationTimestamp": ts(age), "labels": {"app": d.name},
                          "ownerReferences": [{"kind": "ReplicaSet", "name": format!("{}-{}", d.name, d.hash)}]},
-            "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image}]},
+            "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image, "env": d.env}]},
             "status": {"phase": if broken.is_some() {"Pending"} else {"Running"}, "podIP": format!("10.42.{}.{}", i / 250 % 250, i % 250),
                        "containerStatuses": [{"name": d.name, "ready": broken.is_none(), "restartCount": restarts,
                                               "state": state,
@@ -661,6 +662,7 @@ mod demo {
                 rand::rng().random_range(0x6b8c9d000u64..0x6f8c9dfffu64)
             ),
             age,
+            env: json!([]),
         };
         let mut d = mk(
             "prod",
@@ -704,6 +706,10 @@ mod demo {
         );
         d.ready = 0;
         d.updated = 0;
+        deps.push(d);
+        // Points at a Service that doesn't exist (the env-var hostname check).
+        let mut d = mk("payments", "orders-api".into(), "acme/orders:v1.4.0", 2, 3 * 86400);
+        d.env = json!([{"name": "DATABASE_URL", "value": "postgres://orders@orders-db:5432/orders"}]);
         deps.push(d);
         let mut placed: i64 = deps.iter().map(|d| d.replicas).sum();
         let mut n = 0;
@@ -772,6 +778,18 @@ mod demo {
         }
         let _ = tx.unbounded_send(Update::Snapshot("pods", pods));
         let _ = tx.unbounded_send(Update::Snapshot("replicasets", replica_sets(&deps)));
+        let services = deps
+            .iter()
+            .map(|d| {
+                Obj::parse(
+                    "services",
+                    json!({"metadata": {"namespace": d.ns, "name": d.name, "creationTimestamp": ts(d.age)},
+                           "spec": {"type": "ClusterIP", "selector": {"app": d.name}, "ports": [{"name": "http", "port": 80, "targetPort": 8080}]}}),
+                )
+            })
+            .collect();
+        let _ = tx.unbounded_send(Update::Snapshot("services", services));
+        let _ = tx.unbounded_send(Update::Status("services", "live".into()));
         let mut events: Vec<Obj> = Vec::new();
         for k in 0..400 {
             events.push(Obj::Event(fake_event(&deps, k, rng.random_range(5..7200))));

@@ -1145,7 +1145,7 @@ impl GitOps {
                                     )
                                     .child(sans(12.).text_color(t::fg2()).child(subtitle)),
                             )
-                            .child(ui::icon_button("gitops-close", "x", 26., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                            .child(ui::icon_button("gitops-close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                                 this.selected = None;
                                 cx.notify();
                             }))),

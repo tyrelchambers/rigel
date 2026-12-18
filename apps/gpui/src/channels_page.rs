@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Image, ImageFormat, MouseButton, Rgba, SharedString, Subscription, Transformation, div, img,
-    percentage, prelude::*, px, rgb, rgba,
+    AnyElement, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Image, ImageFormat, MouseButton, Rgba, SharedString, Subscription, TimedTransformation, Transformation, div, img,
+    prelude::*, px, rgb, rgba,
 };
 
 use crate::{
@@ -795,7 +795,7 @@ impl ChannelsPage {
                 Some(q) => p
                     .child(div().size(px(192.)).rounded(px(4.8)).border_1().border_color(t::border()).bg(rgb(0xffffff)).p(px(4.)).child(img(q.clone()).size_full()))
                     .child(sans(12.).text_color(t::fg2()).child("Scan in Signal → Settings → Linked devices → Link new device. Waiting for the link…")),
-                None => p.child(div().flex().items_center().gap(px(8.)).child(spinner("sig-qr-spin", 14., t::fg2())).child(sans(12.).text_color(t::fg2()).child("Opening link channel…"))),
+                None => p.child(div().flex().items_center().gap(px(8.)).child(spinner(14., t::fg2())).child(sans(12.).text_color(t::fg2()).child("Opening link channel…"))),
             };
             p = p.child(div().flex().child(btn_muted("sig-cancel-link", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                 this.stop_linking();
@@ -1005,7 +1005,7 @@ impl ChannelsPage {
                     .justify_center()
                     .gap(px(16.))
                     .py(px(40.))
-                    .child(spinner("mx-connecting", 28., t::accent()))
+                    .child(spinner(28., t::accent()))
                     .child(div().flex().flex_col().items_center().gap(px(4.)).child(sans(14.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child("Connecting…")).child(mono(12.).text_color(sub()).child(hs_text))),
             );
             return self.wizard_shell("Set up Matrix", "message-square", Tone::Neutral, Some(2. / 3.), Some(2), body, None, cx);
@@ -1273,7 +1273,7 @@ impl ChannelsPage {
             .border_color(t::white_a(0x1a))
             .when(sending, |d| d.opacity(0.6))
             .when(!sending, |d| d.cursor_pointer().hover(|s| s.bg(t::white_a(0x14))).on_click(cx.listener(|this, _, _, cx| this.matrix_send_test(cx))))
-            .child(if sending { spinner("wiz-test-spin", 15., step_txt()) } else { icon("send", 15., step_txt()).into_any_element() })
+            .child(if sending { spinner(15., step_txt()) } else { icon("send", 15., step_txt()).into_any_element() })
             .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child("Send a test message from Rigel"))
     }
 
@@ -1303,9 +1303,9 @@ impl ChannelsPage {
             .border_color(hairline())
             .px(px(16.))
             .py(px(8.))
-            .child(tracker_row("tr-1", st(poll.user_messaged, true), "Waiting for your message", "Listening in the matrix room", (!poll.user_messaged).then(|| mono(11.).text_color(t::accent()).child("Live").into_any_element())))
-            .child(tracker_row("tr-2", st(poll.bot_replied, poll.user_messaged), "Message received", "Rigel sees your text", None))
-            .child(tracker_row("tr-3", st(poll.bot_replied, false), "Rigel replied", "Reply delivered to Element", None));
+            .child(tracker_row(st(poll.user_messaged, true), "Waiting for your message", "Listening in the matrix room", (!poll.user_messaged).then(|| mono(11.).text_color(t::accent()).child("Live").into_any_element())))
+            .child(tracker_row(st(poll.bot_replied, poll.user_messaged), "Message received", "Rigel sees your text", None))
+            .child(tracker_row(st(poll.bot_replied, false), "Rigel replied", "Reply delivered to Element", None));
         let body = wiz_body(18.)
             .child(intro("Say hello to Rigel", "Open Element, start a chat with the bot, and send any message to confirm the channel works."))
             .child(
@@ -1447,7 +1447,7 @@ fn card_header(tile: impl IntoElement, tile_bg: Rgba, title: &str, dot: Rgba, st
                                 .gap(px(7.))
                                 .child(div().size(px(6.)).rounded_full().bg(dot))
                                 .child(sans(12.).text_color(if destructive { t::bad() } else { t::fg2() }).child(status.to_string()))
-                                .when(busy, |d| d.child(spinner(SharedString::from(format!("hdr-spin-{title}")), 12., t::fg2()))),
+                                .when(busy, |d| d.child(spinner(12., t::fg2()))),
                         ),
                 ),
         )
@@ -1458,9 +1458,9 @@ fn divider() -> gpui::Div {
     div().h(px(1.)).w_full().bg(t::border())
 }
 
-fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: Rgba) -> AnyElement {
+fn spinner(size: f32, color: Rgba) -> AnyElement {
     icon("loader-circle", size, color)
-        .with_animation(id.into(), Animation::new(Duration::from_millis(900)).repeat(), |s, d| s.with_transformation(Transformation::rotate(percentage(d))))
+        .with_timed_transformation(TimedTransformation::rotation(Duration::from_millis(900), Transformation::default()))
         .into_any_element()
 }
 
@@ -1648,7 +1648,7 @@ fn back_btn(id: &'static str, label: &str, ic: Option<&'static str>, disabled: b
         .text_color(sub())
         .when(disabled, |d| d.opacity(0.5))
         .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(t::white_a(0x0a))))
-        .children(ic.map(|i| if spinning { spinner("back-spin", 15., sub()) } else { icon(i, 15., sub()).into_any_element() }))
+        .children(ic.map(|i| if spinning { spinner(15., sub()) } else { icon(i, 15., sub()).into_any_element() }))
         .child(label.to_string())
 }
 
@@ -1668,7 +1668,7 @@ fn primary_btn(id: &'static str, label: &str, ic: &'static str, disabled: bool, 
         .font_weight(FontWeight::SEMIBOLD)
         .when(disabled || busy, |d| d.opacity(0.5))
         .when(!disabled && !busy, |d| d.cursor_pointer())
-        .when(busy, |d| d.child(spinner("primary-spin", 16., dark)).child("Connecting…"))
+        .when(busy, |d| d.child(spinner(16., dark)).child("Connecting…"))
         .when(!busy, |d| d.child(label.to_string()).child(icon(ic, 16., dark)))
 }
 
@@ -1679,9 +1679,9 @@ enum Track {
     Done,
 }
 
-fn tracker_row(id: &'static str, state: Track, title: &str, sub_text: &str, right: Option<AnyElement>) -> gpui::Div {
+fn tracker_row(state: Track, title: &str, sub_text: &str, right: Option<AnyElement>) -> gpui::Div {
     let glyph = match state {
-        Track::Active => spinner(id, 18., t::accent()),
+        Track::Active => spinner(18., t::accent()),
         Track::Done => icon("circle-check", 18., t::ok()).into_any_element(),
         Track::Pending => icon("circle", 18., rgb(0x48484f)).into_any_element(),
     };
