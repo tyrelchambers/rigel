@@ -968,7 +968,7 @@ impl RightSizing {
                             .children(status.clone().map(|st| chip(st, color)))
                             .child(ns_pill(w.namespace.clone()))
                             .child(div().flex_1())
-                            .child(ui::icon_button("rs-close", "x", 14., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
+                            .child(ui::icon_button("rs-close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                                 this.selected = None;
                                 cx.notify();
                             }))),
