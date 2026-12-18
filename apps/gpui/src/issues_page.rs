@@ -892,15 +892,16 @@ impl IssuesPage {
         let target = self.target(&context);
 
         // Header: the target picker.
-        let picker = ui::select("chk-target", format!("Upgrade to {}", target.label(server)), 230., 36.).on_click(cx.listener(|this, _, _, cx| {
+        let picker = ui::select("chk-target", format!("Upgrade to {}", target.label(server)), 270., 36.).on_click(cx.listener(|this, _, _, cx| {
             this.target_open = !this.target_open;
             cx.notify();
         }));
         let header = header.child(ui::count_pill(live.len())).child(div().flex_1()).child(picker);
 
         let mut list = div().flex().flex_col().gap(px(8.)).px(px(20.)).pt(px(14.)).pb(px(20.));
+        let mut overlay = None;
         if self.target_open {
-            let mut menu = ui::menu_box("chk-target-menu", 230.);
+            let mut menu = ui::menu_box("chk-target-menu", 270.);
             for (i, t) in Target::ALL.into_iter().enumerate() {
                 let ctx = context.clone();
                 menu = menu.child(ui::menu_item(("chk-target-item", i), None, t.label(server), false, t == target).on_click(cx.listener(move |this, _, _, cx| {
@@ -910,7 +911,7 @@ impl IssuesPage {
                     cx.notify();
                 })));
             }
-            list = list.child(div().flex().justify_end().child(menu));
+            overlay = Some(div().absolute().top(px(6.)).right(px(20.)).child(menu));
         }
 
         // Status line: versions, table date, and the Git scan.
@@ -1018,7 +1019,7 @@ impl IssuesPage {
             .size_full()
             .child(header)
             .child(status)
-            .child(div().id("chk-scroll").flex_1().overflow_y_scroll().child(page))
+            .child(div().relative().flex_1().min_h(px(0.)).child(div().id("chk-scroll").size_full().overflow_y_scroll().child(page)).children(overlay))
             .into_any_element()
     }
 }
