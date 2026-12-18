@@ -2191,8 +2191,9 @@ impl RigelApp {
                     .items_center()
                     .gap(px(10.))
                     .px(px(16.))
-                    .pt(px(14.))
-                    .pb(px(12.))
+                    .py(px(14.))
+                    .border_b_1()
+                    .border_color(t::border())
                     .child(sans(14.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(format!("Upgrade to {to}")))
                     .child(div().flex_1())
                     .child(mono(11.5).text_color(t::fg2()).child(short.clone()))
@@ -2236,7 +2237,7 @@ impl RigelApp {
             1 => ("triangle-alert", t::warn(), "1 issue to fix first".to_string()),
             n => ("triangle-alert", t::warn(), format!("{n} issues to fix first")),
         };
-        let mut well = div().flex().flex_col().rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border());
+        let mut well = div().flex().flex_col().rounded(px(8.)).bg(t::hover()).border_1().border_color(t::border());
         for (i, (title, subject, sev)) in found.iter().take(3).enumerate() {
             let c = match sev { 0 => t::bad(), 1 => t::warn(), _ => t::fg2() };
             well = well.child(
@@ -2281,6 +2282,7 @@ impl RigelApp {
             .flex_col()
             .gap(px(10.))
             .px(px(16.))
+            .pt(px(14.))
             .pb(px(16.))
             .child(
                 div()
@@ -2290,14 +2292,13 @@ impl RigelApp {
                     .child(icon(ic, 14., color))
                     .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(head))
                     .child(div().flex_1())
-                    .child(link(if n > 3 { format!("All {n} in Checks") } else { "Open Checks".into() })),
+                    .child(link("View all in Checks".into())),
             )
             .when(n > 0, |d| d.child(well))
     }
 
-    /// "What's new in 1.32": a tinted band with the release's change counts
-    /// as three figures, its urgent notes (or first deprecations), and a link
-    /// to the full upstream changelog.
+    /// "What's new in 1.32": a tinted band with a one-line summary of the
+    /// release, its headline features, and a link to the full changelog.
     fn changelog_section(&self, minor: &str, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let state = self.changelogs.get(minor)?;
         let url = crate::k8s_changelog::url(minor);
@@ -2323,48 +2324,23 @@ impl RigelApp {
             None => sec = sec.child(div().flex().items_center().gap(px(8.)).child(icon("loader-circle", 13., t::fg2())).child(note("Reading the release notes…".into()))),
             Some(Err(e)) => sec = sec.child(note(e.clone())),
             Some(Ok(s)) => {
-                let figure = |value: usize, label: &'static str| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .gap(px(2.))
-                        .px(px(12.))
-                        .py(px(10.))
-                        .rounded(px(8.))
-                        .bg(t::elevated())
-                        .border_1()
-                        .border_color(t::border())
-                        .child(mono(18.).font_weight(FontWeight::BOLD).text_color(t::fg()).child(value.to_string()))
-                        .child(sans(11.5).text_color(t::fg2()).child(label))
-                };
-                sec = sec.child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(figure(s.deprecations.len(), "Deprecations"))
-                        .child(figure(s.api_changes, "API changes"))
-                        .child(figure(s.features, "Features")),
-                );
-                let (head, items, c) = if s.urgent.is_empty() {
-                    ("Deprecated in this release", &s.deprecations, t::fg2())
-                } else {
-                    ("Read before upgrading", &s.urgent, t::warn())
-                };
-                if s.urgent.is_empty() {
-                    sec = sec.child(div().flex().items_center().gap(px(6.)).child(icon("circle-check", 13., t::ok())).child(note("No urgent upgrade notes".into())));
+                sec = sec.child(note(format!(
+                    "{} new features and {} API changes{}.",
+                    s.features,
+                    s.api_changes,
+                    if s.urgent.is_empty() { "" } else { ", with upgrade notes to read first" }
+                )));
+                let mut list = div().flex().flex_col().gap(px(8.));
+                for h in &s.highlights {
+                    list = list.child(
+                        div()
+                            .flex()
+                            .gap(px(10.))
+                            .child(div().flex_none().mt(px(6.)).size(px(5.)).rounded_full().bg(t::accent()))
+                            .child(div().flex_1().min_w_0().child(sans(12.).text_color(t::fg()).line_height(px(17.)).child(h.clone()))),
+                    );
                 }
-                if !items.is_empty() {
-                    let mut list = div().flex().flex_col().gap(px(8.)).child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(head));
-                    for it in items.iter().take(2) {
-                        list = list.child(
-                            div()
-                                .flex()
-                                .gap(px(10.))
-                                .child(div().flex_none().w(px(2.)).rounded(px(1.)).bg(c))
-                                .child(div().flex_1().min_w_0().child(note(it.clone()))),
-                        );
-                    }
+                if !s.highlights.is_empty() {
                     sec = sec.child(list);
                 }
             }

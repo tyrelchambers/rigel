@@ -12,6 +12,8 @@ pub struct Summary {
     pub deprecations: Vec<String>,
     pub api_changes: usize,
     pub features: usize,
+    /// The release's headline features: what went GA first, then to beta.
+    pub highlights: Vec<String>,
 }
 
 /// The upstream changelog for a minor release ("1.32"), at its .0 section.
@@ -42,6 +44,7 @@ pub fn parse(md: &str, minor: &str) -> Option<Summary> {
     let start = md.lines().position(|l| l.trim_end() == head)?;
     let section: Vec<&str> = md.lines().skip(start + 1).take_while(|l| !l.starts_with("# ")).collect();
     let mut s = Summary::default();
+    let mut ranked: Vec<(u8, String)> = Vec::new();
     let mut part = "";
     for line in section {
         if let Some(h) = line.strip_prefix("## ") {
@@ -63,11 +66,25 @@ pub fn parse(md: &str, minor: &str) -> Option<Summary> {
             "urgent" => s.urgent.push(first_sentence(item)),
             "deprecation" => s.deprecations.push(first_sentence(item)),
             "api" => s.api_changes += 1,
-            "feature" => s.features += 1,
+            "feature" => {
+                s.features += 1;
+                let lower = item.to_ascii_lowercase();
+                let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+                let rank = if words.iter().any(|w| *w == "ga" || *w == "stable") || lower.contains("generally available") {
+                    0
+                } else if lower.contains("beta") && ["graduat", "promot"].iter().any(|k| lower.contains(k)) {
+                    1
+                } else {
+                    continue;
+                };
+                ranked.push((rank, first_sentence(item)));
+            }
             _ => {}
         }
     }
     s.urgent.retain(|u| !u.is_empty());
+    ranked.sort_by_key(|r| r.0);
+    s.highlights = ranked.into_iter().map(|r| r.1).filter(|h| !h.is_empty()).take(4).collect();
     Some(s)
 }
 
@@ -109,14 +126,15 @@ fn first_sentence(item: &str) -> String {
 mod tests {
     use super::*;
 
-    const MD: &str = "# v1.32.1\n\n## Changes by Kind\n\n### Feature\n\n- patch feature\n\n# v1.32.0\n\n## Urgent Upgrade Notes\n\n### (No, really, you MUST read this before you upgrade)\n\n- **ACTION REQUIRED**: The `foo` flag was removed. Use bar instead. ([#1](https://x), [@a](https://y)) [SIG Node]\n\n## Changes by Kind\n\n### Deprecation\n\n- Deprecated the [Kubernetes thing](https://k8s.io) field. More text here.\n- Second one ([#2](https://x))\n\n### API Change\n\n- a\n- b\n\n### Feature\n\n- c\n\n### Bug or Regression\n\n- d\n\n# v1.32.0-rc.1\n\n### Feature\n\n- e\n";
+    const MD: &str = "# v1.32.1\n\n## Changes by Kind\n\n### Feature\n\n- patch feature\n\n# v1.32.0\n\n## Urgent Upgrade Notes\n\n### (No, really, you MUST read this before you upgrade)\n\n- **ACTION REQUIRED**: The `foo` flag was removed. Use bar instead. ([#1](https://x), [@a](https://y)) [SIG Node]\n\n## Changes by Kind\n\n### Deprecation\n\n- Deprecated the [Kubernetes thing](https://k8s.io) field. More text here.\n- Second one ([#2](https://x))\n\n### API Change\n\n- a\n- b\n\n### Feature\n\n- c, with a feature gate\n- Promoted Foo to beta.\n- Graduated Bar to GA. More.\n\n### Bug or Regression\n\n- d\n\n# v1.32.0-rc.1\n\n### Feature\n\n- e\n";
 
     #[test]
     fn summarises_the_dot_zero_section() {
         let s = parse(MD, "1.32").unwrap();
         assert_eq!(s.urgent, vec!["The foo flag was removed."]);
         assert_eq!(s.deprecations, vec!["Deprecated the Kubernetes thing field.", "Second one"]);
-        assert_eq!((s.api_changes, s.features), (2, 1));
+        assert_eq!((s.api_changes, s.features), (2, 3));
+        assert_eq!(s.highlights, vec!["Graduated Bar to GA.", "Promoted Foo to beta."]);
     }
 
     #[test]
