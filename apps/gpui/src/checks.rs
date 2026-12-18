@@ -13,7 +13,7 @@ use crate::api_removals::{self, Found, Hit, Origin, Release};
 use crate::issues::{self, CRITICAL, Fix, INFO, Issue, Subject, WARNING};
 
 /// (category id, heading), in the order the tab shows them.
-pub const SECTIONS: &[(&str, &str)] = &[("upgrade", "Upgrade impact")];
+pub const SECTIONS: &[(&str, &str)] = &[("upgrade", "Upgrade impact"), ("security", "Security"), ("reliability", "Reliability"), ("efficiency", "Efficiency")];
 
 pub fn section_label(id: &str) -> &'static str {
     SECTIONS.iter().find(|s| s.0 == id).map_or("", |s| s.1)
@@ -75,8 +75,9 @@ pub type GitLinks = HashMap<(String, String, String), String>;
 pub struct Input<'a> {
     pub issues: issues::Input<'a>,
     /// For time-based checks.
-    #[allow(dead_code)]
     pub now: DateTime<Utc>,
+    /// Best-practice checks look at kube-system and friends too.
+    pub include_system: bool,
     /// The API server's version ("v1.31.4+k3s1"), once known.
     pub server: Option<String>,
     pub target: Target,
@@ -95,12 +96,21 @@ impl Input<'_> {
 }
 
 /// Every check's findings, fingerprinted.
+#[cfg(test)]
 pub fn detect(input: &Input) -> Vec<Issue> {
+    detect_all(input).0
+}
+
+/// Every check's findings, fingerprinted, and how many best-practice findings
+/// were hidden because a catalog app expects them.
+pub fn detect_all(input: &Input) -> (Vec<Issue>, usize) {
     let mut out = upgrade(input);
+    let posture = crate::posture::detect(&input.issues, input.now, input.include_system);
+    out.extend(posture.findings);
     for i in &mut out {
         i.fingerprint = issues::fingerprint(i);
     }
-    out
+    (out, posture.expected)
 }
 
 // ── upgrade impact ──────────────────────────────────────────────────────────
@@ -378,7 +388,7 @@ mod tests {
     use super::*;
 
     fn input<'a>(kinds: HashMap<&'static str, Vec<&'a Value>>, server: &str, target: Target, git: &'a [Found]) -> Input<'a> {
-        Input { issues: issues::Input { kinds }, now: Utc::now(), server: Some(server.into()), target, helm: Vec::new(), git }
+        Input { issues: issues::Input { kinds }, now: Utc::now(), include_system: false, server: Some(server.into()), target, helm: Vec::new(), git }
     }
 
     #[test]

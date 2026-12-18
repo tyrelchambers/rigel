@@ -561,7 +561,27 @@ mod demo {
         broken: Option<&'static str>,
         hash: String,
         age: i64,
+        /// Bare template (no probes, limits or securityContext), so the
+        /// best-practice checks have something to show; the rest are hardened.
+        lax: bool,
         env: Value,
+    }
+
+    fn template(d: &Dep) -> Value {
+        let env = &d.env;
+        if d.lax {
+            return json!({"containers": [{"name": d.name, "image": d.image, "env": env, "ports": [{"containerPort": 8080, "name": "http"}]}]});
+        }
+        json!({
+            "automountServiceAccountToken": false,
+            "securityContext": {"runAsNonRoot": true, "runAsUser": 10001},
+            "containers": [{"name": d.name, "image": d.image, "env": env,
+                            "ports": [{"containerPort": 8080, "name": "http"}],
+                            "securityContext": {"allowPrivilegeEscalation": false},
+                            "readinessProbe": {"httpGet": {"path": "/healthz", "port": "http"}},
+                            "livenessProbe": {"httpGet": {"path": "/healthz", "port": "http"}},
+                            "resources": {"requests": {"cpu": "50m", "memory": "64Mi"}, "limits": {"memory": "256Mi"}}}]
+        })
     }
 
     fn dep_json(d: &Dep) -> Value {
@@ -570,7 +590,7 @@ mod demo {
                          "uid": format!("uid-{}-{}", d.ns, d.name), "annotations": {"deployment.kubernetes.io/revision": "3"}},
             "spec": {"replicas": d.replicas, "paused": d.paused,
                      "selector": {"matchLabels": {"app": d.name}},
-                     "template": {"spec": {"containers": [{"name": d.name, "image": d.image, "env": d.env}]}}},
+                     "template": {"metadata": {"labels": {"app": d.name}}, "spec": template(d)}},
             "status": {"readyReplicas": d.ready, "updatedReplicas": d.updated, "availableReplicas": d.ready,
                        "observedGeneration": 3,
                        "conditions": [{"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable",
@@ -673,6 +693,7 @@ mod demo {
                 rand::rng().random_range(0x6b8c9d000u64..0x6f8c9dfffu64)
             ),
             age,
+            lax: false,
             env: json!([]),
         };
         let mut d = mk(
@@ -684,6 +705,12 @@ mod demo {
         );
         d.ready = 1;
         d.broken = Some("CrashLoopBackOff");
+        d.lax = true;
+        deps.push(d);
+        // Best-practice checks: a literal API key in env and a moving tag.
+        let mut d = mk("payments", "payments-api".into(), "acme/payments:latest", 2, 9 * 86400);
+        d.lax = true;
+        d.env = json!([{"name": "PAYMENTS_API_KEY", "value": "pk_demo_4f9a2c"}, {"name": "LOG_LEVEL", "value": "info"}]);
         deps.push(d);
         let mut d = mk(
             "prod",
@@ -694,6 +721,7 @@ mod demo {
         );
         d.ready = 0;
         d.broken = Some("ImagePullBackOff");
+        d.lax = true;
         deps.push(d);
         let mut d = mk("prod", "web-frontend".into(), "acme/web:v4.2.1", 4, 40);
         d.ready = 2;
@@ -810,6 +838,15 @@ mod demo {
         let _ = tx.unbounded_send(Update::Status("secrets", "live".into()));
         for k in CORE_KINDS {
             let _ = tx.unbounded_send(Update::Status(k, "live".into()));
+        }
+        // Kinds the best-practice checks read: an Ingress without TLS, no PDBs.
+        let ingress = json!({"metadata": {"namespace": "prod", "name": "web-frontend", "creationTimestamp": ts(30 * 86400)},
+                             "spec": {"rules": [{"host": "shop.example.com", "http": {"paths": [{"path": "/", "pathType": "Prefix",
+                                      "backend": {"service": {"name": "web-frontend", "port": {"number": 80}}}}]}}]}});
+        for (kind, objs) in [("ingresses", vec![ingress]), ("poddisruptionbudgets", vec![]), ("serviceaccounts", vec![]), ("cronjobs", vec![]), ("statefulsets", vec![]), ("daemonsets", vec![]), ("secrets", vec![])] {
+            let objs = objs.into_iter().map(|v| Obj::Raw(key_of(&v), v)).collect();
+            let _ = tx.unbounded_send(Update::Snapshot(kind, objs));
+            let _ = tx.unbounded_send(Update::Status(kind, "live".into()));
         }
 
         // Churn: metrics for every pod ~4x/sec, events, restarts, a rolling deploy.

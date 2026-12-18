@@ -63,6 +63,15 @@ pub struct CatalogApp {
     pub notes: Option<String>,
     #[serde(default)]
     pub install: Option<Install>,
+    /// Best-practice check ids this app trips by design (posture.rs).
+    #[serde(default)]
+    pub posture: Option<Posture>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Posture {
+    #[serde(default)]
+    pub allow: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
