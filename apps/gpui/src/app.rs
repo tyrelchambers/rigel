@@ -701,7 +701,7 @@ impl RigelApp {
             match key {
                 "escape" => actions::close(self, window, cx),
                 // Enter never runs a delete or drain: that takes a click.
-                "enter" if self.focus.is_focused(window) && !self.confirm.as_ref().is_some_and(|c| c.action.destructive()) => actions::run(self, cx),
+                "enter" if self.focus.is_focused(window) && !self.confirm.as_ref().is_some_and(|c| c.action.destructive()) => actions::run(self, window, cx),
                 _ => {}
             }
             return;
@@ -1064,38 +1064,75 @@ impl RigelApp {
             cx.notify();
             return;
         }
-        let term = match &self.terminal {
-            Some(t) => t.clone(),
-            None => {
-                let height = self.ui.terminal_height();
-                let t = cx.new(|cx| {
-                    let mut t = crate::terminal::Terminal::new(cx);
-                    t.height = height;
-                    t
-                });
-                self._subs.push(cx.observe(&t, |_, _, cx| cx.notify()));
-                self._subs.push(cx.subscribe_in(&t, window, |this, _, ev: &crate::terminal::TerminalEvent, window, cx| match ev {
-                    crate::terminal::TerminalEvent::Close => {
-                        this.terminal_open = false;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }
-                }));
-                self._subs.push(cx.on_app_quit(|this: &mut Self, cx| {
-                    if let Some(t) = &this.terminal {
-                        t.update(cx, |t, _| t.stop());
-                    }
-                    async {}
-                }));
-                self.terminal = Some(t.clone());
-                t
-            }
-        };
+        let term = self.ensure_terminal(window, cx);
         term.update(cx, |t, cx| t.start(cx));
         self.terminal_open = true;
         let fh = term.read(cx).focus_handle(cx);
         window.focus(&fh, cx);
         cx.notify();
+    }
+
+    /// The terminal drawer's entity, made on first use.
+    fn ensure_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::terminal::Terminal> {
+        if let Some(t) = &self.terminal {
+            return t.clone();
+        }
+        let height = self.ui.terminal_height();
+        let t = cx.new(|cx| {
+            let mut t = crate::terminal::Terminal::new(cx);
+            t.height = height;
+            t
+        });
+        self._subs.push(cx.observe(&t, |_, _, cx| cx.notify()));
+        self._subs.push(cx.subscribe_in(&t, window, |this, _, ev: &crate::terminal::TerminalEvent, window, cx| match ev {
+            crate::terminal::TerminalEvent::Close => {
+                this.terminal_open = false;
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }
+            crate::terminal::TerminalEvent::Debug(target) => {
+                let image = crate::pod_shell::custom_image().unwrap_or_else(|| crate::pod_shell::DEFAULT_IMAGE.into());
+                actions::open_confirm(this, crate::pod_shell::debug_action(target, &image), window, cx);
+            }
+        }));
+        self._subs.push(cx.on_app_quit(|this: &mut Self, cx| {
+            if let Some(t) = &this.terminal {
+                t.update(cx, |t, _| t.stop());
+            }
+            async {}
+        }));
+        self.terminal = Some(t.clone());
+        t
+    }
+
+    /// Run `argv` in a new terminal drawer session and show the drawer.
+    pub(crate) fn open_terminal_session(&mut self, title: String, argv: Vec<String>, pod: Option<crate::pod_shell::PodTarget>, window: &mut Window, cx: &mut Context<Self>) {
+        let term = self.ensure_terminal(window, cx);
+        term.update(cx, |t, cx| t.run(title, argv, pod, cx));
+        self.terminal_open = true;
+        let fh = term.read(cx).focus_handle(cx);
+        window.focus(&fh, cx);
+        cx.notify();
+    }
+
+    /// A shell in one of a pod's containers (`kubectl exec`).
+    pub(crate) fn open_pod_shell(&mut self, target: crate::pod_shell::PodTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_demo() {
+            self.toasts.update(cx, |t, cx| t.success("Demo cluster: its pods aren't real, so there's no shell to open.".into(), None, cx));
+            return;
+        }
+        let argv = crate::pod_shell::exec_argv(&self.kube_context(), &target);
+        let title = format!("{}/{}", target.pod, target.container);
+        self.open_terminal_session(title, argv, Some(target), window, cx);
+    }
+
+    /// Reattach to a debug container that is still running (`kubectl attach`).
+    pub(crate) fn attach_debug(&mut self, target: crate::pod_shell::PodTarget, debug: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_demo() {
+            return;
+        }
+        let argv = crate::pod_shell::attach_argv(&self.kube_context(), &target.namespace, &target.pod, &debug);
+        self.open_terminal_session(format!("{} (debug)", target.pod), argv, None, window, cx);
     }
 
     /// Go to a page from outside the view (the app menu's Settings…).

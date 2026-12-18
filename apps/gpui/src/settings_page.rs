@@ -233,6 +233,9 @@ pub struct Settings {
     ssh_err: Option<String>,
     fields: [Entity<TextInput>; 4],
     saved: bool,
+    /// The custom debug container image (pod_shell.rs), and whether it was just saved.
+    debug_image: Entity<TextInput>,
+    debug_saved: bool,
     pub channels: Entity<crate::channels_page::ChannelsPage>,
     /// Keyboard tab: the command being recorded and the last capture problem.
     recording: Option<Cmd>,
@@ -263,6 +266,17 @@ impl Settings {
             .collect();
         let channels = cx.new(crate::channels_page::ChannelsPage::new);
         let mut subs: Vec<Subscription> = subs;
+        let debug_image = cx.new(|cx| {
+            let mut i = TextInput::new(format!("{} (default)", crate::pod_shell::DEFAULT_IMAGE), cx);
+            i.set_text(&crate::pod_shell::custom_image().unwrap_or_default(), cx);
+            i
+        });
+        subs.push(cx.subscribe(&debug_image, |this: &mut Self, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Changed) {
+                this.debug_saved = false;
+                cx.notify();
+            }
+        }));
         subs.push(cx.observe(&channels, |_, _, cx| cx.notify()));
         let update = crate::app_update::entity(cx);
         subs.push(cx.observe(&update, |_, _, cx| cx.notify()));
@@ -282,6 +296,8 @@ impl Settings {
             ssh_err: None,
             fields,
             saved: false,
+            debug_image,
+            debug_saved: false,
             recording: None,
             problem: None,
             rec_focus: cx.focus_handle(),
@@ -702,7 +718,7 @@ impl Settings {
         }
         let ctx = if self.context.is_empty() { "default".to_string() } else { self.context.clone() };
         let dirty = self.defaults_now(cx) != load_defaults(&self.context);
-        div()
+        let defaults = div()
             .flex()
             .flex_col()
             .gap(px(16.))
@@ -729,6 +745,59 @@ impl Settings {
                     .child(ui::button("defaults-save", None, "Save defaults").on_click(cx.listener(|this, _, _, cx| {
                         let d = this.defaults_now(cx);
                         this.saved = save_defaults(&this.context, &d).is_ok();
+                        cx.notify();
+                    }))),
+            );
+        div().flex().flex_col().gap(px(16.)).child(defaults).child(self.render_debug_image(cx)).into_any_element()
+    }
+
+    /// The debug container sheet's custom image, beside busybox and netshoot.
+    fn render_debug_image(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let text = self.debug_image.read(cx).text().trim().to_string();
+        let valid = crate::pod_shell::valid_image(&text);
+        let dirty = text != crate::pod_shell::custom_image().unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .p(px(18.))
+            .rounded(px(13.2))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border())
+            .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Debug container image"))
+            .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child(format!(
+                "A pod's Debug button offers busybox and netshoot. Add your own image here (for example one with your usual tools) and it shows as a third choice. Leave it empty for {}.",
+                crate::pod_shell::DEFAULT_IMAGE
+            )))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_h(px(34.))
+                    .px(px(12.))
+                    .rounded(px(6.))
+                    .bg(t::sunken())
+                    .border_1()
+                    .border_color(if valid { t::border() } else { t::bad() })
+                    .text_size(px(13.))
+                    .font_family(t::MONO)
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(self.debug_image.clone())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(!valid, |d| d.child(sans(12.).text_color(t::bad()).child("That isn't an image reference.")))
+                    .child(div().flex_1())
+                    .when(self.debug_saved, |d| d.child(div().flex().items_center().gap(px(4.)).child(icon("check", 14., t::ok())).child(sans(12.).text_color(t::ok()).child("Saved"))))
+                    .child(ui::button("debug-image-save", None, "Save image").when(!dirty || !valid, |d| d.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
+                        let text = this.debug_image.read(cx).text().to_string();
+                        if crate::pod_shell::valid_image(&text) {
+                            crate::pod_shell::save_custom_image(&text);
+                            this.debug_saved = true;
+                        }
                         cx.notify();
                     }))),
             )
