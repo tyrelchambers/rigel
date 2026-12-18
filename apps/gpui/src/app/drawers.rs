@@ -11,6 +11,8 @@ mod backups;
 mod events;
 mod flow;
 mod helm;
+mod history;
+pub(super) use history::HistoryDiff;
 pub(super) mod nodes;
 mod pod;
 mod resource;

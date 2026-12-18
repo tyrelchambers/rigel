@@ -4,7 +4,8 @@
 //! Muted section. Mutes live in the cluster's rigel-user-config Secret
 //! (issues.json); every change to them goes through the confirm sheet.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, div, prelude::*, px};
@@ -15,6 +16,8 @@ use crate::issues::{self, Group, Issue, Mutes};
 use crate::list_parity::panel_for;
 use crate::store::Store;
 use crate::theme as t;
+use crate::timeline_page::{self as tl, HistoryDiff};
+use crate::timeline_store::Row;
 use crate::ui::{self, icon, mono, sans};
 
 /// The app handles every page's events in one place (`app/pages.rs`).
@@ -70,6 +73,12 @@ pub struct IssuesPage {
     /// "Fix in Git" actions by issue fingerprint, for leads whose Deployment
     /// is linked to a repo.
     git_fixes: std::collections::HashMap<String, Action>,
+    /// Recorded changes shortly before each issue started, by fingerprint,
+    /// for (store generation, timeline generation).
+    suspects: ((u64, u64), HashMap<String, Vec<Suspect>>),
+    context: String,
+    suspect_open: Option<(String, u64)>,
+    suspect_diff: RefCell<Option<((String, u64), HistoryDiff)>>,
     pub tab: Tab,
     /// Upgrade target per cluster context.
     targets: std::collections::BTreeMap<String, String>,
@@ -114,6 +123,10 @@ impl IssuesPage {
             sources: None,
             sources_loading: false,
             git_fixes: Default::default(),
+            suspects: ((u64::MAX, 0), HashMap::new()),
+            context: String::new(),
+            suspect_open: None,
+            suspect_diff: RefCell::new(None),
             tab: Tab::Issues,
             targets: crate::prefs::load_json(TARGETS_FILE).unwrap_or_default(),
             check_mutes: Mutes::new(),
@@ -274,6 +287,108 @@ impl IssuesPage {
         cx.emit(IssuesEvent::Confirm(action));
     }
 
+    /// Changes the recorder kept to each lead's objects in the half hour
+    /// before it started.
+    fn find_suspects(&mut self, store: &Store, context: &str, groups: &[Group]) {
+        let stamp = (store.generation, crate::timeline::generation());
+        if self.suspects.0 == stamp && self.context == context {
+            return;
+        }
+        self.context = context.to_string();
+        let index = crate::timeline::index(context);
+        let index = index.read().unwrap();
+        let mut found = HashMap::new();
+        for g in groups {
+            let lead = g.lead();
+            let Some(onset) = lead.onset_time().map(|o| o.timestamp_millis()) else { continue };
+            let subjects: Vec<tl::ObjKey> = std::iter::once(&lead.subject)
+                .chain(&lead.related)
+                .filter_map(|s| Some((issues::store_kind(&s.kind)?.to_string(), s.namespace.clone(), s.name.clone())))
+                .collect();
+            let objs = tl::suspect_objects(store, &subjects);
+            let rows = tl::suspects(&index.rows, &objs, onset);
+            if !rows.is_empty() {
+                let list = rows
+                    .into_iter()
+                    .take(3)
+                    .map(|row| Suspect { line: tl::suspect_line(&row, onset), present: tl::exists(store, &row.kind, &row.ns, &row.name), row })
+                    .collect();
+                found.insert(lead.fingerprint.clone(), list);
+            }
+        }
+        self.suspects = (stamp, found);
+    }
+
+    fn suspects_of(&self, lead: &Issue) -> &[Suspect] {
+        self.suspects.1.get(&lead.fingerprint).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Diagnose, with what changed just before the issue started.
+    fn diagnose(&self, lead: &Issue) -> String {
+        let changes: Vec<String> = self.suspects_of(lead).iter().map(|s| if s.row.summary.is_empty() { s.line.clone() } else { format!("{} ({})", s.line, s.row.summary) }).collect();
+        crate::checks::migrate_prompt(lead, &changes)
+    }
+
+    fn render_suspects(&self, lead: &Issue, key: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let list = self.suspects_of(lead);
+        if list.is_empty() {
+            return None;
+        }
+        let mut col = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border()).bg(t::sunken());
+        for (i, s) in list.iter().enumerate() {
+            let id = (s.row.day.clone(), s.row.offset);
+            let open = self.suspect_open.as_ref() == Some(&id);
+            let toggle = id.clone();
+            let (ic, color) = tl::op_look(s.row.op);
+            let sub = [Some(s.row.summary.clone()).filter(|x| !x.is_empty()), tl::who(&s.row)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let mut line = div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(12.))
+                .py(px(9.))
+                .child(icon(ic, 13., color))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(sans(12.).font_weight(FontWeight::MEDIUM).child(s.line.clone()))
+                        .when(!sub.is_empty(), |d| d.child(sans(11.).text_color(t::fg3()).child(sub))),
+                );
+            if s.row.has_obj {
+                line = line.child(action_btn(&format!("iss-sus-diff-{i}"), key, if open { "Hide diff" } else { "View diff" }, false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.suspect_open = if this.suspect_open.as_ref() == Some(&toggle) { None } else { Some(toggle.clone()) };
+                    cx.notify();
+                })));
+            }
+            let mut item = div().flex().flex_col().when(i > 0, |d| d.border_t_1().border_color(t::border())).child(line);
+            if open {
+                let mut cache = self.suspect_diff.borrow_mut();
+                if cache.as_ref().map(|(k, _)| k) != Some(&id) {
+                    *cache = Some((id.clone(), tl::work_out(&self.context, &s.row)));
+                }
+                let diff = &cache.as_ref().unwrap().1;
+                let mut detail = div().flex().flex_col().gap(px(8.)).px(px(12.)).pb(px(12.));
+                detail = detail.children(diff.note.map(|n| sans(11.).text_color(t::fg3()).child(n)));
+                if !diff.text.is_empty() {
+                    detail = detail.child(ui::diff_view(SharedString::from(format!("iss-sus-view-{key}-{i}")), &diff.text, 320.));
+                }
+                if let Some(yaml) = diff.rollback.clone().filter(|_| s.present) {
+                    let a = tl::apply_action(format!("Roll back {}: {}", s.row.name, s.row.summary), yaml);
+                    detail = detail.child(div().flex().child(action_btn(&format!("iss-sus-rb-{i}"), key, "Roll back", true).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::Confirm(a.clone()))))));
+                } else if s.row.kind == "secrets" {
+                    detail = detail.child(sans(11.).text_color(t::fg3()).child("Secret values are never stored, so this change can't be rolled back from here."));
+                }
+                item = item.child(detail);
+            }
+            col = col.child(item);
+        }
+        Some(col.into_any_element())
+    }
+
     fn open_subject(&self, s: &issues::Subject, cx: &mut Context<Self>) {
         if s.kind == "HelmRelease" {
             cx.emit(IssuesEvent::Open(crate::panels::Panel::Helm, (crate::panels::HELM_KIND, (s.namespace.clone(), s.name.clone()))));
@@ -297,6 +412,7 @@ impl IssuesPage {
         if groups.iter().any(|g| issues::repo_scale_edit(g.lead()).is_some()) {
             self.ensure_sources(&context, demo, cx);
         }
+        self.find_suspects(store, &context, &groups);
         self.git_fixes = groups.iter().filter_map(|g| self.fix_in_git(store, g.lead()).map(|a| (g.lead().fingerprint.clone(), a))).collect();
         let q = self.search.read(cx).text().trim().to_lowercase();
         let matches = |i: &Issue| {
@@ -511,7 +627,7 @@ impl IssuesPage {
         let open = self.expanded.contains(&key);
         let rolled = g.members.len() > 1;
         let toggle_key = key.clone();
-        let diag = crate::checks::migrate_prompt(&lead);
+        let diag = self.diagnose(&lead);
         let menu_key = key.clone();
         let row = div()
             .id(SharedString::from(format!("iss-row-{key}")))
@@ -590,7 +706,7 @@ impl IssuesPage {
             this.menu = None;
             this.open_subject(&subject, cx);
         })));
-        let diag = crate::checks::migrate_prompt(lead);
+        let diag = self.diagnose(lead);
         m = m.child(action_btn("iss-m-diag", key, "Diagnose", false).on_click(cx.listener(move |this, _, _, cx| {
             this.menu = None;
             cx.emit(IssuesEvent::AskRigel(diag.clone()));
@@ -640,6 +756,9 @@ impl IssuesPage {
                     .into_any_element(),
             ));
         }
+        if let Some(list) = self.render_suspects(lead, key, cx) {
+            body = body.child(explain("Changed just before", list));
+        }
         if !lead.related.is_empty() {
             let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
             for (i, r) in lead.related.iter().enumerate() {
@@ -687,7 +806,7 @@ impl IssuesPage {
             body = body.child(explain("Affected", list.into_any_element()));
         }
         let subject = lead.subject.clone();
-        let diag = crate::checks::migrate_prompt(lead);
+        let diag = self.diagnose(lead);
         let mut actions = div()
             .flex()
             .flex_wrap()
@@ -822,6 +941,14 @@ fn action_btn(id: &str, key: &str, label: &str, accent: bool) -> gpui::Stateful<
             }
         })
         .child(label.to_string())
+}
+
+/// A recorded change shortly before an issue started.
+struct Suspect {
+    row: Row,
+    line: String,
+    /// Whether the object is still there (Roll back needs it).
+    present: bool,
 }
 
 // ── Checks tab ──────────────────────────────────────────────────────────────

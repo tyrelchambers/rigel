@@ -496,7 +496,65 @@ impl Settings {
                     .child(sans(12.).text_color(t::fg3()).child("Native build (GPUI preview)")),
             );
         let card = crate::app_update::settings_card(&self.update, cx);
-        div().flex().flex_col().gap(px(32.)).child(identity).child(card).into_any_element()
+        let history = self.render_history_card(cx);
+        div().flex().flex_col().gap(px(32.)).child(identity).child(card).child(history).into_any_element()
+    }
+
+    /// Change history: recording on or off, how long to keep it, and clearing it.
+    fn render_history_card(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let p = crate::timeline::prefs();
+        let mut retention = div().flex().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
+        for days in crate::timeline::RETENTION_CHOICES {
+            let on = p.retention_days == days;
+            let label = if days == 1 { "1 day".to_string() } else { format!("{days} days") };
+            retention = retention.child(
+                div()
+                    .id(gpui::ElementId::Name(format!("tl-keep-{days}").into()))
+                    .h(px(24.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.8))
+                    .cursor_pointer()
+                    .bg(if on { t::white_a(0x14) } else { t::transparent() })
+                    .child(sans(12.).text_color(if on { t::fg() } else { t::fg2() }).child(label))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        crate::timeline::set_prefs(crate::timeline::Prefs { retention_days: days, ..crate::timeline::prefs() });
+                        cx.notify();
+                    })),
+            );
+        }
+        let ctx = self.context.clone();
+        let row = |label: &'static str, hint: &'static str| {
+            div().flex().flex_col().gap(px(2.)).child(sans(13.).font_weight(FontWeight::MEDIUM).child(label)).child(sans(11.).text_color(t::fg3()).child(hint))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(18.))
+            .rounded(px(13.2))
+            .bg(t::elevated())
+            .border_1()
+            .border_color(t::border())
+            .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Change history"))
+            .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child(
+                "Rigel keeps every spec change it sees to workloads, config, services and nodes on this machine, so drawers can show History and roll back. Secret values are never stored, only which keys changed.",
+            ))
+            .child(
+                div().flex().items_center().gap(px(12.)).child(row("Record changes", "Watches the recorded kinds from launch. Takes effect on the next connect.")).child(div().flex_1()).child(switch("tl-enabled".into(), p.enabled).on_click(cx.listener(|_, _, _, cx| {
+                    let p = crate::timeline::prefs();
+                    crate::timeline::set_prefs(crate::timeline::Prefs { enabled: !p.enabled, ..p });
+                    cx.notify();
+                }))),
+            )
+            .child(div().flex().items_center().gap(px(12.)).child(row("Keep history for", "Older days are deleted at launch.")).child(div().flex_1()).child(retention))
+            .child(
+                div().flex().items_center().gap(px(12.)).child(row("Clear history", "Deletes this cluster's recorded changes.")).child(div().flex_1()).child(ui::button("tl-clear", Some("trash-2"), "Clear history").on_click(cx.listener(move |_, _, _, cx| {
+                    crate::timeline::clear(&ctx);
+                    cx.notify();
+                }))),
+            )
     }
 
     /// The AI agents tab; onboarding's AI agent step shows it too.

@@ -690,6 +690,11 @@ pub fn run_hook() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rigel_changes_is_a_read() {
+        assert!(super::classify_command("rigel changes --since 2h --namespace apps --name web --diff", Some("ctx"), &[]).allow);
+    }
+
     use super::*;
 
     #[test]

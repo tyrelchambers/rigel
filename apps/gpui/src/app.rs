@@ -165,6 +165,10 @@ pub struct RigelApp {
     open_sections: HashSet<&'static str>,
     /// Annotations whose JSON value is expanded in the drawer.
     open_json: HashSet<String>,
+    /// The drawer History row that's expanded to its diff, by (day, offset),
+    /// and that diff, worked out once.
+    history_open: Option<(String, u64)>,
+    history_diff: std::cell::RefCell<Option<((String, u64), drawers::HistoryDiff)>>,
 
 }
 
@@ -385,6 +389,8 @@ impl RigelApp {
             drawer_seq: 0,
             open_sections: HashSet::new(),
             open_json: HashSet::new(),
+            history_open: None,
+            history_diff: Default::default(),
         };
         // TerminalDrawer opens again if it was open when the app last closed.
         if ui.terminal_open {
@@ -1177,6 +1183,12 @@ impl RigelApp {
         }
         let ctx = self.kube_context();
         self.pages.compare.update(cx, |c, cx| c.open(id, ctx, window, cx));
+    }
+
+    /// Compare an object with a version the change timeline recorded.
+    pub(crate) fn open_compare_version(&mut self, id: crate::panels::RowId, label: String, version: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
+        let ctx = self.kube_context();
+        self.pages.compare.update(cx, |c, cx| c.open_with(id, ctx, crate::compare::Right::Version(label, version), window, cx));
     }
 
     pub(crate) fn is_demo(&self) -> bool {

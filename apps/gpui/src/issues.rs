@@ -1564,7 +1564,9 @@ pub fn serialize_mutes(m: &Mutes) -> String {
 pub const MUTES_KEY: &str = "issues.json";
 
 /// The prompt the Diagnose action hands to the chat (issueActions.ts).
-pub fn diagnose_prompt(i: &Issue) -> String {
+/// `changes`: recorded changes to the subject and its config shortly before
+/// the issue started.
+pub fn diagnose_prompt(i: &Issue, changes: &[String]) -> String {
     let mut lines = vec![
         format!("Diagnose a problem in my Kubernetes cluster: {} {}.", i.subject.kind, i.subject.location()),
         format!("Problem: {}", i.title),
@@ -1576,6 +1578,9 @@ pub fn diagnose_prompt(i: &Issue) -> String {
     }
     if !i.related.is_empty() {
         lines.push(format!("Related resources: {}", i.related.iter().map(|r| format!("{} {}", r.kind, r.location())).collect::<Vec<_>>().join(", ")));
+    }
+    if !changes.is_empty() {
+        lines.push(format!("Recorded changes just before it started: {}.", changes.join("; ")));
     }
     lines.push(format!("Suggested next step: {}", i.next_step));
     lines.push("Confirm the root cause from the live cluster and tell me what to do. Do not change anything without asking first.".into());

@@ -375,8 +375,8 @@ fn node_skew(input: &Input, server: Release) -> Vec<Issue> {
 }
 
 /// The Ask Rigel prompt for a removed-API finding: drafts the migrated manifest.
-pub fn migrate_prompt(i: &Issue) -> String {
-    let mut p = issues::diagnose_prompt(i);
+pub fn migrate_prompt(i: &Issue, changes: &[String]) -> String {
+    let mut p = issues::diagnose_prompt(i, changes);
     if i.rule == "removed-api" {
         p.push_str("\nDraft the migrated manifest for the new API version, and call out any fields that changed shape between the two versions.");
     }

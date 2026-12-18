@@ -416,13 +416,15 @@ pub static INBOX: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new(
 
 const CLI_USAGE: &str = "usage:
   rigel watch --label <text> --check '<read-only command>' --done <value>... [--failed <value>...] [--every <seconds>] [--timeout <minutes>]
-  rigel remind --label <text> (--in <minutes>|--at HH:MM) --note '<what to do then>'";
+  rigel remind --label <text> (--in <minutes>|--at HH:MM) --note '<what to do then>'
+  rigel changes [--since <30m|2h|1d>] [--namespace <ns>] [--name <name>] [--kind <kind>] [--diff]";
 
 /// `rigel watch …` / `rigel remind …` (run by the agent through its shell):
 /// validate the watch, hand it to the running app for this conversation, and
 /// say what started. Exit 0 when it started, 1 with the reason when not.
 pub fn run_cli(args: &[String]) -> i32 {
-    match cli_watch(args) {
+    let result = if args.first().is_some_and(|a| a == "changes") { crate::timeline_cli::run(&args[1..]) } else { cli_watch(args) };
+    match result {
         Ok(msg) => {
             println!("{msg}");
             0

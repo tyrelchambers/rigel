@@ -1047,6 +1047,14 @@ pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) 
         cx.notify();
         return;
     }
+    // The change timeline credits what this changes to Rigel ("Scaled to 3, from Rigel").
+    let mut targets: Vec<String> = [&a.name, &a.deployment, &a.node].into_iter().flatten().cloned().collect();
+    if let Some(m) = &a.manifest {
+        targets.extend(crate::timeline::manifest_names(m));
+    }
+    let k = a.kind.to_lowercase();
+    let deletes = ["delete", "purge", "uninstall"].iter().any(|w| k.contains(w));
+    crate::timeline::note_rigel_write(&c.context, &a.title(), a.namespace.as_deref(), targets, deletes);
     // A debug container is interactive: it runs in a terminal session, not in the background.
     if crate::pod_shell::is_interactive(&a.kind) {
         app.confirm = None;
