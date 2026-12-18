@@ -41,7 +41,6 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 | [Linkwarden](#linkwarden) | Image swap | recommended | — | 2026-12-17 |
 | [Memos](#memos) | Stepped | required | no | 2026-12-17 |
 | [Metabase](#metabase) | Image swap | required | no | 2026-12-17 |
-| [MinIO](#minio) | Manual | required | — | 2026-12-17 |
 | [n8n](#n8n) | Stepped | required | no | 2026-12-17 |
 | [Navidrome](#navidrome) | Image swap | recommended | no | 2026-12-17 |
 | [Nextcloud](#nextcloud) | Stepped | required | no | 2026-12-17 |
@@ -54,7 +53,6 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 | [Plane](#plane) | Helm chart | required | no | 2026-12-17 |
 | [Plausible](#plausible) | Manual | required | no | 2026-12-17 |
 | [Portainer](#portainer) | Image swap | recommended | no | 2026-12-17 |
-| [PostHog](#posthog) | Manual | required | — | 2026-12-17 |
 | [Postiz](#postiz) | Image swap | required | — | 2026-12-18 |
 | [Redmine](#redmine) | Image swap | recommended | — | 2026-12-17 |
 | [Retool](#retool) | Stepped | required | no | 2026-12-17 |
@@ -321,15 +319,6 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 
 [Upstream upgrade docs](https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase) · verified 2026-12-17
 
-<a id="minio"></a>
-## MinIO
-
-**Manual.** Upstream no longer publishes community images. There is nothing to upgrade to; mirror the buckets (mc mirror) to a replacement store.
-
-- Backup: required
-
-[Upstream upgrade docs](https://github.com/minio/minio) · verified 2026-12-17
-
 <a id="n8n"></a>
 ## n8n
 
@@ -449,15 +438,6 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 - Backup: recommended; rolling back the tag isn't enough, restore the backup
 
 [Upstream upgrade docs](https://docs.portainer.io/start/upgrade) · verified 2026-12-17
-
-<a id="posthog"></a>
-## PostHog
-
-**Manual.** PostHog no longer supports Kubernetes and the chart is unmaintained. Back up and migrate off rather than upgrading.
-
-- Backup: required
-
-[Upstream upgrade docs](https://posthog.com/blog/sunsetting-helm-support-posthog) · verified 2026-12-17
 
 <a id="postiz"></a>
 ## Postiz

@@ -17,9 +17,9 @@ import { manifestImages, unpinnedReason } from "./manifestImages";
 // loader
 // ---------------------------------------------------------------------------
 describe("loadCatalog", () => {
-  test("loads 58 apps", async () => {
+  test("loads 56 apps", async () => {
     const apps = await loadCatalog();
-    expect(apps.length).toBe(58);
+    expect(apps.length).toBe(56);
     expect(apps).toBe(CATALOG);
   });
 

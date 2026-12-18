@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn every_catalog_app_parses_an_upgrade_block() {
         let apps = crate::catalog_page::catalog();
-        assert_eq!(apps.len(), 58);
+        assert_eq!(apps.len(), 56);
         for a in apps {
             assert!(a.install.as_ref().and_then(|i| i.upgrade.as_ref()).is_some(), "{} has no upgrade block", a.id);
         }
