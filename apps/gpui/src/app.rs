@@ -2234,8 +2234,8 @@ impl RigelApp {
         let n = found.len();
         let (ic, color, head) = match n {
             0 => ("circle-check", t::ok(), "Nothing blocks this upgrade".to_string()),
-            1 => ("triangle-alert", t::warn(), "1 issue to fix first".to_string()),
-            n => ("triangle-alert", t::warn(), format!("{n} issues to fix first")),
+            1 => ("triangle-alert", t::warn(), "1 issue".to_string()),
+            n => ("triangle-alert", t::warn(), format!("{n} issues")),
         };
         let mut well = div().flex().flex_col().rounded(px(8.)).bg(t::hover()).border_1().border_color(t::border());
         for (i, (title, subject, sev)) in found.iter().take(3).enumerate() {
