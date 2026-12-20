@@ -173,15 +173,15 @@ impl TimelinePage {
             .border_1()
             .border_color(t::border())
             .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Set up the timeline"))
-            .child(sans(12.5).text_color(t::fg2()).line_height(px(19.)).child("A small recorder runs in the cluster. Everyone with access sees the same history, including who made each change."))
+            .child(sans(12.5).text_color(t::fg2()).line_height(px(19.)).child("A recorder runs in the cluster and notes who made each change."))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.))
                     .py(px(4.))
-                    .child(point("timer", "Records around the clock, even when nobody has Rigel open".into()))
-                    .child(point("shield", "Read-only access, Secret values are never stored".into()))
+                    .child(point("timer", "Records even when Rigel is closed".into()))
+                    .child(point("shield", "Read-only access. Secret values aren't stored".into()))
                     .child(point("box", format!("1 Deployment and a 1 Gi volume in {ns}"))),
             )
             .child(div().flex().pt(px(4.)).child(ui::primary_button("tl-setup", None, "Set up in cluster").child(icon("arrow-right", 13., t::inverse())).on_click(cx.listener(move |this, _, window, cx| {
@@ -202,9 +202,9 @@ impl TimelinePage {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(sans(20.).font_weight(FontWeight::SEMIBOLD).child("See what changed in this cluster, and when"))
+                    .child(sans(20.).font_weight(FontWeight::SEMIBOLD).child("Track changes to this cluster"))
                     .child(sans(13.).text_color(t::fg2()).line_height(px(21.)).pb(px(12.)).child(
-                        "The timeline records every change to workloads, config, networking and nodes, keeps a diff of each one, and lets you roll back. It runs in the cluster, so it never misses a change and your whole team sees the same history.",
+                        "Records changes to workloads, config, networking and nodes, with a diff you can roll back. Everyone with access sees the same history.",
                     ))
                     .child(card),
             )
@@ -216,7 +216,7 @@ impl TimelinePage {
         let ns = timeline::namespace(ctx);
         let user = timeline::user_of(ctx).unwrap_or_else(|| "<you>".into());
         let command = format!("kubectl create rolebinding {}-{} \\\n  --clusterrole={} \\\n  --user={user} -n {ns}", api::READER_ROLE, slug(&user), api::READER_ROLE);
-        let request = format!("Could you give me read access to the cluster's change timeline in Rigel?\n\n{command}");
+        let request = format!("Can you give me read access to the Rigel timeline?\n\n{command}");
         div()
             .flex_1()
             .flex()
@@ -230,7 +230,7 @@ impl TimelinePage {
                     .gap(px(10.))
                     .child(sans(20.).font_weight(FontWeight::SEMIBOLD).child("This cluster's timeline is shared"))
                     .child(sans(13.).text_color(t::fg2()).line_height(px(21.)).child(format!(
-                        "A recorder in {ns} keeps the history for your team, but your account can't read it yet. Ask whoever runs the cluster to add you to the reader role."
+                        "The recorder in {ns} keeps this cluster's history, but your account can't read it. Ask a cluster admin to add you to the reader role."
                     )))
                     .child(mono(12.).mt(px(8.)).p(px(12.)).rounded(px(8.)).bg(t::sunken()).border_1().border_color(t::border()).line_height(px(19.)).whitespace_normal().child(command))
                     .child(div().flex().pt(px(10.)).child(ui::primary_button("tl-copy-request", Some("copy"), "Copy request").on_click(cx.listener(move |_, _, _, cx| {
@@ -310,8 +310,8 @@ impl TimelinePage {
             list = list.child(row);
             if stuck {
                 let text = match p.waiting.as_deref() {
-                    Some("ImagePullBackOff" | "ErrImagePull") => format!("The cluster can't pull {}:{}. Kubernetes keeps retrying, so the install goes on once the image is reachable.", api::IMAGE, api::IMAGE_TAG),
-                    _ => "The recorder isn't starting. Kubernetes keeps retrying; the pod's events say why.".to_string(),
+                    Some("ImagePullBackOff" | "ErrImagePull") => format!("Can't pull {}:{}. Kubernetes will keep retrying.", api::IMAGE, api::IMAGE_TAG),
+                    _ => "The recorder pod isn't starting. Check its events.".to_string(),
                 };
                 list = list.child(
                     div()
@@ -351,7 +351,7 @@ impl TimelinePage {
                             .gap(px(4.))
                             .flex_1()
                             .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Installing the recorder"))
-                            .child(sans(12.).text_color(t::fg2()).child(format!("In {ns}. The timeline opens here once it's running."))),
+                            .child(sans(12.).text_color(t::fg2()).child(format!("Namespace {ns}"))),
                     )
                     .child(ui::button("tl-install-show", None, "Show details").on_click(cx.listener(|this, _, _, cx| {
                         this.sheet = Some(Sheet::Installing);
@@ -443,7 +443,7 @@ impl TimelinePage {
                 .gap(px(10.))
                 .child(label("What gets created"))
                 .child(what)
-                .child(sans(11.5).text_color(t::fg2()).line_height(px(17.)).child("Secrets are watched for changes, but their values are hashed and never stored."))
+                .child(sans(11.5).text_color(t::fg2()).line_height(px(17.)).child("Secret values are hashed, never stored."))
                 .into_any_element()
         };
         let body = sheet_body()
@@ -505,7 +505,7 @@ impl TimelinePage {
 
     fn recording_card(&mut self, ctx: &str, ns: &str, started: chrono::DateTime<Local>, cx: &mut Context<Self>) -> gpui::Div {
         let body = sheet_body()
-            .child(sans(12.5).text_color(t::fg2()).line_height(px(19.)).child(format!("Started {}. Changes show up in the timeline as they happen.", started.format("%H:%M"))))
+            .child(sans(12.5).text_color(t::fg2()).line_height(px(19.)).child(format!("Recording since {}.", started.format("%H:%M"))))
             .child(div().h(px(1.)).bg(t::border()))
             .child(self.access_section(ctx, ns, cx));
         let footer = sheet_footer()
@@ -562,13 +562,13 @@ impl TimelinePage {
                     .gap(px(6.))
                     .child(label("Keep history"))
                     .child(keep)
-                    .child(sans(11.5).text_color(t::fg2()).child(format!("The recorder in {ns} removes anything older on its own."))),
+                    .child(sans(11.5).text_color(t::fg2()).child(format!("Older changes are deleted from {ns}."))),
             )
             .child(div().h(px(1.)).bg(t::border()))
             .child(self.access_section(ctx, ns, cx))
             .when(!hidden.is_empty(), |d| {
                 d.child(div().h(px(1.)).bg(t::border()))
-                    .child(div().flex().flex_col().gap(px(8.)).child(label("Hidden objects")).child(sans(11.5).text_color(t::fg2()).child("Still recorded, but left out of your timeline.")).child(hidden_list))
+                    .child(div().flex().flex_col().gap(px(8.)).child(label("Hidden objects")).child(sans(11.5).text_color(t::fg2()).child("Hidden from your timeline only. They're still recorded.")).child(hidden_list))
             });
         let footer = sheet_footer()
             .child(div().flex_1())
@@ -690,7 +690,7 @@ impl TimelinePage {
             .flex_col()
             .gap(px(10.))
             .child(label("Who can see it"))
-            .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("People and groups with the reader role see the timeline the next time they open it in Rigel. They don't need to install anything."))
+            .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("Anyone with the reader role can open the timeline in Rigel."))
             .when(rows > 0, |d| d.child(list))
             .children(a.error.clone().map(|e| sans(11.5).text_color(t::bad()).child(e)))
             .child(picker);
@@ -714,7 +714,7 @@ impl TimelinePage {
             out = out.child(box_);
         }
         if !can && a.loaded.is_some() {
-            out = out.child(sans(11.5).text_color(t::fg2()).child("Your account can't create role bindings here, so it can't grant access."));
+            out = out.child(sans(11.5).text_color(t::fg2()).child("You can't create role bindings in this namespace."));
         }
         out
     }
