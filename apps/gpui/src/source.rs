@@ -204,9 +204,7 @@ impl Source {
                 *slot = Some(Conn { client: client.clone(), epoch, context: feed.context.clone(), running: HashSet::new() });
             }
             let wanted: Vec<Kind> = me.inner.wanted.lock().unwrap().iter().copied().collect();
-            // The change timeline records its kinds from launch, not only once a page opens.
-            let recorded: &[Kind] = if crate::timeline::prefs().enabled { &crate::timeline::RECORDED } else { &[] };
-            for k in CORE_KINDS.into_iter().chain(wanted).chain(recorded.iter().copied()) {
+            for k in CORE_KINDS.into_iter().chain(wanted) {
                 me.watch(k);
             }
             {
@@ -344,27 +342,16 @@ async fn watch_kind(client: Client, k: &'static KindSpec, feed: Feed) {
     let cfg = watcher::Config::default().page_size(500);
     let mut stream = watcher(api, cfg).default_backoff().boxed();
     let mut buf: Vec<Obj> = Vec::new();
-    // Raw objects for the change recorder, managedFields still on them.
-    let records = crate::timeline::recorded(k.name);
-    let events = k.name == "events";
-    let mut raw_buf: Vec<Value> = Vec::new();
     let mut live = false;
     let to_value = |o: DynamicObject| serde_json::to_value(o).unwrap_or(Value::Null);
     loop {
         let msg = match stream.try_next().await {
             Ok(Some(watcher::Event::Init)) => {
                 buf.clear();
-                raw_buf.clear();
                 continue;
             }
             Ok(Some(watcher::Event::InitApply(o))) => {
-                let v = to_value(o);
-                if records {
-                    raw_buf.push(v.clone());
-                } else if events {
-                    crate::timeline::observe_event(&feed.context, &v);
-                }
-                buf.push(Obj::parse(k.name, v));
+                buf.push(Obj::parse(k.name, to_value(o)));
                 continue;
             }
             Ok(Some(watcher::Event::InitDone)) => {
@@ -374,27 +361,13 @@ async fn watch_kind(client: Client, k: &'static KindSpec, feed: Feed) {
                         return;
                     }
                 }
-                if records {
-                    crate::timeline::observe_snapshot(&feed.context, k.name, std::mem::take(&mut raw_buf));
-                }
                 Update::Snapshot(k.name, std::mem::take(&mut buf))
             }
             Ok(Some(watcher::Event::Apply(o))) => {
-                let v = to_value(o);
-                if records {
-                    crate::timeline::observe_apply(&feed.context, k.name, v.clone());
-                } else if events {
-                    crate::timeline::observe_event(&feed.context, &v);
-                }
-                Update::Upsert(k.name, Obj::parse(k.name, v))
+                Update::Upsert(k.name, Obj::parse(k.name, to_value(o)))
             }
             Ok(Some(watcher::Event::Delete(o))) => {
-                let v = to_value(o);
-                let key = key_of(&v);
-                if records {
-                    crate::timeline::observe_delete(&feed.context, k.name, v);
-                }
-                Update::Delete(k.name, key)
+                Update::Delete(k.name, key_of(&to_value(o)))
             }
             Ok(None) => return,
             Err(e) => {

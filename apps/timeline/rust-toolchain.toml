@@ -1,0 +1,4 @@
+# GPUI 0.3 uses std APIs stabilised in Rust 1.100. rustup installs this on first build.
+[toolchain]
+channel = "1.100"
+profile = "minimal"

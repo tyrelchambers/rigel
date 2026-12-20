@@ -299,6 +299,7 @@ impl RigelApp {
                 Panel::Apps => p.catalog.read(cx).detail.is_some(),
                 Panel::Plugins => p.plugins.read(cx).has_overlay(),
                 Panel::Overview => p.overview.read(cx).has_overlay(),
+                Panel::Timeline => p.timeline.read(cx).has_overlay(),
                 _ => false,
             };
             if !open {
@@ -315,6 +316,7 @@ impl RigelApp {
                 }),
                 Panel::Plugins => p.plugins.update(cx, |p, cx| p.escape(cx)),
                 Panel::Overview => p.overview.update(cx, |o, cx| o.escape(cx)),
+                Panel::Timeline => p.timeline.update(cx, |t, cx| t.escape(cx)),
                 _ => {}
             }
         }
@@ -365,6 +367,7 @@ impl RigelApp {
                 }
                 Panel::Access => p.rbac.read(cx).has_overlay().then(|| p.rbac.update(cx, |r, cx| r.escape(cx))),
                 Panel::Accounts => p.accounts.read(cx).has_overlay().then(|| p.accounts.update(cx, |a, cx| a.escape(cx))),
+                Panel::Timeline => p.timeline.read(cx).has_overlay().then(|| p.timeline.update(cx, |t, cx| t.escape(cx))),
                 _ => None,
             };
             if took.is_some() {

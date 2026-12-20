@@ -1,11 +1,15 @@
-//! The Timeline page: every change the recorder (timeline.rs) kept for this
-//! cluster, newest first and grouped by workload, with a density strip (one
-//! lane per group, a tick per change, shaded where Rigel wasn't running) and
-//! Recently deleted objects that can be restored. A row expands to its diff
-//! with Roll back, Compare with current and Restore. Also home to the diff
-//! and button logic the drawer's History section shares.
+//! The Timeline page: what the cluster's change recorder kept, as a
+//! waterfall. Each top-level object is a card with its ReplicaSets, Pods and
+//! config nested under it, one lane each on a shared time axis. The Activity
+//! chart above shows the whole range, and its brush picks the window the
+//! waterfall shows. A mark opens its diff with Roll back, Compare with
+//! current and Restore. Setting up the recorder lives in timeline_setup.rs.
+//! Also home to the diff and button logic the drawer's History section shares.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, ScrollHandle, SharedString, Subscription, div, prelude::*, px, relative};
@@ -18,7 +22,7 @@ use crate::store::Store;
 use crate::theme as t;
 use crate::timeline;
 use crate::timeline_store::{Op, Row};
-use crate::ui::{self, icon, mono, ns_pill, sans};
+use crate::ui::{self, icon, mono, sans};
 
 pub type TimelineEvent = crate::app::PageEvent;
 
@@ -47,13 +51,13 @@ pub fn work_out(ctx: &str, row: &Row) -> HistoryDiff {
         (Some(b), Some(a)) => (diff::diff(&b, &a, DiffContext::Lines(3)).text, None),
         (None, Some(a)) => (
             diff::diff("", &a, DiffContext::Full).text,
-            Some(if row.op == Op::ChangedWhileClosed { "Changed while Rigel was closed, and no earlier version was recorded. This is the version found at launch." } else { "No earlier version was recorded. This is the version after the change." }),
+            Some(if row.op == Op::ChangedWhileClosed { "Changed while the recorder was offline, and no earlier version was recorded. This is the version it found when it came back." } else { "No earlier version was recorded. This is the version after the change." }),
         ),
         _ if obj.is_some() => (
             diff::diff(&ui::to_yaml(obj.as_ref().unwrap()), "", DiffContext::Full).text,
-            Some("Deleted. This is the last version Rigel saw, and Restore puts it back."),
+            Some("Deleted. This is the last version the recorder saw, and Restore puts it back."),
         ),
-        _ => (String::new(), Some("Deleted while Rigel was closed, and no version of it was recorded.")),
+        _ => (String::new(), Some("Deleted while the recorder was offline, and no version of it was recorded.")),
     };
     HistoryDiff { text, obj, restore, rollback, note }
 }
@@ -121,12 +125,7 @@ pub enum Filter {
     Deleted,
 }
 
-pub const RANGES: [(&str, i64); 4] = [("Last hour", 1), ("Last 6 hours", 6), ("Last 24 hours", 24), ("Last 7 days", 24 * 7)];
-
-/// The workload a row belongs to: a pod's warnings go under its Deployment.
-pub fn group_of(store: &Store, row: &Row) -> (String, String, String) {
-    owner_of(store, &row.kind, &row.ns, &row.name)
-}
+pub const RANGES: [(&str, i64); 4] = [("1h", 1), ("6h", 6), ("24h", 24), ("7d", 24 * 7)];
 
 /// A pod's Deployment, or the object itself.
 fn owner_of(store: &Store, kind: &str, ns: &str, name: &str) -> ObjKey {
@@ -251,24 +250,6 @@ pub fn search_ok(row: &Row, q: &str) -> bool {
     })
 }
 
-/// Runs of rows that are the same kind of change to the same object by the
-/// same writer (a controller rewriting a ConfigMap all day): (start, len),
-/// rows newest first. A run shows as its newest row plus "N more like this".
-pub fn runs(rows: &[Row]) -> Vec<(usize, usize)> {
-    let same = |a: &Row, b: &Row| a.op == Op::Changed && b.op == Op::Changed && a.kind == b.kind && a.ns == b.ns && a.name == b.name && a.by == b.by && a.action.is_none() && b.action.is_none();
-    let mut out: Vec<(usize, usize)> = Vec::new();
-    for (i, r) in rows.iter().enumerate() {
-        match out.last_mut() {
-            Some((s, n)) if same(&rows[*s + *n - 1], r) => *n += 1,
-            _ => out.push((i, 1)),
-        }
-    }
-    out
-}
-
-/// Runs shorter than this show every row.
-const RUN_MIN: usize = 4;
-
 /// The parts of [start, end] that no coverage span covers.
 pub fn gaps(spans: &[(i64, i64)], start: i64, end: i64) -> Vec<(i64, i64)> {
     let mut out = Vec::new();
@@ -297,19 +278,180 @@ pub fn gaps(spans: &[(i64, i64)], start: i64, end: i64) -> Vec<(i64, i64)> {
 }
 
 const MAX_GROUPS: usize = 200;
-const STRIP_LANES: usize = 12;
+
+// ---------------------------------------------------------------- the waterfall
+
+/// One object's lane in a group, and how deep it sits under the group's top.
+pub struct Lane {
+    pub depth: usize,
+    pub key: ObjKey,
+    pub rows: Vec<Row>,
+}
+
+/// A top-level object (usually a workload) with what nests under it: its
+/// ReplicaSets, their Pods, and the ConfigMaps and Secrets it uses.
+pub struct Group {
+    pub top: ObjKey,
+    pub lanes: Vec<Lane>,
+    pub newest: i64,
+}
+
+fn split_ref(r: &str) -> Option<(String, String)> {
+    r.split_once('/').map(|(k, n)| (k.to_string(), n.to_string()))
+}
+
+/// Where a row sits: its group's top object, and the lane's place under it
+/// (class, parent, depth). Classes order lanes: the top, ReplicaSets with
+/// their Pods, loose Pods, then config.
+fn place(store: &Store, r: &Row) -> (ObjKey, (u8, String, usize)) {
+    let me = (r.kind.clone(), r.ns.clone(), r.name.clone());
+    if let Some((ok, on)) = r.owner.as_deref().and_then(split_ref) {
+        let top = (ok, r.ns.clone(), on);
+        return match r.via.as_deref().and_then(split_ref) {
+            Some((_, rs)) => (top, (1, rs, 2)),
+            None => (top, (2, String::new(), 1)),
+        };
+    }
+    if r.kind == "pods" {
+        let top = owner_of(store, &r.kind, &r.ns, &r.name);
+        if top != me {
+            let rs = r.name.rsplit_once('-').map(|(a, _)| a.to_string()).unwrap_or_default();
+            return (top, (1, rs, 2));
+        }
+    }
+    (me, (0, String::new(), 0))
+}
+
+/// Rows grouped into a waterfall, groups newest first.
+pub fn waterfall(store: &Store, rows: &[Row]) -> Vec<Group> {
+    type Slot = ((u8, String, usize, String), Lane);
+    let mut groups: BTreeMap<ObjKey, Vec<Slot>> = BTreeMap::new();
+    for r in rows {
+        let (top, (class, parent, depth)) = place(store, r);
+        let lanes = groups.entry(top.clone()).or_default();
+        if !lanes.iter().any(|(_, l)| l.depth == 0) {
+            lanes.push(((0, String::new(), 0, String::new()), Lane { depth: 0, key: top.clone(), rows: vec![] }));
+        }
+        // A pod under a ReplicaSet gets the ReplicaSet's lane above it.
+        if class == 1 && !lanes.iter().any(|(k, _)| k.0 == 1 && k.1 == parent && k.2 == 1) {
+            let key = ("replicasets".to_string(), r.ns.clone(), parent.clone());
+            lanes.push(((1, parent.clone(), 1, String::new()), Lane { depth: 1, key, rows: vec![] }));
+        }
+        let key = (r.kind.clone(), r.ns.clone(), r.name.clone());
+        let sort = (class, parent, depth, if depth == 0 { String::new() } else { r.name.clone() });
+        match lanes.iter_mut().find(|(_, l)| l.key == key) {
+            Some((_, l)) => l.rows.push(r.clone()),
+            None => lanes.push((sort, Lane { depth, key, rows: vec![r.clone()] })),
+        }
+    }
+    // Config a workload uses nests under it.
+    let workloads: Vec<ObjKey> = groups.keys().filter(|(k, _, _)| matches!(k.as_str(), "deployments" | "statefulsets" | "daemonsets" | "cronjobs")).cloned().collect();
+    for w in workloads {
+        for used in suspect_objects(store, std::slice::from_ref(&w)) {
+            if used == w || !matches!(used.0.as_str(), "configmaps" | "secrets" | "persistentvolumeclaims") {
+                continue;
+            }
+            let Some(lanes) = groups.remove(&used) else { continue };
+            let target = groups.get_mut(&w).expect("workload group");
+            for (_, l) in lanes.into_iter().filter(|(_, l)| !l.rows.is_empty()) {
+                target.push(((3, String::new(), 1, l.key.2.clone()), Lane { depth: 1, ..l }));
+            }
+        }
+    }
+    let mut out: Vec<Group> = groups
+        .into_iter()
+        .map(|(top, mut lanes)| {
+            lanes.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut lanes: Vec<Lane> = lanes.into_iter().map(|(_, l)| l).collect();
+            for l in &mut lanes {
+                l.rows.sort_by(|a, b| a.t.cmp(&b.t).then(a.offset.cmp(&b.offset)));
+            }
+            let newest = lanes.iter().flat_map(|l| l.rows.iter().map(|r| r.t)).max().unwrap_or(0);
+            Group { top, lanes, newest }
+        })
+        .collect();
+    out.sort_by(|a, b| b.newest.cmp(&a.newest));
+    out
+}
+
+/// Tick marks for a window: (time, label), at a round step giving at most
+/// `max` ticks.
+pub fn ticks(v0: i64, v1: i64, max: usize) -> Vec<(i64, String)> {
+    const M: i64 = 60_000;
+    let steps = [M, 5 * M, 15 * M, 30 * M, 60 * M, 2 * 60 * M, 3 * 60 * M, 6 * 60 * M, 12 * 60 * M, 24 * 60 * M, 2 * 24 * 60 * M];
+    let span = (v1 - v0).max(1);
+    let step = steps.iter().copied().find(|s| span / s <= max as i64).unwrap_or(steps[steps.len() - 1]);
+    // Round in local time, so ticks land on the hour where the user is.
+    let offset = Local::now().offset().local_minus_utc() as i64 * 1000;
+    let mut t = ((v0 + offset) / step + 1) * step - offset;
+    let mut out = Vec::new();
+    while t < v1 {
+        let local = DateTime::from_timestamp_millis(t).unwrap_or_default().with_timezone(&Local);
+        let label = if step >= 24 * 60 * M { local.format("%b %-d").to_string() } else { local.format("%H:%M").to_string() };
+        out.push((t, label));
+        t += step;
+    }
+    out
+}
+
+/// "6h 15m", "45m", "2d 3h".
+pub fn span_label(ms: i64) -> String {
+    let m = (ms / 60_000).max(1);
+    let (d, h, m) = (m / 1440, m % 1440 / 60, m % 60);
+    match (d, h, m) {
+        (0, 0, m) => format!("{m}m"),
+        (0, h, 0) => format!("{h}h"),
+        (0, h, m) => format!("{h}h {m}m"),
+        (d, 0, _) => format!("{d}d"),
+        (d, h, _) => format!("{d}d {h}h"),
+    }
+}
+
+/// A brush after zooming in (factor < 1) or out (> 1) around its middle.
+pub fn zoom(b: (f32, f32), factor: f32) -> Option<(f32, f32)> {
+    let w = ((b.1 - b.0) * factor).clamp(0.01, 1.);
+    if w >= 0.999 {
+        return None;
+    }
+    let mid = (b.0 + b.1) / 2.;
+    let a = (mid - w / 2.).clamp(0., 1. - w);
+    Some((a, a + w))
+}
+
+#[derive(Clone, Copy)]
+enum Drag {
+    Left,
+    Right,
+    Move { anchor: f32, from: (f32, f32) },
+    New { anchor: f32 },
+}
+
+/// Bars in the Activity chart.
+const BINS: usize = 72;
+const LABEL_W: f32 = 340.;
+const CHART_H: f32 = 72.;
 
 pub struct TimelinePage {
     filter: Filter,
     range: usize,
     search: Entity<TextInput>,
-    /// The expanded row, by (day, offset), and its diff.
+    /// The selected mark, by (day, offset), and its diff.
     open: Option<(String, u64)>,
     diff: Option<((String, u64), HistoryDiff)>,
-    /// Runs of repeated changes shown in full, by their newest row.
-    runs_open: std::collections::HashSet<(String, u64)>,
-    /// History settings, under the coverage line.
-    settings_open: bool,
+    /// Groups shown with their nested lanes.
+    expanded: std::collections::HashSet<ObjKey>,
+    /// The chart's selection as fractions of the range; None is all of it.
+    brush: Option<(f32, f32)>,
+    drag: Option<Drag>,
+    /// The chart's left edge and width in window pixels, from its last paint.
+    chart_box: Rc<Cell<(f32, f32)>>,
+    /// The "7 days" popover.
+    retention_open: bool,
+    pub(crate) sheet: Option<crate::timeline_setup::Sheet>,
+    pub(crate) access: Arc<Mutex<crate::timeline_setup::Access>>,
+    pub(crate) grant_search: Entity<TextInput>,
+    pub(crate) ns_input: Entity<TextInput>,
+    pub(crate) context: String,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -318,21 +460,86 @@ impl EventEmitter<TimelineEvent> for TimelinePage {}
 
 impl TimelinePage {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new("Search, or -word to hide", cx));
-        let subs = vec![cx.subscribe(&search, |_: &mut Self, _, ev: &InputEvent, cx| {
+        let search = cx.new(|cx| TextInput::new("Filter, or -word to hide", cx));
+        let grant_search = cx.new(|cx| TextInput::new("Find a user, group or service account", cx));
+        let ns_input = cx.new(|cx| TextInput::new(timeline::api::DEFAULT_NAMESPACE, cx));
+        let notify = |_: &mut Self, _, ev: &InputEvent, cx: &mut Context<Self>| {
             if matches!(ev, InputEvent::Changed) {
                 cx.notify();
             }
-        })];
-        TimelinePage { filter: Filter::All, range: 2, search, open: None, diff: None, runs_open: Default::default(), settings_open: false, scroll: ScrollHandle::new(), _subs: subs }
+        };
+        let subs = vec![cx.subscribe(&search, notify), cx.subscribe(&grant_search, notify), cx.subscribe(&ns_input, notify)];
+        // Repaint when the index or an entry arrives.
+        cx.spawn(async move |this, cx| {
+            let mut seen = timeline::generation();
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                let now = timeline::generation();
+                let tick = this.update(cx, |page, cx| {
+                    if now != seen || page.sheet.as_ref().is_some_and(|s| s.polls()) {
+                        cx.notify();
+                    }
+                });
+                if tick.is_err() {
+                    break;
+                }
+                seen = now;
+            }
+        })
+        .detach();
+        TimelinePage {
+            filter: Filter::All,
+            range: 2,
+            search,
+            open: None,
+            diff: None,
+            expanded: Default::default(),
+            brush: None,
+            drag: None,
+            chart_box: Rc::new(Cell::new((0., 1.))),
+            retention_open: false,
+            sheet: None,
+            access: Default::default(),
+            grant_search,
+            ns_input,
+            context: String::new(),
+            scroll: ScrollHandle::new(),
+            _subs: subs,
+        }
+    }
+
+    pub fn has_overlay(&self) -> bool {
+        self.sheet.is_some() || self.retention_open
+    }
+
+    pub fn escape(&mut self, cx: &mut Context<Self>) {
+        if self.retention_open {
+            self.retention_open = false;
+        } else {
+            self.sheet = None;
+        }
+        cx.notify();
     }
 
     pub fn render_page(&mut self, store: &Store, ns: Option<String>, context: String, demo: bool, header: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        let ctx = if demo { timeline::DEMO.to_string() } else { context };
+        if ctx != self.context {
+            self.context = ctx.clone();
+            self.sheet = None;
+            self.brush = None;
+            self.open = None;
+            *self.access.lock().unwrap() = Default::default();
+        }
         let now = Utc::now().timestamp_millis();
         let start = now - RANGES[self.range].1 * 3_600_000;
         let q = self.search.read(cx).text().trim().to_lowercase();
-        let idx = timeline::index(&context);
-        let (in_range, coverage, loaded): (Vec<Row>, Vec<(i64, i64)>, bool) = {
+        let idx = timeline::index(&ctx);
+        let (status, retention, oldest) = {
+            let r = idx.read().unwrap();
+            (r.status.clone(), r.retention_days, r.rows.first().map(|r| r.t).or_else(|| r.coverage.first().map(|c| c.0)))
+        };
+        let ready = status == timeline::Status::Ready;
+        let (in_range, coverage): (Vec<Row>, Vec<(i64, i64)>) = {
             let r = idx.read().unwrap();
             let p = timeline::prefs();
             let rows = r
@@ -341,394 +548,639 @@ impl TimelinePage {
                 .filter(|row| row.t >= start && ns.as_ref().is_none_or(|n| &row.ns == n) && !timeline::is_hidden_in(&p, &row.kind, &row.ns, &row.name) && search_ok(row, &q))
                 .cloned()
                 .collect();
-            (rows, r.coverage.clone(), r.loaded)
+            (rows, r.coverage.clone())
         };
         let count = |f: Filter| in_range.iter().filter(|r| matches(r, f, store)).count();
         let counts = [count(Filter::All), count(Filter::Changes), count(Filter::Warnings), count(Filter::Deleted)];
-        // Newest row per object (over everything kept), so the newest version
-        // doesn't offer to restore itself.
-        let mut newest: HashMap<(String, String, String), (i64, u64)> = HashMap::new();
+        let header = self.render_header(header, &status, retention, oldest, ready.then_some(counts), cx);
+        let body: AnyElement = match &status {
+            timeline::Status::Checking => empty("Loading the timeline…"),
+            timeline::Status::NotInstalled => self.render_first_run(&ctx, cx),
+            timeline::Status::NoAccess => self.render_no_access(&ctx, cx),
+            timeline::Status::Starting => empty("The recorder is starting. Changes show up here once it's running."),
+            timeline::Status::Error(e) => self.render_error(&ctx, e, cx),
+            timeline::Status::Ready => {
+                let rows: Vec<Row> = in_range.into_iter().filter(|r| matches(r, self.filter, store)).collect();
+                self.render_main(store, &ctx, &idx, rows, &coverage, start, now, cx)
+            }
+        };
+        let sheet = self.render_sheet(&ctx, store, cx);
+        div().relative().flex().flex_col().size_full().child(header).child(body).children(sheet).into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_main(&mut self, store: &Store, ctx: &str, idx: &Arc<std::sync::RwLock<timeline::Index>>, rows: Vec<Row>, coverage: &[(i64, i64)], start: i64, now: i64, cx: &mut Context<Self>) -> AnyElement {
+        let span = (now - start) as f32;
+        let (b0, b1) = self.brush.unwrap_or((0., 1.));
+        let (v0, v1) = (start + (b0 * span) as i64, start + (b1 * span) as i64);
+        let chart = self.render_chart(&rows, coverage, start, now, cx);
+        let visible: Vec<Row> = rows.iter().filter(|r| r.t >= v0 && r.t <= v1).cloned().collect();
+        let mut groups = waterfall(store, &visible);
+        groups.truncate(MAX_GROUPS);
+        if groups.is_empty() {
+            let text = match self.filter {
+                Filter::Deleted => "Nothing was deleted in this window.",
+                Filter::Warnings => "No warnings in this window.",
+                _ if !rows.is_empty() => "No changes in the selected window. Widen it on the chart above.",
+                _ => "No changes recorded in this time range.",
+            };
+            return div().flex().flex_col().flex_1().min_h(px(0.)).child(chart).child(empty(text)).into_any_element();
+        }
+        // Newest recorded row per object, so the newest version doesn't offer to restore itself.
+        let mut newest: HashMap<ObjKey, (i64, u64)> = HashMap::new();
         for r in idx.read().unwrap().rows.iter().filter(|r| r.has_obj) {
             let e = newest.entry((r.kind.clone(), r.ns.clone(), r.name.clone())).or_insert((r.t, r.offset));
             if (r.t, r.offset) >= *e {
                 *e = (r.t, r.offset);
             }
         }
-        // Group by workload, groups ordered by their newest row.
-        let mut groups: BTreeMap<(String, String, String), Vec<Row>> = BTreeMap::new();
-        for r in in_range.into_iter().filter(|r| matches(r, self.filter, store)) {
-            groups.entry(group_of(store, &r)).or_default().push(r);
+        let ticks = ticks(v0, v1, 7);
+        let holes = gaps(coverage, v0, v1);
+        let frac = move |t: i64| ((t - v0) as f32 / (v1 - v0).max(1) as f32).clamp(0., 1.);
+        let mut axis = div().relative().flex_1().h(px(28.));
+        for (t, label) in &ticks {
+            axis = axis.child(mono(10.).absolute().top(px(8.)).left(relative(frac(*t))).ml(px(-20.)).w(px(40.)).flex().justify_center().text_color(t::fg2()).child(label.clone()));
         }
-        let hidden = timeline::prefs();
-        let mut groups: Vec<((String, String, String), Vec<Row>)> = groups.into_iter().filter(|((k, n, m), _)| !timeline::is_hidden_in(&hidden, k, n, m)).collect();
-        for (_, rows) in &mut groups {
-            rows.sort_by(|a, b| b.t.cmp(&a.t).then(b.offset.cmp(&a.offset)));
-            // Recently deleted: each object once, at its latest deletion.
-            if self.filter == Filter::Deleted {
-                let mut seen = std::collections::HashSet::new();
-                rows.retain(|r| seen.insert((r.kind.clone(), r.ns.clone(), r.name.clone())));
-            }
+        if self.brush.is_none_or(|b| b.1 >= 0.999) {
+            axis = axis.child(mono(10.).absolute().top(px(8.)).right(px(6.)).text_color(t::fg2()).child("now"));
         }
-        groups.sort_by(|a, b| b.1[0].t.cmp(&a.1[0].t));
-        groups.truncate(MAX_GROUPS);
-
-        let header = self.render_header(header, counts, cx);
-        let since = coverage.iter().map(|(s, _)| *s).min();
-        let cov_line = div()
+        let axis_row = div()
             .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(20.))
-            .pb(px(12.))
-            .child(icon("history", 13., t::fg3()))
-            .child(sans(12.).text_color(t::fg3()).child(match (since, timeline::prefs().enabled) {
-                (_, false) => "Recording is off. Turn it on in History settings.".to_string(),
-                (Some(s), true) => format!("Recording since {}. Shaded stretches on the strip are times Rigel wasn't running.", stamp(s)),
-                (None, true) => "Recording starts once the cluster's objects have loaded.".to_string(),
-            }));
-        let open = self.settings_open;
-        let cov_line = cov_line.child(div().flex_1()).child(ui::button("tl-settings-toggle", Some("settings"), "History settings").on_click(cx.listener(|this, _, _, cx| {
-            this.settings_open = !this.settings_open;
-            cx.notify();
-        })));
-        let settings = open.then(|| div().px(px(20.)).pb(px(12.)).child(self.render_settings(&context, cx)));
-        let body: AnyElement = if demo {
-            empty("The demo cluster has no change history. Connect a real cluster and Rigel records every change it sees.")
-        } else if !loaded {
-            empty("Loading history…")
-        } else if groups.is_empty() {
-            empty(match self.filter {
-                Filter::Deleted => "Nothing was deleted in this time range.",
-                Filter::Warnings => "No warnings in this time range.",
-                _ => "No changes recorded in this time range.",
-            })
-        } else {
-            // The strip starts where the history does, not before recording began.
-            let first = coverage.iter().map(|(s, _)| *s).chain(groups.iter().flat_map(|(_, rows)| rows.iter().map(|r| r.t))).min().unwrap_or(start);
-            let strip = self.render_strip(&groups, &coverage, start.max(first - 60_000), now, cx);
-            let mut list = div().id("timeline-list").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().px(px(20.)).pb(px(20.)).gap(px(12.));
-            for (key, rows) in &groups {
-                list = list.child(self.render_group(store, &context, key, rows, &newest, cx));
-            }
-            div().flex().flex_col().flex_1().min_h(px(0.)).child(strip).child(list).into_any_element()
-        };
-        div().flex().flex_col().size_full().child(header).child(cov_line).children(settings).child(body).into_any_element()
-    }
-
-    /// History settings: recording on or off, how long to keep it, hidden
-    /// objects, and clearing it.
-    fn render_settings(&mut self, context: &str, cx: &mut Context<Self>) -> gpui::Div {
-        let p = timeline::prefs();
-        let mut retention = div().flex().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
-        for days in timeline::RETENTION_CHOICES {
-            let on = p.retention_days == days;
-            let label = if days == 1 { "1 day".to_string() } else { format!("{days} days") };
-            retention = retention.child(
-                div()
-                    .id(gpui::ElementId::Name(format!("tl-keep-{days}").into()))
-                    .h(px(24.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.8))
-                    .cursor_pointer()
-                    .bg(if on { t::white_a(0x14) } else { t::transparent() })
-                    .child(sans(12.).text_color(if on { t::fg() } else { t::fg2() }).child(label))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        timeline::set_prefs(timeline::Prefs { retention_days: days, ..timeline::prefs() });
-                        cx.notify();
-                    })),
-            );
-        }
-        let ctx = context.to_string();
-        let row = |label: &'static str, hint: &'static str| {
-            div().flex().flex_col().gap(px(2.)).child(sans(13.).font_weight(FontWeight::MEDIUM).child(label)).child(sans(11.).text_color(t::fg3()).child(hint))
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .p(px(18.))
-            .rounded(px(13.2))
-            .bg(t::elevated())
+            .flex_none()
+            .mx(px(20.))
+            .mb(px(8.))
+            .rounded(px(8.))
+            .bg(t::surface())
             .border_1()
             .border_color(t::border())
-            .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Change history"))
-            .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child(
-                "Rigel keeps every spec change it sees to workloads, config, services and nodes on this machine, so drawers can show History and roll back. Secret values are never stored, only which keys changed.",
-            ))
-            .child(
-                div().flex().items_center().gap(px(12.)).child(row("Record changes", "Watches the recorded kinds from launch. Takes effect on the next connect.")).child(div().flex_1()).child(crate::settings_page::switch("tl-enabled".into(), p.enabled).on_click(cx.listener(|_, _, _, cx| {
-                    let p = timeline::prefs();
-                    timeline::set_prefs(timeline::Prefs { enabled: !p.enabled, ..p });
-                    cx.notify();
-                }))),
-            )
-            .child(div().flex().items_center().gap(px(12.)).child(row("Keep history for", "Older days are deleted at launch.")).child(div().flex_1()).child(retention))
-            .children((!p.hidden.is_empty()).then(|| {
-                let mut list = div().flex().flex_col().gap(px(6.));
-                for (i, key) in p.hidden.iter().enumerate() {
-                    let k = key.clone();
-                    let label = match crate::timeline_store::parse_state_key(key) {
-                        Some((kind, ns, name)) => {
-                            let kind = crate::kinds::KINDS.iter().find(|x| x.name == kind).map_or(kind, |x| x.kind);
-                            if ns.is_empty() { format!("{kind} {name}") } else { format!("{kind} {ns}/{name}") }
-                        }
-                        None => key.clone(),
-                    };
-                    list = list.child(
-                        div().flex().items_center().gap(px(10.)).child(mono(12.).text_color(t::fg2()).flex_1().min_w(px(0.)).truncate().child(label)).child(
-                            ui::button(gpui::ElementId::NamedInteger("tl-unhide".into(), i as u64), Some("eye"), "Show again").on_click(cx.listener(move |_, _, _, cx| {
-                                let mut p = timeline::prefs();
-                                p.hidden.retain(|h| *h != k);
-                                timeline::set_prefs(p);
-                                cx.notify();
-                            })),
-                        ),
-                    );
-                }
-                div().flex().flex_col().gap(px(8.)).child(row("Hidden objects", "Their changes aren't recorded or shown.")).child(list)
-            }))
-            .child(
-                div().flex().items_center().gap(px(12.)).child(row("Clear history", "Deletes this cluster's recorded changes.")).child(div().flex_1()).child(ui::button("tl-clear", Some("trash-2"), "Clear history").on_click(cx.listener(move |_, _, _, cx| {
-                    timeline::clear(&ctx);
-                    cx.notify();
-                }))),
-            )
+            .child(div().w(px(LABEL_W)).flex_none().flex().items_center().px(px(14.)).border_r_1().border_color(t::border()).child(sans(11.).text_color(t::fg2()).child("Resource")))
+            .child(axis);
+        let mut list = div().id("timeline-list").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().px(px(20.)).pb(px(20.)).gap(px(8.));
+        for (gi, g) in groups.iter().enumerate() {
+            list = list.child(self.render_group(store, ctx, idx, gi, g, &ticks, &holes, v0, v1, &newest, cx));
+        }
+        div().flex().flex_col().flex_1().min_h(px(0.)).child(chart).child(axis_row).child(list).into_any_element()
     }
 
-    fn render_header(&self, header: gpui::Div, counts: [usize; 4], cx: &mut Context<Self>) -> gpui::Div {
-        let mut tabs = div().flex().items_center().gap(px(4.)).px(px(20.)).pb(px(12.));
-        for (i, (f, label)) in [(Filter::All, "All"), (Filter::Changes, "Changes"), (Filter::Warnings, "Warnings"), (Filter::Deleted, "Recently deleted")].into_iter().enumerate() {
-            let on = self.filter == f;
-            tabs = tabs.child(
-                div()
-                    .id(("tl-filter", i))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(10.))
-                    .rounded(px(6.))
+    fn render_header(&self, header: gpui::Div, status: &timeline::Status, retention: u32, oldest: Option<i64>, counts: Option<[usize; 4]>, cx: &mut Context<Self>) -> gpui::Div {
+        use timeline::Status;
+        let (dot, label, sub): (gpui::Rgba, &str, Option<&str>) = match status {
+            Status::Ready => (t::ok(), "Live", Some("in cluster")),
+            Status::NotInstalled => (t::faint(), "Not set up", None),
+            Status::NoAccess => (t::warn(), "Shared", Some("no access")),
+            Status::Starting => (t::warn(), "Starting", None),
+            Status::Error(_) => (t::bad(), "Offline", None),
+            Status::Checking => (t::faint(), "Checking", None),
+        };
+        let chip = |id: &'static str| div().id(id).flex().flex_none().items_center().gap(px(6.)).h(px(26.)).px(px(8.)).rounded(px(6.)).border_1().border_color(t::border()).bg(t::surface());
+        let live = chip("tl-live").child(div().size(px(6.)).rounded(px(3.)).bg(dot)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(label)).children(sub.map(|s| sans(12.).text_color(t::fg2()).child(s)));
+        let days = (*status == Status::Ready && retention > 0).then(|| {
+            let text = if retention == 1 { "1 day".to_string() } else { format!("{retention} days") };
+            let open = self.retention_open;
+            let mut wrap = div().relative().flex_none().child(
+                chip("tl-days")
                     .cursor_pointer()
-                    .when(on, |d| d.bg(t::white_a(0x0d)).border_1().border_color(t::border_strong()))
-                    .child(sans(12.8).text_color(if on { t::fg() } else { t::fg2() }).child(label))
-                    .child(mono(11.).text_color(t::fg3()).child(counts[i].to_string()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filter = f;
+                    .hover(|s| s.bg(t::hover()))
+                    .child(icon("history", 13., t::fg2()))
+                    .child(sans(12.).font_weight(FontWeight::MEDIUM).child(text.clone()))
+                    .child(icon("chevron-down", 12., t::fg2()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.retention_open = !this.retention_open;
                         cx.notify();
                     })),
             );
-        }
-        let mut ranges = div().flex().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
+            if open {
+                let ns = timeline::namespace(&self.context);
+                let pop = div()
+                    .id("tl-days-pop")
+                    .occlude()
+                    .w(px(272.))
+                    .mt(px(32.))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(8.))
+                    .bg(t::elevated())
+                    .border_1()
+                    .border_color(t::border_strong())
+                    .shadow(t::popover_shadow())
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.retention_open = false;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .p(px(14.))
+                            .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(format!("History is kept for {text}")))
+                            .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child(format!(
+                                "The recorder in {ns} saves every change around the clock. Anything older than {text} is removed on its own."
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .border_t_1()
+                            .border_color(t::border())
+                            .child(sans(12.).text_color(t::fg2()).child(oldest.map_or("No changes yet".to_string(), |o| format!("Oldest change {}", DateTime::from_timestamp_millis(o).unwrap_or_default().with_timezone(&Local).format("%b %-d")))))
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .id("tl-days-change")
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .cursor_pointer()
+                                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::primary()).child("Change"))
+                                    .child(icon("arrow-right", 12., t::primary()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.retention_open = false;
+                                        this.open_settings(cx);
+                                    })),
+                            ),
+                    );
+                wrap = wrap.child(gpui::deferred(gpui::anchored().child(pop)).with_priority(2));
+            }
+            wrap
+        });
+        let search = div().w(px(220.)).flex_none().child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(30.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .bg(t::input_bg())
+                .border_1()
+                .border_color(t::border_strong())
+                .child(icon("search", 14., t::fg2()))
+                .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_size(px(12.)).child(self.search.clone())),
+        );
+        let mut ranges = div().flex().flex_none().p(px(2.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
         for (i, (label, _)) in RANGES.iter().enumerate() {
             let on = self.range == i;
             ranges = ranges.child(
                 div()
                     .id(("tl-range", i))
-                    .h(px(28.))
+                    .h(px(24.))
                     .px(px(10.))
                     .flex()
                     .items_center()
-                    .rounded(px(4.8))
+                    .rounded(px(4.))
                     .cursor_pointer()
-                    .bg(if on { t::white_a(0x14) } else { t::transparent() })
+                    .bg(if on { t::selected() } else { t::transparent() })
                     .child(sans(12.).text_color(if on { t::fg() } else { t::fg2() }).child(*label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.range = i;
+                        this.brush = None;
                         cx.notify();
                     })),
             );
         }
-        let search = div()
+        let gear = div()
+            .id("tl-settings")
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(8.))
-            .w(px(240.))
-            .h(px(36.))
-            .px(px(12.))
+            .justify_center()
+            .size(px(30.))
             .rounded(px(6.))
-            .bg(t::sunken())
             .border_1()
             .border_color(t::border())
-            .child(icon("search", 16., t::fg2()))
-            .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_size(px(12.)).child(self.search.clone()));
-        div().flex().flex_col().child(header.child(div().flex_1()).child(search).child(ranges)).child(tabs)
-    }
-
-    /// One lane per group (the first few), a tick per row, gaps shaded.
-    fn render_strip(&self, groups: &[((String, String, String), Vec<Row>)], coverage: &[(i64, i64)], start: i64, end: i64, cx: &mut Context<Self>) -> gpui::Div {
-        let span = (end - start).max(1) as f32;
-        let frac = |t: i64| ((t - start) as f32 / span).clamp(0., 1.);
-        let holes = gaps(coverage, start, end);
-        let mut lanes = div().flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border());
-        for (gi, ((_, _, name), rows)) in groups.iter().enumerate().take(STRIP_LANES) {
-            let mut track = div().relative().flex_1().h(px(14.)).rounded(px(3.)).bg(t::white_a(0x06)).overflow_hidden();
-            for (a, b) in &holes {
-                track = track.child(div().absolute().top_0().bottom_0().left(relative(frac(*a))).w(relative(frac(*b) - frac(*a))).bg(t::white_a(0x0a)));
-            }
-            for (ri, r) in rows.iter().enumerate() {
-                let (_, color) = op_look(r.op);
-                let id = (r.day.clone(), r.offset);
-                track = track.child(
+            .cursor_pointer()
+            .hover(|s| s.bg(t::hover()))
+            .child(icon("settings", 14., t::fg2()))
+            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
+        let top = header.child(div().flex_1()).child(div().flex().items_center().gap(px(8.)).child(live).children(days).child(search).child(ranges).child(gear));
+        let mut out = div().flex().flex_col().flex_none().child(top);
+        if let Some(counts) = counts {
+            let mut tabs = div().flex().items_center().gap(px(4.)).px(px(20.)).pb(px(12.));
+            for (i, (f, label)) in [(Filter::All, "All"), (Filter::Changes, "Changes"), (Filter::Warnings, "Warnings"), (Filter::Deleted, "Deleted")].into_iter().enumerate() {
+                let on = self.filter == f;
+                tabs = tabs.child(
                     div()
-                        .id(SharedString::from(format!("tl-tick-{gi}-{ri}")))
-                        .absolute()
-                        .top(px(2.))
-                        .bottom(px(2.))
-                        .left(relative(frac(r.t)))
-                        .w(px(3.))
-                        .rounded(px(1.))
-                        .bg(color)
+                        .id(("tl-filter", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(26.))
+                        .px(px(10.))
+                        .rounded(px(6.))
                         .cursor_pointer()
+                        .when(on, |d| d.bg(t::selected()))
+                        .child(sans(12.5).text_color(if on { t::fg() } else { t::fg2() }).child(label))
+                        .child(mono(11.).text_color(t::fg2()).child(counts[i].to_string()))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open = Some(id.clone());
-                            this.scroll.scroll_to_item(gi);
+                            this.filter = f;
                             cx.notify();
                         })),
                 );
             }
-            lanes = lanes.child(div().flex().items_center().gap(px(10.)).child(mono(11.).w(px(160.)).flex_none().overflow_hidden().whitespace_nowrap().text_color(t::fg2()).child(name.clone())).child(track));
+            out = out.child(tabs);
         }
-        if groups.len() > STRIP_LANES {
-            lanes = lanes.child(sans(11.).text_color(t::fg3()).child(format!("{} more groups in the list below", groups.len() - STRIP_LANES)));
-        }
-        let axis = div()
-            .flex()
-            .justify_between()
-            .pl(px(170.))
-            .child(sans(11.).text_color(t::fg3()).child(stamp(start)))
-            .child(sans(11.).text_color(t::fg3()).child("now"));
-        div().px(px(20.)).pb(px(12.)).child(lanes.child(axis))
+        out
     }
 
-    fn render_group(&mut self, store: &Store, ctx: &str, key: &(String, String, String), rows: &[Row], newest: &HashMap<(String, String, String), (i64, u64)>, cx: &mut Context<Self>) -> AnyElement {
-        let (kind, ns, name) = key;
-        let what = crate::kinds::KINDS.iter().find(|k| k.name == kind).map_or(kind.as_str(), |k| k.kind);
-        let gone = !exists(store, kind, ns, name);
-        let target = static_kind(kind).and_then(|k| crate::list_parity::panel_for(k).map(|p| (p, (k, (ns.clone(), name.clone())))));
-        let mut head = div()
+    /// The Activity chart: stacked bars over the whole range, a brush picking
+    /// the window the waterfall shows, and zoom buttons.
+    fn render_chart(&mut self, rows: &[Row], coverage: &[(i64, i64)], start: i64, end: i64, cx: &mut Context<Self>) -> gpui::Div {
+        let span = (end - start).max(1);
+        let mut bins = [[0usize; 3]; BINS];
+        for r in rows {
+            let i = (((r.t - start) as f64 / span as f64) * BINS as f64).floor().clamp(0., (BINS - 1) as f64) as usize;
+            let k = match r.op {
+                Op::Warning => 1,
+                op if op.is_delete() => 2,
+                _ => 0,
+            };
+            bins[i][k] += 1;
+        }
+        let max = bins.iter().map(|b| b.iter().sum::<usize>()).max().unwrap_or(0).max(1) as f32;
+        let frac = |t: i64| ((t - start) as f32 / span as f32).clamp(0., 1.);
+        let mut plot = div().relative().h(px(CHART_H)).flex().items_end().gap(px(2.)).rounded(px(4.)).bg(t::sunken()).px(px(2.));
+        for (a, b) in gaps(coverage, start, end) {
+            plot = plot.child(div().absolute().top_0().bottom_0().left(relative(frac(a))).w(relative(frac(b) - frac(a))).bg(t::white_a(0x08)));
+        }
+        let colors = [t::white_a(0x59), t::warn(), t::bad()];
+        for b in bins {
+            let mut bar = div().flex_1().flex().flex_col_reverse();
+            for (k, n) in b.into_iter().enumerate() {
+                if n > 0 {
+                    bar = bar.child(div().h(px((n as f32 / max * (CHART_H - 12.)).max(3.))).bg(colors[k]));
+                }
+            }
+            plot = plot.child(bar);
+        }
+        let (b0, b1) = self.brush.unwrap_or((0., 1.));
+        let bx = self.chart_box.clone();
+        plot = plot.child(
+            gpui::canvas(
+                move |bounds, _, _| {
+                    bx.set((f32::from(bounds.origin.x), f32::from(bounds.size.width).max(1.)));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+        // The brush: dimmed outside, handles at the edges, span on top.
+        if self.brush.is_some() {
+            let dim = t::black_a(0x99);
+            plot = plot
+                .child(div().absolute().top_0().bottom_0().left_0().w(relative(b0)).bg(dim))
+                .child(div().absolute().top_0().bottom_0().right_0().w(relative(1. - b1)).bg(dim))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(4.))
+                        .left(relative((b0 + b1) / 2.))
+                        .ml(px(-30.))
+                        .w(px(60.))
+                        .flex()
+                        .justify_center()
+                        .child(mono(10.5).px(px(5.)).rounded(px(3.)).bg(t::elevated()).border_1().border_color(t::border_strong()).child(span_label(((b1 - b0) * span as f32) as i64))),
+                );
+        }
+        for at in [b0, b1] {
+            plot = plot.child(div().absolute().top_0().bottom_0().left(relative(at)).w(px(1.)).bg(t::primary())).child(
+                div()
+                    .absolute()
+                    .top(px(CHART_H / 2. - 12.))
+                    .left(relative(at))
+                    .ml(px(-4.))
+                    .w(px(8.))
+                    .h(px(24.))
+                    .rounded(px(3.))
+                    .bg(t::primary())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().w(px(2.)).h(px(10.)).rounded(px(1.)).bg(t::inverse().alpha(0.5))),
+            );
+        }
+        let plot = plot
+            .id("tl-chart")
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                let f = this.chart_frac(f32::from(e.position.x));
+                let (l, w) = this.chart_box.get();
+                let near = 8. / w;
+                let (b0, b1) = this.brush.unwrap_or((0., 1.));
+                this.drag = Some(if (f - b0).abs() <= near {
+                    Drag::Left
+                } else if (f - b1).abs() <= near {
+                    Drag::Right
+                } else if this.brush.is_some() && f > b0 && f < b1 {
+                    Drag::Move { anchor: f, from: (b0, b1) }
+                } else {
+                    Drag::New { anchor: f }
+                });
+                let _ = l;
+                cx.notify();
+            }))
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                let Some(drag) = this.drag else { return };
+                if !e.dragging() {
+                    this.end_drag();
+                    cx.notify();
+                    return;
+                }
+                let f = this.chart_frac(f32::from(e.position.x));
+                let (b0, b1) = this.brush.unwrap_or((0., 1.));
+                const MIN: f32 = 0.005;
+                this.brush = Some(match drag {
+                    Drag::Left => (f.min(b1 - MIN), b1),
+                    Drag::Right => (b0, f.max(b0 + MIN)),
+                    Drag::Move { anchor, from } => {
+                        let w = from.1 - from.0;
+                        let a = (from.0 + f - anchor).clamp(0., 1. - w);
+                        (a, a + w)
+                    }
+                    Drag::New { anchor } => (anchor.min(f), anchor.max(f)),
+                });
+                cx.notify();
+            }))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.end_drag();
+                cx.notify();
+            }))
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.end_drag();
+                cx.notify();
+            }));
+        // Flags under the handles, and time labels between them.
+        let flag = |at: f32, text: String| {
+            div().absolute().top(px(6.)).left(relative(at)).ml(px(-28.)).w(px(56.)).flex().justify_center().child(mono(10.5).font_weight(FontWeight::SEMIBOLD).px(px(5.)).py(px(1.)).rounded(px(3.)).bg(t::primary()).text_color(t::inverse()).child(text))
+        };
+        let at_label = |f: f32| {
+            if f >= 0.999 {
+                "now".to_string()
+            } else {
+                DateTime::from_timestamp_millis(start + (f * span as f32) as i64).unwrap_or_default().with_timezone(&Local).format("%H:%M").to_string()
+            }
+        };
+        let mut axis = div().relative().h(px(24.));
+        for (t, label) in ticks(start, end, 8) {
+            let f = frac(t);
+            if self.brush.is_some() && ((f - b0).abs() < 0.06 || (f - b1).abs() < 0.06) {
+                continue;
+            }
+            axis = axis.child(mono(10.).absolute().top(px(7.)).left(relative(f)).ml(px(-24.)).w(px(48.)).flex().justify_center().text_color(t::fg2()).child(label));
+        }
+        if self.brush.is_some() {
+            axis = axis.child(flag(b0, at_label(b0))).child(flag(b1, at_label(b1)));
+        } else {
+            axis = axis.child(mono(10.).absolute().top(px(7.)).right_0().text_color(t::fg2()).child("now"));
+        }
+        let legend_item = |c: gpui::Rgba, label: &'static str| div().flex().items_center().gap(px(6.)).child(div().size(px(8.)).rounded(px(2.)).bg(c)).child(sans(12.).text_color(t::fg2()).child(label));
+        let round = |id: &'static str, ic: &'static str| {
+            div().id(id).flex().items_center().justify_center().size(px(32.)).rounded_full().border_1().border_color(t::border_strong()).cursor_pointer().hover(|s| s.bg(t::hover())).child(icon(ic, 15., t::fg()))
+        };
+        let tools = div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(14.))
-            .h(px(40.))
-            .border_b_1()
-            .border_color(t::border())
-            .child(sans(11.).text_color(t::fg3()).child(what.to_string()))
-            .child(mono(13.).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-            .when(!ns.is_empty(), |d| d.child(ns_pill(ns.clone())))
-            .when(gone, |d| d.child(sans(11.).text_color(t::fg3()).child("gone")))
-            .child(div().flex_1())
-            .child(mono(11.).text_color(t::fg3()).child(rows.len().to_string()));
-        let (hk, hn, hm) = key.clone();
-        head = head.child(
-            ui::icon_button(SharedString::from(format!("tl-hide-{kind}-{ns}-{name}")), "eye-off", 24., t::fg3())
-                .tooltip(|_, cx| cx.new(|_| crate::ui::TextTip("Hide this object's changes. History settings can bring them back.".into())).into())
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    timeline::set_hidden(&hk, &hn, &hm, true);
-                    cx.notify();
-                })),
-        );
-        if let (Some((panel, id)), false) = (target.clone(), gone) {
-            head = head.child(ui::icon_button(SharedString::from(format!("tl-open-{kind}-{ns}-{name}")), "arrow-right", 24., t::fg2()).on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(TimelineEvent::Open(panel, id.clone()));
+            .child(round("tl-zoom-out", "zoom-out").on_click(cx.listener(|this, _, _, cx| {
+                if let Some(b) = this.brush {
+                    this.brush = zoom(b, 2.);
+                } else if this.range + 1 < RANGES.len() {
+                    this.range += 1;
+                }
+                cx.notify();
+            })))
+            .child(round("tl-zoom-in", "zoom-in").on_click(cx.listener(|this, _, _, cx| {
+                this.brush = zoom(this.brush.unwrap_or((0., 1.)), 0.5);
+                cx.notify();
+            })))
+            .child(ui::button("tl-zoom-reset", None, "Reset").on_click(cx.listener(|this, _, _, cx| {
+                this.brush = None;
+                cx.notify();
             })));
-        }
-        let mut col = div().flex().flex_none().flex_col().rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border()).overflow_hidden().child(head);
-        let mut i = 0;
-        for (start, len) in runs(rows) {
-            let first = &rows[start];
-            let run_id = (first.day.clone(), first.offset);
-            let fold = len >= RUN_MIN && !self.runs_open.contains(&run_id);
-            for row in &rows[start..start + if fold { 1 } else { len }] {
-                let is_newest = newest.get(&(row.kind.clone(), row.ns.clone(), row.name.clone())) == Some(&(row.t, row.offset));
-                col = col.child(self.render_row(store, ctx, i, row, is_newest, cx));
-                i += 1;
-            }
-            if len >= RUN_MIN {
-                let oldest = rows[start + len - 1].t;
-                let label = if fold {
-                    format!("{} more changes like this{} since {}", len - 1, first.by.as_ref().map(|b| format!(" by {b}")).unwrap_or_default(), stamp(oldest))
-                } else {
-                    "Fold these repeats".to_string()
-                };
-                col = col.child(
+        div().flex_none().px(px(20.)).pb(px(12.)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(14.))
+                .rounded(px(8.))
+                .bg(t::surface())
+                .border_1()
+                .border_color(t::border())
+                .child(
                     div()
-                        .id(SharedString::from(format!("tl-run-{}-{}", first.day, first.offset)))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .px(px(14.))
-                        .py(px(7.))
-                        .pl(px(37.))
-                        .border_t_1()
-                        .border_color(t::border())
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t::hover()))
-                        .child(icon(if fold { "chevron-right" } else { "chevron-down" }, 12., t::fg3()))
-                        .child(sans(11.5).text_color(t::fg2()).child(label))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.runs_open.remove(&run_id) {
-                                this.runs_open.insert(run_id.clone());
-                            }
-                            cx.notify();
-                        })),
-                );
-                i += 1;
-            }
-        }
-        col.into_any_element()
+                        .gap(px(16.))
+                        .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("Activity"))
+                        .child(legend_item(t::white_a(0x99), "changes"))
+                        .child(legend_item(t::warn(), "warnings"))
+                        .child(legend_item(t::bad(), "deletions"))
+                        .child(legend_item(t::white_a(0x14), "Recorder offline"))
+                        .child(div().flex_1())
+                        .child(tools),
+                )
+                .child(div().flex().flex_col().child(plot).child(axis)),
+        )
     }
 
-    fn render_row(&mut self, store: &Store, ctx: &str, i: usize, row: &Row, is_newest: bool, cx: &mut Context<Self>) -> AnyElement {
-        let id = (row.day.clone(), row.offset);
-        let open = self.open.as_ref() == Some(&id);
-        let (ic, color) = op_look(row.op);
-        let toggle = id.clone();
-        let subject = if row.kind == "pods" { format!("pod {} · ", row.name) } else { String::new() };
-        let line = div()
-            .id(SharedString::from(format!("tl-row-{}-{}", row.day, row.offset)))
-            .flex()
-            .items_start()
-            .gap(px(10.))
-            .px(px(14.))
-            .py(px(9.))
-            .cursor_pointer()
-            .hover(|s| s.bg(t::hover()))
-            .when(i > 0, |d| d.border_t_1().border_color(t::border()))
-            .child(div().pt(px(2.)).child(icon(ic, 13., color)))
-            .child(
+    fn chart_frac(&self, x: f32) -> f32 {
+        let (l, w) = self.chart_box.get();
+        ((x - l) / w).clamp(0., 1.)
+    }
+
+    fn end_drag(&mut self) {
+        if self.drag.take().is_some() {
+            if let Some((a, b)) = self.brush {
+                if b - a < 0.006 || (a <= 0.001 && b >= 0.999) {
+                    self.brush = None;
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_group(
+        &mut self,
+        store: &Store,
+        ctx: &str,
+        idx: &Arc<std::sync::RwLock<timeline::Index>>,
+        gi: usize,
+        g: &Group,
+        ticks: &[(i64, String)],
+        holes: &[(i64, i64)],
+        v0: i64,
+        v1: i64,
+        newest: &HashMap<ObjKey, (i64, u64)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let nested = g.lanes.len() > 1;
+        let expanded = nested && self.expanded.contains(&g.top);
+        // An open mark inside a collapsed group opens the group.
+        let open_lane = self.open.as_ref().and_then(|o| g.lanes.iter().position(|l| l.rows.iter().any(|r| (&r.day, r.offset) == (&o.0, o.1))));
+        let expanded = expanded || open_lane.is_some_and(|i| i > 0);
+        let mut card = div().flex().flex_col().flex_none().rounded(px(8.)).border_1().overflow_hidden();
+        card = if expanded { card.bg(t::sunken()).border_color(t::border_strong()) } else { card.bg(t::surface()).border_color(t::border()) };
+        let lanes: Vec<&Lane> = if expanded { g.lanes.iter().collect() } else { vec![&g.lanes[0]] };
+        for (li, lane) in lanes.iter().enumerate() {
+            // Collapsed, the top lane shows every mark in the group.
+            let merged: Vec<Row>;
+            let rows: &[Row] = if !expanded && nested {
+                merged = {
+                    let mut v: Vec<Row> = g.lanes.iter().flat_map(|l| l.rows.iter().cloned()).collect();
+                    v.sort_by_key(|r| r.t);
+                    v
+                };
+                &merged
+            } else {
+                &lane.rows
+            };
+            let earlier = {
+                let r = idx.read().unwrap();
+                r.of(&lane.key.0, &lane.key.1, &lane.key.2).into_iter().filter(|x| x.t < v0).map(|x| x.t).max()
+            };
+            let top = li == 0;
+            let key = g.top.clone();
+            let label = {
+                let (kind, _, name) = &lane.key;
+                let what = crate::kinds::KINDS.iter().find(|k| k.name == kind).map_or(kind.as_str(), |k| k.kind);
+                let what = if kind == "replicasets" { "ReplicaSet" } else { what };
                 div()
+                    .id(SharedString::from(format!("tl-lane-label-{gi}-{li}")))
+                    .w(px(LABEL_W))
+                    .flex_none()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .gap(px(2.))
-                    .child(sans(12.5).font_weight(FontWeight::MEDIUM).child(row.summary.clone()))
-                    .child(sans(11.).text_color(t::fg3()).child(format!("{subject}{}", [Some(stamp(row.t)), who(row)].into_iter().flatten().collect::<Vec<_>>().join(" · ")))),
-            )
-            .when(row.op.is_change(), |d| d.child(icon(if open { "chevron-down" } else { "chevron-right" }, 13., t::fg3())))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open = if this.open.as_ref() == Some(&toggle) { None } else { Some(toggle.clone()) };
-                cx.notify();
-            }));
-        let mut d = div().flex().flex_col().child(line);
-        if open && row.op.is_change() {
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(14. + 18. * lane.depth as f32))
+                    .pr(px(12.))
+                    .border_r_1()
+                    .border_color(t::border())
+                    .when(top && nested, |d| {
+                        d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.expanded.remove(&key) {
+                                this.expanded.insert(key.clone());
+                            } else if this.open.is_some() {
+                                this.open = None;
+                            }
+                            cx.notify();
+                        }))
+                    })
+                    .child(div().w(px(12.)).flex_none().children((top && nested).then(|| icon(if expanded { "chevron-down" } else { "chevron-right" }, 12., t::fg2()))))
+                    .child(sans(11.5).flex_none().text_color(t::fg2()).child(what.to_string()))
+                    .child(mono(if top { 13. } else { 12. }).when(top, |d| d.font_weight(FontWeight::SEMIBOLD)).min_w(px(0.)).truncate().child(name.clone()))
+                    .when(top && !lane.key.1.is_empty(), |d| d.child(sans(11.).flex_none().text_color(t::fg2()).child(lane.key.1.clone())))
+            };
+            let track = self.render_track(gi, li, rows, earlier, ticks, holes, v0, v1, top, cx);
+            let h = if top { 56. } else { 32. };
+            card = card.child(div().flex().h(px(h)).when(li > 0, |d| d.border_t_1().border_color(t::border())).child(label).child(track));
+            if let Some(row) = self.open.clone().and_then(|o| rows.iter().find(|r| (&r.day, r.offset) == (&o.0, o.1)).cloned()) {
+                card = card.child(self.render_detail(store, ctx, &row, newest, cx));
+            }
+        }
+        card.into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_track(&self, gi: usize, li: usize, rows: &[Row], earlier: Option<i64>, ticks: &[(i64, String)], holes: &[(i64, i64)], v0: i64, v1: i64, top: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let frac = |t: i64| ((t - v0) as f32 / (v1 - v0).max(1) as f32).clamp(0., 1.);
+        let mut track = div().relative().flex_1().overflow_hidden();
+        for (a, b) in holes {
+            track = track.child(div().absolute().top_0().bottom_0().left(relative(frac(*a))).w(relative(frac(*b) - frac(*a))).bg(t::white_a(0x08)));
+        }
+        for (t, _) in ticks {
+            track = track.child(div().absolute().top_0().bottom_0().left(relative(frac(*t))).w(px(1.)).bg(t::white_a(0x08)));
+        }
+        let mid = if top { 28. } else { 16. };
+        let first = rows.first().map(|r| frac(r.t)).unwrap_or(1.);
+        let from = if earlier.is_some() { 0. } else { first };
+        let to = match rows.last() {
+            Some(r) if r.op.is_delete() => frac(r.t),
+            _ => 1.,
+        };
+        if to > from {
+            track = track.child(div().absolute().top(px(mid - 0.5)).h(px(1.)).left(relative(from)).w(relative(to - from)).bg(t::white_a(0x29)));
+        }
+        if let Some(e) = earlier.filter(|_| top) {
+            let when = DateTime::from_timestamp_millis(e).unwrap_or_default().with_timezone(&Local).format("%b %-d").to_string();
+            track = track.child(mono(10.).absolute().top(px(8.)).left(px(6.)).text_color(t::fg2()).child(format!("← {when}")));
+        }
+        for (ri, r) in rows.iter().enumerate() {
+            let id = (r.day.clone(), r.offset);
+            let on = self.open.as_ref() == Some(&id);
+            let color = match r.op {
+                Op::Warning => t::warn(),
+                op if op.is_delete() => t::bad(),
+                Op::Created | Op::CreatedWhileClosed => t::ok(),
+                _ => t::fg(),
+            };
+            let size = if on { 14. } else if top { 11. } else { 9. };
+            let square = r.op.is_delete();
+            track = track.child(
+                div()
+                    .id(SharedString::from(format!("tl-mark-{gi}-{li}-{ri}")))
+                    .absolute()
+                    .top(px(mid - size / 2.))
+                    .left(relative(frac(r.t)))
+                    .ml(px(-size / 2.))
+                    .size(px(size))
+                    .rounded(px(if square { 2. } else { size / 2. }))
+                    .bg(color)
+                    .when(on, |d| d.border_2().border_color(t::primary()))
+                    .cursor_pointer()
+                    .tooltip({
+                        let tip = format!("{} · {}", r.summary, stamp(r.t));
+                        move |_, cx| cx.new(|_| crate::ui::TextTip(tip.clone().into())).into()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open = if this.open.as_ref() == Some(&id) { None } else { Some(id.clone()) };
+                        cx.notify();
+                    })),
+            );
+        }
+        track
+    }
+
+    fn render_detail(&mut self, store: &Store, ctx: &str, row: &Row, newest: &HashMap<ObjKey, (i64, u64)>, cx: &mut Context<Self>) -> AnyElement {
+        let id = (row.day.clone(), row.offset);
+        let whom = [Some(stamp(row.t)), who(row)].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let kind_word = crate::kinds::KINDS.iter().find(|k| k.name == row.kind).map_or(row.kind.as_str(), |k| k.kind);
+        let left = div()
+            .w(px(LABEL_W))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .pl(px(40.))
+            .pr(px(12.))
+            .py(px(12.))
+            .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(if row.summary.is_empty() { "Changed".to_string() } else { row.summary.clone() }))
+            .child(sans(12.).text_color(t::fg2()).child(whom))
+            .when(row.kind == "pods", |d| d.child(sans(12.).text_color(t::fg2()).child(format!("{kind_word} {}", row.name))));
+        let mut right = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(10.)).p(px(12.)).border_l_1().border_color(t::border());
+        if !row.op.is_change() {
+            right = right.child(sans(12.).text_color(t::fg2()).child("A Warning event. The cluster forgets these after an hour; the recorder keeps them."));
+        } else if timeline::entry(ctx, row).is_none() {
+            right = right.child(sans(12.).text_color(t::fg2()).child(if timeline::fetching(ctx, row) { "Loading the change…" } else { "This change couldn't be read." }));
+        } else {
             if self.diff.as_ref().map(|(k, _)| k) != Some(&id) {
                 self.diff = Some((id.clone(), work_out(ctx, row)));
             }
             let diff = &self.diff.as_ref().unwrap().1;
-            let mut detail = div().flex().flex_col().gap(px(8.)).px(px(14.)).pb(px(12.)).pl(px(37.));
-            detail = detail.children(diff.note.map(|n| sans(11.).text_color(t::fg3()).child(n)));
+            right = right.children(diff.note.map(|n| sans(11.5).text_color(t::fg2()).child(n)));
             if !diff.text.is_empty() {
-                detail = detail.child(ui::diff_view(SharedString::from(format!("tl-diff-{}-{}", row.day, row.offset)), &diff.text, 360.));
+                right = right.child(ui::diff_view(SharedString::from(format!("tl-diff-{}-{}", row.day, row.offset)), &diff.text, 320.));
             }
             let present = exists(store, &row.kind, &row.ns, &row.name);
+            let is_newest = newest.get(&(row.kind.clone(), row.ns.clone(), row.name.clone())) == Some(&(row.t, row.offset));
             let mut buttons = div().flex().flex_wrap().gap(px(8.));
             if let Some(yaml) = diff.rollback.clone().filter(|_| present) {
                 let a = apply_action(format!("Roll back {}: {}", row.name, row.summary), yaml);
-                buttons = buttons.child(ui::button(SharedString::from(format!("tl-rollback-{}", row.offset)), Some("rotate-ccw"), "Roll back this change").on_click(cx.listener(move |_, _, _, cx| {
+                buttons = buttons.child(ui::button(SharedString::from(format!("tl-rollback-{}", row.offset)), Some("rotate-ccw"), "Roll back").on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(TimelineEvent::Confirm(a.clone()));
                 })));
             }
@@ -740,18 +1192,49 @@ impl TimelinePage {
             }
             let restore_ok = if row.op.is_delete() { !present } else { !is_newest };
             if let Some(yaml) = diff.restore.clone().filter(|_| restore_ok) {
-                let label = if row.op.is_delete() { format!("Restore deleted {} {}", crate::kinds::KINDS.iter().find(|k| k.name == row.kind).map_or(row.kind.as_str(), |k| k.kind), row.name) } else { format!("Restore {} to the version from {}", row.name, stamp(row.t)) };
+                let label = if row.op.is_delete() { format!("Restore deleted {kind_word} {}", row.name) } else { format!("Restore {} to the version from {}", row.name, stamp(row.t)) };
                 let a = apply_action(label, yaml);
                 buttons = buttons.child(ui::button(SharedString::from(format!("tl-restore-{}", row.offset)), Some("history"), if row.op.is_delete() { "Restore" } else { "Restore this version" }).on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(TimelineEvent::Confirm(a.clone()));
                 })));
             }
-            if row.kind == "secrets" {
-                detail = detail.child(sans(11.).text_color(t::fg3()).child("Secret values are never stored, so a Secret can't be restored from history."));
+            if let Some(target) = static_kind(&row.kind).and_then(|k| crate::list_parity::panel_for(k).map(|p| (p, (k, (row.ns.clone(), row.name.clone()))))).filter(|_| present) {
+                let (panel, rid) = target;
+                buttons = buttons.child(ui::button(SharedString::from(format!("tl-open-{}", row.offset)), Some("arrow-right"), "Open").on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(TimelineEvent::Open(panel, rid.clone()));
+                })));
             }
-            d = d.child(detail.child(buttons));
+            let (hk, hn, hm) = (row.kind.clone(), row.ns.clone(), row.name.clone());
+            buttons = buttons.child(ui::button(SharedString::from(format!("tl-hide-{}", row.offset)), Some("eye-off"), "Hide this object").on_click(cx.listener(move |this, _, _, cx| {
+                timeline::set_hidden(&hk, &hn, &hm, true);
+                this.open = None;
+                cx.notify();
+            })));
+            if row.kind == "secrets" {
+                right = right.child(sans(11.5).text_color(t::fg2()).child("Secret values are never stored, so a Secret can't be restored from history."));
+            }
+            right = right.child(buttons);
         }
-        d.into_any_element()
+        div().flex().border_t_1().border_color(t::border()).bg(t::surface()).child(left).child(right).into_any_element()
+    }
+
+    fn render_error(&self, ctx: &str, message: &str, cx: &mut Context<Self>) -> AnyElement {
+        let ctx = ctx.to_string();
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .p(px(40.))
+            .child(sans(15.).font_weight(FontWeight::SEMIBOLD).child("Can't reach the recorder"))
+            .child(sans(12.).max_w(px(520.)).text_color(t::fg2()).child(message.to_string()))
+            .child(ui::button("tl-retry", Some("rotate-ccw"), "Try again").on_click(cx.listener(move |_, _, _, cx| {
+                timeline::refresh(&ctx);
+                cx.notify();
+            })))
+            .into_any_element()
     }
 }
 
@@ -782,7 +1265,7 @@ mod tests {
     }
 
     fn row(t: i64, op: Op, kind: &str, name: &str) -> Row {
-        Row { t, op, kind: kind.into(), ns: "apps".into(), name: name.into(), summary: String::new(), by: None, action: None, uid: None, has_obj: true, day: String::new(), offset: t as u64 }
+        Row { t, op, kind: kind.into(), ns: "apps".into(), name: name.into(), summary: String::new(), by: None, action: None, uid: None, owner: None, via: None, has_obj: true, day: String::new(), offset: t as u64 }
     }
 
     #[test]
@@ -830,18 +1313,6 @@ mod tests {
         assert!(!search_ok(&r, "app -assistant"));
         assert!(search_ok(&r, "-web"));
         assert!(search_ok(&r, "-"));
-    }
-
-    #[test]
-    fn repeats_fold_into_runs() {
-        let mut rows: Vec<Row> = (0..5).map(|i| row(100 - i, Op::Changed, "configmaps", "state")).collect();
-        rows.push(row(10, Op::Changed, "configmaps", "other"));
-        rows.push(row(9, Op::Deleted, "configmaps", "state"));
-        rows.push(row(8, Op::Changed, "configmaps", "state"));
-        assert_eq!(runs(&rows), vec![(0, 5), (5, 1), (6, 1), (7, 1)]);
-        let mut by_rigel = rows[..2].to_vec();
-        by_rigel[1].action = Some("Scale".into());
-        assert_eq!(runs(&by_rigel), vec![(0, 1), (1, 1)]);
     }
 
     #[test]
