@@ -756,7 +756,7 @@ impl TimelinePage {
             .hover(|s| s.bg(t::hover()))
             .child(icon("settings", 14., t::fg2()))
             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
-        let top = header.child(div().flex_1()).child(div().flex().items_center().gap(px(8.)).child(live).children(days).child(search).child(ranges).child(gear));
+        let top = header.child(div().flex_1()).child(div().flex().items_center().gap(px(8.)).child(live).children(days).child(search).child(ranges).when(*status == Status::Ready, |d| d.child(gear)));
         let mut out = div().flex().flex_col().flex_none().child(top);
         if let Some(counts) = counts {
             let mut tabs = div().flex().items_center().gap(px(4.)).px(px(20.)).pb(px(12.));
