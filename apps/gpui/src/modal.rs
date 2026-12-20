@@ -11,8 +11,8 @@
 //!   red edge on the card, and a red button.
 //!
 //! The command to run sits in a [`command_block`]: a well one step lighter
-//! than the modal (a white overlay, so it lifts off any surface), with the
-//! shell words highlighted. Manifests and values go in a [`yaml_block`].
+//! than the modal (a white overlay, so it lifts off any surface), with the program
+//! and subcommand in semibold and flags in grey. Manifests and values go in a [`yaml_block`].
 
 use std::ops::Range;
 
@@ -360,7 +360,7 @@ pub fn shell_highlights(line: &str) -> Vec<(Range<usize>, HighlightStyle)> {
     for (r, tok) in shell_tokens(line) {
         match tok {
             Tok::Program => out.push((r, bold(syntax::command()))),
-            Tok::Verb => out.push((r, style(syntax::verb()))),
+            Tok::Verb => out.push((r, bold(syntax::verb()))),
             Tok::Str => out.push((r, style(syntax::string()))),
             Tok::Num => out.push((r, style(syntax::number()))),
             Tok::Op => out.push((r, style(syntax::punct()))),
