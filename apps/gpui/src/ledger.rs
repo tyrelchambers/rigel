@@ -461,7 +461,7 @@ impl RecentDeploys {
         let (label, _, _) = source_meta(&b.source);
         let count = b.resources.len();
         let age = distance_to_now(b.applied_at, chrono::Utc::now());
-        let mut list = div().id("undo-list").flex().flex_col().max_h(px(280.)).overflow_y_scroll().rounded(px(6.)).bg(t::sunken()).border_1().border_color(border);
+        let mut list = crate::modal::well().id("undo-list").flex().flex_col().max_h(px(280.)).overflow_y_scroll();
         for (i, r) in b.resources.iter().enumerate() {
             list = list.child(
                 div()
@@ -475,91 +475,38 @@ impl RecentDeploys {
                     .child(mono(11.).text_color(t::fg3()).child(r.namespace.clone())),
             );
         }
-        let card = div()
-            .id("undo-card")
-            .w(px(512.))
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .p(px(22.))
-            .rounded(px(10.8))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::bad().alpha(0.25))
-            .shadow(crate::theme::popover_shadow())
-            .occlude()
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(30.))
-                            .rounded_full()
-                            .bg(t::bad().alpha(0.12))
-                            .border_1()
-                            .border_color(t::bad().alpha(0.27))
-                            .child(icon("rotate-ccw", 16., t::bad())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(sans(16.).font_weight(FontWeight::BOLD).child("Undo this deployment?"))
-                            .child(mono(11.).text_color(t::fg3()).child(format!("{label} · {age}"))),
-                    ),
-            )
-            .child(sans(12.).line_height(px(19.)).text_color(t::fg2()).child(format!(
-                "This permanently deletes the {count} resources this apply created. Resources you changed since will be removed too."
-            )))
-            .child(list)
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .pt(px(6.))
-                    .child(ui::button("undo-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
+        use crate::modal::{self, Kind};
+        let footer = modal::footer(false)
+            .child(ui::button("undo-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                this.undo = None;
+                cx.notify();
+            })))
+            .child(modal::action_button("undo-go", Some("trash-2"), format!("Delete {count} resources"), Kind::Destructive, true).on_click(cx.listener(|this, _, _, cx| {
+                let Some(b) = this.undo.take() else { return };
+                cx.emit(RecentEvent::Undo(undo_actions(&b)));
+                cx.notify();
+            })));
+        Some(
+            modal::backdrop("undo-backdrop")
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
                         this.undo = None;
                         cx.notify();
-                    })))
-                    .child(
-                        ui::button_unhovered("undo-go", None, format!("Delete {count} resources"))
-                            .bg(t::bad())
-                            .border_color(t::bad())
-                            .text_color(t::fg())
-                            .hover(|s| s.bg(t::bad()).opacity(0.9))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let Some(b) = this.undo.take() else { return };
-                                cx.emit(RecentEvent::Undo(undo_actions(&b)));
-                                cx.notify();
-                            })),
-                    ),
-            );
-        Some(
-            div()
-                .id("undo-backdrop")
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(crate::theme::black_a(0x99))
-                .occlude()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.undo = None;
-                    cx.notify();
-                }))
-                .child(card)
+                    }),
+                )
+                .child(
+                    modal::card("undo-card", modal::NARROW + 32., Kind::Destructive)
+                        .child(modal::header(
+                            "rotate-ccw",
+                            "Undo this deployment?",
+                            Some("Can't be undone"),
+                            Some(format!("{label} · {age}. This permanently deletes the {count} resources this apply created. Resources you changed since will be removed too.").into()),
+                            Kind::Destructive,
+                        ))
+                        .child(modal::body().child(list))
+                        .child(footer),
+                )
                 .into_any_element(),
         )
     }

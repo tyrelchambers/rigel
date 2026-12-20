@@ -1152,15 +1152,9 @@ pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) 
 }
 
 pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
+    use crate::modal::{self, Kind};
     let argv = c.argv(cx);
     let destructive = c.action.destructive();
-    let tone = if destructive {
-        t::bad()
-    } else if c.password.is_some() {
-        t::sudo()
-    } else {
-        t::accent()
-    };
     let cluster_write = is_cluster_write(&c.action.kind);
     let kubeconfig = crate::clusters::kubeconfig_path();
     let cmd_text: SharedString = match &argv {
@@ -1176,20 +1170,19 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     let interactive = crate::pod_shell::is_interactive(&c.action.kind);
     let ssh_host = c.action.host.clone().filter(|_| c.action.kind == "sshCommand");
     let sudo = c.password.is_some();
-    let (risk, neutral) = if cluster_write {
-        ("KUBECONFIG", false)
-    } else if destructive {
-        ("DESTRUCTIVE", false)
-    } else if is_apply {
-        ("APPLY", false)
+    // Destructive is red; sudo, kubeconfig writes and debug containers reach
+    // past a plain cluster change and get the amber tag; everything else is a
+    // plain modal with a command to run.
+    let (kind, tag) = if destructive {
+        (Kind::Destructive, Some("Destructive"))
+    } else if cluster_write {
+        (Kind::Caution, Some("Edits kubeconfig"))
     } else if sudo {
-        ("NEEDS SUDO", false)
-    } else if ssh_host.is_some() {
-        ("REMOTE", true)
+        (Kind::Caution, Some("Needs sudo"))
     } else if interactive {
-        ("CHANGES POD", false)
+        (Kind::Caution, Some("Changes the pod"))
     } else {
-        ("SAFE", false)
+        (Kind::Run, None)
     };
     let header_icon = if cluster_write {
         if c.action.kind == "ui:clusterCreate" { "boxes" } else { "cloud" }
@@ -1229,56 +1222,14 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     let runs_on: Option<(String, bool)> = match &ssh_host {
         None if cluster_write => Some(("This machine".into(), false)),
         None if is_merge => Some(("GitHub".into(), false)),
-        None => Some((if c.context.is_empty() { "current context".into() } else { c.context.clone() }, false)),
+        None => Some((if c.context.is_empty() { "current context".into() } else { c.context.clone() }, true)),
         Some(h) if sudo => Some((h.clone(), true)),
         Some(_) => None,
     };
 
-    let mut body = div().flex().flex_col().gap(px(14.)).px(px(20.)).pt(px(16.)).pb(px(18.)).child(sans(12.).text_color(t::fg2()).child(description));
-    if c.action.apply_source.is_some() && is_apply {
-        body = body.child(sans(12.).line_height(px(17.)).text_color(t::fg3()).child(format!(
-            "Rigel also records what this creates in a ConfigMap labelled {}={} (kubectl apply -f -), so Overview can undo it for 14 days.",
-            crate::ledger::LABEL_KEY,
-            crate::ledger::LABEL_VALUE
-        )));
-    }
+    let mut body = modal::body();
     if let Some(n) = c.action.notice.as_ref() {
-        body = body.child(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(8.))
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(px(8.4))
-                .bg(t::warn().alpha(0.1))
-                .border_1()
-                .border_color(t::warn().alpha(0.4))
-                .child(sans(12.).flex_1().min_w(px(0.)).line_height(px(18.)).text_color(t::warn()).child(n.clone())),
-        );
-    }
-    if let Some((target, mono_font)) = runs_on {
-        body = body.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(sans(11.).text_color(t::fg3()).child("Runs on"))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(8.))
-                        .py(px(4.))
-                        .rounded(px(8.4))
-                        .bg(crate::theme::deep())
-                        .border_1()
-                        .border_color(t::border())
-                        .when(!mono_font, |d| d.child(icon("server", 12., t::fg2())))
-                        .child(if mono_font { mono(12.).text_color(t::fg()).child(target) } else { sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(target) }),
-                ),
-        );
+        body = body.child(modal::notice(n.clone()));
     }
 
     if let Some(r) = &c.replicas {
@@ -1299,8 +1250,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                         .px(px(8.))
                         .flex()
                         .items_center()
-                        .rounded(px(4.8))
-                        .bg(t::sunken())
+                        .rounded(px(6.))
+                        .bg(t::input_bg())
                         .border_1()
                         .border_color(t::border_strong())
                         .font_family(t::MONO)
@@ -1322,7 +1273,7 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(sans(12.).font_weight(FontWeight::MEDIUM).child(format!("Sudo password for {h}")))
+                .child(modal::label(format!("Sudo password for {h}")))
                 .child(
                     div()
                         .h(px(32.))
@@ -1330,181 +1281,110 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
                         .flex()
                         .items_center()
                         .rounded(px(6.))
-                        .bg(t::sunken())
+                        .bg(t::input_bg())
                         .border_1()
-                        .border_color(t::sudo())
+                        .border_color(t::warn_a(0x80))
                         .font_family(t::MONO)
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .child(pw.clone()),
                 )
-                .child(sans(11.).text_color(t::fg3()).child("Leave empty if sudo doesn't ask for a password on this host.")),
+                .child(sans(11.).text_color(t::fg2()).child("Leave empty if sudo doesn't ask for a password on this host.")),
         );
     }
     body = body.child(match &argv {
-        Err(_) => div().px(px(12.)).py(px(10.)).rounded(px(8.4)).bg(t::bad().alpha(0.1)).child(sans(12.).text_color(t::bad()).child(cmd_text)).into_any_element(),
+        Err(_) => div().px(px(12.)).py(px(10.)).rounded(px(8.)).bg(t::bad_a(0x1a)).child(sans(12.).text_color(t::bad_soft()).child(cmd_text)).into_any_element(),
         Ok(_) => {
-            let copied = c.copied;
             let copy_text = cmd_text.to_string();
-            div()
-                .relative()
-                .rounded(px(10.8))
-                .bg(crate::theme::deep())
-                .border_1()
-                .border_color(t::border())
-                .child(
-                    div()
-                        .id("confirm-cmd")
-                        .flex()
-                        .gap(px(8.))
-                        .px(px(16.))
-                        .py(px(14.))
-                        .pr(px(76.))
-                        .max_h(px(160.))
-                        .overflow_y_scroll()
-                        .child(mono(13.).text_color(tone).child("$"))
-                        .child(mono(13.).flex_1().min_w(px(0.)).text_color(t::fg()).child(cmd_text)),
-                )
-                .child(
-                    div()
-                        .id("confirm-copy")
-                        .absolute()
-                        .top(px(8.))
-                        .right(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .px(px(8.))
-                        .py(px(4.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|d| d.bg(t::white_a(0x0d)))
-                        .child(icon(if copied { "check" } else { "copy" }, 12., if copied { t::ok() } else { t::fg3() }))
-                        .child(sans(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(if copied { "Copied" } else { "Copy" }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
-                            if let Some(c) = this.confirm.as_mut() {
-                                c.copied = true;
-                            }
-                            cx.notify();
-                            cx.spawn(async move |this, cx| {
-                                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
-                                let _ = this.update(cx, |app, cx| {
-                                    if let Some(c) = app.confirm.as_mut() {
-                                        c.copied = false;
-                                    }
-                                    cx.notify();
-                                });
-                            })
-                            .detach();
-                        })),
-                )
-                .into_any_element()
+            let copy = modal::copy_button("confirm-copy", c.copied).on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                if let Some(c) = this.confirm.as_mut() {
+                    c.copied = true;
+                }
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                    let _ = this.update(cx, |app, cx| {
+                        if let Some(c) = app.confirm.as_mut() {
+                            c.copied = false;
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }));
+            modal::command_block("confirm-cmd", &cmd_text, kind, 180., Some(copy.into_any_element())).into_any_element()
         }
     });
 
-    if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| matches!(c.action.kind.as_str(), "applyManifest" | "ui:deleteManifest")) {
-        body = body.child(sans(11.).text_color(t::fg3()).child("With this manifest on stdin:")).child(
-            div()
-                .id("confirm-manifest")
-                .p(px(12.))
-                .rounded(px(6.))
-                .bg(t::sunken())
-                .border_1()
-                .border_color(t::border())
-                .max_h(px(220.))
-                .overflow_y_scroll()
-                .child(mono(11.).text_color(t::fg2()).child(shown_manifest(m))),
-        );
-    }
-
-    if c.demo {
-        body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));
-    }
-    if let RunState::Done(r) = &c.state {
+    if let Some((target, mono_font)) = runs_on {
         body = body.child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .child(icon(if r.ok { "circle-check" } else { "circle-alert" }, 14., if r.ok { t::ok() } else { t::bad() }))
-                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(if r.ok { t::ok() } else { t::bad() }).child(if r.ok { "Done" } else { "Failed" })),
+                .gap(px(6.))
+                .child(icon("server", 12., t::fg2()))
+                .child(sans(12.).text_color(t::fg2()).child("Runs on"))
+                .child(if mono_font { mono(12.).text_color(t::fg()).child(target) } else { sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(target) }),
         );
+    }
+
+    if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| matches!(c.action.kind.as_str(), "applyManifest" | "ui:deleteManifest")) {
+        body = body.child(modal::label("With this manifest on stdin")).child(modal::yaml_block("confirm-manifest", &shown_manifest(m), 240.));
+    }
+    if c.action.apply_source.is_some() && is_apply {
+        body = body.child(sans(11.5).line_height(px(17.)).text_color(t::fg2()).child(format!(
+            "Rigel also records what this creates in a ConfigMap labelled {}={}, so Overview can undo it for 14 days.",
+            crate::ledger::LABEL_KEY,
+            crate::ledger::LABEL_VALUE
+        )));
+    }
+
+    if c.demo {
+        body = body.child(modal::demo_line());
+    }
+    if let RunState::Done(r) = &c.state {
+        body = body.child(modal::result_line(r.ok, if r.ok { "Done" } else { "Failed" }));
         if !r.output.is_empty() {
-            body = body.child(
-                div()
-                    .id("confirm-out")
-                    .p(px(12.))
-                    .rounded(px(6.))
-                    .bg(t::sunken())
-                    .border_1()
-                    .border_color(t::border())
-                    .max_h(px(200.))
-                    .overflow_y_scroll()
-                    .child(mono(11.).text_color(t::fg2()).child(r.output.clone())),
-            );
+            body = body.child(modal::output_block("confirm-out", r.output.clone(), r.ok, 200.));
         }
     }
 
-    let run_btn = div()
-        .id("confirm-run")
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(30.))
-        .px(px(14.))
-        .rounded(px(4.8))
-        .bg(if can_run { tone } else { t::white_a(0x0d) })
-        .text_color(if can_run { t::inverse() } else { t::fg3() })
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(12.8))
-        .when(can_run, |d| d.cursor_pointer())
-        .child(icon(if is_apply { "layers" } else if sudo { "lock" } else { "play" }, 13., if can_run { t::inverse() } else { t::fg3() }))
-        .child(if running {
-            if is_apply { "Applying…" } else { "Running…" }
-        } else if cluster_write {
-            if c.action.kind == "ui:clusterCreate" { "Create cluster" } else { "Connect" }
-        } else if is_apply {
-            "Apply"
-        } else if sudo {
-            "Run as root"
-        } else if interactive {
-            "Open session"
-        } else {
-            "Execute"
-        })
-        .on_click(cx.listener(|this, _, window, cx| run(this, window, cx)));
+    let label = if running {
+        if is_apply { "Applying…" } else { "Running…" }
+    } else if cluster_write {
+        if c.action.kind == "ui:clusterCreate" { "Create cluster" } else { "Connect" }
+    } else if is_apply {
+        "Apply"
+    } else if sudo {
+        "Run as root"
+    } else if interactive {
+        "Open session"
+    } else if destructive {
+        match c.action.kind.as_str() {
+            "ui:helmUninstall" => "Uninstall",
+            "drain" => "Drain",
+            k if k.to_lowercase().contains("delete") => "Delete",
+            _ => "Run",
+        }
+    } else {
+        "Run"
+    };
+    let run_icon = if is_apply { "layers" } else if sudo { "lock" } else if destructive { "trash-2" } else { "play" };
+    let run_btn = modal::action_button("confirm-run", Some(run_icon), label, kind, can_run).on_click(cx.listener(|this, _, window, cx| run(this, window, cx)));
 
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(18.))
-        .py(px(12.))
-        .border_t_1()
-        .border_color(t::border())
-        .child(ui::kbd("esc"))
-        .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
-        .child(div().flex_1())
+    let footer = modal::footer(done)
         .child(ui::button("confirm-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, window, cx| close(this, window, cx))))
         .when(!done, |d| d.child(run_btn))
         .when_some(c.action.then.clone().filter(|_| matches!(&c.state, RunState::Done(r) if r.ok)), |d, next| {
             let label = next.title();
-            d.child(ui::button("confirm-then", Some("play"), label).on_click(cx.listener(move |this, _, window, cx| {
+            d.child(modal::action_button("confirm-then", Some("play"), label, Kind::Run, true).on_click(cx.listener(move |this, _, window, cx| {
                 this.confirm = None;
                 open_confirm(this, (*next).clone(), window, cx);
             })))
         });
 
-    div()
-        .id("confirm-backdrop")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .bg(crate::theme::black_a(0x99))
-        .flex()
-        .justify_center()
-        .items_start()
+    modal::backdrop("confirm-backdrop")
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
@@ -1514,20 +1394,8 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
             }),
         )
         .child(
-            div()
-                .id("confirm")
-                .mt(px(120.))
-                .w(px(620.))
-                .rounded(px(10.8))
-                .bg(t::elevated())
-                .border_1()
-                .border_color(tone.alpha(0.25))
-                .shadow(crate::theme::popover_shadow())
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(sheet_header(header_icon, title, risk, neutral, tone))
+            modal::card("confirm", modal::WIDE, kind)
+                .child(modal::header(header_icon, title, tag, Some(description.into()), kind))
                 .child(body)
                 .child(footer),
         )
@@ -1575,47 +1443,6 @@ fn image_picker(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         .child(div().flex_1())
         .child(sans(11.).text_color(t::fg3()).flex_none().child("Custom: Settings › App defaults"))
         .into_any_element()
-}
-
-/// Icon chip, title and risk pill over an accent-tinted wash, like ConfirmSheet.
-pub fn sheet_header(icon_name: &'static str, title: String, risk: &'static str, neutral: bool, tone: gpui::Rgba) -> gpui::Div {
-    div()
-        .flex()
-        .items_start()
-        .gap(px(14.))
-        .px(px(20.))
-        .pt(px(20.))
-        .pb(px(16.))
-        .bg(gpui::linear_gradient(180., gpui::linear_color_stop(tone.alpha(0.1), 0.), gpui::linear_color_stop(tone.alpha(0.), 1.)))
-        .border_b_1()
-        .border_color(tone.alpha(0.14))
-        .child(
-            div()
-                .mt(px(2.))
-                .size(px(36.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.4))
-                .bg(tone.alpha(0.13))
-                .border_1()
-                .border_color(tone.alpha(0.27))
-                .child(icon(icon_name, 18., tone)),
-        )
-        .child(sans(16.).mt(px(8.)).font_weight(FontWeight::SEMIBOLD).flex_1().min_w_0().line_clamp(2).child(title))
-        .child(
-            div()
-                .mt(px(8.))
-                .flex_none()
-                .px(px(8.))
-                .py(px(2.))
-                .rounded_full()
-                .border_1()
-                .when(neutral, |d| d.bg(t::white_a(0x0d)).border_color(t::border()).text_color(t::fg3()))
-                .when(!neutral, |d| d.bg(tone.alpha(0.12)).border_color(tone.alpha(0.24)).text_color(tone))
-                .child(sans(10.).font_weight(FontWeight::SEMIBOLD).child(risk)),
-        )
 }
 
 // ── batch confirm ──────────────────────────────────────────────────────────
@@ -1724,7 +1551,6 @@ pub fn run_batch(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
 
 pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement {
     let destructive = b.actions.iter().any(Action::destructive);
-    let tone = if destructive { t::bad() } else { t::accent() };
     let n = b.actions.len();
     let running = matches!(b.state, BatchState::Running(_));
     let done = matches!(b.state, BatchState::Done);
@@ -1746,44 +1572,25 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
                 .flex_col()
                 // Without this the cards shrink to nothing once the list scrolls.
                 .flex_none()
-                .rounded(px(8.4))
-                .border_1()
-                .border_color(t::border())
-                .bg(t::sunken())
-                .overflow_hidden()
+                .gap(px(6.))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .px(px(12.))
-                        .py(px(6.))
-                        .border_b_1()
-                        .border_color(t::border())
-                        .child(icon("terminal", 12., t::fg3()))
+                        .child(icon(if a.destructive() { "triangle-alert" } else { "terminal" }, 12., if a.destructive() { t::bad() } else { t::fg2() }))
                         .child(sans(12.).font_weight(FontWeight::SEMIBOLD).flex_1().truncate().child(a.title()))
-                        .when(a.destructive(), |d| d.child(sans(10.).font_weight(FontWeight::SEMIBOLD).text_color(t::bad()).child("DESTRUCTIVE")))
+                        .when(a.destructive(), |d| d.child(sans(11.).font_weight(FontWeight::MEDIUM).text_color(t::bad_soft()).child("Destructive")))
                         .children(status.map(|(c, s)| sans(11.).font_weight(FontWeight::SEMIBOLD).text_color(c).child(s))),
                 )
                 .child(match argv {
-                    Ok(v) => mono(12.).px(px(12.)).py(px(8.)).child(format!("$ {}", shell_quote(v))),
-                    Err(e) => sans(12.).px(px(12.)).py(px(8.)).text_color(t::bad()).child(e.clone()),
+                    Ok(v) => crate::modal::command_block(("batch-cmd", i), &shell_quote(v), if a.destructive() { crate::modal::Kind::Destructive } else { crate::modal::Kind::Run }, 120., None).into_any_element(),
+                    Err(e) => sans(12.).text_color(t::bad_soft()).child(e.clone()).into_any_element(),
                 })
-                .children(
-                    result
-                        .filter(|r| !r.2.is_empty())
-                        .map(|r| mono(11.).px(px(12.)).pb(px(8.)).text_color(if r.1 { t::fg2() } else { t::bad() }).child(r.2.clone())),
-                ),
+                .children(result.filter(|r| !r.2.is_empty()).map(|r| crate::modal::output_block(("batch-out", i), r.2.clone(), r.1, 120.))),
         );
     }
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .p(px(18.))
-        .child(sans(15.).font_weight(FontWeight::BOLD).child(format!("Run {n} action{}", if n == 1 { "" } else { "s" })))
-        .child(sans(12.).text_color(t::fg2()).child("Review each command before it runs. They run in order and stop at the first failure. This cannot be undone."))
-        .child(list);
+    let mut body = crate::modal::body().child(list);
     // One action's notice names its own workload; with several, say it once for all.
     let notices: Vec<&String> = b.actions.iter().filter_map(|a| a.notice.as_ref()).collect();
     let workloads: std::collections::HashSet<String> = b.actions.iter().map(|a| a.target().to_string()).collect();
@@ -1796,19 +1603,7 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         None => None,
     };
     if let Some(n) = notice.as_ref() {
-        body = body.child(
-            div()
-                .id("batch-notice")
-                .max_h(px(220.))
-                .overflow_y_scroll()
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(px(8.4))
-                .bg(t::warn().alpha(0.1))
-                .border_1()
-                .border_color(t::warn().alpha(0.4))
-                .child(sans(12.).line_height(px(18.)).text_color(t::warn()).child(n.clone())),
-        );
+        body = body.child(div().id("batch-notice").max_h(px(220.)).overflow_y_scroll().child(crate::modal::notice(n.clone())));
     }
     if !b.skipped.is_empty() {
         let n = b.skipped.len();
@@ -1823,58 +1618,25 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         body = body.child(left);
     }
     if b.demo {
-        body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));
+        body = body.child(crate::modal::demo_line());
     }
-    let run_btn = div()
-        .id("batch-run")
-        .flex()
-        .items_center()
-        .h(px(30.))
-        .px(px(14.))
-        .rounded(px(4.8))
-        .bg(if can_run { tone } else { t::white_a(0x0d) })
-        .text_color(if can_run { t::inverse() } else { t::fg3() })
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(12.8))
-        .when(can_run, |d| d.cursor_pointer())
-        .child(if running { "Running…".to_string() } else { format!("Run all ({n})") })
+    let kind = if destructive { crate::modal::Kind::Destructive } else { crate::modal::Kind::Run };
+    let run_btn = crate::modal::action_button("batch-run", Some("play"), if running { "Running…".to_string() } else { format!("Run all ({n})") }, kind, can_run)
         .on_click(cx.listener(|this, _, _, cx| run_batch(this, cx)));
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(18.))
-        .py(px(12.))
-        .border_t_1()
-        .border_color(t::border())
-        .child(ui::kbd("esc"))
-        .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
-        .child(div().flex_1())
+    let footer = crate::modal::footer(done)
         .child(ui::button("batch-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, window, cx| close_batch(this, window, cx))))
         .when(!done, |d| d.child(run_btn));
-    div()
-        .id("batch-backdrop")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .bg(crate::theme::black_a(0x99))
-        .flex()
-        .justify_center()
-        .items_start()
+    crate::modal::backdrop("batch-backdrop")
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| close_batch(this, window, cx)))
         .child(
-            div()
-                .id("batch")
-                .mt(px(100.))
-                .w(px(660.))
-                .rounded(px(10.8))
-                .bg(t::elevated())
-                .border_1()
-                .border_color(if destructive { t::bad() } else { t::border_strong() })
-                .shadow(crate::theme::popover_shadow())
-                .flex()
-                .flex_col()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            crate::modal::card("batch", crate::modal::WIDE + 40., kind)
+                .child(crate::modal::header(
+                    "list-checks",
+                    format!("Run {n} action{}", if n == 1 { "" } else { "s" }),
+                    destructive.then_some("Destructive"),
+                    Some("Review each command before it runs. They run in order and stop at the first failure.".into()),
+                    kind,
+                ))
                 .child(body)
                 .child(footer),
         )

@@ -1180,7 +1180,7 @@ impl GitOps {
                 .items_start()
                 .justify_center()
                 .pt(px(60.))
-                .bg(crate::theme::black_a(0x99))
+                .bg(crate::theme::scrim())
                 .occlude()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.close_dialog();

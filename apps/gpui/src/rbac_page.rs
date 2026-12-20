@@ -2095,7 +2095,7 @@ fn backdrop(id: &'static str, card: gpui::Div, cx: &mut Context<RbacPage>) -> An
         .flex()
         .items_center()
         .justify_center()
-        .bg(crate::theme::black_a(0x99))
+        .bg(crate::theme::scrim())
         .occlude()
         .child(div().id((id, 1usize)).flex().flex_col().max_h(relative(0.86)).occlude().on_click(cx.listener(|_, _, _, cx| cx.stop_propagation())).child(card))
         .into_any_element()

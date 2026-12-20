@@ -757,15 +757,7 @@ fn field(label: &'static str, optional: bool, e: &Entity<TextInput>, _masked: bo
 }
 
 fn modal(id: &'static str, width: f32, content: gpui::Div, cx: &mut Context<Accounts>) -> AnyElement {
-    div()
-        .id(SharedString::from(format!("{id}-backdrop")))
-        .absolute()
-        .inset_0()
-        .bg(crate::theme::black_a(0x99))
-        .flex()
-        .justify_center()
-        .items_start()
-        .occlude()
+    crate::modal::backdrop(SharedString::from(format!("{id}-backdrop")))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -775,22 +767,6 @@ fn modal(id: &'static str, width: f32, content: gpui::Div, cx: &mut Context<Acco
                 cx.notify();
             }),
         )
-        .child(
-            div()
-                .id(id)
-                .mt(px(60.))
-                .w(px(width))
-                .max_w(gpui::relative(0.94))
-                .rounded(px(10.8))
-                .bg(t::elevated())
-                .border_1()
-                .border_color(t::border_strong())
-                .shadow(crate::theme::popover_shadow())
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(content),
-        )
+        .child(crate::modal::card(id, width, crate::modal::Kind::Run).child(content))
         .into_any_element()
 }

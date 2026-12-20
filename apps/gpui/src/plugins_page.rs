@@ -495,37 +495,7 @@ impl Plugins {
         let no_trigger = p::no_trigger(a, &v);
         let running = s.running();
 
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(px(20.))
-            .pt(px(18.))
-            .pb(px(14.))
-            .border_b_1()
-            .border_color(t::border())
-            .child(
-                div()
-                    .size(px(34.))
-                    .flex_none()
-                    .rounded(px(8.4))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(t::accent_dim())
-                    .border_1()
-                    .border_color(crate::theme::accent_a(0x66))
-                    .child(icon(p::icon_for(a), 18., t::accent())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .min_w(px(0.))
-                    .child(sans(15.).font_weight(FontWeight::SEMIBOLD).child(format!("Install {}", a.name)))
-                    .child(mono(11.).text_color(t::fg3()).child(format!("{} \u{b7} cluster add-on", a.group))),
-            );
+        let head = crate::modal::header(p::icon_for(a), format!("Install {}", a.name), None, Some(format!("{} \u{b7} cluster add-on", a.group).into()), crate::modal::Kind::Run);
 
         let mut body = div().id("pl-sheet-body").flex().flex_col().gap(px(18.)).px(px(20.)).py(px(16.)).max_h(px(560.)).overflow_y_scroll();
         if triggers {
@@ -540,11 +510,8 @@ impl Plugins {
 
         // The repo rule: show the exact commands before anything runs.
         let cmds = s.cmds(cx);
-        let mut cmd_box = div().flex().flex_col().gap(px(6.)).p(px(12.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
-        for c in &cmds {
-            let line = format!("$ {}{}", shell_quote(&c.argv), if c.stdin.is_some() { "  < node-watcher manifest" } else { "" });
-            cmd_box = cmd_box.child(mono(12.).text_color(if c.best_effort { t::fg2() } else { t::fg() }).child(line));
-        }
+        let cmd_text = cmds.iter().map(|c| format!("{}{}", shell_quote(&c.argv), if c.stdin.is_some() { " < node-watcher-manifest" } else { "" })).collect::<Vec<_>>().join("\n");
+        let cmd_box = crate::modal::command_block("pl-cmds", &cmd_text, crate::modal::Kind::Run, 200., None);
         let ctx_line = if s.context.is_empty() { "the current kubeconfig context".to_string() } else { format!("context {}", s.context) };
         let helm = matches!(a.install, Install::Helm(_));
         let note = if helm {
@@ -554,96 +521,28 @@ impl Plugins {
         };
         let mut commands = div().flex().flex_col().gap(px(8.)).child(ui::section_title("Commands")).child(sans(12.).text_color(t::fg3()).child(note)).child(cmd_box);
         if helm {
-            commands = commands.child(
-                div()
-                    .id("pl-values")
-                    .p(px(10.))
-                    .rounded(px(6.))
-                    .bg(t::sunken())
-                    .border_1()
-                    .border_color(t::border())
-                    .max_h(px(140.))
-                    .overflow_y_scroll()
-                    .child(mono(11.).text_color(t::fg2()).child(p::build_helm_values(a, &v))),
-            );
+            commands = commands.child(crate::modal::yaml_block("pl-values", &p::build_helm_values(a, &v), 160.));
         }
         body = body.child(commands);
         if let SheetState::Failed(out) = &s.state {
-            body = body.child(
-                div()
-                    .id("pl-error")
-                    .p(px(10.))
-                    .rounded(px(6.))
-                    .bg(crate::theme::bad_a(0x1a))
-                    .max_h(px(200.))
-                    .overflow_y_scroll()
-                    .child(mono(11.).text_color(t::bad()).child(out.clone())),
-            );
+            body = body.child(crate::modal::output_block("pl-error", out.clone(), false, 200.));
         }
         if s.demo {
-            body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));
+            body = body.child(crate::modal::demo_line());
         }
 
         let can = !running && !no_trigger && !s.demo;
-        let footer = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(20.))
-            .py(px(12.))
-            .border_t_1()
-            .border_color(t::border())
-            .child(div().flex_1())
+        let footer = crate::modal::footer(false)
             .child(ui::button("pl-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| this.escape(cx))))
             .child(
-                div()
-                    .id("pl-install")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(30.))
-                    .px(px(14.))
-                    .rounded(px(4.8))
-                    .bg(if can { t::accent() } else { t::white_a(0x0d) })
-                    .text_color(if can { t::inverse() } else { t::fg3() })
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(12.8))
-                    .when(can, |d| d.cursor_pointer())
-                    .when(!running, |d| d.child(icon("download", 14., if can { t::inverse() } else { t::fg3() })))
-                    .child(if running { "Installing\u{2026}" } else { "Install" })
+                crate::modal::action_button("pl-install", (!running).then_some("download"), if running { "Installing\u{2026}" } else { "Install" }, crate::modal::Kind::Run, can)
                     .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
             );
 
         Some(
-            div()
-                .id("pl-sheet-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(crate::theme::black_a(0x99))
-                .flex()
-                .justify_center()
-                .items_start()
+            crate::modal::backdrop("pl-sheet-backdrop")
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.escape(cx)))
-                .child(
-                    div()
-                        .id("pl-sheet")
-                        .mt(px(60.))
-                        .w(px(520.))
-                        .max_w(gpui::relative(0.94))
-                        .rounded(px(10.8))
-                        .bg(t::elevated())
-                        .border_1()
-                        .border_color(t::border_strong())
-                        .shadow(crate::theme::popover_shadow())
-                        .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(head)
-                        .child(body)
-                        .child(footer),
-                )
+                .child(crate::modal::card("pl-sheet", crate::modal::WIDE - 60., crate::modal::Kind::Run).child(head).child(body).child(footer))
                 .into_any_element(),
         )
     }

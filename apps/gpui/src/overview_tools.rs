@@ -502,31 +502,16 @@ impl OverviewTools {
             }
             list = list.child(div().flex().flex_col().child(sans(10.).px(px(4.)).pb(px(4.)).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(ns.to_uppercase())).child(rows));
         }
-        let card = div()
-            .id("ov-purge-picker")
-            .mt(px(90.))
-            .w(px(672.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .p(px(20.))
-            .rounded(px(10.8))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border_strong())
-            .shadow(crate::theme::popover_shadow())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let card = crate::modal::card("ov-purge-picker", crate::modal::WIDE + 52., crate::modal::Kind::Destructive)
+            .child(crate::modal::header(
+                "trash-2",
+                "Purge an app",
+                None,
+                Some("Pick a deployment to remove. The next step previews every resource and requires you to type the app name.".into()),
+                crate::modal::Kind::Destructive,
+            ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(icon("trash-2", 16., t::bad()))
-                    .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Purge an app"))
-                    .child(div().flex_1())
-                    .child(ui::icon_button("ov-purge-close", "x", 28., t::fg2()).on_click(cx.listener(|this, _, _, cx| this.escape(cx)))),
-            )
-            .child(sans(13.).text_color(t::fg2()).child("Pick a deployment to remove. The next step previews every resource and requires you to type the app name."))
+                crate::modal::body()
             .child(
                 div()
                     .flex()
@@ -541,17 +526,10 @@ impl OverviewTools {
                     .child(icon("search", 14., t::fg3()))
                     .child(div().flex_1().text_size(px(13.)).line_height(px(18.)).child(input)),
             )
-            .child(list);
+                    .child(list),
+            );
         Some(
-            div()
-                .id("ov-purge-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(crate::theme::black_a(0x99))
-                .flex()
-                .justify_center()
-                .items_start()
+            crate::modal::backdrop("ov-purge-backdrop")
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.escape(cx)))
                 .child(card)
                 .into_any_element(),

@@ -16,7 +16,7 @@ use crate::{
     helm::{Release, dns1123},
     input::{InputEvent, TextInput},
     theme as t,
-    ui::{self, icon, mono, sans},
+    ui::{self, icon, sans},
 };
 
 // ── chart sources and commands (packages/k8s/src/helm.ts) ─────────────────
@@ -887,122 +887,30 @@ impl HelmTools {
         let running = matches!(s.state, SheetState::Running);
         let done = matches!(s.state, SheetState::Done(_));
         let can_run = !s.demo && matches!(s.state, SheetState::Ready);
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .p(px(18.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(icon("play", 16., t::accent()))
-                    .child(sans(15.).font_weight(FontWeight::BOLD).child(format!("Install {}?", s.release))),
-            )
-            .child(sans(12.).text_color(t::fg2()).child(if s.context.is_empty() {
-                "Runs against the current kubeconfig context. These exact commands will run, in order:".to_string()
-            } else {
-                format!("Runs against context {}. These exact commands will run, in order:", s.context)
-            }));
-        let mut cmd_box = div().id("helm-cmds").flex().flex_col().gap(px(6.)).p(px(12.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
-        for c in &cmds {
-            cmd_box = cmd_box.child(mono(12.).text_color(t::fg()).child(shell_quote(c)));
-        }
-        body = body.child(cmd_box).child(sans(11.).text_color(t::fg3()).child(format!(
-            "{} holds the values below; it is removed when the install finishes.",
-            s.values_file
-        )));
-        body = body.child(
-            div()
-                .id("helm-values-preview")
-                .p(px(12.))
-                .rounded(px(6.))
-                .bg(t::sunken())
-                .border_1()
-                .border_color(t::border())
-                .max_h(px(160.))
-                .overflow_y_scroll()
-                .child(mono(11.).text_color(t::fg2()).child(if s.values.trim().is_empty() { "# empty".to_string() } else { s.values.clone() })),
-        );
+        use crate::modal::{self, Kind};
+        let ctx_line = if s.context.is_empty() { "the current kubeconfig context".to_string() } else { format!("context {}", s.context) };
+        let mut body = modal::body();
+        let cmd_text = cmds.iter().map(|c| shell_quote(c)).collect::<Vec<_>>().join("\n");
+        body = body
+            .child(modal::command_block("helm-cmds", &cmd_text, Kind::Run, 180., None))
+            .child(modal::label(format!("{} holds these values; it is removed when the install finishes.", s.values_file)))
+            .child(modal::yaml_block("helm-values-preview", &s.values, 180.));
         if s.demo {
-            body = body.child(sans(12.).text_color(t::warn()).child("Demo mode: there is no cluster, so nothing will run."));
+            body = body.child(modal::demo_line());
         }
         if let SheetState::Done(r) = &s.state {
-            let c = if r.ok { t::ok() } else { t::bad() };
-            body = body
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(icon(if r.ok { "circle-check" } else { "circle-alert" }, 14., c))
-                        .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(c).child(if r.ok { "Installed" } else { "Failed" })),
-                )
-                .child(
-                    div()
-                        .id("helm-out")
-                        .p(px(12.))
-                        .rounded(px(6.))
-                        .bg(t::sunken())
-                        .border_1()
-                        .border_color(t::border())
-                        .max_h(px(200.))
-                        .overflow_y_scroll()
-                        .child(mono(11.).text_color(t::fg2()).child(r.output.clone())),
-                );
+            body = body.child(modal::result_line(r.ok, if r.ok { "Installed" } else { "Failed" })).child(modal::output_block("helm-out", r.output.clone(), r.ok, 200.));
         }
-        let run_btn = div()
-            .id("helm-run")
-            .flex()
-            .items_center()
-            .h(px(30.))
-            .px(px(14.))
-            .rounded(px(4.8))
-            .bg(if can_run { t::accent() } else { t::white_a(0x0d) })
-            .text_color(if can_run { t::inverse() } else { t::fg3() })
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(12.8))
-            .when(can_run, |d| d.cursor_pointer())
-            .child(if running { "Running…" } else { "Run" })
-            .on_click(cx.listener(|this, _, _, cx| this.run(cx)));
-        let footer = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(18.))
-            .py(px(12.))
-            .border_t_1()
-            .border_color(t::border())
-            .child(ui::kbd("esc"))
-            .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
-            .child(div().flex_1())
+        let run_btn = modal::action_button("helm-run", Some("play"), if running { "Installing…" } else { "Install" }, Kind::Run, can_run).on_click(cx.listener(|this, _, _, cx| this.run(cx)));
+        let footer = modal::footer(done)
             .child(ui::button("helm-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))))
             .when(!done, |d| d.child(run_btn));
         Some(
-            div()
-                .id("helm-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(crate::theme::black_a(0x99))
-                .flex()
-                .justify_center()
-                .items_start()
+            modal::backdrop("helm-backdrop")
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_sheet(cx)))
                 .child(
-                    div()
-                        .id("helm-sheet")
-                        .mt(px(100.))
-                        .w(px(680.))
-                        .rounded(px(10.8))
-                        .bg(t::elevated())
-                        .border_1()
-                        .border_color(t::border_strong())
-                        .shadow(crate::theme::popover_shadow())
-                        .flex()
-                        .flex_col()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    modal::card("helm-sheet", modal::EDITOR - 40., Kind::Run)
+                        .child(modal::header("package", format!("Install {}", s.release), None, Some(format!("These exact commands run against {ctx_line}, in order.").into()), Kind::Run))
                         .child(body)
                         .child(footer),
                 )

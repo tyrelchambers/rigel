@@ -262,7 +262,7 @@ impl RigelApp {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(crate::theme::black_a(0x99))
+            .bg(crate::theme::scrim())
             .flex()
             .items_center()
             .justify_center()
