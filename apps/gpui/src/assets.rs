@@ -151,6 +151,8 @@ icons![
     "user",
     "circle-help",
     "loader-circle",
+    "zoom-in",
+    "zoom-out",
     "file-badge",
     "workflow",
     "star",

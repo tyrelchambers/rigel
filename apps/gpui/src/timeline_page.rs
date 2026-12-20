@@ -598,7 +598,7 @@ impl TimelinePage {
         let holes = gaps(coverage, v0, v1);
         let frac = move |t: i64| ((t - v0) as f32 / (v1 - v0).max(1) as f32).clamp(0., 1.);
         let mut axis = div().relative().flex_1().h(px(28.));
-        for (t, label) in &ticks {
+        for (t, label) in ticks.iter().filter(|(t, _)| frac(*t) > 0.03 && frac(*t) < 0.95) {
             axis = axis.child(mono(10.).absolute().top(px(8.)).left(relative(frac(*t))).ml(px(-20.)).w(px(40.)).flex().justify_center().text_color(t::fg2()).child(label.clone()));
         }
         if self.brush.is_none_or(|b| b.1 >= 0.999) {
@@ -806,7 +806,7 @@ impl TimelinePage {
         for (a, b) in gaps(coverage, start, end) {
             plot = plot.child(div().absolute().top_0().bottom_0().left(relative(frac(a))).w(relative(frac(b) - frac(a))).bg(t::white_a(0x08)));
         }
-        let colors = [t::white_a(0x59), t::warn(), t::bad()];
+        let colors = [t::white_a(0x73), t::warn(), t::bad()];
         for b in bins {
             let mut bar = div().flex_1().flex().flex_col_reverse();
             for (k, n) in b.into_iter().enumerate() {
@@ -977,7 +977,7 @@ impl TimelinePage {
                         .items_center()
                         .gap(px(16.))
                         .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("Activity"))
-                        .child(legend_item(t::white_a(0x99), "changes"))
+                        .child(legend_item(t::white_a(0x73), "changes"))
                         .child(legend_item(t::warn(), "warnings"))
                         .child(legend_item(t::bad(), "deletions"))
                         .child(legend_item(t::white_a(0x14), "Recorder offline"))

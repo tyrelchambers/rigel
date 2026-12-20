@@ -165,8 +165,9 @@ pub const DEMO: &str = "demo";
 /// The index for a context, kept fresh in the background while it's asked for.
 pub fn index(ctx: &str) -> Arc<RwLock<Index>> {
     let s = shared();
-    let i = match s.indexes.read().unwrap().get(ctx) {
-        Some(i) => i.clone(),
+    let found = s.indexes.read().unwrap().get(ctx).cloned();
+    let i = match found {
+        Some(i) => i,
         None => s.indexes.write().unwrap().entry(ctx.to_string()).or_default().clone(),
     };
     if ctx == DEMO {

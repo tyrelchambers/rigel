@@ -396,7 +396,13 @@ impl TimelinePage {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(icon(ic, 14., color))
+                    .child(if ic == "loader" {
+                        icon("loader-circle", 14., color)
+                            .with_timed_transformation(gpui::TimedTransformation::rotation(Duration::from_millis(900), gpui::Transformation::default()))
+                            .into_any_element()
+                    } else {
+                        icon(ic, 14., color).into_any_element()
+                    })
                     .child(sans(12.5).flex_1().text_color(if done[i].is_some() || current == Some(i) { t::fg() } else { t::fg2() }).child(name))
                     .children(note.map(|n| mono(11.).text_color(t::fg2()).child(n))),
             );
@@ -504,6 +510,14 @@ impl TimelinePage {
         {
             let mut a = self.access.lock().unwrap();
             let stale = a.loaded.as_ref() != Some(&key) || a.at.is_none_or(|at| at.elapsed() > Duration::from_secs(6));
+            if ctx == timeline::DEMO && a.loaded.is_none() {
+                // Made-up people for the demo cluster.
+                let sub = |k: &str, n: &str| Subject { kind: k.into(), name: n.into() };
+                a.loaded = Some(key.clone());
+                a.readers = vec![(sub("Group", "platform-team"), "rigel-timeline-reader-group-platform-team".into())];
+                a.known = vec![(sub("Group", "developers"), 3), (sub("User", "dev@example.com"), 1), (sub("ServiceAccount", "ci/deployer"), 1)];
+                a.can_grant = true;
+            }
             if stale && !a.loading && ctx != timeline::DEMO {
                 a.loading = true;
                 let first = a.loaded.as_ref() != Some(&key);
@@ -538,7 +552,7 @@ impl TimelinePage {
         }
         let a = self.access.lock().unwrap();
         let mut list = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border()).bg(t::sunken());
-        let me = timeline::user_of(ctx);
+        let me = if ctx == timeline::DEMO { Some("you".to_string()) } else { timeline::user_of(ctx) };
         let mut rows = 0;
         if let Some(me) = me.as_ref() {
             list = list.child(subject_row("User", "you".into(), sans(11.5).text_color(t::fg2()).child("admin"), false).id(SharedString::from(format!("tl-me-{me}"))));
