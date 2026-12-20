@@ -105,6 +105,8 @@ mod store;
 mod terminal;
 mod timeline;
 mod timeline_cli;
+mod timeline_demo;
+mod timeline_setup;
 mod timeline_page;
 mod timeline_store;
 mod theme;

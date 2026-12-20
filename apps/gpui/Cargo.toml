@@ -10,6 +10,8 @@ name = "rigel-gpui"
 path = "src/main.rs"
 
 [dependencies]
+rigel-timeline = { path = "../timeline" }
+http = "1"
 gpui = "=0.3.0"
 # font-kit is the macOS text backend: without it GPUI on Mac draws no text at all.
 # x11 and wayland are the Linux backends (no-ops elsewhere). runtime_shaders compiles

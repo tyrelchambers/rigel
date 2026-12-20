@@ -1,13 +1,13 @@
-//! `rigel changes`: what the change recorder (timeline.rs) kept for the chat's
-//! cluster, for Ask Rigel. Runs in the agent's shell, so it reads the history
-//! files directly instead of asking the running app.
+//! `rigel changes`: what the cluster's change recorder kept, for Ask Rigel.
+//! Runs in the agent's shell and reads the recorder through the API server,
+//! like the app does.
 //!
 //!   rigel changes [--since 2h] [--namespace <ns>] [--name <name>] [--kind <kind>] [--diff]
 
 use chrono::{DateTime, Local};
 
 use crate::diff::{self, Context as DiffContext};
-use crate::timeline_store::{ClusterStore, Op, Row, cluster_dir, default_root};
+use crate::timeline_store::{Entry, Op, Row};
 
 pub const USAGE: &str = "usage: rigel changes [--since <30m|2h|1d>] [--namespace <ns>] [--name <name>] [--kind <kind>] [--diff]";
 
@@ -99,25 +99,23 @@ fn op_label(op: Op) -> &'static str {
         Op::Created => "created",
         Op::Changed => "changed",
         Op::Deleted => "deleted",
-        Op::ChangedWhileClosed => "changed while Rigel was closed",
-        Op::CreatedWhileClosed => "created while Rigel was closed",
-        Op::DeletedWhileClosed => "deleted while Rigel was closed",
+        Op::ChangedWhileClosed => "changed while the recorder was offline",
+        Op::CreatedWhileClosed => "created while the recorder was offline",
+        Op::DeletedWhileClosed => "deleted while the recorder was offline",
         Op::Warning => "warning",
     }
 }
 
 /// The report, newest first.
-pub fn report(store: &ClusterStore, q: &Query, now_ms: i64) -> String {
-    let all = store.load_index();
+pub fn report(all: &[Row], coverage: &[(i64, i64)], read: &dyn Fn(&Row) -> Option<Entry>, q: &Query, now_ms: i64) -> String {
     let from = now_ms - q.since_ms;
     let mut rows: Vec<&Row> = all.iter().filter(|r| matches(r, q, from)).collect();
     rows.sort_by(|a, b| b.t.cmp(&a.t));
-    let coverage = store.coverage();
     let mut out = Vec::new();
     let covered = coverage.iter().filter(|(_, e)| *e >= from).map(|(s, _)| *s).min();
     match covered {
-        Some(s) if s > from => out.push(format!("Rigel was only running from {}; changes before that weren't seen.", stamp(s))),
-        None => out.push("Rigel wasn't running in this period, so nothing was recorded.".into()),
+        Some(s) if s > from => out.push(format!("The recorder was only running from {}; changes before that weren't seen.", stamp(s))),
+        None => out.push("The recorder wasn't running in this period, so nothing was recorded.".into()),
         _ => {}
     }
     if rows.is_empty() {
@@ -140,7 +138,7 @@ pub fn report(store: &ClusterStore, q: &Query, now_ms: i64) -> String {
         };
         out.push(format!("{}  {} {place}  {what}{who}", stamp(r.t), kind_label(&r.kind)));
         if q.diff && r.op.is_change() && r.has_obj {
-            if let Some(text) = diff_of(store, &all, r) {
+            if let Some(text) = diff_of(read, all, r) {
                 out.extend(text.lines().map(|l| format!("    {l}")));
             }
         }
@@ -152,11 +150,11 @@ pub fn report(store: &ClusterStore, q: &Query, now_ms: i64) -> String {
 }
 
 /// The change as a unified diff. Secrets hold hashes, never values.
-fn diff_of(store: &ClusterStore, all: &[Row], r: &Row) -> Option<String> {
-    let e = store.read(r)?;
+fn diff_of(read: &dyn Fn(&Row) -> Option<Entry>, all: &[Row], r: &Row) -> Option<String> {
+    let e = read(r)?;
     let prev = e.prev.clone().or_else(|| {
         let earlier = all.iter().filter(|x| x.kind == r.kind && x.ns == r.ns && x.name == r.name && x.has_obj && (x.t, &x.day, x.offset) < (r.t, &r.day, r.offset)).last()?;
-        store.read(earlier)?.obj
+        read(earlier)?.obj
     });
     let after = if r.op.is_delete() { String::new() } else { crate::ui::to_yaml(e.obj.as_ref()?) };
     let before = match (prev, r.op.is_delete()) {
@@ -175,17 +173,15 @@ fn stamp(t_ms: i64) -> String {
 pub fn run(args: &[String]) -> Result<String, String> {
     let q = parse(args)?;
     let context = std::env::var("RIGEL_CONTEXT").ok().filter(|c| !c.is_empty()).ok_or("no cluster: this command only works inside a Rigel chat")?;
-    if !crate::timeline::prefs().enabled {
-        return Err("change history is turned off in Rigel's Timeline settings, so nothing was recorded".into());
-    }
-    let root = default_root().ok_or("no app data folder")?;
-    Ok(report(&ClusterStore::new(cluster_dir(&root, &context)), &q, chrono::Utc::now().timestamp_millis()))
+    let (reply, ns) = crate::timeline::fetch_all(&context)?;
+    let read = |r: &Row| crate::timeline::fetch_entry(&context, &ns, r);
+    Ok(report(&reply.rows, &reply.coverage, &read, &q, chrono::Utc::now().timestamp_millis()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timeline_store::Entry;
+    use crate::timeline_store::ClusterStore;
     use serde_json::json;
 
     #[test]
@@ -201,7 +197,7 @@ mod tests {
 
     #[test]
     fn reports_matching_changes_with_diffs() {
-        let dir = std::env::temp_dir().join(format!("rigel-cli-{}", rand::random::<u64>()));
+        let dir = std::env::temp_dir().join(format!("rigel-cli-{}-{}", std::process::id(), chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()));
         let store = ClusterStore::new(dir.clone());
         let now = 1_800_000_000_000;
         let cm = |mode: &str| json!({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "app-config", "namespace": "apps"}, "data": {"mode": mode}});
@@ -217,17 +213,20 @@ mod tests {
             obj,
             prev: None,
             uid: None,
+            owner: None,
+            via: None,
         };
         store.append(&e(now - 3 * 3_600_000, Op::Created, "apps", "app-config", "configmaps", Some(cm("a")))).unwrap();
         store.append(&e(now - 10 * 60_000, Op::Changed, "apps", "app-config", "configmaps", Some(cm("b")))).unwrap();
         store.append(&e(now - 5 * 60_000, Op::Changed, "other", "x", "configmaps", Some(cm("c")))).unwrap();
         store.beat(now - 30 * 60_000);
         let q = Query { since_ms: 3_600_000, namespace: Some("apps".into()), diff: true, ..Query::default() };
-        let out = report(&store, &q, now);
+        let read = |r: &Row| store.read(r);
+        let out = report(&store.load_index(), &store.coverage(), &read, &q, now);
         assert!(out.contains("ConfigMap apps/app-config  data.mode changed (by kubectl)"), "{out}");
         assert!(out.contains("-  mode: a") && out.contains("+  mode: b"), "{out}");
         assert!(!out.contains("other/x"));
-        assert!(out.contains("Rigel was only running from"), "{out}");
+        assert!(out.contains("The recorder was only running from"), "{out}");
         std::fs::remove_dir_all(dir).ok();
     }
 }

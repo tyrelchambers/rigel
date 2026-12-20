@@ -5761,6 +5761,7 @@ dependencies = [
  "gpui-base",
  "gpui-component",
  "gpui_platform",
+ "http",
  "k8s-openapi",
  "kube",
  "log",
@@ -5769,12 +5770,26 @@ dependencies = [
  "rand 0.9.5",
  "regex",
  "regex-lite",
+ "rigel-timeline",
  "serde",
  "serde_json",
  "sha2",
  "similar",
  "tokio",
  "unicode-segmentation",
+ "yaml-rust2",
+]
+
+[[package]]
+name = "rigel-timeline"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2",
  "yaml-rust2",
 ]
 
