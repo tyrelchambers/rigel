@@ -520,6 +520,15 @@ pub struct Progress {
     pub running: bool,
     /// Why the pod isn't running yet ("pulling image", "ImagePullBackOff").
     pub waiting: Option<String>,
+    /// The kubelet's message with it, when there is one.
+    pub detail: Option<String>,
+}
+
+impl Progress {
+    /// The pod is stuck rather than on its way (a bad image, a crash).
+    pub fn stuck(&self) -> bool {
+        matches!(self.waiting.as_deref(), Some("ImagePullBackOff" | "ErrImagePull" | "CrashLoopBackOff" | "CreateContainerConfigError" | "InvalidImageName"))
+    }
 }
 
 pub async fn install_progress(ctx: &str, ns: &str) -> Progress {
@@ -542,7 +551,9 @@ pub async fn install_progress(ctx: &str, ns: &str) -> Progress {
                 p.waiting = None;
                 break;
             }
-            let why = st.container_statuses.unwrap_or_default().iter().find_map(|c| c.state.as_ref()?.waiting.as_ref()?.reason.clone());
+            let waiting = st.container_statuses.unwrap_or_default().iter().find_map(|c| c.state.as_ref()?.waiting.clone());
+            let why = waiting.as_ref().and_then(|w| w.reason.clone());
+            p.detail = waiting.and_then(|w| w.message);
             p.waiting = Some(match why.as_deref() {
                 Some("ContainerCreating") | None => "pulling image".to_string(),
                 Some(r) => r.to_string(),

@@ -28,11 +28,32 @@ pub struct Access {
     pub error: Option<String>,
 }
 
+/// An install in flight. It outlives its sheet: hidden, the page shows the
+/// same progress in place of the first-run card.
+pub struct Install {
+    pub ns: String,
+    pub began: Instant,
+    /// The last check of the cluster, and when it was asked for.
+    pub progress: std::sync::Arc<std::sync::Mutex<(Progress, Option<Instant>)>>,
+    /// When each step finished, from `began`.
+    pub done: [Option<Duration>; 4],
+    /// When the current step started, from `began`.
+    pub step_began: Duration,
+}
+
+impl Install {
+    pub fn new(ns: String) -> Self {
+        Install { ns, began: Instant::now(), progress: Default::default(), done: [None; 4], step_began: Duration::ZERO }
+    }
+}
+
+const STEPS: [&str; 4] = ["Namespace and access", "Volume bound", "Starting recorder", "First full sync"];
+
 pub enum Sheet {
     /// Step 1: where and how.
     Setup { retention: u32, volume: u32, yaml: bool },
-    /// Step 2: the install going through, with when each step finished.
-    Installing { ns: String, began: Instant, progress: std::sync::Arc<std::sync::Mutex<(Progress, Option<Instant>)>>, done: [Option<Duration>; 4] },
+    /// Step 2: the install going through ([`Install`] on the page).
+    Installing,
     /// Step 3: recording; share it.
     Recording { ns: String, started: chrono::DateTime<Local> },
     /// The gear: retention, access and hidden objects.
@@ -42,7 +63,7 @@ pub enum Sheet {
 impl Sheet {
     /// Whether the sheet shows something that changes on its own.
     pub fn polls(&self) -> bool {
-        matches!(self, Sheet::Installing { .. })
+        matches!(self, Sheet::Installing)
     }
 }
 
@@ -219,42 +240,133 @@ impl TimelinePage {
             .into_any_element()
     }
 
-    pub(crate) fn render_sheet(&mut self, ctx: &str, store: &Store, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let _ = store;
-        let status = timeline::index(ctx).read().unwrap().status.clone();
-        // Move the install along.
-        if let Some(Sheet::Installing { ns, began, progress, done }) = self.sheet.as_mut() {
-            let (p, checked) = progress.lock().unwrap().clone();
-            if checked.is_none_or(|c| c.elapsed() > Duration::from_millis(1500)) {
-                progress.lock().unwrap().1 = Some(Instant::now());
-                let (slot, c, n) = (progress.clone(), ctx.to_string(), ns.clone());
-                timeline::spawn(async move { timeline::install_progress(&c, &n).await }, move |p| {
-                    slot.lock().unwrap().0 = p;
-                });
+    /// Move an install along: check the cluster every so often, mark steps
+    /// done, and once the recorder answers, go on to sharing it. A recorder
+    /// found starting (Rigel restarted mid-install) gets one too.
+    pub(crate) fn tick_install(&mut self, ctx: &str, status: &Status) {
+        if self.install.is_none() && *status == Status::Starting && ctx != timeline::DEMO {
+            self.install = Some(Install::new(timeline::namespace(ctx)));
+        }
+        let Some(i) = self.install.as_mut() else { return };
+        let (p, checked) = i.progress.lock().unwrap().clone();
+        if checked.is_none_or(|c| c.elapsed() > Duration::from_millis(1500)) {
+            i.progress.lock().unwrap().1 = Some(Instant::now());
+            let (slot, c, n) = (i.progress.clone(), ctx.to_string(), i.ns.clone());
+            timeline::spawn(async move { timeline::install_progress(&c, &n).await }, move |p| {
+                slot.lock().unwrap().0 = p;
+            });
+            // The poller backs off while nothing answers; ask now.
+            if p.running && *status != Status::Ready {
+                timeline::refresh(ctx);
             }
-            let steps = [p.access, p.access && p.volume_bound, p.running, status == Status::Ready];
-            for (i, ok) in steps.into_iter().enumerate() {
-                if ok && done[i].is_none() {
-                    done[i] = Some(began.elapsed());
-                }
+        }
+        let steps = [p.access, p.access && p.volume_bound, p.running, *status == Status::Ready];
+        for (n, ok) in steps.into_iter().enumerate() {
+            if ok && i.done[n].is_none() {
+                i.done[n] = Some(i.began.elapsed());
+                i.step_began = i.began.elapsed();
             }
-            if status == Status::Starting || (p.running && status != Status::Ready) {
-                // The poller backs off while nothing answers; ask now.
-                if p.running && status != Status::Ready && checked.is_some_and(|c| c.elapsed() > Duration::from_millis(1400)) {
-                    timeline::refresh(ctx);
-                }
-            }
-            if status == Status::Ready {
-                let ns = ns.clone();
+        }
+        if *status == Status::Ready {
+            let ns = i.ns.clone();
+            self.install = None;
+            if matches!(self.sheet, Some(Sheet::Installing)) {
                 self.sheet = Some(Sheet::Recording { ns, started: Local::now() });
             }
         }
+    }
+
+    /// The install's steps: done ones with how long each took, the current
+    /// one with how long it's been going and what it's waiting on.
+    fn install_steps(&self) -> gpui::Div {
+        let mut list = div().flex().flex_col().gap(px(14.));
+        let Some(i) = self.install.as_ref() else { return list };
+        let p = i.progress.lock().unwrap().0.clone();
+        let current = i.done.iter().position(|d| d.is_none());
+        for (n, name) in STEPS.into_iter().enumerate() {
+            let stuck = current == Some(n) && n == 2 && p.stuck();
+            let took = |d: Duration| d.saturating_sub(if n == 0 { Duration::ZERO } else { i.done[n - 1].unwrap_or_default() });
+            let (ic, color, note): (&'static str, gpui::Rgba, Option<String>) = match i.done[n] {
+                Some(d) => ("check", t::ok(), Some(format!("{:.1}s", took(d).as_secs_f32()))),
+                None if stuck => ("circle-alert", t::bad(), p.waiting.clone()),
+                None if current == Some(n) => {
+                    let secs = i.began.elapsed().saturating_sub(i.step_began).as_secs();
+                    let what = if n == 2 { p.waiting.clone() } else { None };
+                    ("loader", t::fg(), Some(what.map_or(format!("{secs}s"), |w| format!("{w} · {secs}s"))))
+                }
+                None => ("circle", t::faint(), None),
+            };
+            let row = div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(if ic == "loader" {
+                    icon("loader-circle", 14., color).with_timed_transformation(gpui::TimedTransformation::rotation(Duration::from_millis(900), gpui::Transformation::default())).into_any_element()
+                } else {
+                    icon(ic, 14., color).into_any_element()
+                })
+                .child(sans(12.5).flex_1().text_color(if i.done[n].is_some() || current == Some(n) { t::fg() } else { t::fg2() }).child(name))
+                .children(note.map(|n| mono(11.).text_color(if stuck { t::bad() } else { t::fg2() }).child(n)));
+            list = list.child(row);
+            if stuck {
+                let text = match p.waiting.as_deref() {
+                    Some("ImagePullBackOff" | "ErrImagePull") => format!("The cluster can't pull {}:{}. Kubernetes keeps retrying, so the install goes on once the image is reachable.", api::IMAGE, api::IMAGE_TAG),
+                    _ => "The recorder isn't starting. Kubernetes keeps retrying; the pod's events say why.".to_string(),
+                };
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .ml(px(24.))
+                        .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child(text))
+                        .children(p.detail.clone().map(|d| mono(11.).text_color(t::fg2()).line_height(px(16.)).whitespace_normal().child(d))),
+                );
+            }
+        }
+        list
+    }
+
+    /// In place of the first-run card while an install runs with its sheet hidden.
+    pub(crate) fn render_install_inline(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ns = self.install.as_ref().map(|i| i.ns.clone()).unwrap_or_default();
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .p(px(20.))
+            .rounded(px(10.))
+            .bg(t::surface())
+            .border_1()
+            .border_color(t::border())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .flex_1()
+                            .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Installing the recorder"))
+                            .child(sans(12.).text_color(t::fg2()).child(format!("In {ns}. The timeline opens here once it's running."))),
+                    )
+                    .child(ui::button("tl-install-show", None, "Show details").on_click(cx.listener(|this, _, _, cx| {
+                        this.sheet = Some(Sheet::Installing);
+                        cx.notify();
+                    }))),
+            )
+            .child(self.install_steps());
+        div().flex_1().flex().justify_center().pt(px(72.)).child(div().w(px(520.)).child(card)).into_any_element()
+    }
+
+    pub(crate) fn render_sheet(&mut self, ctx: &str, store: &Store, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _ = (ctx, store);
         let card = match self.sheet.as_ref()? {
             Sheet::Setup { retention, volume, yaml } => self.setup_card(ctx, *retention, *volume, *yaml, cx),
-            Sheet::Installing { done, progress, .. } => {
-                let (done, waiting) = (*done, progress.lock().unwrap().0.waiting.clone());
-                self.installing_card(&done, waiting, cx)
-            }
+            Sheet::Installing => self.installing_card(cx),
             Sheet::Recording { ns, started } => {
                 let (ns, started) = (ns.clone(), *started);
                 self.recording_card(ctx, &ns, started, cx)
@@ -375,38 +487,15 @@ impl TimelinePage {
                     apply_source: Some("timeline-install".into()),
                     ..Default::default()
                 }));
-                this.sheet = Some(Sheet::Installing { ns: install.namespace.clone(), began: Instant::now(), progress: Default::default(), done: [None; 4] });
+                this.install = Some(Install::new(install.namespace.clone()));
+                this.sheet = Some(Sheet::Installing);
                 cx.notify();
             })));
         sheet_card(Some("Step 1 of 3"), "Set up the timeline").child(body).child(footer)
     }
 
-    fn installing_card(&mut self, done: &[Option<Duration>; 4], waiting: Option<String>, cx: &mut Context<Self>) -> gpui::Div {
-        let names = ["Namespace and access", "Volume bound", "Starting recorder", "First full sync"];
-        let current = done.iter().position(|d| d.is_none());
-        let mut list = div().flex().flex_col().gap(px(14.)).px(px(20.)).pb(px(18.));
-        for (i, name) in names.into_iter().enumerate() {
-            let (ic, color, note): (&'static str, gpui::Rgba, Option<String>) = match done[i] {
-                Some(d) => ("check", t::ok(), Some(format!("{:.1}s", d.as_secs_f32()))),
-                None if current == Some(i) => ("loader", t::fg(), if i == 2 { waiting.clone() } else { None }),
-                None => ("circle", t::faint(), None),
-            };
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(if ic == "loader" {
-                        icon("loader-circle", 14., color)
-                            .with_timed_transformation(gpui::TimedTransformation::rotation(Duration::from_millis(900), gpui::Transformation::default()))
-                            .into_any_element()
-                    } else {
-                        icon(ic, 14., color).into_any_element()
-                    })
-                    .child(sans(12.5).flex_1().text_color(if done[i].is_some() || current == Some(i) { t::fg() } else { t::fg2() }).child(name))
-                    .children(note.map(|n| mono(11.).text_color(t::fg2()).child(n))),
-            );
-        }
+    fn installing_card(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let list = div().px(px(20.)).pb(px(18.)).child(self.install_steps());
         let footer = sheet_footer().child(div().flex_1()).child(ui::button("tl-install-hide", None, "Hide").on_click(cx.listener(|this, _, _, cx| {
             this.sheet = None;
             cx.notify();

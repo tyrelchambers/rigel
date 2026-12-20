@@ -448,6 +448,7 @@ pub struct TimelinePage {
     /// The "7 days" popover.
     retention_open: bool,
     pub(crate) sheet: Option<crate::timeline_setup::Sheet>,
+    pub(crate) install: Option<crate::timeline_setup::Install>,
     pub(crate) access: Arc<Mutex<crate::timeline_setup::Access>>,
     pub(crate) grant_search: Entity<TextInput>,
     pub(crate) ns_input: Entity<TextInput>,
@@ -476,7 +477,7 @@ impl TimelinePage {
                 cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
                 let now = timeline::generation();
                 let tick = this.update(cx, |page, cx| {
-                    if now != seen || page.sheet.as_ref().is_some_and(|s| s.polls()) {
+                    if now != seen || page.install.is_some() || page.sheet.as_ref().is_some_and(|s| s.polls()) {
                         cx.notify();
                     }
                 });
@@ -499,6 +500,7 @@ impl TimelinePage {
             chart_box: Rc::new(Cell::new((0., 1.))),
             retention_open: false,
             sheet: None,
+            install: None,
             access: Default::default(),
             grant_search,
             ns_input,
@@ -526,6 +528,7 @@ impl TimelinePage {
         if ctx != self.context {
             self.context = ctx.clone();
             self.sheet = None;
+            self.install = None;
             self.brush = None;
             self.open = None;
             *self.access.lock().unwrap() = Default::default();
@@ -538,6 +541,7 @@ impl TimelinePage {
             let r = idx.read().unwrap();
             (r.status.clone(), r.retention_days, r.rows.first().map(|r| r.t).or_else(|| r.coverage.first().map(|c| c.0)))
         };
+        self.tick_install(&ctx, &status);
         let ready = status == timeline::Status::Ready;
         let (in_range, coverage): (Vec<Row>, Vec<(i64, i64)>) = {
             let r = idx.read().unwrap();
@@ -555,6 +559,7 @@ impl TimelinePage {
         let header = self.render_header(header, &status, retention, oldest, ready.then_some(counts), cx);
         let body: AnyElement = match &status {
             timeline::Status::Checking => empty("Loading the timeline…"),
+            timeline::Status::NotInstalled | timeline::Status::Starting if self.install.is_some() => self.render_install_inline(cx),
             timeline::Status::NotInstalled => self.render_first_run(&ctx, cx),
             timeline::Status::NoAccess => self.render_no_access(&ctx, cx),
             timeline::Status::Starting => empty("The recorder is starting. Changes show up here once it's running."),
@@ -626,6 +631,7 @@ impl TimelinePage {
         use timeline::Status;
         let (dot, label, sub): (gpui::Rgba, &str, Option<&str>) = match status {
             Status::Ready => (t::ok(), "Live", Some("in cluster")),
+            _ if self.install.is_some() => (t::warn(), "Installing", None),
             Status::NotInstalled => (t::faint(), "Not set up", None),
             Status::NoAccess => (t::warn(), "Shared", Some("no access")),
             Status::Starting => (t::warn(), "Starting", None),
