@@ -32,7 +32,7 @@ impl RigelApp {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(sans(12.).text_color(t::fg3()).child(if own { "This object's changes are hidden from your timeline." } else { "This is Rigel's own bookkeeping, rewritten as the assistant works, so its changes aren't recorded." }))
+                .child(sans(12.).text_color(t::fg3()).child(if own { "Hidden from your timeline." } else { "Rigel's own bookkeeping. Its changes aren't recorded." }))
                 .when(own, |d| {
                     d.child(div().flex().child(ui::button("hist-unhide", Some("eye"), "Show its changes again").on_click(cx.listener(move |_, _, _, cx| {
                         timeline::set_hidden(&k, &ns, &name, false);
@@ -51,8 +51,8 @@ impl RigelApp {
                     (r.coverage.first().map(|(s, _)| *s), r.status.clone())
                 };
                 let text = match since.and_then(chrono::DateTime::from_timestamp_millis) {
-                    _ if status == timeline::Status::NotInstalled => "The change timeline isn't set up in this cluster. Set it up on the Timeline page.".into(),
-                    _ if status == timeline::Status::NoAccess => "You don't have access to this cluster's change timeline.".into(),
+                    _ if status == timeline::Status::NotInstalled => "The timeline isn't set up in this cluster.".into(),
+                    _ if status == timeline::Status::NoAccess => "You don't have access to this cluster's timeline.".into(),
                     _ if status == timeline::Status::Checking => "Loading changes…".into(),
                     Some(t) => format!("No changes recorded since {}.", t.with_timezone(&chrono::Local).format("%b %-d, %H:%M")),
                     None => "No changes recorded yet.".into(),
@@ -148,7 +148,7 @@ impl RigelApp {
                 })));
             }
             if row.kind == "secrets" {
-                d = d.child(sans(11.).text_color(t::fg3()).child("Secret values are never stored, so a Secret can't be restored from History."));
+                d = d.child(sans(11.).text_color(t::fg3()).child("Secret values aren't stored, so Secrets can't be restored."));
             }
             d = d.child(buttons);
         }

@@ -566,12 +566,16 @@ impl DeploymentDialogs {
             .child(icon("chevron-down", 12., t::fg2()))
             .when(enabled, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
+                    if crate::ui::popover_just_closed("deploy-select") {
+                        return;
+                    }
                     this.with_edit(cx, |_, f, _| f.menu = if f.menu == Some(which) { None } else { Some(which) });
                 }))
             });
         let mut wrap = div().relative().flex_none().child(trigger);
         if open {
             let mut menu = ui::menu_box(SharedString::from(format!("{id}-menu")), 160.).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("deploy-select");
                 this.with_edit(cx, |_, f, _| f.menu = None);
             }));
             for (i, (text, value)) in choices.into_iter().enumerate() {

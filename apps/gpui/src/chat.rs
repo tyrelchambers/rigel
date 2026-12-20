@@ -2083,6 +2083,9 @@ impl ChatPane {
             .child(div().max_w(px(140.)).overflow_hidden().text_ellipsis().child(config.as_ref().map_or("Model".to_string(), |c| model_name(&self.active_agent, &c.model))))
             .child(icon("chevron-down", 11., t::fg3()))
             .on_click(cx.listener(|this, _, window, cx| {
+                if crate::ui::popover_just_closed("chat-model") {
+                    return;
+                }
                 this.model_open = !this.model_open;
                 this.scope_open = false;
                 if this.model_open && (this.active_agent == "opencode" || this.agent_models.len() > 8) {
@@ -2125,6 +2128,9 @@ impl ChatPane {
         let mut row = div().flex().items_center().gap(px(6.)).px(px(8.)).pt(px(6.)).pb(px(8.)).child(model_pill);
         if self.context_names.len() > 1 {
             row = row.child(pill("chat-scope").child(scope_label(&self.scope)).on_click(cx.listener(|this, _, _, cx| {
+                if crate::ui::popover_just_closed("chat-scope") {
+                    return;
+                }
                 this.scope_open = !this.scope_open;
                 this.model_open = false;
                 cx.notify();
@@ -2234,6 +2240,7 @@ impl ChatPane {
         let mut menu = self
             .menu_shell("model-menu")
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("chat-model");
                 this.model_open = false;
                 cx.notify();
             }));
@@ -2322,6 +2329,7 @@ impl ChatPane {
         let mut menu = self
             .menu_shell("scope-menu")
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("chat-scope");
                 this.scope_open = false;
                 cx.notify();
             }))

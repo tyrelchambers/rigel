@@ -16,12 +16,16 @@ impl RigelApp {
         let open = self.list_menu == Some(ListMenu::Pick);
         let w = 176.;
         let trigger = ui::select("events-window", ev::WINDOWS[current].0, w, 36.).on_click(cx.listener(|this, _, _, cx| {
+            if crate::ui::popover_just_closed("events-window") {
+                return;
+            }
             this.list_menu = if this.list_menu == Some(ListMenu::Pick) { None } else { Some(ListMenu::Pick) };
             cx.notify();
         }));
         let mut wrap = div().relative().flex_none().child(trigger);
         if open {
             let mut menu = ui::menu_box("events-window-menu", w).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("events-window");
                 this.list_menu = None;
                 cx.notify();
             }));

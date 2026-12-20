@@ -773,6 +773,7 @@ impl GitOps {
             .flex_col()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("gitops-menu");
                 this.menu = None;
                 cx.notify();
             }));
@@ -813,6 +814,10 @@ impl GitOps {
             .relative()
             .child(ui::icon_button(SharedString::from(format!("gitops-more-{menu_key}")), "ellipsis", 26., t::fg2()).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 let _ = ev;
+                if crate::ui::popover_just_closed("gitops-menu") {
+                    cx.stop_propagation();
+                    return;
+                }
                 this.menu = if this.menu.as_ref() == Some(&k) { None } else { Some(k.clone()) };
                 cx.stop_propagation();
                 cx.notify();

@@ -51,13 +51,13 @@ pub fn work_out(ctx: &str, row: &Row) -> HistoryDiff {
         (Some(b), Some(a)) => (diff::diff(&b, &a, DiffContext::Lines(3)).text, None),
         (None, Some(a)) => (
             diff::diff("", &a, DiffContext::Full).text,
-            Some(if row.op == Op::ChangedWhileClosed { "Changed while the recorder was offline, and no earlier version was recorded. This is the version it found when it came back." } else { "No earlier version was recorded. This is the version after the change." }),
+            Some(if row.op == Op::ChangedWhileClosed { "Changed while the recorder was offline. No earlier version to compare." } else { "No earlier version to compare." }),
         ),
         _ if obj.is_some() => (
             diff::diff(&ui::to_yaml(obj.as_ref().unwrap()), "", DiffContext::Full).text,
-            Some("Deleted. This is the last version the recorder saw, and Restore puts it back."),
+            Some("Deleted. This is the last recorded version."),
         ),
-        _ => (String::new(), Some("Deleted while the recorder was offline, and no version of it was recorded.")),
+        _ => (String::new(), Some("Deleted while the recorder was offline. No version was recorded.")),
     };
     HistoryDiff { text, obj, restore, rollback, note }
 }
@@ -448,6 +448,7 @@ pub struct TimelinePage {
     /// The "7 days" popover.
     retention_open: bool,
     pub(crate) sheet: Option<crate::timeline_setup::Sheet>,
+    pub(crate) install: Option<crate::timeline_setup::Install>,
     pub(crate) access: Arc<Mutex<crate::timeline_setup::Access>>,
     pub(crate) grant_search: Entity<TextInput>,
     pub(crate) ns_input: Entity<TextInput>,
@@ -476,7 +477,7 @@ impl TimelinePage {
                 cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
                 let now = timeline::generation();
                 let tick = this.update(cx, |page, cx| {
-                    if now != seen || page.sheet.as_ref().is_some_and(|s| s.polls()) {
+                    if now != seen || page.install.is_some() || page.sheet.as_ref().is_some_and(|s| s.polls()) {
                         cx.notify();
                     }
                 });
@@ -499,6 +500,7 @@ impl TimelinePage {
             chart_box: Rc::new(Cell::new((0., 1.))),
             retention_open: false,
             sheet: None,
+            install: None,
             access: Default::default(),
             grant_search,
             ns_input,
@@ -526,6 +528,7 @@ impl TimelinePage {
         if ctx != self.context {
             self.context = ctx.clone();
             self.sheet = None;
+            self.install = None;
             self.brush = None;
             self.open = None;
             *self.access.lock().unwrap() = Default::default();
@@ -538,6 +541,7 @@ impl TimelinePage {
             let r = idx.read().unwrap();
             (r.status.clone(), r.retention_days, r.rows.first().map(|r| r.t).or_else(|| r.coverage.first().map(|c| c.0)))
         };
+        self.tick_install(&ctx, &status);
         let ready = status == timeline::Status::Ready;
         let (in_range, coverage): (Vec<Row>, Vec<(i64, i64)>) = {
             let r = idx.read().unwrap();
@@ -555,9 +559,10 @@ impl TimelinePage {
         let header = self.render_header(header, &status, retention, oldest, ready.then_some(counts), cx);
         let body: AnyElement = match &status {
             timeline::Status::Checking => empty("Loading the timeline…"),
+            timeline::Status::NotInstalled | timeline::Status::Starting if self.install.is_some() => self.render_install_inline(cx),
             timeline::Status::NotInstalled => self.render_first_run(&ctx, cx),
             timeline::Status::NoAccess => self.render_no_access(&ctx, cx),
-            timeline::Status::Starting => empty("The recorder is starting. Changes show up here once it's running."),
+            timeline::Status::Starting => empty("The recorder is starting."),
             timeline::Status::Error(e) => self.render_error(&ctx, e, cx),
             timeline::Status::Ready => {
                 let rows: Vec<Row> = in_range.into_iter().filter(|r| matches(r, self.filter, store)).collect();
@@ -581,8 +586,8 @@ impl TimelinePage {
             let text = match self.filter {
                 Filter::Deleted => "Nothing was deleted in this window.",
                 Filter::Warnings => "No warnings in this window.",
-                _ if !rows.is_empty() => "No changes in the selected window. Widen it on the chart above.",
-                _ => "No changes recorded in this time range.",
+                _ if !rows.is_empty() => "No changes in this window.",
+                _ => "No changes in this range.",
             };
             return div().flex().flex_col().flex_1().min_h(px(0.)).child(chart).child(empty(text)).into_any_element();
         }
@@ -626,6 +631,7 @@ impl TimelinePage {
         use timeline::Status;
         let (dot, label, sub): (gpui::Rgba, &str, Option<&str>) = match status {
             Status::Ready => (t::ok(), "Live", Some("in cluster")),
+            _ if self.install.is_some() => (t::warn(), "Installing", None),
             Status::NotInstalled => (t::faint(), "Not set up", None),
             Status::NoAccess => (t::warn(), "Shared", Some("no access")),
             Status::Starting => (t::warn(), "Starting", None),
@@ -645,6 +651,9 @@ impl TimelinePage {
                     .child(sans(12.).font_weight(FontWeight::MEDIUM).child(text.clone()))
                     .child(icon("chevron-down", 12., t::fg2()))
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if crate::ui::popover_just_closed("tl-days") {
+                            return;
+                        }
                         this.retention_open = !this.retention_open;
                         cx.notify();
                     })),
@@ -655,7 +664,7 @@ impl TimelinePage {
                     .id("tl-days-pop")
                     .occlude()
                     .w(px(272.))
-                    .mt(px(32.))
+                    .mt(px(6.))
                     .flex()
                     .flex_col()
                     .rounded(px(8.))
@@ -664,6 +673,7 @@ impl TimelinePage {
                     .border_color(t::border_strong())
                     .shadow(t::popover_shadow())
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        crate::ui::popover_closed("tl-days");
                         this.retention_open = false;
                         cx.notify();
                     }))
@@ -675,7 +685,7 @@ impl TimelinePage {
                             .p(px(14.))
                             .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(format!("History is kept for {text}")))
                             .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child(format!(
-                                "The recorder in {ns} saves every change around the clock. Anything older than {text} is removed on its own."
+                                "The recorder in {ns} deletes changes older than {text}."
                             ))),
                     )
                     .child(
@@ -1163,9 +1173,9 @@ impl TimelinePage {
             .when(row.kind == "pods", |d| d.child(sans(12.).text_color(t::fg2()).child(format!("{kind_word} {}", row.name))));
         let mut right = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(10.)).p(px(12.)).border_l_1().border_color(t::border());
         if !row.op.is_change() {
-            right = right.child(sans(12.).text_color(t::fg2()).child("A Warning event. The cluster forgets these after an hour; the recorder keeps them."));
+            right = right.child(sans(12.).text_color(t::fg2()).child("Warning event"));
         } else if timeline::entry(ctx, row).is_none() {
-            right = right.child(sans(12.).text_color(t::fg2()).child(if timeline::fetching(ctx, row) { "Loading the change…" } else { "This change couldn't be read." }));
+            right = right.child(sans(12.).text_color(t::fg2()).child(if timeline::fetching(ctx, row) { "Loading…" } else { "Couldn't load this change." }));
         } else {
             if self.diff.as_ref().map(|(k, _)| k) != Some(&id) {
                 self.diff = Some((id.clone(), work_out(ctx, row)));
@@ -1211,7 +1221,7 @@ impl TimelinePage {
                 cx.notify();
             })));
             if row.kind == "secrets" {
-                right = right.child(sans(11.5).text_color(t::fg2()).child("Secret values are never stored, so a Secret can't be restored from history."));
+                right = right.child(sans(11.5).text_color(t::fg2()).child("Secret values aren't stored, so Secrets can't be restored."));
             }
             right = right.child(buttons);
         }
