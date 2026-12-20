@@ -1022,11 +1022,23 @@ pub fn claim_size(pvc: &Value) -> f64 {
     parse_bytes(s)
 }
 
+/// Whether a kubelet volume reading describes a whole shared disk rather than
+/// the claim. Provisioners that don't enforce size (local-path, hostPath) give
+/// the node filesystem's statfs: its used bytes are everything on that disk,
+/// not the claim's data, so they can't be measured against the claim's size.
+pub fn disk_wide(used: f64, cap: f64, avail: f64, own: f64) -> bool {
+    own > 0.0 && cap > own * 1.1 && (used > own || (avail > 0.0 && used + avail >= cap * 0.9))
+}
+
 /// (used, size, fraction): the claim's own size is the denominator whenever
-/// it's smaller than the filesystem the kubelet reports.
-pub fn claim_fill(pvc: &Value, usage: Option<&(f64, f64)>) -> Option<(f64, f64, f64)> {
-    let (used, cap) = *usage?;
+/// it's smaller than the filesystem the kubelet reports. None when the reading
+/// is for a whole shared disk, since the claim's own usage isn't known then.
+pub fn claim_fill(pvc: &Value, usage: Option<&(f64, f64, f64)>) -> Option<(f64, f64, f64)> {
+    let (used, cap, avail) = *usage?;
     let own = claim_size(pvc);
+    if disk_wide(used, cap, avail, own) {
+        return None;
+    }
     let size = if own > 0.0 && (cap <= 0.0 || own < cap) { own } else { cap };
     (size > 0.0).then(|| (used, size, used / size))
 }
@@ -1045,7 +1057,7 @@ pub fn class_of<'a>(store: &'a Store, pvc: &Value) -> Option<&'a Value> {
 
 pub struct StorageCtx {
     pub mounts: std::sync::Arc<HashMap<Key, Vec<Mount>>>,
-    pub usage: HashMap<Key, (f64, f64)>,
+    pub usage: HashMap<Key, (f64, f64, f64)>,
 }
 
 static MOUNTS: Mutex<Option<(u64, std::sync::Arc<HashMap<Key, Vec<Mount>>>)>> = Mutex::new(None);
@@ -1241,13 +1253,13 @@ pub fn can_expand(store: &Store, pvc: &Value) -> bool {
 struct UsageCache {
     at: Option<Instant>,
     loading: bool,
-    data: HashMap<Key, (f64, f64)>,
+    data: HashMap<Key, (f64, f64, f64)>,
 }
 
 static USAGE: Mutex<Option<(String, UsageCache)>> = Mutex::new(None);
 
 /// Space used on each mounted claim: (namespace, claim) -> (used, capacity) bytes.
-pub fn claim_usage(context: &str) -> HashMap<Key, (f64, f64)> {
+pub fn claim_usage(context: &str) -> HashMap<Key, (f64, f64, f64)> {
     let mut g = USAGE.lock().unwrap_or_else(|e| e.into_inner());
     if g.as_ref().is_none_or(|(c, _)| c != context) {
         *g = Some((context.to_string(), UsageCache { at: None, loading: false, data: HashMap::new() }));
@@ -1270,13 +1282,13 @@ pub fn claim_usage(context: &str) -> HashMap<Key, (f64, f64)> {
     cache.data.clone()
 }
 
-fn fetch_usage(context: &str) -> HashMap<Key, (f64, f64)> {
+fn fetch_usage(context: &str) -> HashMap<Key, (f64, f64, f64)> {
     let list = crate::rightsizing::kubectl(context, &["get", "nodes", "-o", "jsonpath={.items[*].metadata.name}"]);
     if !list.ok {
         return HashMap::new();
     }
     let names: Vec<String> = list.output.split_whitespace().map(str::to_string).collect();
-    let rows: Vec<HashMap<Key, (f64, f64)>> = std::thread::scope(|s| {
+    let rows: Vec<HashMap<Key, (f64, f64, f64)>> = std::thread::scope(|s| {
         let hs: Vec<_> = names
             .iter()
             .map(|n| {
@@ -1292,12 +1304,12 @@ fn fetch_usage(context: &str) -> HashMap<Key, (f64, f64)> {
 }
 
 /// Claim usage from one kubelet Summary (metrics.ts nodeDiskFromSummary).
-pub fn volumes_from_summary(summary: &Value) -> HashMap<Key, (f64, f64)> {
+pub fn volumes_from_summary(summary: &Value) -> HashMap<Key, (f64, f64, f64)> {
     let mut m = HashMap::new();
     for pod in arr(&summary["pods"]) {
         for v in arr(&pod["volume"]) {
             let (Some(name), Some(ns), Some(used)) = (v["pvcRef"]["name"].as_str(), v["pvcRef"]["namespace"].as_str(), v["usedBytes"].as_f64()) else { continue };
-            m.insert((ns.to_string(), name.to_string()), (used, v["capacityBytes"].as_f64().unwrap_or(0.0)));
+            m.insert((ns.to_string(), name.to_string()), (used, v["capacityBytes"].as_f64().unwrap_or(0.0), v["availableBytes"].as_f64().unwrap_or(0.0)));
         }
     }
     m
@@ -1858,13 +1870,20 @@ mod tests {
     fn storage_helpers() {
         let pvc = json!({"spec": {"resources": {"requests": {"storage": "10Gi"}}}, "status": {"capacity": {"storage": "10Gi"}}});
         assert_eq!(claim_size(&pvc), 10. * GIB);
-        let fill = claim_fill(&pvc, Some(&(9.5 * GIB, 100. * GIB))).unwrap();
+        let fill = claim_fill(&pvc, Some(&(9.5 * GIB, 100. * GIB, 0.))).unwrap();
         assert!((fill.2 - 0.95).abs() < 1e-9);
+        // local-path: the kubelet reports the node disk, 425 GiB used of 500.
+        assert_eq!(claim_fill(&pvc, Some(&(425. * GIB, 500. * GIB, 75. * GIB))), None);
+        // A shared disk that's mostly empty still isn't the claim's usage.
+        assert_eq!(claim_fill(&pvc, Some(&(5. * GIB, 500. * GIB, 495. * GIB))), None);
+        // A sized volume (statfs of its own filesystem) is measured as before.
+        let fill = claim_fill(&pvc, Some(&(8.82 * GIB, 9.8 * GIB, 0.98 * GIB))).unwrap();
+        assert!((fill.2 - 0.9).abs() < 1e-9);
         assert_eq!(suggested_size(10. * GIB), 15);
         assert_eq!(suggested_size(1. * GIB), 2);
         assert_eq!(access_in_words(&json!(["ReadWriteOnce"])), "One node at a time, read and write");
-        let summary = json!({"pods": [{"volume": [{"pvcRef": {"name": "data", "namespace": "db"}, "usedBytes": 5.0, "capacityBytes": 10.0}, {"name": "tmp", "usedBytes": 1.0}]}]});
-        assert_eq!(volumes_from_summary(&summary).get(&("db".to_string(), "data".to_string())), Some(&(5.0, 10.0)));
+        let summary = json!({"pods": [{"volume": [{"pvcRef": {"name": "data", "namespace": "db"}, "usedBytes": 5.0, "capacityBytes": 10.0, "availableBytes": 5.0}, {"name": "tmp", "usedBytes": 1.0}]}]});
+        assert_eq!(volumes_from_summary(&summary).get(&("db".to_string(), "data".to_string())), Some(&(5.0, 10.0, 5.0)));
         assert!(valid_namespace_name("team-a"));
         assert!(!valid_namespace_name("Team"));
         assert!(!valid_namespace_name("-a"));

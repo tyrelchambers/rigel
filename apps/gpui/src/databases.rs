@@ -880,7 +880,7 @@ pub fn fullest<'a>(vs: impl IntoIterator<Item = &'a Volume>) -> Option<&'a Volum
 }
 
 /// The claims this database's pods mount, with the kubelet's usage when known.
-pub fn volumes(store: &Store, i: &Instance, usage: &HashMap<Key, (u64, u64)>) -> Vec<Volume> {
+pub fn volumes(store: &Store, i: &Instance, usage: &HashMap<Key, (u64, u64, u64)>) -> Vec<Volume> {
     let mut claims: Vec<String> = pods(store, i).flat_map(|p| p.refs.iter().filter_map(|r| r.strip_prefix("pvc/")).map(str::to_string)).collect();
     claims.sort();
     claims.dedup();
@@ -893,7 +893,8 @@ pub fn volumes(store: &Store, i: &Instance, usage: &HashMap<Key, (u64, u64)>) ->
             let own = parse_bytes(if cap.is_empty() { js(pvc, &["spec", "resources", "requests", "storage"]) } else { cap });
             // The kubelet reports the filesystem size, which for local-path
             // volumes is the whole disk: the claim's own size wins when smaller.
-            let fill = usage.get(&key).and_then(|(used, fs)| {
+            // Its used bytes are then the whole disk's too, so they're dropped.
+            let fill = usage.get(&key).filter(|(u, fs, av)| !crate::list_parity::disk_wide(*u as f64, *fs as f64, *av as f64, own as f64)).and_then(|(used, fs, _)| {
                 let size = if own > 0 && (*fs == 0 || own < *fs) { own } else { *fs };
                 (size > 0).then_some((*used, size))
             });
@@ -907,8 +908,8 @@ pub fn space(vols: &[Volume]) -> Option<Volume> {
     fullest(vols.iter().filter(|v| !v.wal())).cloned()
 }
 
-/// Claim usage from a kubelet stats summary: ((ns, claim), (used, capacity)).
-pub fn claim_usage(summary: &Value) -> Vec<(Key, (u64, u64))> {
+/// Claim usage from a kubelet stats summary: ((ns, claim), (used, capacity, available)).
+pub fn claim_usage(summary: &Value) -> Vec<(Key, (u64, u64, u64))> {
     let mut out = Vec::new();
     for pod in summary["pods"].as_array().into_iter().flatten() {
         for v in pod["volume"].as_array().into_iter().flatten() {
@@ -917,7 +918,7 @@ pub fn claim_usage(summary: &Value) -> Vec<(Key, (u64, u64))> {
             if ns.is_empty() || name.is_empty() {
                 continue;
             }
-            out.push(((ns.to_string(), name.to_string()), (used, v["capacityBytes"].as_u64().unwrap_or(0))));
+            out.push(((ns.to_string(), name.to_string()), (used, v["capacityBytes"].as_u64().unwrap_or(0), v["availableBytes"].as_u64().unwrap_or(0))));
         }
     }
     out
@@ -929,7 +930,7 @@ pub struct State {
     /// (context, `kubectl cnpg` installed?)
     pub plugin: Option<(String, bool)>,
     pub plugin_busy: bool,
-    pub usage: HashMap<Key, (u64, u64)>,
+    pub usage: HashMap<Key, (u64, u64, u64)>,
     pub usage_at: Option<Instant>,
     pub usage_busy: bool,
 }
@@ -1046,7 +1047,7 @@ mod tests {
         let vs = [Volume { claim: "a".into(), used: Some(1), size: 10 }, Volume { claim: "b".into(), used: Some(5), size: 10 }, Volume { claim: "b-wal".into(), used: Some(9), size: 10 }];
         assert_eq!(space(&vs).unwrap().claim, "b");
         let sum = json!({"pods":[{"volume":[{"pvcRef":{"name":"app-db-1","namespace":"data"},"usedBytes":5,"capacityBytes":10},{"name":"tmp","usedBytes":1}]}]});
-        assert_eq!(claim_usage(&sum), vec![(("data".to_string(), "app-db-1".to_string()), (5, 10))]);
+        assert_eq!(claim_usage(&sum), vec![(("data".to_string(), "app-db-1".to_string()), (5, 10, 0))]);
         assert_eq!(decode("YXBw").as_deref(), Some("app"));
     }
 }
