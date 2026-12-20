@@ -518,3 +518,26 @@ pub fn diff_view(id: impl Into<gpui::ElementId>, diff: &str, max_h: f32) -> Stat
     }
     div().id(id).max_h(px(max_h)).overflow_y_scroll().py(px(10.)).rounded(px(8.4)).bg(t::deep()).border_1().border_color(t::border()).child(col)
 }
+
+thread_local! {
+    static POPOVER_CLOSED: std::cell::Cell<Option<(&'static str, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A popover closed because the mouse went down outside it. When that mouse
+/// down was on the popover's own trigger, the trigger's click follows: it
+/// checks [`popover_just_closed`] so the click closes the popover instead of
+/// reopening it.
+pub fn popover_closed(key: &'static str) {
+    POPOVER_CLOSED.with(|c| c.set(Some((key, std::time::Instant::now()))));
+}
+
+/// Whether `key`'s popover was closed by this same click (and forget it).
+pub fn popover_just_closed(key: &'static str) -> bool {
+    POPOVER_CLOSED.with(|c| match c.get() {
+        Some((k, at)) if k == key && at.elapsed() < std::time::Duration::from_millis(400) => {
+            c.set(None);
+            true
+        }
+        _ => false,
+    })
+}

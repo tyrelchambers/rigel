@@ -157,12 +157,16 @@ impl RigelApp {
         let open = self.list_menu.as_ref() == Some(&which);
         let w2 = which.clone();
         let trigger = ui::select(id, label, w, 36.).on_click(cx.listener(move |this, _, _, cx| {
+            if crate::ui::popover_just_closed("list-menu") {
+                return;
+            }
             this.list_menu = if this.list_menu.as_ref() == Some(&w2) { None } else { Some(w2.clone()) };
             cx.notify();
         }));
         let mut wrap = div().relative().flex_none().child(trigger);
         if open {
             let mut menu = ui::menu_box(SharedString::from(format!("{id}-menu")), w).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("list-menu");
                 this.list_menu = None;
                 cx.notify();
             }));
@@ -222,6 +226,9 @@ impl RigelApp {
         let id = id.clone();
         el = el.child(icon_button(("rm", ix), "ellipsis", 24., t::fg2()).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
             cx.stop_propagation();
+            if crate::ui::popover_just_closed("row-menu") {
+                return;
+            }
             this.list_menu = if matches!(&this.list_menu, Some(ListMenu::Row(r, _, false)) if *r == id) { None } else { Some(ListMenu::Row(id.clone(), ev.position(), false)) };
             cx.notify();
         })));
@@ -241,6 +248,7 @@ impl RigelApp {
         let Some(ListMenu::Row(id, at, drawer)) = &self.list_menu else { return None };
         let m = row_menu::for_row(&self.store, id, Utc::now(), *drawer)?;
         let mut menu = ui::menu_box("row-menu", 200.).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            crate::ui::popover_closed("row-menu");
             this.list_menu = None;
             cx.notify();
         }));
@@ -272,6 +280,9 @@ impl RigelApp {
                 .ml_auto()
                 .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                     cx.stop_propagation();
+                    if crate::ui::popover_just_closed("row-menu") {
+                        return;
+                    }
                     this.list_menu = if matches!(&this.list_menu, Some(ListMenu::Row(_, _, true))) { None } else { Some(ListMenu::Row(id.clone(), ev.position(), true)) };
                     cx.notify();
                 }))

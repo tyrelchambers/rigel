@@ -208,6 +208,9 @@ impl RigelApp {
             .child(sans(11.).font_weight(FontWeight::SEMIBOLD).child("Link to GitOps…"))
             .child(icon("chevron-down", 12., t::fg2()))
             .on_click(cx.listener(|this, _, _, cx| {
+                if crate::ui::popover_just_closed("dep-gitops-link") {
+                    return;
+                }
                 if !this.open_sections.remove("dep-gitops-link") {
                     this.open_sections.insert("dep-gitops-link");
                 }
@@ -217,6 +220,7 @@ impl RigelApp {
         if open {
             let (ns, name) = (d.namespace.clone(), d.name.clone());
             let mut menu = ui::menu_box("dep-gitops-menu", 200.).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("dep-gitops-link");
                 this.open_sections.remove("dep-gitops-link");
                 cx.notify();
             }));

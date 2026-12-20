@@ -690,6 +690,9 @@ impl ComposeMigrate {
                     let open = self.expose_menu == Some(i);
                     let mut wrap = div().relative().flex_none().child(
                         fix_btn(("compose-fix", i).into()).child("Fix").child(icon("chevron-down", 12., t::fg2())).on_click(cx.listener(move |this, _, _, cx| {
+                            if crate::ui::popover_just_closed("compose-expose") {
+                                return;
+                            }
                             this.expose_menu = if this.expose_menu == Some(i) { None } else { Some(i) };
                             cx.notify();
                         })),
@@ -725,6 +728,7 @@ impl ComposeMigrate {
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("compose-expose");
                 this.expose_menu = None;
                 cx.notify();
             }))

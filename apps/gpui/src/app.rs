@@ -2166,6 +2166,9 @@ impl RigelApp {
         }
         let load = target.clone();
         let chip = chip.on_click(cx.listener(move |this, _, _, cx| {
+            if crate::ui::popover_just_closed("version") {
+                return;
+            }
             this.version_pop = !this.version_pop;
             if let Some(minor) = load.clone().filter(|_| this.version_pop) {
                 this.load_changelog(minor, cx);
@@ -2181,6 +2184,7 @@ impl RigelApp {
             .max_h(px(680.))
             .p(px(0.))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                crate::ui::popover_closed("version");
                 this.version_pop = false;
                 cx.notify();
             }))

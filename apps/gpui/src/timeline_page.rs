@@ -651,6 +651,9 @@ impl TimelinePage {
                     .child(sans(12.).font_weight(FontWeight::MEDIUM).child(text.clone()))
                     .child(icon("chevron-down", 12., t::fg2()))
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if crate::ui::popover_just_closed("tl-days") {
+                            return;
+                        }
                         this.retention_open = !this.retention_open;
                         cx.notify();
                     })),
@@ -661,7 +664,7 @@ impl TimelinePage {
                     .id("tl-days-pop")
                     .occlude()
                     .w(px(272.))
-                    .mt(px(32.))
+                    .mt(px(6.))
                     .flex()
                     .flex_col()
                     .rounded(px(8.))
@@ -670,6 +673,7 @@ impl TimelinePage {
                     .border_color(t::border_strong())
                     .shadow(t::popover_shadow())
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        crate::ui::popover_closed("tl-days");
                         this.retention_open = false;
                         cx.notify();
                     }))

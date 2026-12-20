@@ -1142,6 +1142,9 @@ impl LogsPage {
                 .child(label)
                 .child(icon("chevron-down", 12., t::fg2()))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if crate::ui::popover_just_closed("logs-menu") {
+                        return;
+                    }
                     this.menu = if this.menu == Some(menu) { None } else { Some(menu) };
                     cx.notify();
                 })),
@@ -1540,6 +1543,7 @@ fn menu_frame(id: &'static str, cx: &mut Context<LogsPage>) -> gpui::Stateful<gp
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            crate::ui::popover_closed("logs-menu");
             this.menu = None;
             cx.notify();
         }))
