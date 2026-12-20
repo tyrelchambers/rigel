@@ -2552,33 +2552,9 @@ pub(crate) fn wiz_footer() -> gpui::Div {
 }
 
 pub(crate) fn modal<V: 'static>(id: &'static str, width: f32, cx: &mut Context<V>, content: gpui::Div, on_close: impl Fn(&mut V, &mut Context<V>) + 'static) -> AnyElement {
-    div()
-        .id(gpui::ElementId::Name(format!("{id}-backdrop").into()))
-        .absolute()
-        .inset_0()
-        .occlude()
-        .bg(crate::theme::black_a(0x99))
-        .flex()
-        .justify_center()
-        .items_start()
+    crate::modal::backdrop(gpui::ElementId::Name(format!("{id}-backdrop").into()))
         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| on_close(this, cx)))
-        .child(
-            div()
-                .id(id)
-                .mt(px(60.))
-                .w(px(width))
-                .max_w(gpui::relative(0.94))
-                .rounded(px(10.8))
-                .bg(t::elevated())
-                .border_1()
-                .border_color(t::border_strong())
-                .shadow(crate::theme::popover_shadow())
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(content),
-        )
+        .child(crate::modal::card(id, width, crate::modal::Kind::Run).child(content))
         .into_any_element()
 }
 

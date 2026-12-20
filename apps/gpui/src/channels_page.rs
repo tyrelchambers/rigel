@@ -1554,15 +1554,7 @@ fn close_x(id: &'static str, size: f32, icon_size: f32, color: Rgba) -> gpui::St
 /// Dialog shell: dimmed backdrop over the page, panel anchored near the top
 /// (DialogContent: top 8vh, rounded-2xl, ring white/10, big shadow).
 fn modal_frame(id: &'static str, width: f32, content: gpui::Div, cx: &mut Context<ChannelsPage>) -> AnyElement {
-    div()
-        .id(SharedString::from(format!("{id}-backdrop")))
-        .absolute()
-        .inset_0()
-        .bg(crate::theme::black_a(0x99))
-        .flex()
-        .justify_center()
-        .items_start()
-        .occlude()
+    crate::modal::backdrop(SharedString::from(format!("{id}-backdrop")))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -1575,21 +1567,7 @@ fn modal_frame(id: &'static str, width: f32, content: gpui::Div, cx: &mut Contex
                 cx.notify();
             }),
         )
-        .child(
-            div()
-                .id(id)
-                .mt(px(64.))
-                .w(px(width))
-                .max_w(gpui::relative(0.94))
-                .rounded(px(15.6))
-                .bg(t::elevated())
-                .border_1()
-                .border_color(t::white_a(0x1a))
-                .shadow(crate::theme::popover_shadow())
-                .overflow_hidden()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(content),
-        )
+        .child(crate::modal::card(id, width, crate::modal::Kind::Run).child(content))
         .into_any_element()
 }
 

@@ -1712,7 +1712,7 @@ fn backdrop(card: gpui::Div, cx: &mut Context<RightSizing>) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(crate::theme::black_a(0x99))
+        .bg(crate::theme::scrim())
         .occlude()
         .child(div().id("rs-card").occlude().on_click(cx.listener(|_, _, _, cx| cx.stop_propagation())).child(card))
         .into_any_element()

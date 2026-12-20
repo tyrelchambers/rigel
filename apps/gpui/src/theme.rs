@@ -38,8 +38,6 @@ pub fn accent_line() -> Rgba { accent_a(0x59) }
 pub fn ok() -> Rgba { rgb(0x22c55e) }
 pub fn warn() -> Rgba { rgb(0xf59e0b) }
 pub fn bad() -> Rgba { rgb(0xef4444) }
-/// Elevated privilege reads as a warning.
-pub fn sudo() -> Rgba { warn() }
 /// White overlays come in three steps: hover 4%, selected 8%, pressed 12%.
 /// Any alpha is snapped to the nearest step.
 pub fn white_a(a: u8) -> Rgba {
@@ -104,4 +102,24 @@ pub fn popover_shadow() -> Vec<gpui::BoxShadow> {
         inset: false,
     };
     vec![s(16., 40., 0xb3), s(2., 6., 0x66)]
+}
+
+/// Code and command highlighting (modal command blocks, manifests). A syntax
+/// palette, so exempt from the graphite rules: hues from [`SERIES`], softened
+/// for 12px text on elevated surfaces.
+pub mod syntax {
+    use gpui::{Rgba, rgb};
+    /// Unstyled words: resource names, values, arguments.
+    pub fn plain() -> Rgba { super::fg() }
+    /// The program (kubectl, helm, ssh), drawn semibold.
+    pub fn command() -> Rgba { super::fg() }
+    /// Its subcommand (scale, apply, upgrade).
+    pub fn verb() -> Rgba { rgb(0x7aa2f7) }
+    pub fn flag() -> Rgba { rgb(0x5fc9a8) }
+    pub fn string() -> Rgba { rgb(0xe0a458) }
+    pub fn number() -> Rgba { rgb(0xc792ea) }
+    /// YAML keys.
+    pub fn key() -> Rgba { rgb(0x7aa2f7) }
+    pub fn punct() -> Rgba { rgb(0x71717a) }
+    pub fn comment() -> Rgba { rgb(0x71717a) }
 }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, MouseButton, Window, div, px};
+use gpui::{AnyElement, Context, MouseButton, Window, div, px};
 use serde_json::{Value, json};
 
 use crate::actions::{Action, RunResult, execute, find_program};
@@ -584,14 +584,7 @@ fn apply_instead(app: &mut RigelApp, window: &mut Window, cx: &mut Context<Rigel
 
 pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
     let a = &f.action;
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(14.))
-        .px(px(20.))
-        .pt(px(16.))
-        .pb(px(18.))
-        .child(sans(12.).text_color(t::fg2()).child(format!(
+    let mut body = crate::modal::body().child(sans(12.5).line_height(px(18.)).text_color(t::fg2()).child(format!(
             "Opens a pull request on {} changing {}. Review the change below; nothing is applied to the cluster until you merge and sync.",
             a.source.clone().unwrap_or_default(),
             f.file.clone().or_else(|| Fix::from_action(a).ok().map(|x| x.describe())).or_else(|| a.file_path.clone()).unwrap_or_else(|| "its manifest".into())
@@ -624,31 +617,9 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
     }
     let done = matches!(f.phase, Phase::Done(..) | Phase::Invalid(_));
     let opening = matches!(f.phase, Phase::Opening(_));
-    let btn = div()
-        .id("fix-run")
-        .flex()
-        .items_center()
-        .h(px(30.))
-        .px(px(14.))
-        .rounded(px(4.8))
-        .bg(if can_open { t::accent() } else { t::white_a(0x0d) })
-        .text_color(if can_open { t::inverse() } else { t::fg3() })
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(12.8))
-        .when(can_open, |d| d.cursor_pointer())
-        .child(if opening { "Opening PR…" } else { "Open PR" })
+    let btn = crate::modal::action_button("fix-run", Some("git-pull-request"), if opening { "Opening PR…" } else { "Open PR" }, crate::modal::Kind::Run, can_open)
         .on_click(cx.listener(|this, _, _, cx| start(this, cx)));
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(18.))
-        .py(px(12.))
-        .border_t_1()
-        .border_color(t::border())
-        .child(ui::kbd("esc"))
-        .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
-        .child(div().flex_1())
+    let footer = crate::modal::footer(done)
         .child(ui::button("fix-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, window, cx| close(this, window, cx))))
         .when(!done, |d| d.child(btn))
         .when(matches!(f.phase, Phase::Invalid(_)) && !f.demo && cluster_fallback(a).is_some(), |d| {
@@ -657,31 +628,11 @@ pub fn render(f: &FixSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                     .on_click(cx.listener(|this, _, window, cx| apply_instead(this, window, cx))),
             )
         });
-    div()
-        .id("fix-backdrop")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .bg(crate::theme::black_a(0x99))
-        .flex()
-        .justify_center()
-        .items_start()
+    crate::modal::backdrop("fix-backdrop")
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| close(this, window, cx)))
         .child(
-            div()
-                .id("fix")
-                .mt(px(80.))
-                .w(px(720.))
-                .rounded(px(10.8))
-                .bg(t::elevated())
-                .border_1()
-                .border_color(t::accent().alpha(0.25))
-                .shadow(crate::theme::popover_shadow())
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(crate::actions::sheet_header("git-pull-request", a.title(), "PULL REQUEST", false, t::accent()))
+            crate::modal::card("fix", crate::modal::EDITOR, crate::modal::Kind::Run)
+                .child(crate::modal::header("git-pull-request", a.title(), None, None, crate::modal::Kind::Run))
                 .child(body)
                 .child(footer),
         )

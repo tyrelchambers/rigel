@@ -927,15 +927,7 @@ impl AssistantPage {
     }
 
     pub(crate) fn modal(&self, id: &'static str, width: f32, title: gpui::Div, body: gpui::Div, footer: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id(id)
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(crate::theme::black_a(0x99))
-            .flex()
-            .justify_center()
-            .items_start()
+        crate::modal::backdrop(id)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.help = None;
                 this.source = None;
@@ -944,20 +936,9 @@ impl AssistantPage {
                 cx.notify();
             }))
             .child(
-                div()
-                    .id("as-modal")
-                    .mt(px(80.))
-                    .w(px(width))
+                crate::modal::card("as-modal", width, crate::modal::Kind::Run)
                     .max_h(px(640.))
                     .overflow_y_scroll()
-                    .rounded(px(10.8))
-                    .bg(t::elevated())
-                    .border_1()
-                    .border_color(t::border_strong())
-                    .shadow(crate::theme::popover_shadow())
-                    .flex()
-                    .flex_col()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(title.px(px(20.)).pt(px(18.)).pb(px(8.)))
                     .child(body.px(px(20.)).pb(px(16.)))
                     .child(footer.flex().justify_end().gap(px(8.)).px(px(18.)).py(px(12.)).border_t_1().border_color(t::border())),

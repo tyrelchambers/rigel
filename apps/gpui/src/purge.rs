@@ -5,14 +5,14 @@
 //! apps/web/src/panels/purge/PurgeSheet.tsx.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, MouseButton, Subscription, Window, div, px};
+use gpui::{AnyElement, Context, Entity, Focusable, MouseButton, Subscription, Window, div, px};
 use serde_json::Value;
 
 use crate::actions::{self, execute};
 use crate::app::RigelApp;
 use crate::input::{InputEvent, TextInput};
 use crate::theme as t;
-use crate::ui::{self, icon, mono, sans};
+use crate::ui::{self, mono, sans};
 
 pub const DISCOVERY_KINDS: [&str; 11] =
     ["deployments", "statefulsets", "daemonsets", "services", "ingresses", "configmaps", "secrets", "persistentvolumeclaims", "jobs", "cronjobs", "serviceaccounts"];
@@ -331,20 +331,7 @@ fn start(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
 
 pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
     let typed_ok = p.confirm.read(cx).text() == p.app_name;
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .p(px(18.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(icon("trash-2", 16., t::bad()))
-                .child(sans(15.).font_weight(FontWeight::BOLD).child(format!("Purge {}", p.app_name))),
-        )
-        .child(mono(12.).text_color(t::fg2()).child(format!("namespace: {}", p.namespace)));
+    let mut body = crate::modal::body();
     let mut can_purge = false;
     match &p.state {
         PurgeState::Discovering => body = body.child(div().flex().items_center().gap(px(8.)).child(crate::rigel_mark::rigel_loader(16., t::fg2())).child(sans(12.).text_color(t::fg2()).child("Discovering resources…"))),
@@ -359,18 +346,9 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                     "This permanently deletes the selected resources from the cluster. Deselect anything that should survive — the typed-name confirmation below is the real gate.",
                 ));
                 if let Some(rel) = &plan.helm_release {
-                    body = body.child(
-                        div()
-                            .flex()
-                            .gap(px(4.))
-                            .px(px(12.))
-                            .py(px(8.))
-                            .rounded(px(6.))
-                            .bg(t::white_a(0x0a))
-                            .child(sans(12.).child("Helm-managed:"))
-                            .child(mono(12.).child(format!("helm uninstall {rel}")))
-                            .child(sans(12.).child("runs first.")),
-                    );
+                    body = body
+                        .child(crate::modal::label("Helm-managed: this runs first"))
+                        .child(crate::modal::command_block("purge-helm", &format!("helm uninstall {rel} -n {}", p.namespace), crate::modal::Kind::Destructive, 60., None));
                 }
                 let mut list = div().id("purge-list").flex().flex_col().max_h(px(280.)).overflow_y_scroll().rounded(px(6.)).border_1().border_color(t::border());
                 if plan.resources.is_empty() {
@@ -424,7 +402,7 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(sans(11.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(format!("TYPE {} TO CONFIRM", p.app_name.to_uppercase())))
+                            .child(crate::modal::label(format!("Type {} to confirm", p.app_name)))
                             .child(
                                 div()
                                     .h(px(32.))
@@ -448,59 +426,22 @@ pub fn render(p: &PurgeSheet, cx: &mut Context<RigelApp>) -> AnyElement {
     }
     let done = matches!(p.state, PurgeState::Done(..) | PurgeState::Failed(_));
     let running = matches!(p.state, PurgeState::Running(_));
-    let purge_btn = div()
-        .id("purge-run")
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(30.))
-        .px(px(14.))
-        .rounded(px(4.8))
-        .when(running, |d| d.child(crate::rigel_mark::rigel_loader(14., t::inverse())))
-        .bg(if can_purge { t::bad() } else { t::white_a(0x0d) })
-        .text_color(if can_purge { t::inverse() } else { t::fg3() })
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(12.8))
-        .when(can_purge, |d| d.cursor_pointer())
-        .child(if running { "Purging…" } else { "Purge" })
+    let purge_btn = crate::modal::action_button("purge-run", Some("trash-2"), if running { "Purging…" } else { "Purge" }, crate::modal::Kind::Destructive, can_purge)
         .on_click(cx.listener(|this, _, _, cx| start(this, cx)));
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(18.))
-        .py(px(12.))
-        .border_t_1()
-        .border_color(t::border())
-        .child(ui::kbd("esc"))
-        .child(sans(11.).text_color(t::fg3()).child(if done { "close" } else { "cancel" }))
-        .child(div().flex_1())
+    let footer = crate::modal::footer(done)
         .child(ui::button("purge-cancel", None, if done { "Close" } else { "Cancel" }).on_click(cx.listener(|this, _, window, cx| close(this, window, cx))))
         .when(!done, |d| d.child(purge_btn));
-    div()
-        .id("purge-backdrop")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .bg(crate::theme::black_a(0x99))
-        .flex()
-        .justify_center()
-        .items_start()
+    crate::modal::backdrop("purge-backdrop")
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| close(this, window, cx)))
         .child(
-            div()
-                .id("purge")
-                .mt(px(90.))
-                .w(px(640.))
-                .rounded(px(10.8))
-                .bg(t::elevated())
-                .border_1()
-                .border_t_2()
-                .border_color(t::bad())
-                .shadow(crate::theme::popover_shadow())
-                .flex()
-                .flex_col()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            crate::modal::card("purge", crate::modal::WIDE + 20., crate::modal::Kind::Destructive)
+                .child(crate::modal::header(
+                    "trash-2",
+                    format!("Purge {}", p.app_name),
+                    Some("Can't be undone"),
+                    Some(format!("Namespace {}", p.namespace).into()),
+                    crate::modal::Kind::Destructive,
+                ))
                 .child(body)
                 .child(footer),
         )

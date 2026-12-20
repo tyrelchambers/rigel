@@ -490,7 +490,7 @@ impl FilesSheet {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(t::black_a(0x99))
+                .bg(t::scrim())
                 .occlude()
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
                 .child(div().id("files-card").flex().flex_col().max_h(relative(0.92)).occlude().on_click(|_, _, cx| cx.stop_propagation()).child(card))
