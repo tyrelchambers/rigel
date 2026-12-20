@@ -124,7 +124,7 @@ impl RigelApp {
         cx.spawn(async move |this, cx| {
             let usage = cx
                 .background_spawn(async move {
-                    let mut m: HashMap<Key, (u64, u64)> = HashMap::new();
+                    let mut m: HashMap<Key, (u64, u64, u64)> = HashMap::new();
                     for argv in argvs {
                         let r = actions::execute(&argv, None);
                         // A node whose kubelet proxy is blocked is left out.
