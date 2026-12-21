@@ -53,6 +53,7 @@ mod logs_page;
 mod helm;
 mod helm_page;
 mod helm_repos;
+mod helm_settings;
 mod input;
 mod issues;
 mod issues_page;
