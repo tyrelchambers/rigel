@@ -186,13 +186,15 @@ fn git_links(input: &Input) -> GitLinks {
 fn upgrade(input: &Input) -> Vec<Issue> {
     let (Some(server), Some(target)) = (input.server_release(), input.target_release()) else { return Vec::new() };
     let links = git_links(input);
-    let mut out: Vec<Issue> = api_removals::scan(&sources(input), target).iter().map(|h| removed_api(h, server, &links)).collect();
+    let charts: HashMap<(String, String), crate::chart_fix::Candidate> =
+        input.helm.iter().filter_map(|r| Some(((r.namespace.clone(), r.name.clone()), crate::chart_fix::candidate(r)?))).collect();
+    let mut out: Vec<Issue> = api_removals::scan(&sources(input), target).iter().map(|h| removed_api(h, server, &links, &charts)).collect();
     out.extend(crd_versions(input));
     out.extend(node_skew(input, server));
     out
 }
 
-fn removed_api(h: &Hit, server: Release, links: &GitLinks) -> Issue {
+fn removed_api(h: &Hit, server: Release, links: &GitLinks, charts: &HashMap<(String, String), crate::chart_fix::Candidate>) -> Issue {
     let f = &h.found;
     let r = h.removal;
     let gone = api_removals::label(r.removed_in);
@@ -212,12 +214,18 @@ fn removed_api(h: &Hit, server: Release, links: &GitLinks) -> Issue {
             } else {
                 format!("Revision {revision} of Helm release {release} renders {} {} as {}, which Kubernetes {gone} stops serving. After that upgrade, Helm will refuse to upgrade this release.", f.kind, f.name, f.api_version)
             };
-            let next = match (&r.advice, r.replacement.is_empty()) {
-                (Some(a), _) => format!("Upgrade the chart to a version that no longer renders {}. {a}", f.api_version),
-                (None, false) => format!("Upgrade the chart to a version that renders {} (served since {}), then upgrade the release.", r.replacement, r.replacement_since),
-                (None, true) => format!("Upgrade the chart to a version that no longer renders {}.", f.api_version),
+            let catalog = charts.get(&(namespace.clone(), release.clone()));
+            let next = if let Some(c) = catalog {
+                format!("{release} comes from the catalog. Update looks for a {} chart newer than {} that no longer renders {}, then upgrades the release to it.", c.app_name, c.current, f.api_version)
+            } else {
+                match (&r.advice, r.replacement.is_empty()) {
+                    (Some(a), _) => format!("Upgrade the chart to a version that no longer renders {}. {a}", f.api_version),
+                    (None, false) => format!("Upgrade the chart to a version that renders {} (served since {}), then upgrade the release.", r.replacement, r.replacement_since),
+                    (None, true) => format!("Upgrade the chart to a version that no longer renders {}.", f.api_version),
+                }
             };
-            (subject, "Helm release uses a removed API", wrong, next, format!("Helm release {release}, revision {revision}"), None)
+            let fix = catalog.map(|c| Fix::action("Update", crate::chart_fix::check_action(c)));
+            (subject, "Helm release uses a removed API", wrong, next, format!("Helm release {release}, revision {revision}"), fix)
         }
         Origin::LastApplied { .. } => {
             let wrong = format!(
@@ -432,6 +440,40 @@ mod tests {
         assert_eq!(a.kind, "proposeRepoFix");
         assert_eq!(a.edit.as_ref().unwrap()["to"], "networking.k8s.io/v1");
         assert_eq!(a.source.as_deref(), Some("web"));
+    }
+
+    #[test]
+    fn catalog_helm_releases_get_an_update() {
+        let manifest = "---\napiVersion: policy/v1beta1\nkind: PodDisruptionBudget\nmetadata:\n  name: core\n";
+        let rel = |chart: &str| crate::helm::Release {
+            name: "reg".into(),
+            namespace: "tools".into(),
+            current: 2,
+            status: "deployed".into(),
+            chart_name: chart.into(),
+            chart_version: "1.10.0".into(),
+            app_version: String::new(),
+            updated: None,
+            revisions: vec![crate::helm::Revision {
+                revision: 2,
+                status: "deployed".into(),
+                chart_name: chart.into(),
+                chart_version: "1.10.0".into(),
+                app_version: String::new(),
+                updated: None,
+                description: String::new(),
+                manifest: manifest.into(),
+                config: Value::Null,
+            }],
+        };
+        let mut i = input(HashMap::new(), "1.25", Target::Next, &[]);
+        i.helm = vec![rel("harbor")];
+        let found = detect(&i);
+        let a = found[0].fix.as_ref().and_then(|f| f.action.as_ref()).expect("an Update fix");
+        assert_eq!(a.kind, crate::chart_fix::CHECK_KIND);
+        assert_eq!(a.app_id.as_deref(), Some("harbor"));
+        i.helm = vec![rel("homegrown")];
+        assert!(detect(&i)[0].fix.is_none());
     }
 
     #[test]

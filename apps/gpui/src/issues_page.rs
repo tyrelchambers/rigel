@@ -92,7 +92,18 @@ pub struct IssuesPage {
     git_found: Vec<crate::api_removals::Found>,
     git_scan: GitScan,
     target_open: bool,
+    /// The release the Checks tab is checking against, once the server version is known.
+    check_target: Option<crate::api_removals::Release>,
+    /// Update on catalog Helm findings, by (namespace, release): a check in
+    /// flight, or why there's no update to offer.
+    chart_checks: HashMap<(String, String), ChartCheck>,
     _subs: Vec<Subscription>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum ChartCheck {
+    Checking,
+    Note(String),
 }
 
 impl EventEmitter<IssuesEvent> for IssuesPage {}
@@ -136,6 +147,8 @@ impl IssuesPage {
             git_found: Vec::new(),
             git_scan: GitScan::Idle,
             target_open: false,
+            check_target: None,
+            chart_checks: HashMap::new(),
             _subs: subs,
         }
     }
@@ -815,7 +828,20 @@ impl IssuesPage {
             .pt(px(4.))
             .child(action_btn("iss-open", key, "Open", false).on_click(cx.listener(move |this, _, _, cx| this.open_subject(&subject, cx))))
             .child(action_btn("iss-diag", key, "Diagnose", false).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::AskRigel(diag.clone())))));
-        if let Some(fix) = &lead.fix {
+        let mut chart_note = None;
+        if let Some(c) = lead.fix.as_ref().and_then(|f| f.action.as_deref()).filter(|a| a.kind == crate::chart_fix::CHECK_KIND).and_then(crate::chart_fix::from_action) {
+            let state = self.chart_checks.get(&(c.namespace.clone(), c.release.clone())).cloned();
+            if let Some(ChartCheck::Note(n)) = &state {
+                chart_note = Some(n.clone());
+            }
+            let checking = state == Some(ChartCheck::Checking);
+            let still = lead_removed_apis(g);
+            actions = actions.child(
+                action_btn("iss-fix", key, if checking { "Checking…" } else { "Update" }, true)
+                    .when(checking, |d| d.opacity(0.6).cursor_default())
+                    .on_click(cx.listener(move |this, _, _, cx| this.start_chart_check(c.clone(), still.clone(), cx))),
+            );
+        } else if let Some(fix) = &lead.fix {
             let action = if let Some(a) = &fix.action { (**a).clone() } else { Action {
                 label: Some(fix.label.clone()),
                 args: Some(fix.command.clone()),
@@ -828,7 +854,38 @@ impl IssuesPage {
         if let Some(action) = self.git_fixes.get(&lead.fingerprint).cloned() {
             actions = actions.child(action_btn("iss-git", key, "Fix in Git", false).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::Confirm(action.clone())))));
         }
-        body.child(actions)
+        body.child(actions).children(chart_note.map(|n| sans(12.).text_color(t::fg2()).child(n)))
+    }
+
+    /// Update on a catalog Helm finding: find a newer chart that drops the
+    /// removed APIs, then open the upgrade in the confirm modal; otherwise
+    /// say on the finding why there's nothing to update to.
+    fn start_chart_check(&mut self, c: crate::chart_fix::Candidate, fixes: Vec<String>, cx: &mut Context<Self>) {
+        let key = (c.namespace.clone(), c.release.clone());
+        if self.chart_checks.get(&key) == Some(&ChartCheck::Checking) {
+            return;
+        }
+        let Some(target) = self.check_target else { return };
+        self.chart_checks.insert(key.clone(), ChartCheck::Checking);
+        cx.notify();
+        let (context, c2) = (self.context.clone(), c.clone());
+        let task = cx.background_spawn(async move { crate::chart_fix::resolve(&c2, target, &context) });
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match &outcome {
+                    crate::chart_fix::Outcome::Upgrade(to) => {
+                        this.chart_checks.remove(&key);
+                        cx.emit(IssuesEvent::Confirm(crate::chart_fix::upgrade_action(&c, to, &fixes)));
+                    }
+                    other => {
+                        this.chart_checks.insert(key, ChartCheck::Note(other.note(&c).unwrap_or_default()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn render_muted(&self, i: usize, issue: &Issue, now: DateTime<Utc>, cx: &mut Context<Self>) -> AnyElement {
@@ -972,6 +1029,7 @@ impl IssuesPage {
     /// Every check's findings (all namespaces) for the cluster's chosen target.
     fn checks(&mut self, store: &Store, context: &str) -> Vec<Issue> {
         let target = self.target(context);
+        self.check_target = store.server_version.as_deref().and_then(crate::api_removals::parse_release).map(|s| target.release(s));
         let stale = self.check_cache.as_ref().is_none_or(|(g, t, n, _)| *g != store.generation || *t != target || *n != self.git_found.len());
         if stale {
             let input = crate::checks::Input {
@@ -1282,4 +1340,12 @@ fn score_bar(pass: usize, total: usize) -> gpui::Div {
     let frac = if total == 0 { 1. } else { pass as f32 / total as f32 };
     let fill = if frac >= 0.999 { t::ok() } else if frac >= 0.5 { t::warn() } else { t::bad() };
     div().w(px(w)).h(px(4.)).rounded_full().bg(t::sunken()).child(div().w(px(w * frac)).h_full().rounded_full().bg(fill))
+}
+
+/// "apiVersion Kind" of each removed-API finding in a group, for the upgrade's notice.
+fn lead_removed_apis(g: &issues::Group) -> Vec<String> {
+    let mut out: Vec<String> = g.members.iter().filter(|m| m.rule == "removed-api").filter_map(|m| m.cause.split(" removed in ").next().map(str::to_string)).collect();
+    out.sort();
+    out.dedup();
+    out
 }

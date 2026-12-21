@@ -512,6 +512,9 @@ mod demo {
                 "---\n# Source: api-priority/templates/flowschema.yaml\napiVersion: flowcontrol.apiserver.k8s.io/v1beta3\nkind: FlowSchema\nmetadata:\n  name: batch-jobs\nspec:\n  priorityLevelConfiguration:\n    name: workload-low\n---\n# Source: api-priority/templates/plc.yaml\napiVersion: flowcontrol.apiserver.k8s.io/v1beta3\nkind: PriorityLevelConfiguration\nmetadata:\n  name: workload-low\n"),
             release("monitoring", "legacy-exporter", 7, "legacy-exporter", "1.2.0",
                 "---\n# Source: legacy-exporter/templates/pdb.yaml\napiVersion: policy/v1beta1\nkind: PodDisruptionBudget\nmetadata:\n  name: legacy-exporter\nspec:\n  minAvailable: 1\n---\n# Source: legacy-exporter/templates/deployment.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: legacy-exporter\n"),
+            // A catalog app's chart, so the Checks tab offers Update.
+            release("tools", "harbor", 4, "harbor", "1.10.0",
+                "---\n# Source: harbor/templates/core/core-pdb.yaml\napiVersion: policy/v1beta1\nkind: PodDisruptionBudget\nmetadata:\n  name: harbor-core\nspec:\n  minAvailable: 1\n"),
         ]
     }
 

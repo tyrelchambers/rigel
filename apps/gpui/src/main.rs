@@ -13,6 +13,7 @@ mod actions;
 mod modal;
 mod api_removals;
 mod checks;
+mod chart_fix;
 mod app;
 mod app_update;
 mod updater;
