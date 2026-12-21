@@ -65,6 +65,10 @@ export interface RunModelInput {
   settingsJson?: string;
   /** Receives text the model writes before its final answer (Claude only). */
   onInterimText?: (text: string) => void;
+  /** Working directory for the turn (Claude only). */
+  cwd?: string;
+  /** Extra environment for this one turn (Claude only). */
+  env?: Record<string, string>;
 }
 
 /**

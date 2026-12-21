@@ -1,4 +1,5 @@
 import type { PendingVerification } from "./verify.js";
+import type { CaseRecord } from "./cases.js";
 import type { ActionLevel } from "@rigel/k8s/src/actionLevels.js";
 import { kubectl, type KubectlResult } from "./kubectl.js";
 import type { SuggestedAction } from "./action.js";
@@ -54,6 +55,8 @@ export interface QueuedSuggestion {
    * button → confirm sheet. Absent for notes and for proposals that aren't one of
    * the action kinds. */
   action?: SuggestedAction;
+  /** The case that asked, when a case put this in front of the operator. */
+  caseId?: string;
   /** Already dispatched (a fix PR the fix-runner is opening): shown, not approvable. */
   pending?: true;
 }
@@ -204,6 +207,9 @@ export interface AssistantState {
    *  one-shot fix-runner Job finishes. Capped, newest-first. Absent until the
    *  first fix is reconciled. */
   pullRequests?: PullRequestRecord[];
+  /** The assistant's cases: every piece of trouble it is working or recently
+   *  closed, newest first. */
+  cases?: CaseRecord[];
   /** Rolling incident history for digests. Capped, newest-first. */
   incidents?: IncidentRecord[];
   /** Scheduled-digest send-state. */

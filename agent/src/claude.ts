@@ -58,6 +58,8 @@ export interface RunClaudeOptions {
   /** Inline --settings JSON (e.g. a PreToolUse permission hook). */
   settingsJson?: string;
   cwd?: string;
+  /** Extra environment for this one turn (and the hook it spawns). */
+  env?: Record<string, string>;
   timeoutMs?: number;
   /** When set, the turn streams (`--output-format stream-json`) and every piece
    *  of text the model writes BEFORE its final answer is handed here as it
@@ -157,7 +159,7 @@ export async function runClaude(opts: RunClaudeOptions): Promise<ClaudeResult> {
   const stdout = await new Promise<string>((resolve, reject) => {
     const child = spawn("claude", args, {
       cwd: opts.cwd,
-      env: process.env,
+      env: opts.env ? { ...process.env, ...opts.env } : process.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";

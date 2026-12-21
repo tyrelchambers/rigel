@@ -1,0 +1,183 @@
+import { describe, expect, test } from "vitest";
+import {
+  applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, casesContext, CASE_SETTLE_MS, MAX_CASE_TURNS,
+  noteCase, parseCaseNotes, parseCaseReply, scopeOf, sweepCases, type CaseIncident, type CaseRecord,
+} from "./cases.js";
+
+const inc = (name: string, ns = "payments", kind = "unhealthyPod", reason = "CrashLoopBackOff"): CaseIncident => ({
+  fingerprint: `${kind}|${ns}|${name}|${reason}`, incidentKind: kind, namespace: ns, name, text: `${ns}/${name}: ${reason}`,
+});
+const T0 = Date.parse("2026-01-01T00:00:00Z");
+const open1 = (over: Partial<CaseRecord> = {}): CaseRecord => ({ ...assignIncidents([], [inc("api-1")], T0).cases[0]!, ...over });
+const sweep = (cases: CaseRecord[], present: string[], now: number, o: Partial<{ reliable: boolean; slots: number; running: string[] }> = {}) =>
+  sweepCases(cases, new Set(present), new Set(o.running ?? []), now, { reliable: o.reliable ?? true, slots: o.slots ?? 3 });
+
+describe("assignIncidents", () => {
+  test("trouble in one namespace opens one case; a node gets its own", () => {
+    const { cases, opened } = assignIncidents([], [inc("api-1"), inc("worker-1"), inc("db-0", "data"), inc("n1", "", "cordonedNode", "cordoned")], T0);
+    expect(opened).toHaveLength(3);
+    expect(cases.map((c) => c.scope).sort()).toEqual(["node:n1", "ns:data", "ns:payments"]);
+    const payments = cases.find((c) => c.scope === "ns:payments")!;
+    expect(payments).toMatchObject({ status: "working", turns: 0, title: "2 problems in payments", nextCheckAt: T0 });
+    expect(new Set(cases.map((c) => c.id)).size).toBe(3);
+  });
+
+  test("an incident a case already covers changes nothing", () => {
+    const first = assignIncidents([], [inc("api-1")], T0);
+    const again = assignIncidents(first.cases, [inc("api-1")], T0 + 1000);
+    expect(again.opened).toEqual([]);
+    expect(again.cases).toEqual(first.cases);
+  });
+
+  test("new trouble joins the case being watched and brings its next look forward", () => {
+    const watching = open1({ status: "watching", nextCheckAt: T0 + 600_000 });
+    const { cases, opened } = assignIncidents([watching], [inc("api-2")], T0 + 1000);
+    expect(opened).toEqual([]);
+    expect(cases[0]!.fingerprints).toHaveLength(2);
+    expect(cases[0]!.nextCheckAt).toBe(T0 + 1000);
+  });
+
+  test("a case waiting on the operator, parked or stuck does not absorb new trouble", () => {
+    for (const status of ["waiting", "parked", "stuck"] as const) {
+      const { cases, opened } = assignIncidents([open1({ status })], [inc("api-2")], T0 + 1000);
+      expect(opened).toHaveLength(1);
+      expect(cases).toHaveLength(2);
+    }
+  });
+
+  test("scopeOf", () => {
+    expect(scopeOf({ incidentKind: "unhealthyPod", namespace: "a", name: "x" })).toBe("ns:a");
+    expect(scopeOf({ incidentKind: "nodeNotReady", namespace: "", name: "n1" })).toBe("node:n1");
+    expect(scopeOf({ incidentKind: "x", namespace: "", name: "y" })).toBe("cluster");
+  });
+});
+
+describe("sweepCases", () => {
+  const fp = inc("api-1").fingerprint;
+
+  test("a new case is dispatched, within the free slots, and never twice while running", () => {
+    const cases = assignIncidents([], [inc("api-1"), inc("db-0", "data")], T0).cases;
+    expect(sweep(cases, cases.flatMap((c) => c.fingerprints), T0).dispatch).toHaveLength(2);
+    expect(sweep(cases, cases.flatMap((c) => c.fingerprints), T0, { slots: 1 }).dispatch).toHaveLength(1);
+    expect(sweep(cases, cases.flatMap((c) => c.fingerprints), T0, { running: cases.map((c) => c.id) }).dispatch).toHaveLength(0);
+  });
+
+  test("a watched case is left alone until its next look, then called back if still failing", () => {
+    const c = open1({ status: "watching", turns: 1, nextCheckAt: T0 + CASE_SETTLE_MS });
+    expect(sweep([c], [fp], T0 + 1000).dispatch).toEqual([]);
+    const due = sweep([c], [fp], T0 + CASE_SETTLE_MS);
+    expect(due.dispatch.map((d) => d.id)).toEqual([c.id]);
+    expect(due.cases[0]!.status).toBe("working");
+  });
+
+  test("resolves only after the trouble has stayed gone for the settle time", () => {
+    const c = open1({ status: "watching", turns: 1, nextCheckAt: T0 + CASE_SETTLE_MS });
+    const first = sweep([c], [], T0 + 1000);
+    expect(first.resolved).toEqual([]);
+    expect(first.dispatch).toEqual([]);
+    expect(first.cases[0]!.clearSince).toBe(T0 + 1000);
+    const back = sweep(first.cases, [fp], T0 + 2000);
+    expect(back.cases[0]!.clearSince).toBeUndefined();
+    const second = sweep(first.cases, [], T0 + 1000 + CASE_SETTLE_MS);
+    expect(second.resolved.map((r) => r.id)).toEqual([c.id]);
+    expect(second.cases[0]).toMatchObject({ status: "resolved", nextCheckAt: undefined });
+  });
+
+  test("an unreadable cluster never resolves a case", () => {
+    const c = open1({ status: "waiting", clearSince: T0 });
+    const out = sweep([c], [], T0 + 10 * CASE_SETTLE_MS, { reliable: false });
+    expect(out.resolved).toEqual([]);
+    expect(out.cases[0]!.status).toBe("waiting");
+  });
+
+  test("waiting, parked and stuck cases hold without a turn, and resolve when it clears", () => {
+    for (const status of ["waiting", "parked", "stuck"] as const) {
+      const c = open1({ status, nextCheckAt: undefined });
+      expect(sweep([c], [fp], T0 + 3_600_000).dispatch).toEqual([]);
+      const cleared = sweep([{ ...c, clearSince: T0 }], [], T0 + CASE_SETTLE_MS);
+      expect(cleared.resolved).toHaveLength(1);
+    }
+  });
+
+  test("out of turns: the case goes stuck instead of being run again", () => {
+    const c = open1({ status: "watching", turns: MAX_CASE_TURNS, nextCheckAt: T0 });
+    const out = sweep([c], [fp], T0 + 1);
+    expect(out.dispatch).toEqual([]);
+    expect(out.stuck.map((s) => s.id)).toEqual([c.id]);
+    expect(out.cases[0]!.status).toBe("stuck");
+  });
+
+  test("old resolved cases are pruned, open ones never", () => {
+    const resolved = Array.from({ length: 30 }, (_, i) => open1({ id: `r${i}`, status: "resolved" }));
+    const out = sweep([open1({ id: "open", status: "parked" }), ...resolved], [fp], T0);
+    expect(out.cases.filter((c) => c.status === "resolved")).toHaveLength(20);
+    expect(out.cases.some((c) => c.id === "open")).toBe(true);
+  });
+});
+
+describe("parseCaseReply", () => {
+  test("plain prose is the message and the case will be re-checked", () => {
+    const r = parseCaseReply("api was OOMKilled. I raised its limit to 1Gi and it is serving again.");
+    expect(r).toEqual({ message: "api was OOMKilled. I raised its limit to 1Gi and it is serving again." });
+  });
+
+  test("an ask carries the question and an optional command", () => {
+    const r = parseCaseReply('The volume is full.\n```ask\n{"question":"Delete the old claim?","command":["delete","pvc","old","-n","data"],"label":"Delete old claim"}\n```');
+    expect(r.message).toBe("The volume is full.");
+    expect(r.ask).toEqual({ question: "Delete the old claim?", command: ["delete", "pvc", "old", "-n", "data"], label: "Delete old claim" });
+    expect(parseCaseReply('```ask\n{"question":"Scale it back up?"}\n```').message).toBe("Scale it back up?");
+  });
+
+  test("followup, silence and a fix PR", () => {
+    expect(parseCaseReply('Rolling out.\n```followup\n{"inMinutes":10,"note":"rollout done?"}\n```').followup).toEqual({ inMinutes: 10, note: "rollout done?" });
+    const quiet = parseCaseReply('```silence\n{"reason":"expected during backups"}\n```\nNOTHING_TO_REPORT');
+    expect(quiet).toEqual({ message: "", silence: { reason: "expected during backups" } });
+    const pr = parseCaseReply('Limit is too low.\n```action\n{"kind":"openFixPR","filePath":"apps/api.yaml","content":"x: 1\\n","title":"Raise api memory"}\n```');
+    expect(pr.fixPr).toMatchObject({ kind: "openFixPR", filePath: "apps/api.yaml", label: "Raise api memory" });
+  });
+
+  test("a malformed or foreign block is ignored, never executed", () => {
+    const r = parseCaseReply('Done.\n```ask\nnot json\n```\n```action\n{"kind":"command","args":["delete","ns","x"]}\n```');
+    expect(r).toEqual({ message: "Done." });
+  });
+});
+
+describe("applying a turn", () => {
+  const reply = (text: string) => parseCaseReply(text);
+  test("a report moves the case to watching with a settle check", () => {
+    const c = applyCaseReply(open1(), reply("Restarted api."), "s1", 1, T0);
+    expect(c).toMatchObject({ status: "watching", turns: 1, sessionId: "s1", changes: 1, report: "Restarted api.", nextCheckAt: T0 + CASE_SETTLE_MS });
+  });
+  test("an ask waits; a followup is clamped to a day; silence closes", () => {
+    expect(applyCaseReply(open1(), reply('```ask\n{"question":"ok?"}\n```'), "s", 0, T0)).toMatchObject({ status: "waiting", ask: "ok?", nextCheckAt: undefined });
+    expect(applyCaseReply(open1(), reply('x\n```followup\n{"inMinutes":99999,"note":"n"}\n```'), "s", 0, T0).nextCheckAt).toBe(T0 + 24 * 3_600_000);
+    expect(applyCaseReply(open1(), reply('```silence\n{"reason":"r"}\n```'), "s", 0, T0).status).toBe("resolved");
+  });
+  test("a failed turn is retried later and counts toward the limit", () => {
+    expect(applyCaseFailure(open1(), "timed out", T0)).toMatchObject({ status: "watching", turns: 1, lastError: "timed out" });
+  });
+  test("the operator's answer is noted; 'leave it' parks the case", () => {
+    const waiting = open1({ status: "waiting", ask: "ok?", turns: MAX_CASE_TURNS });
+    const answered = noteCase(waiting, "they said restart it; I did", false, T0);
+    expect(answered).toMatchObject({ status: "watching", ask: undefined, notes: ["they said restart it; I did"], turns: MAX_CASE_TURNS - 1 });
+    expect(noteCase(waiting, "leave it", true, T0).status).toBe("parked");
+  });
+});
+
+describe("prompts", () => {
+  test("a first turn states the incidents; a callback says the fix did not hold", () => {
+    const c = open1();
+    expect(casePrompt(c, { incidents: [inc("api-1")] })).toMatch(/monitor found this[\s\S]*payments\/api-1: CrashLoopBackOff/);
+    const back = casePrompt({ ...c, turns: 1, sessionId: "s1", notes: ["try a rollback"] }, { incidents: [inc("api-1")], hints: ["kubectl uncordon n1"] });
+    expect(back).toMatch(/has not held/);
+    expect(back).toMatch(/try a rollback/);
+    expect(back).toMatch(/kubectl uncordon n1/);
+  });
+  test("the chat context lists open cases and how to record an answer", () => {
+    const ctx = casesContext([open1({ status: "waiting", ask: "Delete the claim?" })], T0);
+    expect(ctx).toMatch(/\[waiting\]/);
+    expect(ctx).toMatch(/Delete the claim\?/);
+    expect(casesContext([], T0)).toBe("");
+    expect(parseCaseNotes('ok\n```case\n{"id":"c-1","note":"left alone","leave":true}\n```')).toEqual([{ id: "c-1", note: "left alone", leave: true }]);
+  });
+});

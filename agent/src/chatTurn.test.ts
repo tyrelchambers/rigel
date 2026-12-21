@@ -1,22 +1,24 @@
 import { describe, test, expect } from "vitest";
-import { chatSystemPrompt, chatHookSettings, progressRelay } from "./chatTurn.js";
+import { chatSystemPrompt, progressRelay } from "./chatTurn.js";
+import { hookSettings } from "./principles.js";
 
 describe("chatTurn config", () => {
   test("hook settings register a PreToolUse Bash matcher", () => {
-    const s = JSON.parse(chatHookSettings());
+    const s = JSON.parse(hookSettings());
     expect(s.hooks.PreToolUse[0].matcher).toBe("Bash");
     expect(s.hooks.PreToolUse[0].hooks[0].type).toBe("command");
   });
-  test("system prompt tells the model it can act and must confirm destructive", () => {
+  test("the prompt gives full access, built-in judgment and the fixed floor", () => {
     const p = chatSystemPrompt();
-    expect(p).toMatch(/reversible/i);
-    expect(p).toMatch(/destructive/i);
+    expect(p).toMatch(/full access/i);
+    expect(p).toMatch(/ACT WITHOUT ASKING/);
+    expect(p).toMatch(/REACH OUT FIRST/);
+    expect(p).toMatch(/THE FIXED FLOOR/);
     expect(p).toMatch(/action block/i);
+    expect(p).not.toMatch(/Action levels/);
   });
-  test("system prompt approves a queued item with the exact JSON shown, not a command", () => {
-    const p = chatSystemPrompt();
-    expect(p).toContain("the exact JSON shown for that item, unchanged");
-    expect(p).not.toMatch(/shown kubectl args as kind:"command"/);
+  test("a waiting item is approved with the exact JSON shown", () => {
+    expect(chatSystemPrompt()).toContain("the exact JSON shown for it, unchanged");
   });
 });
 

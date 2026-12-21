@@ -30,6 +30,8 @@ export const claudeBridge: ProviderBridge = {
         timeoutMs: input.timeoutMs,
         settingsJson: input.settingsJson,
         onInterimText: input.onInterimText,
+        cwd: input.cwd,
+        env: input.env,
       });
       return {
         text: r.text,

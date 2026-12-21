@@ -1,9 +1,8 @@
 import { parseActions, type SuggestedAction } from "./action.js";
+import { stripBlocks } from "./cases.js";
 
-/** Strip closed ```action fences from a reply so the operator sees prose only. */
-export function stripActionFences(text: string): string {
-  return text.replace(/```action[\s\S]*?```/g, "").replace(/\n{3,}/g, "\n\n").trim();
-}
+/** Strip control blocks from a reply so the operator sees prose only. */
+export const stripActionFences = stripBlocks;
 
 /** Did a guarded run fail or get held? Those outcomes start with a cross or "Can't". */
 function failed(outcome: string): boolean {

@@ -34,6 +34,10 @@ export interface RunModelOptions {
   settingsJson?: string;
   /** Receives text the model writes before its final answer (Claude only). */
   onInterimText?: (text: string) => void;
+  /** Working directory for the turn (Claude only). */
+  cwd?: string;
+  /** Extra environment for this one turn (Claude only). */
+  env?: Record<string, string>;
 }
 
 /** The {provider, model, effort} a role runs on. Chat takes the supervisor's
@@ -76,6 +80,8 @@ export async function runModel(opts: RunModelOptions): Promise<ProviderResult> {
     timeoutMs: opts.timeoutMs,
     settingsJson: opts.settingsJson,
     onInterimText: opts.onInterimText,
+    cwd: opts.cwd,
+    env: opts.env,
   };
 
   const first = await bridge.run(base);
