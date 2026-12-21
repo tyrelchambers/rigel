@@ -926,7 +926,7 @@ mod demo {
         let ingress = json!({"metadata": {"namespace": "prod", "name": "web-frontend", "creationTimestamp": ts(30 * 86400)},
                              "spec": {"rules": [{"host": "shop.example.com", "http": {"paths": [{"path": "/", "pathType": "Prefix",
                                       "backend": {"service": {"name": "web-frontend", "port": {"number": 80}}}}]}}]}});
-        for (kind, objs) in [("ingresses", vec![ingress]), ("poddisruptionbudgets", vec![]), ("serviceaccounts", vec![]), ("cronjobs", vec![]), ("statefulsets", vec![]), ("daemonsets", vec![]), ("secrets", vec![])] {
+        for (kind, objs) in [("ingresses", vec![ingress]), ("poddisruptionbudgets", vec![]), ("serviceaccounts", vec![]), ("cronjobs", vec![]), ("statefulsets", vec![]), ("daemonsets", vec![])] {
             let objs = objs.into_iter().map(|v| Obj::Raw(key_of(&v), v)).collect();
             let _ = tx.unbounded_send(Update::Snapshot(kind, objs));
             let _ = tx.unbounded_send(Update::Status(kind, "live".into()));

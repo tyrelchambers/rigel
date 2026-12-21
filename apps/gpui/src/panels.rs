@@ -122,7 +122,7 @@ impl Panel {
             Panel::Backups => i("Backups", "archive", "Workloads", "Search database or backup"),
             Panel::RightSizing => i("Right-sizing", "gauge", "Workloads", ""),
             Panel::Apps => i("Apps", "package", "Tools", ""),
-            Panel::Helm => i("Helm", "app-window", "Tools", "Search release or chart"),
+            Panel::Helm => i("Helm", "ship-wheel", "Tools", "Search release or chart"),
             Panel::Plugins => i("Plugins", "puzzle", "Tools", ""),
             Panel::Apply => i("Apply YAML", "file-plus", "Tools", ""),
             Panel::GitOps => i("GitOps", "git-branch", "Tools", "Search repo or app"),

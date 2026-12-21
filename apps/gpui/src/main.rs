@@ -52,6 +52,7 @@ mod kinds;
 mod logs_page;
 mod helm;
 mod helm_page;
+mod helm_repos;
 mod input;
 mod issues;
 mod issues_page;

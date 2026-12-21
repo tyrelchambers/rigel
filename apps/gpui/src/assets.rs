@@ -125,6 +125,7 @@ icons![
     "monitor",
     "network",
     "package",
+    "ship-wheel",
     "play",
     "plus",
     "puzzle",

@@ -14,6 +14,7 @@ use crate::{
     actions::{self, RunResult, shell_quote},
     code_editor::CodeEditor,
     helm::{Release, dns1123},
+    helm_repos::{self, Repo as HelmRepo, RepoChart},
     input::{InputEvent, TextInput},
     theme as t,
     ui::{self, icon, sans},
@@ -273,6 +274,20 @@ enum Mode {
     Local,
 }
 
+/// Where the chart catalog lists charts from.
+#[derive(Clone, Copy, PartialEq)]
+enum CatalogSource {
+    /// The repositories configured on this computer (`helm repo add`).
+    Repos,
+    ArtifactHub,
+}
+
+enum Repos {
+    NotLoaded,
+    Loading,
+    Loaded(Vec<HelmRepo>),
+}
+
 enum Browse {
     Loading,
     Failed,
@@ -328,6 +343,18 @@ pub struct HelmTools {
     hub_pick: Option<(String, String, String)>,
     form_error: Option<String>,
     pub sheet: Option<Sheet>,
+    source_kind: CatalogSource,
+    repos: Repos,
+    /// The repository picked in the catalog's list; None = all of them.
+    repo_filter: Option<String>,
+    /// The repository being updated ("" = all), while `helm repo update` runs.
+    repo_busy: Option<String>,
+    /// The last repo command's outcome: (ok, message).
+    repo_note: Option<(bool, String)>,
+    add_open: bool,
+    add_name: Entity<TextInput>,
+    add_url: Entity<TextInput>,
+    demo: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -342,7 +369,11 @@ impl HelmTools {
         namespace.update(cx, |i, cx| i.set_text("default", cx));
         let subs = vec![cx.subscribe(&query, |this: &mut Self, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Changed) {
-                this.debounce_search(cx);
+                if this.source_kind == CatalogSource::ArtifactHub {
+                    this.debounce_search(cx);
+                } else {
+                    cx.notify();
+                }
             }
         })];
         Self {
@@ -366,15 +397,21 @@ impl HelmTools {
             hub_pick: None,
             form_error: None,
             sheet: None,
+            source_kind: CatalogSource::Repos,
+            repos: Repos::NotLoaded,
+            repo_filter: None,
+            repo_busy: None,
+            repo_note: None,
+            add_open: false,
+            add_name: field(cx, "jetstack"),
+            add_url: field(cx, "https://charts.jetstack.io"),
+            demo: false,
             _subs: subs,
         }
     }
 
     pub fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
-        if tab == Tab::Browse && matches!(self.browse, Browse::Loading) && self.browse_gen == 0 {
-            self.search(false, cx);
-        }
         cx.notify();
     }
 
@@ -639,9 +676,109 @@ impl HelmTools {
         .detach();
     }
 
+    // ── local repositories ────────────────────────────────────────────────
+
+    /// Read the configured repositories and their cached indexes, off the UI thread.
+    fn load_repos(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.repos, Repos::Loading) {
+            return;
+        }
+        let first = matches!(self.repos, Repos::NotLoaded);
+        if first {
+            self.repos = Repos::Loading;
+        }
+        let demo = self.demo;
+        cx.spawn(async move |this, cx| {
+            let repos = cx.background_spawn(async move { if demo { helm_repos::demo() } else { helm_repos::load() } }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.repo_filter.as_ref().is_some_and(|f| !repos.iter().any(|r| &r.name == f)) {
+                    this.repo_filter = None;
+                }
+                this.repos = Repos::Loaded(repos);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Run a `helm repo …` command, then re-read the repositories.
+    fn run_repo_cmd(&mut self, argv: Vec<String>, busy: String, done: String, cx: &mut Context<Self>) {
+        if self.repo_busy.is_some() {
+            return;
+        }
+        self.repo_note = None;
+        if self.demo {
+            self.repo_note = Some((true, format!("Demo cluster: would run `{}`", shell_quote(&argv))));
+            cx.notify();
+            return;
+        }
+        self.repo_busy = Some(busy);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { execute_timeout(&argv, Duration::from_secs(120)) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.repo_busy = None;
+                this.repo_note = Some(if r.ok {
+                    (true, done)
+                } else {
+                    (false, r.output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("helm failed").trim().to_string())
+                });
+                if r.ok {
+                    this.add_open = false;
+                }
+                this.load_repos(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn update_repo(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        let done = match &name {
+            Some(n) => format!("Updated {n}."),
+            None => "Updated every repository.".into(),
+        };
+        self.run_repo_cmd(helm_repos::update_argv(name.as_deref()), name.unwrap_or_default(), done, cx);
+    }
+
+    fn add_repo(&mut self, cx: &mut Context<Self>) {
+        let (name, url) = (self.text(&self.add_name, cx).trim().to_string(), self.text(&self.add_url, cx).trim().to_string());
+        match helm_repos::add_argv(&name, &url) {
+            Err(e) => {
+                self.repo_note = Some((false, e));
+                cx.notify();
+            }
+            Ok(add) => {
+                // `helm repo add` downloads the index too, so its charts list straight away.
+                self.run_repo_cmd(add, "+".into(), format!("Added {name}."), cx);
+                self.repo_filter = Some(name);
+            }
+        }
+    }
+
+    /// A chart from a local repository: fill the install form with it.
+    fn pick_repo_chart(&mut self, repo: &HelmRepo, c: &RepoChart, cx: &mut Context<Self>) {
+        let chart = Chart {
+            name: c.name.clone(),
+            display_name: c.name.clone(),
+            version: c.version.clone(),
+            description: c.description.clone(),
+            repo_name: repo.name.clone(),
+            stars: 0,
+            package_id: String::new(),
+            official: false,
+            verified: false,
+            source: Source::Repo { repo_name: repo.name.clone(), repo_url: repo.url.clone(), chart: c.name.clone(), version: Some(c.version.clone()) },
+        };
+        self.prefill_chart(&chart, cx);
+    }
+
     // ── rendering ──────────────────────────────────────────────────────────
 
     pub fn render_tab(&mut self, context: String, demo: bool, cx: &mut Context<Self>) -> AnyElement {
+        if self.demo != demo {
+            self.demo = demo;
+            self.repos = Repos::NotLoaded;
+        }
         match self.tab {
             Tab::Browse => self.render_browse(cx),
             _ => self.render_install(context, demo, cx),
@@ -666,20 +803,328 @@ impl HelmTools {
             .child(sans(12.).text_color(if active { t::fg() } else { t::fg2() }).child(label))
     }
 
-    fn render_browse(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let controls = div()
+    fn source_tab(id: &'static str, ic: &'static str, label: &'static str, active: bool) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
             .flex()
             .items_center()
-            .gap(px(8.))
-            .child(crate::ui::input_box(&self.query, false, cx).flex_1().min_w(px(220.)))
-            .child(Self::toggle("hb-official", "circle-check", "Official", self.official).on_click(cx.listener(|this, _, _, cx| {
-                this.official = !this.official;
-                this.search(false, cx);
-            })))
-            .child(Self::toggle("hb-verified", "shield-check", "Verified", self.verified).on_click(cx.listener(|this, _, _, cx| {
-                this.verified = !this.verified;
-                this.search(false, cx);
-            })));
+            .gap(px(6.))
+            .h(px(28.))
+            .px(px(10.))
+            .rounded(px(4.8))
+            .cursor_pointer()
+            .when(active, |d| d.bg(t::elevated()))
+            .child(icon(ic, 13., if active { t::fg() } else { t::fg2() }))
+            .child(sans(12.).text_color(if active { t::fg() } else { t::fg2() }).child(label))
+    }
+
+    fn set_source(&mut self, src: CatalogSource, cx: &mut Context<Self>) {
+        self.source_kind = src;
+        if src == CatalogSource::ArtifactHub && self.browse_gen == 0 {
+            self.search(false, cx);
+        }
+        cx.notify();
+    }
+
+    fn render_browse(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let src = self.source_kind;
+        if src == CatalogSource::Repos && matches!(self.repos, Repos::NotLoaded) {
+            self.load_repos(cx);
+        }
+        let switch = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .p(px(3.))
+            .rounded(px(6.))
+            .bg(t::sunken())
+            .border_1()
+            .border_color(t::border())
+            .child(
+                Self::source_tab("hc-repos", "database", "My repositories", src == CatalogSource::Repos)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_source(CatalogSource::Repos, cx))),
+            )
+            .child(
+                Self::source_tab("hc-hub", "globe", "Artifact Hub", src == CatalogSource::ArtifactHub)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_source(CatalogSource::ArtifactHub, cx))),
+            );
+        let mut controls = div().flex().items_center().gap(px(8.)).child(switch).child(crate::ui::input_box(&self.query, false, cx).flex_1().min_w(px(220.)));
+        controls = match src {
+            CatalogSource::ArtifactHub => controls
+                .child(Self::toggle("hb-official", "circle-check", "Official", self.official).on_click(cx.listener(|this, _, _, cx| {
+                    this.official = !this.official;
+                    this.search(false, cx);
+                })))
+                .child(Self::toggle("hb-verified", "shield-check", "Verified", self.verified).on_click(cx.listener(|this, _, _, cx| {
+                    this.verified = !this.verified;
+                    this.search(false, cx);
+                }))),
+            CatalogSource::Repos => {
+                let busy_all = self.repo_busy.as_deref() == Some("");
+                controls
+                    .child(
+                        ui::button("hc-update-all", Some(if busy_all { "loader-circle" } else { "refresh-cw" }), if busy_all { "Updating…" } else { "Update all" })
+                            .on_click(cx.listener(|this, _, _, cx| this.update_repo(None, cx))),
+                    )
+                    .child(ui::button("hc-add", Some("plus"), "Add repository").on_click(cx.listener(|this, _, _, cx| {
+                        this.add_open = !this.add_open;
+                        this.repo_note = None;
+                        cx.notify();
+                    })))
+            }
+        };
+        let body = match src {
+            CatalogSource::ArtifactHub => self.render_hub_results(cx),
+            CatalogSource::Repos => self.render_repo_catalog(cx),
+        };
+        div()
+            .id("helm-browse")
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .p(px(20.))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(controls)
+            .when(src == CatalogSource::Repos && self.add_open, |d| d.child(self.render_add_form(cx)))
+            .when_some(self.repo_note.clone().filter(|_| src == CatalogSource::Repos), |d, (ok, msg)| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon(if ok { "circle-check" } else { "circle-alert" }, 13., if ok { t::ok() } else { t::bad() }))
+                        .child(sans(12.).text_color(if ok { t::fg2() } else { t::bad() }).child(msg)),
+                )
+            })
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_add_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.repo_busy.as_deref() == Some("+");
+        let (name, url) = (self.text(&self.add_name, cx), self.text(&self.add_url, cx));
+        let cmd = format!("helm repo add -- {} {}", if name.is_empty() { "<name>" } else { &name }, if url.is_empty() { "<url>" } else { &url });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(12.))
+            .rounded(px(8.))
+            .bg(t::surface())
+            .border_1()
+            .border_color(t::border())
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(Self::field("Name", &self.add_name, cx).flex_none().w(px(200.)))
+                    .child(Self::field("Repository URL", &self.add_url, cx))
+                    .child(
+                        ui::primary_button("hc-add-run", Some(if busy { "loader-circle" } else { "plus" }), if busy { "Adding…" } else { "Add" })
+                            .on_click(cx.listener(|this, _, _, cx| this.add_repo(cx))),
+                    )
+                    .child(ui::button("hc-add-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        this.add_open = false;
+                        cx.notify();
+                    }))),
+            )
+            .child(div().flex().items_center().gap(px(6.)).child(icon("terminal", 12., t::faint())).child(crate::ui::mono(11.).text_color(t::fg2()).child(cmd)))
+            .into_any_element()
+    }
+
+    fn render_repo_catalog(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let note = |s: &'static str| sans(12.).text_color(t::fg2()).child(s).into_any_element();
+        let repos = match &self.repos {
+            Repos::NotLoaded | Repos::Loading => return note("Reading your Helm repositories…"),
+            Repos::Loaded(r) => r.clone(),
+        };
+        if repos.is_empty() {
+            return div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(10.))
+                .py(px(48.))
+                .child(icon("database", 28., t::fg2()))
+                .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("No Helm repositories on this computer yet"))
+                .child(sans(12.).text_color(t::fg2()).child("Add one to browse its charts here, or search public charts on Artifact Hub."))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(ui::primary_button("hc-empty-add", Some("plus"), "Add repository").on_click(cx.listener(|this, _, _, cx| {
+                            this.add_open = true;
+                            cx.notify();
+                        })))
+                        .child(
+                            ui::button("hc-empty-hub", Some("globe"), "Browse Artifact Hub")
+                                .on_click(cx.listener(|this, _, _, cx| this.set_source(CatalogSource::ArtifactHub, cx))),
+                        ),
+                )
+                .into_any_element();
+        }
+        let q = self.query.read(cx).text().to_string().trim().to_lowercase();
+        let matches = |c: &RepoChart| q.is_empty() || c.name.to_lowercase().contains(&q) || c.description.to_lowercase().contains(&q);
+        let total: usize = repos.iter().map(|r| r.charts.len()).sum();
+
+        // Repository list.
+        let filter = self.repo_filter.clone();
+        let item = |id: gpui::ElementId, active: bool| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(active, |d| d.bg(t::selected()))
+                .when(!active, |d| d.hover(|s| s.bg(t::hover())))
+        };
+        let mut list = div().flex().flex_col().flex_none().w(px(260.)).gap(px(2.)).child(
+            item("hc-all".into(), filter.is_none())
+                .child(icon("layers", 14., t::fg2()))
+                .child(sans(12.5).flex_1().font_weight(FontWeight::SEMIBOLD).child("All repositories"))
+                .child(sans(11.).text_color(t::fg2()).child(total.to_string()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.repo_filter = None;
+                    cx.notify();
+                })),
+        );
+        for (i, r) in repos.iter().enumerate() {
+            let busy = self.repo_busy.as_deref() == Some(r.name.as_str()) || self.repo_busy.as_deref() == Some("");
+            let sub = match (&r.error, r.updated) {
+                (Some(_), _) => "Not updated yet".to_string(),
+                (None, t) => format!("{} charts · updated {}", r.charts.len(), ui::ago(t)),
+            };
+            let (pick, upd) = (r.name.clone(), r.name.clone());
+            list = list.child(
+                item(("hc-repo", i).into(), filter.as_deref() == Some(r.name.as_str()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).truncate().child(r.name.clone()))
+                            .child(sans(11.).text_color(t::fg2()).truncate().child(r.url.clone()))
+                            .child(sans(11.).text_color(if r.error.is_some() { t::warn() } else { t::fg2() }).child(sub)),
+                    )
+                    .child(
+                        div()
+                            .id(("hc-repo-upd", i))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(26.))
+                            .rounded(px(5.))
+                            .hover(|s| s.bg(t::white_a(0x14)))
+                            .child(icon(if busy { "loader-circle" } else { "refresh-cw" }, 13., t::fg2()))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.update_repo(Some(upd.clone()), cx);
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.repo_filter = Some(pick.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+
+        // Charts, grouped by repository.
+        let mut charts = div().flex().flex_col().flex_1().min_w_0().gap(px(16.));
+        let mut shown = 0usize;
+        const CAP: usize = 400;
+        for r in repos.iter().filter(|r| filter.as_ref().is_none_or(|f| f == &r.name)) {
+            let hits: Vec<&RepoChart> = r.charts.iter().filter(|c| matches(c)).collect();
+            if let Some(err) = &r.error {
+                if filter.is_some() {
+                    charts = charts.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(px(8.))
+                            .child(sans(12.).text_color(t::fg2()).child(err.clone()))
+                            .child({
+                                let n = r.name.clone();
+                                ui::button("hc-err-upd", Some("refresh-cw"), format!("Update {}", r.name))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.update_repo(Some(n.clone()), cx)))
+                            }),
+                    );
+                }
+                continue;
+            }
+            if hits.is_empty() || shown >= CAP {
+                continue;
+            }
+            let mut grid = div().grid().grid_cols(3).gap(px(8.));
+            for c in hits.iter().take(CAP - shown) {
+                shown += 1;
+                let (repo, chart) = (r.clone(), (*c).clone());
+                grid = grid.child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("hc-{}-{}", r.name, c.name).into()))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .min_w_0()
+                        .p(px(12.))
+                        .rounded(px(8.4))
+                        .border_1()
+                        .border_color(t::border_strong())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t::white_a(0x0a)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(icon("package", 18., t::fg2()))
+                                .child(sans(13.).font_weight(FontWeight::SEMIBOLD).truncate().flex_1().child(c.name.clone()))
+                                .child(crate::ui::mono(11.).text_color(t::fg2()).flex_none().child(c.version.clone())),
+                        )
+                        .when(!c.app_version.is_empty(), |d| d.child(sans(11.).text_color(t::fg2()).child(format!("App {}", c.app_version))))
+                        .child(sans(11.).text_color(t::fg2()).line_height(px(16.)).max_h(px(32.)).overflow_hidden().child(c.description.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.pick_repo_chart(&repo, &chart, cx))),
+                );
+            }
+            charts = charts.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .when(filter.is_none(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(r.name.clone()))
+                                .child(sans(11.).text_color(t::faint()).child(hits.len().to_string())),
+                        )
+                    })
+                    .child(grid),
+            );
+        }
+        if shown == 0 && (filter.is_none() || repos.iter().any(|r| Some(&r.name) == filter.as_ref() && r.error.is_none())) {
+            charts = charts.child(note("No charts match your search."));
+        } else if shown >= CAP {
+            charts = charts.child(sans(11.).text_color(t::fg2()).child(format!("Showing the first {CAP}. Search or pick a repository to narrow it.")));
+        }
+        div().flex().items_start().gap(px(16.)).child(list).child(charts).into_any_element()
+    }
+
+    fn render_hub_results(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let note = |s: &'static str| sans(12.).text_color(t::fg2()).child(s).into_any_element();
         let results = match &self.browse {
             Browse::Loading => note("Loading charts…"),
@@ -748,18 +1193,7 @@ impl HelmTools {
                     .into_any_element()
             }
         };
-        div()
-            .id("helm-browse")
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .p(px(20.))
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .child(controls)
-            .child(results)
-            .into_any_element()
+        results
     }
 
     fn field(label: &'static str, e: &Entity<TextInput>, cx: &gpui::App) -> gpui::Div {
@@ -923,7 +1357,7 @@ impl HelmTools {
 pub fn tab_label(tab: Tab) -> (&'static str, &'static str) {
     match tab {
         Tab::Releases => ("list-checks", "Releases"),
-        Tab::Browse => ("package", "Browse charts"),
+        Tab::Browse => ("package", "Chart catalog"),
         Tab::Install => ("plus", "Install chart"),
     }
 }
