@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
 use futures::channel::mpsc::UnboundedSender;
@@ -99,6 +99,9 @@ struct Inner {
     /// an old context lands after the switch's `Update::Context`.
     epoch: Mutex<u64>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The context the live connection was opened for (None: in-cluster), so a
+    /// reconnect after sleep goes back to the same cluster.
+    context: Mutex<Option<String>>,
 }
 
 struct Conn {
@@ -166,13 +169,31 @@ impl Source {
     }
 
     fn connect(&self, context: Option<String>) {
-        let Some(tx) = self.inner.tx.get().cloned() else { return };
         let ctx = context.or_else(|| Kubeconfig::read().ok().and_then(|k| k.current_context));
+        self.open(ctx, true);
+    }
+
+    /// Rebuild the live connection to the same context: a new client (fresh
+    /// connection pool and auth) and every watch listed again. The store is kept;
+    /// each kind's new snapshot replaces what it had. Used after the machine
+    /// wakes from sleep, when the old connections are usually dead.
+    fn reconnect(&self) {
+        let ctx = self.inner.context.lock().unwrap().clone();
+        log::info!("reconnecting to {}", ctx.as_deref().unwrap_or("in-cluster"));
+        self.open(ctx, false);
+    }
+
+    /// Open a connection to `ctx`. `fresh` (a new context) clears the store.
+    fn open(&self, ctx: Option<String>, fresh: bool) {
+        let Some(tx) = self.inner.tx.get().cloned() else { return };
+        *self.inner.context.lock().unwrap() = ctx.clone();
         let context: Arc<str> = ctx.clone().unwrap_or_else(|| "in-cluster".into()).into();
         let epoch = {
             let mut e = self.inner.epoch.lock().unwrap();
             *e += 1;
-            let _ = tx.unbounded_send(Update::Context(context.to_string()));
+            if fresh {
+                let _ = tx.unbounded_send(Update::Context(context.to_string()));
+            }
             *e
         };
         *self.inner.conn.lock().unwrap() = None;
@@ -216,6 +237,7 @@ impl Source {
                 });
             }
             me.spawn(metrics_loop(client, feed));
+            me.spawn(wake_watch(me.clone()));
         });
     }
 
@@ -337,56 +359,105 @@ fn api_resource(k: &KindSpec) -> ApiResource {
     ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk(k.group, k.version, k.kind), k.plural())
 }
 
+/// Retry delays for a watch that failed: doubling from the first to the cap.
+const RETRY_MIN: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(30);
+/// A kind the cluster doesn't serve (or won't let us read) is checked again this often.
+const RETRY_MISSING: Duration = Duration::from_secs(60);
+
+/// Watch one kind for as long as its connection lasts. When the watch fails
+/// (a dropped connection, a laptop lid closed), it waits and starts over with
+/// a full list, so the kind gets a fresh snapshot and goes back to "live"
+/// rather than staying on the error.
 async fn watch_kind(client: Client, k: &'static KindSpec, feed: Feed) {
     let api: Api<DynamicObject> = Api::all_with(client, &api_resource(k));
     let cfg = watcher::Config::default().page_size(500);
-    let mut stream = watcher(api, cfg).default_backoff().boxed();
-    let mut buf: Vec<Obj> = Vec::new();
-    let mut live = false;
     let to_value = |o: DynamicObject| serde_json::to_value(o).unwrap_or(Value::Null);
+    let mut live = false;
+    let mut delay = RETRY_MIN;
     loop {
-        let msg = match stream.try_next().await {
-            Ok(Some(watcher::Event::Init)) => {
-                buf.clear();
-                continue;
-            }
-            Ok(Some(watcher::Event::InitApply(o))) => {
-                buf.push(Obj::parse(k.name, to_value(o)));
-                continue;
-            }
-            Ok(Some(watcher::Event::InitDone)) => {
-                if !live {
-                    live = true;
-                    if !feed.send(Update::Status(k.name, "live".into())) {
+        let mut stream = watcher(api.clone(), cfg.clone()).boxed();
+        let mut buf: Vec<Obj> = Vec::new();
+        let wait = loop {
+            let msg = match stream.try_next().await {
+                Ok(Some(watcher::Event::Init)) => {
+                    buf.clear();
+                    continue;
+                }
+                Ok(Some(watcher::Event::InitApply(o))) => {
+                    buf.push(Obj::parse(k.name, to_value(o)));
+                    continue;
+                }
+                Ok(Some(watcher::Event::InitDone)) => {
+                    delay = RETRY_MIN;
+                    if !live {
+                        live = true;
+                        if !feed.send(Update::Status(k.name, "live".into())) {
+                            return;
+                        }
+                    }
+                    Update::Snapshot(k.name, std::mem::take(&mut buf))
+                }
+                Ok(Some(watcher::Event::Apply(o))) => Update::Upsert(k.name, Obj::parse(k.name, to_value(o))),
+                Ok(Some(watcher::Event::Delete(o))) => Update::Delete(k.name, key_of(&to_value(o))),
+                Ok(None) => return,
+                Err(e) => {
+                    live = false;
+                    let (status, wait) = watch_failure(&e.to_string(), delay);
+                    if !feed.send(Update::Status(k.name, status)) {
                         return;
                     }
+                    break wait;
                 }
-                Update::Snapshot(k.name, std::mem::take(&mut buf))
-            }
-            Ok(Some(watcher::Event::Apply(o))) => {
-                Update::Upsert(k.name, Obj::parse(k.name, to_value(o)))
-            }
-            Ok(Some(watcher::Event::Delete(o))) => {
-                Update::Delete(k.name, key_of(&to_value(o)))
-            }
-            Ok(None) => return,
-            Err(e) => {
-                live = false;
-                let msg = e.to_string();
-                let s = if msg.contains("404") || msg.contains("NotFound") || msg.contains("not found") {
-                    "not installed".to_string()
-                } else if msg.contains("403") || msg.contains("orbidden") {
-                    "forbidden".to_string()
-                } else {
-                    msg
-                };
-                Update::Status(k.name, s)
+            };
+            if !feed.send(msg) {
+                return;
             }
         };
-        if !feed.send(msg) {
+        tokio::time::sleep(wait).await;
+        delay = (delay * 2).min(RETRY_MAX);
+    }
+}
+
+/// What a failed watch shows as its status, and how long to wait before trying again.
+fn watch_failure(msg: &str, delay: Duration) -> (String, Duration) {
+    if msg.contains("404") || msg.contains("NotFound") || msg.contains("not found") {
+        ("not installed".into(), RETRY_MISSING)
+    } else if msg.contains("403") || msg.contains("orbidden") {
+        ("forbidden".into(), RETRY_MISSING)
+    } else {
+        (format!("reconnecting: {msg}"), delay)
+    }
+}
+
+/// How often the sleep detector looks at the wall clock.
+const WAKE_TICK: Duration = Duration::from_secs(5);
+/// A wall-clock jump past this between two ticks means the machine slept.
+const WAKE_GAP: Duration = Duration::from_secs(60);
+
+/// Reconnect when the machine wakes from sleep. The app's timers stop while the
+/// machine sleeps but the wall clock keeps going, so a tick that finds the wall
+/// clock far ahead means it slept. Its connections are usually dead by then (a
+/// half-open socket can hang a watch for minutes), so start new ones right away.
+async fn wake_watch(source: Source) {
+    let mut tick = tokio::time::interval(WAKE_TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last = SystemTime::now();
+    loop {
+        tick.tick().await;
+        let now = SystemTime::now();
+        let slept = slept(last, now);
+        last = now;
+        if slept {
+            source.reconnect();
             return;
         }
     }
+}
+
+/// Whether the wall clock moved from `last` to `now` by far more than one tick.
+fn slept(last: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(last).is_ok_and(|gap| gap > WAKE_TICK + WAKE_GAP)
 }
 
 /// A Kubernetes CPU quantity in millicores.
@@ -1077,6 +1148,26 @@ mod tests {
     use super::*;
     use crate::model::Health;
     use crate::store::Store;
+
+    #[test]
+    fn a_dropped_watch_retries_with_backoff_and_missing_kinds_wait_longer() {
+        let d = Duration::from_secs(4);
+        let (s, w) = watch_failure("watch stream failed: Error reading events stream: ServiceError: error reading a body from connection", d);
+        assert!(s.starts_with("reconnecting: watch stream failed"));
+        assert_eq!(w, d);
+        assert_eq!(watch_failure("ApiError: the server could not find the requested resource: NotFound (404)", d), ("not installed".into(), RETRY_MISSING));
+        assert_eq!(watch_failure("ApiError: pods is forbidden (403)", d), ("forbidden".into(), RETRY_MISSING));
+    }
+
+    #[test]
+    fn only_a_big_wall_clock_jump_counts_as_sleep() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(!slept(t, t + WAKE_TICK));
+        assert!(!slept(t, t + Duration::from_secs(30)));
+        assert!(slept(t, t + Duration::from_secs(600)));
+        // A clock set back is not sleep.
+        assert!(!slept(t, t - Duration::from_secs(600)));
+    }
 
     const POD: &str = r#"{
         "apiVersion": "v1", "kind": "Pod",
