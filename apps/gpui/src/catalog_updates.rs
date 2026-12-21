@@ -476,6 +476,12 @@ pub fn chart_index_versions(index: &str, chart: &str) -> Option<Vec<String>> {
     Some(entries[chart].as_vec().map(|l| l.iter().filter_map(|e| e["version"].as_str().filter(|v| !v.is_empty()).map(str::to_string)).collect()).unwrap_or_default())
 }
 
+/// Every version of `chart` its repo's index.yaml lists.
+pub fn repo_chart_versions(repo_url: &str, chart: &str) -> Result<Vec<String>, String> {
+    let index = http(&format!("{}/index.yaml", repo_url.trim_end_matches('/')), &[], false).ok().filter(|r| (200..300).contains(&r.status));
+    index.and_then(|r| chart_index_versions(&r.body, chart)).ok_or_else(|| format!("could not read the chart index at {repo_url}"))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct HelmVia {
     pub release: String,
@@ -508,8 +514,7 @@ pub fn check_chart(h: &HelmVia, context: &str) -> UpdateResult {
     if name != h.chart {
         return unknown(Some(version.into()), format!("release {label} runs chart {name}, not {}", h.chart));
     }
-    let index = http(&format!("{}/index.yaml", h.repo_url.trim_end_matches('/')), &[], false).ok().filter(|r| (200..300).contains(&r.status));
-    let Some(versions) = index.and_then(|r| chart_index_versions(&r.body, &h.chart)) else {
+    let Ok(versions) = repo_chart_versions(&h.repo_url, &h.chart) else {
         return unknown(Some(version.into()), format!("could not read the chart index at {}", h.repo_url));
     };
     let mut r = match status_from_tags(version, &versions) {
