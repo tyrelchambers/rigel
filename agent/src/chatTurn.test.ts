@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { chatSystemPrompt, chatHookSettings } from "./chatTurn.js";
+import { chatSystemPrompt, chatHookSettings, progressRelay } from "./chatTurn.js";
 
 describe("chatTurn config", () => {
   test("hook settings register a PreToolUse Bash matcher", () => {
@@ -17,5 +17,27 @@ describe("chatTurn config", () => {
     const p = chatSystemPrompt();
     expect(p).toContain("the exact JSON shown for that item, unchanged");
     expect(p).not.toMatch(/shown kubectl args as kind:"command"/);
+  });
+});
+
+describe("progressRelay", () => {
+  test("drops blanks, repeats and action fences, and stops at the cap", () => {
+    const sent: string[] = [];
+    const relay = progressRelay((t) => sent.push(t), 3);
+    relay("Checking the api pods.");
+    relay("Checking the api pods.");
+    relay("   ");
+    relay('Deleting it.\n```action\n{"kind":"command","label":"x","args":["delete","pod","a"]}\n```');
+    relay("Third.");
+    relay("Fourth.");
+    expect(sent).toEqual(["Checking the api pods.", "Deleting it.", "Third."]);
+  });
+});
+
+describe("chat prompt", () => {
+  test("names the network tools and asks for a first line before long work", () => {
+    const p = chatSystemPrompt();
+    expect(p).toMatch(/curl, dig, nslookup and openssl/);
+    expect(p).toMatch(/first say in one short line what you're checking/);
   });
 });

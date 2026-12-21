@@ -3,7 +3,7 @@ import { claudeBridge } from "./providers/claude.js";
 import { codexBridge } from "./providers/codex.js";
 import { geminiBridge } from "./providers/gemini.js";
 import { opencodeBridge } from "./providers/opencode.js";
-import { errorResult, type ProviderBridge, type ProviderId, type ProviderResult, type Role } from "./providers/types.js";
+import { errorResult, type ProviderBridge, type ProviderId, type ProviderResult, type Role, type RoleSelection } from "./providers/types.js";
 
 /** The provider bridges, by id. */
 const BRIDGES: Record<ProviderId, ProviderBridge> = {
@@ -32,6 +32,16 @@ export interface RunModelOptions {
   timeoutMs?: number;
   /** Inline --settings JSON for the Claude bridge (PreToolUse permission hook). */
   settingsJson?: string;
+  /** Receives text the model writes before its final answer (Claude only). */
+  onInterimText?: (text: string) => void;
+}
+
+/** The {provider, model, effort} a role runs on. Chat takes the supervisor's
+ *  selection when that provider has a credential, else the worker's. */
+function selectionFor(role: Role, config: RuntimeConfig): RoleSelection {
+  if (role === "worker") return config.worker;
+  if (role === "chat" && !BRIDGES[config.supervisor.provider]?.authEnv()) return config.worker;
+  return config.supervisor;
 }
 
 /**
@@ -44,7 +54,7 @@ export interface RunModelOptions {
  * output is schema-validated by the CLI, so it passes straight through.
  */
 export async function runModel(opts: RunModelOptions): Promise<ProviderResult> {
-  const selection = opts.role === "worker" ? opts.config.worker : opts.config.supervisor;
+  const selection = selectionFor(opts.role, opts.config);
   const bridge = BRIDGES[selection.provider];
   if (!bridge) return errorResult(`Unknown provider "${selection.provider}" for the ${opts.role} role.`);
 
@@ -65,6 +75,7 @@ export async function runModel(opts: RunModelOptions): Promise<ProviderResult> {
     signal: opts.signal,
     timeoutMs: opts.timeoutMs,
     settingsJson: opts.settingsJson,
+    onInterimText: opts.onInterimText,
   };
 
   const first = await bridge.run(base);

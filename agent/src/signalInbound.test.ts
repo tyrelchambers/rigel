@@ -122,7 +122,7 @@ describe("handleInbound", () => {
     const raw = [{ envelope: { sourceNumber: "+15550101234", dataMessage: { timestamp: 1, message: "why down?" } } }];
     const h = fakeHandlers({ receive: vi.fn(async () => raw) });
     await handleInbound(CTX, h, new SeenTimestamps());
-    expect(h.respond).toHaveBeenCalledWith("why down?", "+15550101234", 1, undefined);
+    expect(h.respond).toHaveBeenCalledWith("why down?", "+15550101234", 1, undefined, expect.any(Function));
     expect(h.replies).toEqual([{ to: "+15550101234", text: "HANDLED: why down?" }]);
   });
 
@@ -138,7 +138,7 @@ describe("handleInbound", () => {
     const raw = [{ envelope: { sourceNumber: "+15550101234", dataMessage: { timestamp: 3, message: "Yes let's fix it" } } }];
     const h = fakeHandlers({ receive: vi.fn(async () => raw) });
     await handleInbound(CTX, h, new SeenTimestamps());
-    expect(h.respond).toHaveBeenCalledWith("Yes let's fix it", "+15550101234", 3, undefined);
+    expect(h.respond).toHaveBeenCalledWith("Yes let's fix it", "+15550101234", 3, undefined, expect.any(Function));
     expect(h.replies.map((r) => r.text)).toEqual(["HANDLED: Yes let's fix it"]);
   });
 
@@ -196,5 +196,65 @@ describe("respondSafely", () => {
   test("turns a handler throw into an error reply string", async () => {
     const boom: MessageHandler = { respond: async () => { throw new Error("down"); } };
     expect(await respondSafely(boom, "why?", "+1", 0)).toContain("down");
+  });
+});
+
+describe("handleInbound — handing off, progress and typing", () => {
+  const raw = (ts: number, message: string) => ({ envelope: { sourceNumber: "+15550101234", dataMessage: { timestamp: ts, message } } });
+
+  test("with spawn the poll returns before the reply, keyed by the normalized sender", async () => {
+    const tasks: Array<{ key: string; task: () => Promise<void> }> = [];
+    const h = fakeHandlers({
+      receive: vi.fn(async () => [raw(1, "why down?")]),
+      spawn: (key, task) => { tasks.push({ key, task }); },
+    });
+    await handleInbound({ ...CTX, allow: ["+1 (555) 010-1234"] }, h, new SeenTimestamps());
+    expect(h.respond).not.toHaveBeenCalled();
+    expect(tasks.map((t) => t.key)).toEqual(["+15550101234"]);
+    await tasks[0]!.task();
+    expect(h.replies).toEqual([{ to: "+15550101234", text: "HANDLED: why down?" }]);
+  });
+
+  test("progress lines arrive before the answer, with typing up for the whole turn", async () => {
+    const order: string[] = [];
+    const h = fakeHandlers({
+      receive: vi.fn(async () => [raw(1, "fix api")]),
+      reply: vi.fn(async (_to: string, text: string) => { order.push(`say:${text}`); }),
+      setTyping: vi.fn(async (_to: string, on: boolean) => { order.push(`typing:${on}`); }),
+      respond: vi.fn(async (_t: string, _s: string, _ts: number, _k?: string, onProgress?: (t: string) => void) => {
+        onProgress?.("Checking the api pods.");
+        onProgress?.("Found it: bad image tag.");
+        return "Rolled back api.";
+      }),
+    });
+    await handleInbound(CTX, h, new SeenTimestamps());
+    expect(order).toEqual(["typing:true", "say:Checking the api pods.", "say:Found it: bad image tag.", "say:Rolled back api.", "typing:false"]);
+  });
+
+  test("a failing typing indicator or progress send never loses the answer", async () => {
+    const said: string[] = [];
+    const h = fakeHandlers({
+      receive: vi.fn(async () => [raw(1, "hi")]),
+      setTyping: vi.fn(async () => { throw new Error("no typing"); }),
+      reply: vi.fn(async (_to: string, text: string) => {
+        if (text === "progress") throw new Error("send failed");
+        said.push(text);
+      }),
+      respond: vi.fn(async (_t: string, _s: string, _ts: number, _k?: string, onProgress?: (t: string) => void) => {
+        onProgress?.("progress");
+        return "answer";
+      }),
+    });
+    await handleInbound(CTX, h, new SeenTimestamps());
+    expect(said).toEqual(["answer"]);
+  });
+
+  test("/reset clears the thread without running a turn", async () => {
+    const resetThread = vi.fn(async () => {});
+    const h = fakeHandlers({ receive: vi.fn(async () => [raw(1, "/reset")]), resetThread });
+    await handleInbound(CTX, h, new SeenTimestamps());
+    expect(resetThread).toHaveBeenCalledWith("+15550101234");
+    expect(h.respond).not.toHaveBeenCalled();
+    expect(h.replies[0]!.text).toMatch(/fresh thread/);
   });
 });

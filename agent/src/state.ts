@@ -3,6 +3,7 @@ import type { ActionLevel } from "@rigel/k8s/src/actionLevels.js";
 import { kubectl, type KubectlResult } from "./kubectl.js";
 import type { SuggestedAction } from "./action.js";
 import { emptyAlertState, type AlertState } from "./alerts.js";
+import type { ThreadTurn } from "./threadHistory.js";
 
 /**
  * The agent's externally-visible state, persisted to the `assistant-state`
@@ -187,6 +188,9 @@ export interface AssistantState {
    *  alongside `matrixSince` on every inbound poll that advances the cursor.
    *  Absent until the first Matrix conversation. */
   threadSessions?: Record<string, string>;
+  /** The last few exchanges of each chat thread, so a thread whose CLI session
+   *  was lost (pod restart, idle expiry) picks up where it left off. */
+  threadHistory?: Record<string, ThreadTurn[]>;
   /** Fingerprints the agent auto-silenced after an "acceptable" triage, so the
    *  same benign incident doesn't re-fire. Agent-owned and persisted here (the
    *  human `silenced` set lives separately in assistant-config); the loop unions

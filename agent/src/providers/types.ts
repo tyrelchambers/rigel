@@ -6,7 +6,9 @@ export type { CommandVerdict };
 export type ProviderId = "claude" | "codex" | "gemini" | "opencode";
 
 /** Which role we are running the model for. */
-export type Role = "worker" | "supervisor";
+/** `chat` is a conversation with the operator: it runs on the supervisor's
+ *  (stronger) selection, falling back to the worker's when that has no key. */
+export type Role = "worker" | "supervisor" | "chat";
 
 /** Per-role selection, parsed from the assistant-config ConfigMap. */
 export interface RoleSelection {
@@ -61,6 +63,8 @@ export interface RunModelInput {
   timeoutMs?: number;
   /** Inline --settings JSON (Claude only; others ignore). */
   settingsJson?: string;
+  /** Receives text the model writes before its final answer (Claude only). */
+  onInterimText?: (text: string) => void;
 }
 
 /**

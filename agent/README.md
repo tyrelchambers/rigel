@@ -36,7 +36,7 @@ other sender is dropped silently.
 ```
 inbound msg → authorize (allowlist) → de-dupe → route:
    free text   → agentic turn (claude -p, real kubectl/helm Bash tool),
-                 threaded per sender, auto-resetting after 1h idle → reply
+                 threaded per sender, progress lines as it works → reply
    "status"    → health / spend / queue summary
    "queue"     → list fixes awaiting approval/confirmation
    "approve N" / "yes" → run queued item #N (defaults to the newest) through
@@ -86,9 +86,24 @@ change how the assistant behaves; it's a request, not an enforcement boundary
 (RBAC is the enforcement boundary).
 
 Design notes:
-- Replies thread per sender via the CLI's own session (`--resume`); the thread
-  is in-memory and auto-resets after an hour of silence, so context stays
-  scoped to a burst of related questions and a pod restart is a clean slate.
+- Chat runs on its own loop beside the incident loop (`pollInbound`, every 2s):
+  a message is picked up within seconds whatever the loop is doing, one thread's
+  turns run in order and different threads side by side. While a turn runs the
+  typing indicator stays up and anything the model writes before its answer is
+  sent as it appears (`claude --output-format stream-json`), so a long
+  investigation is never silent. A turn may run up to 15 minutes.
+- Chat uses the supervisor's (stronger) model selection, falling back to the
+  worker's when that provider has no credential.
+- Replies thread via the CLI's own session (`--resume`): per sender on Signal
+  (idle reset after a day), per room on Matrix. The last few exchanges of each
+  thread are also kept in the state ConfigMap (`threadHistory`), and a fresh
+  session is primed with them, so a pod restart or an idle reset does not lose
+  the conversation. `/reset` starts a clean thread.
+- A confirmed change may carry several ```action blocks; they run in order and
+  stop at the first failure.
+- The image carries `helm`, `curl`, `dig`/`nslookup` and `openssl` beside
+  `kubectl`, so the assistant can inspect releases and test endpoints, DNS and
+  certificates from inside the cluster.
 - Chat spends against the same monthly cap; at the cap, inbound replies say so
   instead of investigating.
 - The pure routing/parsing/auth/chunking logic lives in `signalInbound.ts` /

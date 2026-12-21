@@ -41,7 +41,7 @@ import { runWorker } from "./worker.js";
 import { runSupervisor } from "./supervisor.js";
 import { sendToChannel, receiveSignal, deliver } from "./notify.js";
 import { runModel } from "./runModel.js";
-import { tick, createLoopState, queue } from "./index.js";
+import { tick, pollInbound, createLoopState, queue, type LoopState } from "./index.js";
 import { CircuitBreaker } from "./guardrails.js";
 
 const res = (stdout: string, code = 0): KubectlResult => ({ stdout, stderr: code === 0 ? "" : "err", code });
@@ -157,6 +157,8 @@ function wireCluster(opts: {
   vi.mocked(kubectl).mockImplementation(async (args: string[], stdin?: string) => {
     const cm = args[0] === "get" && args[1] === "configmap" ? args[2] : null;
     if (cm === "assistant-state") {
+      // Chat tests read back what the chat path just wrote, as a real cluster would.
+      if (liveState && captured) return res(JSON.stringify({ data: { "state.json": JSON.stringify(captured) } }));
       return opts.stateSeed
         ? res(JSON.stringify({ data: { "state.json": JSON.stringify(opts.stateSeed) } }))
         : res("{}"); // empty → fresh state
@@ -225,9 +227,13 @@ function workerOut(over: Partial<{ actions: unknown[]; analysis: string; verdict
   } as never;
 }
 
+/** When set, a state read returns the last state written instead of the seed. */
+let liveState = false;
+
 beforeEach(() => {
   // Each test is a fresh agent: no memory of an earlier test's write.
   resetStateWriteCache();
+  liveState = false;
   vi.mocked(runWorker).mockResolvedValue(workerOut());
   // An actionable, dispatchable openFixPR now clears the fix-quality supervisor
   // before dispatch — default it to approve; reject/escalate tests override.
@@ -1057,24 +1063,33 @@ describe("tick() — circuit breaker on fix PRs", () => {
   });
 });
 
+/** One inbound chat poll run to completion: the reply sent and the chat state
+ *  written. Chat no longer rides on tick(), so no tick runs here. */
+async function chatTick(cfg: Config, cb: CircuitBreaker, loop: LoopState): Promise<void> {
+  liveState = true;
+  await pollInbound(cfg, cb, loop);
+  await loop.threads.idle();
+  await loop.stateLock.run(async () => {});
+}
+
 const CHAT_CONFIG = { enabled: "true", confirmPolls: "1", mode: "auto", signalApiUrl: "http://sig", signalNumber: "+15550001111", signalRecipients: "+15550002222" };
 const UNCORDON = { label: "Uncordon k3s-slave", kind: "uncordon", node: "k3s-slave" };
 const QUEUED_UNCORDON = { at: "2026-10-11T00:00:00.000Z", fingerprint: "cordonedNode||k3s-slave|ReadyAgain", incident: "k3s-slave: ReadyAgain", suggestion: UNCORDON.label, reason: "set to Ask me in Action levels", action: UNCORDON };
 
-/** Drive one chat message through tick(): the operator texts, and the chat
+/** Drive one chat message through chatTick(): the operator texts, and the chat
  *  model replies with an action block for `action`. */
 function chatSays(action: Record<string, unknown>): void {
   vi.mocked(receiveSignal).mockResolvedValue([{ envelope: { sourceNumber: "+15550002222", dataMessage: { message: "yes, do it", timestamp: 42 } } }] as never);
   vi.mocked(runModel).mockResolvedValue({ isError: false, text: "On it.\n```action\n" + JSON.stringify(action) + "\n```", sessionId: "s1", costUsd: 0 } as never);
 }
 
-describe("tick() — chat approvals", () => {
+describe("pollInbound() — chat approvals", () => {
   test("approving a queued uncordon is recorded at the Uncordon level and keyed on the node", async () => {
     const cb = newCb();
     const record = vi.spyOn(cb, "record");
     chatSays(UNCORDON);
     const { captured } = wireCluster({ configData: { ...CHAT_CONFIG, actionLevels: JSON.stringify({ uncordon: "ask" }) }, pods: [], stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_UNCORDON], report: "" } });
-    await tick(makeConfig(), cb, createLoopState());
+    await chatTick(makeConfig(), cb, createLoopState());
     expect(mutated("uncordon")).toBe(true);
     expect(captured()!.audit[0]).toMatchObject({ actor: "chat", tier: "ask", verdict: "approved", outcome: "success", fingerprint: QUEUED_UNCORDON.fingerprint });
     expect(record).toHaveBeenCalledWith(QUEUED_UNCORDON.fingerprint, "node/k3s-slave", expect.any(Number));
@@ -1084,7 +1099,7 @@ describe("tick() — chat approvals", () => {
   test("a typed uncordon approval copied from the chat context runs both commands and drops the item", async () => {
     chatSays(UNCORDON);
     const { captured } = wireCluster({ configData: CHAT_CONFIG, pods: [], stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_UNCORDON], report: "" } });
-    await tick(makeConfig(), newCb(), createLoopState());
+    await chatTick(makeConfig(), newCb(), createLoopState());
     expect(vi.mocked(runModel).mock.calls.some((c) => c[0].prompt.includes(`to approve, emit: ${JSON.stringify(UNCORDON)}`))).toBe(true);
     const calls = vi.mocked(kubectl).mock.calls.map((c) => c[0]);
     expect(calls).toContainEqual(["uncordon", "k3s-slave"]);
@@ -1097,7 +1112,7 @@ describe("tick() — chat approvals", () => {
     const queued = { at: "2026-10-11T00:00:00.000Z", fingerprint: CRASH_FP, incident: "default/memos-7d9f-abc: CrashLoopBackOff", suggestion: RESTART.label, reason: "set to Ask me in Action levels", action: RESTART };
     chatSays(RESTART);
     const { captured } = wireCluster({ configData: CHAT_CONFIG, pods: [], stateSeed: { updatedAt: "", audit: [], queue: [queued], report: "" } });
-    await tick(makeConfig(), newCb(), createLoopState());
+    await chatTick(makeConfig(), newCb(), createLoopState());
     expect(vi.mocked(kubectl).mock.calls.map((c) => c[0])).toContainEqual(["rollout", "restart", "deployment/memos", "-n", "default"]);
     expect(captured()!.audit[0]).toMatchObject({ actor: "chat", verdict: "approved", outcome: "success", fingerprint: CRASH_FP });
     expect(captured()!.queue).toHaveLength(0);
@@ -1109,7 +1124,7 @@ describe("tick() — chat approvals", () => {
     const queued = { at: "2026-10-11T00:00:00.000Z", fingerprint: CRASH_FP, incident: "default/memos-7d9f-abc: CrashLoopBackOff", suggestion: RESTART.label, reason: "set to Ask me in Action levels", action: RESTART };
     chatSays({ kind: "command", label: "Restart memos", args: ["rollout", "restart", "deployment/memos", "-n", "default"] });
     const { captured } = wireCluster({ configData: { ...CHAT_CONFIG, actionLevels: JSON.stringify({ restart: "review" }) }, pods: [], stateSeed: { updatedAt: "", audit: [], queue: [queued], report: "" } });
-    await tick(makeConfig(), cb, createLoopState());
+    await chatTick(makeConfig(), cb, createLoopState());
     expect(captured()!.audit[0]).toMatchObject({ actor: "chat", tier: "review", outcome: "success", fingerprint: CRASH_FP });
     expect(record).toHaveBeenCalledWith(CRASH_FP, "default/memos", expect.any(Number));
   });
@@ -1119,7 +1134,7 @@ describe("tick() — chat approvals", () => {
     for (let i = 0; i < 3; i++) cb.record("earlier", "node/k3s-slave", Date.now());
     chatSays(UNCORDON);
     wireCluster({ configData: CHAT_CONFIG, pods: [], stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_UNCORDON], report: "" } });
-    await tick(makeConfig(), cb, createLoopState());
+    await chatTick(makeConfig(), cb, createLoopState());
     expect(mutated("uncordon")).toBe(true);
   });
 
@@ -1128,8 +1143,53 @@ describe("tick() — chat approvals", () => {
     for (let i = 0; i < 3; i++) cb.record("earlier", "node/k3s-slave", Date.now());
     chatSays(UNCORDON);
     wireCluster({ configData: CHAT_CONFIG, pods: [] });
-    await tick(makeConfig(), cb, createLoopState());
+    await chatTick(makeConfig(), cb, createLoopState());
     expect(mutated("uncordon")).toBe(false);
+  });
+});
+
+describe("pollInbound() — threads", () => {
+  const texts = (text: string, ts: number): void => {
+    vi.mocked(receiveSignal).mockResolvedValue([{ envelope: { sourceNumber: "+15550002222", dataMessage: { message: text, timestamp: ts } } }] as never);
+  };
+
+  test("a thread survives a restart: the transcript is saved and primes the next fresh session", async () => {
+    vi.mocked(runModel).mockResolvedValue({ isError: false, text: "api was OOMKilled; I raised its limit.", sessionId: "s1", costUsd: 0 } as never);
+    texts("why is api down?", 1);
+    const first = wireCluster({ configData: CHAT_CONFIG, pods: [] });
+    await chatTick(makeConfig(), newCb(), createLoopState());
+    const saved = first.captured()!;
+    expect(saved.threadHistory!["signal:+15550002222"]![0]).toMatchObject({ q: "why is api down?", a: "api was OOMKilled; I raised its limit." });
+    expect(vi.mocked(runModel).mock.calls[0]![0]).toMatchObject({ role: "chat", prompt: "why is api down?" });
+
+    // A new pod: no in-memory session, only what the state ConfigMap holds.
+    vi.mocked(runModel).mockClear();
+    texts("is it still healthy?", 2);
+    wireCluster({ configData: CHAT_CONFIG, pods: [], stateSeed: saved as never });
+    await chatTick(makeConfig(), newCb(), createLoopState());
+    const call = vi.mocked(runModel).mock.calls[0]![0];
+    expect(call.resumeSessionId).toBeUndefined();
+    expect(call.prompt).toContain("Operator: why is api down?");
+    expect(call.prompt).toContain("You: api was OOMKilled; I raised its limit.");
+    expect(call.prompt.endsWith("is it still healthy?")).toBe(true);
+  });
+
+  test("a follow-up in the same pod resumes the session without repeating the transcript", async () => {
+    vi.mocked(runModel).mockResolvedValue({ isError: false, text: "Looks fine.", sessionId: "s1", costUsd: 0 } as never);
+    wireCluster({ configData: CHAT_CONFIG, pods: [] });
+    const loop = createLoopState();
+    texts("how is the cluster?", 1);
+    await chatTick(makeConfig(), newCb(), loop);
+    texts("and the database?", 2);
+    await chatTick(makeConfig(), newCb(), loop);
+    expect(vi.mocked(runModel).mock.calls[1]![0]).toMatchObject({ resumeSessionId: "s1", prompt: "and the database?" });
+  });
+
+  test("the kill-switch pauses chat", async () => {
+    texts("hello", 1);
+    wireCluster({ configData: { ...CHAT_CONFIG, enabled: "false" }, pods: [] });
+    await chatTick(makeConfig(), newCb(), createLoopState());
+    expect(vi.mocked(receiveSignal)).not.toHaveBeenCalled();
   });
 });
 
@@ -1169,7 +1229,7 @@ describe("tick() — approving a queued fix PR", () => {
       configData: { ...budgetConfig("5"), ...CHAT_CONFIG, actionLevels: JSON.stringify({ openFixPR: "ask" }) },
       deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" },
     });
-    await tick(makeConfig(), newCb(), handledLoop());
+    await chatTick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(true);
     expect(captured()!.audit[0]).toMatchObject({ outcome: "queued", verdict: "approved", actor: "chat" });
     const { notifySignal } = await import("./notify.js");
@@ -1183,7 +1243,7 @@ describe("tick() — approving a queued fix PR", () => {
       configData: { ...budgetConfig("5"), ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON,
       stateSeed: { updatedAt: "", audit: [], queue: [{ ...QUEUED_FIX, reason: "fix PR pending the fix-runner", pending: true }], report: "" },
     });
-    await tick(makeConfig(), newCb(), handledLoop());
+    await chatTick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(false);
   });
 
@@ -1191,7 +1251,7 @@ describe("tick() — approving a queued fix PR", () => {
     const { label, source, filePath } = OPEN_FIX_PR;
     chatSays({ kind: "openFixPR", label, source, filePath });
     wireCluster({ configData: { ...budgetConfig("5"), ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON });
-    await tick(makeConfig(), newCb(), handledLoop());
+    await chatTick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(false);
   });
 });

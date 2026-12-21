@@ -13,8 +13,10 @@ import { resolveAutofixEligibility, type AutofixEligibility } from "./autofixEli
 import { dispatchRepoFix } from "./repoFixDispatch.js";
 import { reconcileFixJobs, type FixReconcileDeps } from "./reconcileFixJobs.js";
 import { FIX_LABEL, FIX_LABEL_VALUE } from "./fixJob.js";
-import { notifySignal, receiveSignal, notifyMatrix, receiveMatrix, markMatrixRead, setMatrixTyping, joinMatrixRoom, deliver } from "./notify.js";
+import { notifySignal, setSignalTyping, receiveSignal, notifyMatrix, receiveMatrix, markMatrixRead, setMatrixTyping, joinMatrixRoom, deliver } from "./notify.js";
 import { SessionStore, ONE_HOUR_MS } from "./sessionStore.js";
+import { Mutex, ThreadQueue } from "./threadQueue.js";
+import { ThreadHistory } from "./threadHistory.js";
 import {
   handleInbound,
   SeenTimestamps,
@@ -251,11 +253,23 @@ export interface LoopState {
   seenMatrix: SeenEventIds;
   /** Persisted /sync cursor — undefined until the first Matrix inbound poll. */
   matrixSince?: string;
-  /** Per-sender claude diagnosis threads (1-hour idle reset, in-memory). */
+  /** Per-sender Signal claude threads (a day's idle reset, in-memory). */
   sessions: SessionStore;
   /** Per-room Matrix claude threads (durable: no idle reset, persisted to the
    *  state ConfigMap and hydrated on the first inbound poll). */
   roomSessions: SessionStore;
+  /** The last few exchanges per chat thread, persisted so a thread survives its
+   *  CLI session being lost to a pod restart or an idle reset. */
+  history: ThreadHistory;
+  /** Whether `history`, `roomSessions` and the Matrix cursor were read back. */
+  chatHydrated: boolean;
+  /** Chat turns in flight: one thread's turns in order, threads side by side. */
+  threads: ThreadQueue;
+  /** Serializes read-modify-write of the state ConfigMap between the incident
+   *  tick and the chat path, which run concurrently. */
+  stateLock: Mutex;
+  /** The runtime config the chat path last read, and when. */
+  chatConfig?: { rc: RuntimeConfig; at: number };
 }
 
 export async function tick(
@@ -902,26 +916,71 @@ export async function tick(
     // GC reconciled fix resources AFTER the durable state write (idempotent deletes).
     for (const name of fixGc) await gcFixResources(cfg, name);
 
-    // Signal: answer any inbound diagnosis questions / approval commands whenever
-    // the channel is configured — no separate opt-in. Never throws — failures stay
-    // out of the loop.
-    if (rc.signalApiUrl && rc.signalNumber) {
-      try {
-        await handleSignalInbound(cfg, rc, cb, loop);
-      } catch (e) {
-        log(`signal inbound error: ${String(e)}`);
-      }
-    }
+  }
+}
 
-    // Matrix: independent of Signal — runs whenever configured, never blocks it.
-    if (rc.matrix.homeserverUrl && rc.matrix.accessToken) {
-      try {
-        await handleMatrixInboundIO(cfg, rc, cb, loop);
-      } catch (e) {
-        log(`matrix inbound error: ${String(e)}`);
-      }
+// Chat polls every couple of seconds, so a standing misconfiguration is logged once.
+let warnedNoSignalSenders = false;
+let warnedNoMatrixSenders = false;
+
+/** How often inbound chat is polled, and how long the chat path trusts a
+ *  runtime-config read before fetching it again. */
+export const INBOUND_POLL_MS = 2_000;
+const CHAT_CONFIG_TTL_MS = 15_000;
+
+/**
+ * One inbound chat poll, independent of the incident tick so a message is picked
+ * up within a couple of seconds whatever the loop is busy with. Each message is
+ * handed to its thread's queue and this returns without waiting for the reply.
+ * The kill-switch pauses chat too. Never throws.
+ */
+export async function pollInbound(cfg: Config, cb: CircuitBreaker, loop: LoopState): Promise<void> {
+  const now = Date.now();
+  try {
+    if (!loop.chatConfig || now - loop.chatConfig.at >= CHAT_CONFIG_TTL_MS) {
+      loop.chatConfig = { rc: await readRuntimeConfig(cfg), at: now };
+    }
+  } catch (e) {
+    log(`inbound: config read failed: ${String(e)}`);
+    return;
+  }
+  const rc = loop.chatConfig.rc;
+  if (!rc.enabled) return;
+  const signalOn = !!(rc.signalApiUrl && rc.signalNumber);
+  const matrixOn = !!(rc.matrix.homeserverUrl && rc.matrix.accessToken);
+  if (!signalOn && !matrixOn) return;
+
+  if (!loop.chatHydrated) {
+    try {
+      const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+      loop.matrixSince = s.matrixSince;
+      loop.roomSessions.load(s.threadSessions, now);
+      loop.history.load(s.threadHistory);
+      loop.chatHydrated = true;
+    } catch (e) {
+      log(`inbound: state read failed: ${String(e)}`);
+      return;
     }
   }
+
+  // Signal and Matrix are independent: neither blocks nor fails the other.
+  await Promise.all([
+    signalOn ? handleSignalInbound(cfg, rc, cb, loop).catch((e) => log(`signal inbound error: ${String(e)}`)) : undefined,
+    matrixOn ? handleMatrixInboundIO(cfg, rc, cb, loop).catch((e) => log(`matrix inbound error: ${String(e)}`)) : undefined,
+  ]);
+}
+
+/** Save the chat threads (session pointers, transcripts, Matrix cursor) to the
+ *  state ConfigMap. Queued behind the tick's own write; never awaited by a poll. */
+function persistChat(cfg: Config, loop: LoopState): void {
+  void loop.stateLock
+    .run(async () => {
+      const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+      await writeState(cfg.stateConfigMap, cfg.stateNamespace, {
+        ...s, matrixSince: loop.matrixSince, threadSessions: loop.roomSessions.snapshot(), threadHistory: loop.history.snapshot(),
+      });
+    })
+    .catch((e) => log(`chat state write failed: ${String(e)}`));
 }
 
 /** The transport-agnostic command handlers (help/status/queue/approve/diagnose),
@@ -933,26 +992,38 @@ function buildMessageHandler(
   cb: CircuitBreaker,
   loop: LoopState,
   sessions: SessionStore,
+  historyKey: (thread: string) => string,
 ): MessageHandler {
   return {
-    respond: async (message, source, timestamp, threadKey) => {
+    spawn: (key, task) => loop.threads.run(historyKey(key), task),
+    respond: async (message, source, timestamp, threadKey, onProgress) => {
       // Show the agent the fixes the autonomous loop has queued for approval, so
       // "yes, do the flagged fix" can run a loop-surfaced item — not just what
       // the agent proposes itself. Empty when nothing is queued.
       const state = await readState(cfg.stateConfigMap, cfg.stateNamespace);
       const ctx = pendingFixesContext(state.queue);
       const framed = ctx ? `${ctx}\n\n${message}` : message;
+      const hKey = historyKey(threadKey ?? source);
+      // A fresh session (first message, pod restart, idle reset, failed resume)
+      // starts with the thread's last few exchanges so nothing has to be repeated.
+      const primed = (q: string): string => {
+        const earlier = loop.history.preamble(hKey, Date.now());
+        return earlier ? `${earlier}\n\n${q}` : q;
+      };
       const reply = await runThreadedDiagnosis(
         {
           sessions,
-          diagnose: (q, resumeId) => runChatTurn(rc, q, resumeId),
+          diagnose: (q, resumeId) => runChatTurn(rc, resumeId ? q : primed(q), resumeId, onProgress),
           log,
         },
         threadKey ?? source,
         timestamp,
         framed,
       );
-      return routeChatReply(reply, (action) => executeChatAction(cfg, rc, cb, source, action));
+      const out = await routeChatReply(reply, (action) => executeChatAction(cfg, rc, cb, loop, source, action));
+      loop.history.add(hKey, message, out, Date.now());
+      persistChat(cfg, loop);
+      return out;
     },
     log,
   };
@@ -972,15 +1043,22 @@ async function executeChatAction(
   cfg: Config,
   rc: RuntimeConfig,
   cb: CircuitBreaker,
+  loop: LoopState,
   source: string,
   action: SuggestedAction,
 ): Promise<string> {
   const pre = await readState(cfg.stateConfigMap, cfg.stateNamespace);
   const matched = pre.queue.filter(isApprovable).find((q) => sameAction(q.action, action));
   if (matched && isRepoFixAction(matched.action.kind)) {
-    const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, pre, matched, approveFixContext(cfg, rc, "chat", Date.now()));
-    if (out.state !== pre) await writeState(cfg.stateConfigMap, cfg.stateNamespace, out.state);
-    return out.reply;
+    // Chat runs beside the tick, so every state read-modify-write takes the lock.
+    return loop.stateLock.run(async () => {
+      const fresh = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+      const item = fresh.queue.filter(isApprovable).find((q) => sameAction(q.action, action));
+      if (!item) return `"${matched.suggestion}" is no longer waiting for approval.`;
+      const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, fresh, item, approveFixContext(cfg, rc, "chat", Date.now()));
+      if (out.state !== fresh) await writeState(cfg.stateConfigMap, cfg.stateNamespace, out.state);
+      return out.reply;
+    });
   }
   const target = matched?.action ?? action;
   const level = levelFor(target.kind, rc.actionLevels);
@@ -992,7 +1070,7 @@ async function executeChatAction(
     now: () => Date.now(),
     execute: (a) => executeAction(a),
     storeBackup: async (key, yaml) => storeBackup(cfg.backupsConfigMap, cfg.stateNamespace, key, yaml, cfg.maxBackups),
-    audit: async ({ command, success, output, backupRef }) => {
+    audit: ({ command, success, output, backupRef }) => loop.stateLock.run(async () => {
       let s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
       s = appendAudit(s, {
         at: new Date().toISOString(), fingerprint: fp, incident, proposal: action.label,
@@ -1006,7 +1084,7 @@ async function executeChatAction(
       // value since `matched` came from an earlier read.
       if (matched) s = { ...s, queue: s.queue.filter((q) => !(q.action && sameAction(q.action, action))) };
       await writeState(cfg.stateConfigMap, cfg.stateNamespace, s);
-    },
+    }),
     log,
   });
 }
@@ -1023,14 +1101,21 @@ async function handleSignalInbound(
   // Allowlist: explicit recipients, else fall back to the linked number itself.
   const allow = rc.signalRecipients.length > 0 ? rc.signalRecipients : rc.signalNumber ? [rc.signalNumber] : [];
   if (allow.length === 0) {
-    log("signal inbound: no authorized numbers configured — skipping");
+    if (!warnedNoSignalSenders) log("signal inbound: no authorized numbers configured — skipping");
+    warnedNoSignalSenders = true;
     return;
   }
 
   const handlers: InboundHandlers = {
     receive: (apiUrl, number) => receiveSignal(apiUrl, number),
     reply: async (to, text) => { await notifySignal(rc.signalApiUrl!, rc.signalNumber!, [to], text); },
-    ...buildMessageHandler(cfg, rc, cb, loop, loop.sessions),
+    setTyping: (to, typing) => setSignalTyping(rc.signalApiUrl!, rc.signalNumber!, to, typing),
+    resetThread: async (source) => {
+      loop.sessions.clear(source);
+      loop.history.clear(signalThreadKey(source));
+      persistChat(cfg, loop);
+    },
+    ...buildMessageHandler(cfg, rc, cb, loop, loop.sessions, signalThreadKey),
   };
 
   await handleInbound({ enabled: true, apiUrl: rc.signalApiUrl, number: rc.signalNumber, allow }, handlers, loop.seen);
@@ -1048,13 +1133,9 @@ async function handleMatrixInboundIO(
   const m = rc.matrix;
   const allow = m.allowedSenders;
   if (allow.length === 0) {
-    log("matrix inbound: no authorized senders configured — skipping");
+    if (!warnedNoMatrixSenders) log("matrix inbound: no authorized senders configured — skipping");
+    warnedNoMatrixSenders = true;
     return;
-  }
-  if (loop.matrixSince === undefined) {
-    const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
-    loop.matrixSince = s.matrixSince;
-    loop.roomSessions.load(s.threadSessions, Date.now());
   }
   const handlers: MatrixInboundHandlers = {
     sync: (since) => receiveMatrix(m.homeserverUrl!, m.accessToken!, since),
@@ -1062,8 +1143,11 @@ async function handleMatrixInboundIO(
     markRead: (roomId, eventId) => markMatrixRead(m.homeserverUrl!, m.accessToken!, roomId, eventId),
     setTyping: (roomId, typing) => setMatrixTyping(m.homeserverUrl!, m.accessToken!, roomId, m.userId ?? "", typing),
     join: (roomId) => joinMatrixRoom(m.homeserverUrl!, m.accessToken!, roomId),
-    resetThread: async (roomId) => { loop.roomSessions.clear(roomId); },
-    ...buildMessageHandler(cfg, rc, cb, loop, loop.roomSessions),
+    resetThread: async (roomId) => {
+      loop.roomSessions.clear(roomId);
+      loop.history.clear(matrixThreadKey(roomId));
+    },
+    ...buildMessageHandler(cfg, rc, cb, loop, loop.roomSessions, matrixThreadKey),
   };
   const next = await handleMatrixInbound(
     { enabled: true, homeserverUrl: m.homeserverUrl, accessToken: m.accessToken, allow, botUserId: m.userId, since: loop.matrixSince },
@@ -1072,10 +1156,14 @@ async function handleMatrixInboundIO(
   );
   if (next !== loop.matrixSince) {
     loop.matrixSince = next;
-    const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
-    await writeState(cfg.stateConfigMap, cfg.stateNamespace, { ...s, matrixSince: next, threadSessions: loop.roomSessions.snapshot() });
+    persistChat(cfg, loop);
   }
 }
+
+/** Thread keys, namespaced per transport so a phone number and a room id can
+ *  never collide in the queue or the stored transcripts. */
+const signalThreadKey = (source: string): string => `signal:${normalizeNumber(source)}`;
+const matrixThreadKey = (roomId: string): string => `matrix:${roomId}`;
 
 /** Local minutes-of-day (respects the container TZ env) for the quiet-hours window. */
 function minOfDay(now: number): number {
@@ -1289,8 +1377,12 @@ export function createLoopState(): LoopState {
     outageNotified: new Set(),
     seen: new SeenTimestamps(),
     seenMatrix: new SeenEventIds(),
-    sessions: new SessionStore(ONE_HOUR_MS, normalizeNumber),
+    sessions: new SessionStore(24 * ONE_HOUR_MS, normalizeNumber),
     roomSessions: new SessionStore(Number.POSITIVE_INFINITY),
+    history: new ThreadHistory(),
+    chatHydrated: false,
+    threads: new ThreadQueue(),
+    stateLock: new Mutex(),
   };
 }
 
@@ -1314,10 +1406,20 @@ async function main(): Promise<void> {
   });
   const loop = createLoopState();
 
+  // Chat runs on its own fast loop beside the incident loop, so a message is
+  // answered while a diagnosis is still in flight.
+  void (async () => {
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      await pollInbound(cfg, cb, loop);
+      await new Promise((r) => setTimeout(r, INBOUND_POLL_MS));
+    }
+  })();
+
   // eslint-disable-next-line no-constant-condition
   while (true) {
     try {
-      await tick(cfg, cb, loop);
+      await loop.stateLock.run(() => tick(cfg, cb, loop));
     } catch (e) {
       log(`tick error: ${String(e)}`);
     }

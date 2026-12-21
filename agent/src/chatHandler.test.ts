@@ -26,4 +26,21 @@ describe("routeChatReply", () => {
     const text = '```action\n{"kind":"command","args":["drain","node-3"],"destructive":true,"label":"drain node-3"}\n```';
     expect(await routeChatReply(text, execute)).toBe("✓ Ran: drain node-3");
   });
+
+  const block = (label: string): string => '```action\n' + JSON.stringify({ kind: "command", args: ["delete", "pod", label], label }) + "\n```";
+
+  test("several actions run in the order written", async () => {
+    const ran: string[] = [];
+    const execute = vi.fn(async (a: SuggestedAction) => { ran.push(a.label); return `✓ Ran: ${a.label}`; });
+    const out = await routeChatReply(`Clearing both.\n${block("a")}\n${block("b")}`, execute);
+    expect(ran).toEqual(["a", "b"]);
+    expect(out).toBe("Clearing both.\n\n✓ Ran: a\n✓ Ran: b");
+  });
+
+  test("the first failure stops the later steps and says so", async () => {
+    const execute = vi.fn(async (a: SuggestedAction) => (a.label === "b" ? "✗ Failed: b\nforbidden" : `✓ Ran: ${a.label}`));
+    const out = await routeChatReply(`${block("a")}\n${block("b")}\n${block("c")}\n${block("d")}`, execute);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(out).toBe("✓ Ran: a\n✗ Failed: b\nforbidden\nStopped there; 2 later steps not run.");
+  });
 });

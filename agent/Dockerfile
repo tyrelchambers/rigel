@@ -46,13 +46,15 @@ FROM node:26-alpine
 
 # Runtime libs: ca-certificates (HTTPS to Anthropic + dl.k8s.io), git (the
 # fix-runner Job clones/pushes via @rigel/k8s repoFix), and libstdc++/libgcc
-# which the musl Bun binary links against.
-RUN apk add --no-cache ca-certificates libstdc++ libgcc bash git curl \
+# which the musl Bun binary links against. helm plus the network tools (curl,
+# dig/nslookup from bind-tools, openssl) are the chat assistant's hands: it uses
+# them to inspect releases and to test endpoints, DNS and certificates from
+# inside the cluster.
+RUN apk add --no-cache ca-certificates libstdc++ libgcc bash git curl bind-tools openssl helm \
  && case "$(uname -m)" in x86_64) KARCH=amd64;; aarch64) KARCH=arm64;; *) KARCH=amd64;; esac \
  && KVER="$(curl -fsSL https://dl.k8s.io/release/stable.txt)" \
  && curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/${KVER}/bin/linux/${KARCH}/kubectl" \
- && chmod +x /usr/local/bin/kubectl \
- && apk del curl
+ && chmod +x /usr/local/bin/kubectl
 
 # Claude Code CLI — on Alpine this pulls the musl Bun build. The agent shells
 # `claude -p` against the subscription via CLAUDE_CODE_OAUTH_TOKEN. Never --bare.

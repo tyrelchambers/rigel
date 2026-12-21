@@ -29,6 +29,7 @@ export const claudeBridge: ProviderBridge = {
         resumeSessionId: input.resumeSessionId,
         timeoutMs: input.timeoutMs,
         settingsJson: input.settingsJson,
+        onInterimText: input.onInterimText,
       });
       return {
         text: r.text,

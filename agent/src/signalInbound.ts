@@ -139,13 +139,61 @@ export interface MessageHandler {
    *  confirmed destructive action through the guard, return the reply text.
    *  Threading is keyed by `threadKey` when given (Matrix passes the room id),
    *  else by `source` (Signal threads by sender). */
-  respond(text: string, source: string, timestamp: number, threadKey?: string): Promise<string>;
+  respond(text: string, source: string, timestamp: number, threadKey?: string, onProgress?: ProgressSink): Promise<string>;
+  /** Run `task` for `key` without making the poll wait for it: turns of one
+   *  thread in order, different threads side by side. When absent the poll
+   *  awaits each message (the simple, sequential behaviour). */
+  spawn?(key: string, task: () => Promise<void>): void;
   log?(msg: string): void;
 }
+
+/** Receives what the agent writes while a turn is still running. */
+export type ProgressSink = (text: string) => void;
 
 export interface InboundHandlers extends MessageHandler {
   receive(apiUrl: string, number: string): Promise<unknown>;
   reply(recipient: string, text: string): Promise<void>;
+  /** Show or hide the typing indicator for `recipient` (best-effort). */
+  setTyping?(recipient: string, typing: boolean): Promise<void>;
+  /** Forget `source`'s thread so its next message starts fresh. */
+  resetThread?(source: string): Promise<void>;
+}
+
+/** How often the typing indicator is renewed while a turn runs; chat apps drop
+ *  it after a few seconds of silence. */
+export const TYPING_RENEW_MS = 8_000;
+
+/** Keep a typing indicator up for as long as `work` runs. Never throws on its
+ *  own account: an indicator failure must not affect the reply. */
+export async function withTyping<T>(set: ((typing: boolean) => Promise<void>) | undefined, work: () => Promise<T>): Promise<T> {
+  if (!set) return work();
+  const quiet = (on: boolean): void => {
+    set(on).catch(() => {});
+  };
+  await set(true).catch(() => {});
+  const timer = setInterval(() => quiet(true), TYPING_RENEW_MS);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    await set(false).catch(() => {});
+  }
+}
+
+/**
+ * Sends progress lines one after another, in the order written, and lets the
+ * final reply wait for them so it never overtakes one.
+ */
+export function progressSender(send: (chunk: string) => Promise<void>): { sink: ProgressSink; drain(): Promise<void> } {
+  let tail: Promise<void> = Promise.resolve();
+  return {
+    sink: (text) => {
+      tail = tail.then(async () => {
+        for (const chunk of chunkText(text)) await send(chunk);
+      }).catch(() => {});
+    },
+    drain: () => tail,
+  };
 }
 
 /** Run one message through the agent, turning a throw into an error reply. */
@@ -155,9 +203,10 @@ export async function respondSafely(
   source: string,
   timestamp: number,
   threadKey?: string,
+  onProgress?: ProgressSink,
 ): Promise<string> {
   try {
-    return await h.respond(text, source, timestamp, threadKey);
+    return await h.respond(text, source, timestamp, threadKey, onProgress);
   } catch (e) {
     return `Sorry — that failed: ${String(e)}`;
   }
@@ -165,7 +214,10 @@ export async function respondSafely(
 
 /**
  * One inbound poll: fetch pending messages, drop anything unauthorized or
- * already handled, run each through the agent, and reply (chunked). Never
+ * already handled, run each through the agent, and reply (chunked). While a turn
+ * runs the typing indicator stays up and whatever the agent writes before its
+ * answer is sent as it appears. With `spawn` the poll hands each message off and
+ * returns at once, so a long turn never delays picking up the next message. Never
  * throws — a failure handling one message becomes an error reply, and a receive
  * failure is logged and skipped, so inbound never disturbs the remediation loop.
  */
@@ -189,10 +241,23 @@ export async function handleInbound(
       h.log?.(`signal: ignoring message from unauthorized sender ${msg.source}`);
       continue;
     }
-    h.log?.(`signal: message from ${msg.source}`);
-    const reply = await respondSafely(h, msg.text, msg.source, msg.timestamp);
-    for (const chunk of chunkText(reply)) {
-      await h.reply(msg.source, chunk);
+    if (msg.text === "/reset" && h.resetThread) {
+      await h.resetThread(msg.source);
+      await h.reply(msg.source, "Started a fresh thread.");
+      continue;
     }
+    h.log?.(`signal: message from ${msg.source}`);
+    const work = async (): Promise<void> => {
+      await withTyping(h.setTyping ? (on) => h.setTyping!(msg.source, on) : undefined, async () => {
+        const progress = progressSender((chunk) => h.reply(msg.source, chunk));
+        const reply = await respondSafely(h, msg.text, msg.source, msg.timestamp, undefined, progress.sink);
+        await progress.drain();
+        for (const chunk of chunkText(reply)) {
+          await h.reply(msg.source, chunk);
+        }
+      });
+    };
+    if (h.spawn) h.spawn(normalizeNumber(msg.source), work);
+    else await work();
   }
 }
