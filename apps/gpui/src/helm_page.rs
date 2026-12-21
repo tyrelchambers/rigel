@@ -15,6 +15,7 @@ use crate::{
     code_editor::CodeEditor,
     helm::{Release, dns1123},
     helm_repos::{self, Repo as HelmRepo, RepoChart},
+    helm_settings::{self, Kind as SettingKind, Setting},
     input::{InputEvent, TextInput},
     theme as t,
     ui::{self, icon, sans},
@@ -318,6 +319,24 @@ impl Sheet {
     }
 }
 
+/// The chart the install form was filled from, for its summary card.
+#[derive(Clone)]
+struct Picked {
+    name: String,
+    version: String,
+    description: String,
+    /// Where it comes from: "bitnami · https://…", "Artifact Hub · bitnami".
+    origin: String,
+}
+
+/// What the install form checks the release against.
+#[derive(Clone, Default)]
+pub struct ClusterInfo {
+    pub namespaces: Vec<String>,
+    /// (namespace, name, revision, chart-version) of each installed release.
+    pub releases: Vec<(String, String, i64, String)>,
+}
+
 /// The app handles every page's events in one place (`app/pages.rs`).
 pub type HelmEvent = crate::app::PageEvent;
 
@@ -355,6 +374,19 @@ pub struct HelmTools {
     add_name: Entity<TextInput>,
     add_url: Entity<TextInput>,
     demo: bool,
+    picked: Option<Picked>,
+    /// Show the source fields (repo/OCI/local) instead of the chart card.
+    manual_open: bool,
+    /// The form came from a chart in a local repository (`helm show values repo/chart` works offline-ish).
+    local_pick: bool,
+    /// The chart's default values, once loaded.
+    defaults: Option<String>,
+    defaults_view: CodeEditor,
+    show_defaults: bool,
+    show_overrides: bool,
+    settings: Vec<(Setting, Option<Entity<TextInput>>)>,
+    setting_subs: Vec<Subscription>,
+    pub cluster: ClusterInfo,
     _subs: Vec<Subscription>,
 }
 
@@ -364,10 +396,12 @@ impl HelmTools {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = |cx: &mut Context<Self>, ph: &str| cx.new(|cx| TextInput::new(ph.to_string(), cx));
         let query = field(cx, "Search charts…");
-        let values = CodeEditor::yaml("# values\n", window, cx);
+        let values = CodeEditor::yaml("", window, cx);
+        let defaults_view = CodeEditor::code("", "yaml", window, cx);
         let namespace = field(cx, "default");
         namespace.update(cx, |i, cx| i.set_text("default", cx));
-        let subs = vec![cx.subscribe(&query, |this: &mut Self, _, ev: &InputEvent, cx| {
+        let mut subs = vec![values.on_change(cx, |_, cx| cx.notify())];
+        subs.extend([cx.subscribe(&query, |this: &mut Self, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Changed) {
                 if this.source_kind == CatalogSource::ArtifactHub {
                     this.debounce_search(cx);
@@ -375,7 +409,7 @@ impl HelmTools {
                     cx.notify();
                 }
             }
-        })];
+        })]);
         Self {
             tab: Tab::Releases,
             query,
@@ -406,6 +440,16 @@ impl HelmTools {
             add_name: field(cx, "jetstack"),
             add_url: field(cx, "https://charts.jetstack.io"),
             demo: false,
+            picked: None,
+            manual_open: false,
+            local_pick: false,
+            defaults: None,
+            defaults_view,
+            show_defaults: false,
+            show_overrides: false,
+            settings: Vec::new(),
+            setting_subs: Vec::new(),
+            cluster: ClusterInfo::default(),
             _subs: subs,
         }
     }
@@ -430,6 +474,10 @@ impl HelmTools {
         Self::set(&self.release, &r.name, cx);
         Self::set(&self.namespace, &r.namespace, cx);
         Self::set(&self.chart, &r.chart_name, cx);
+        self.picked = None;
+        self.manual_open = true;
+        self.local_pick = false;
+        self.clear_defaults(cx);
         self.tab = Tab::Install;
         cx.notify();
     }
@@ -461,7 +509,75 @@ impl HelmTools {
             Self::set(&self.release, &c.name, cx);
         }
         self.defaults_note = None;
+        self.picked = Some(Picked {
+            name: c.display_name.clone(),
+            version: c.version.clone(),
+            description: c.description.clone(),
+            origin: if c.package_id.is_empty() {
+                match &c.source {
+                    Source::Repo { repo_name, repo_url, .. } => format!("{repo_name} · {repo_url}"),
+                    other => other.chart_ref(),
+                }
+            } else {
+                format!("Artifact Hub · {}", c.repo_name)
+            },
+        });
+        self.manual_open = false;
+        // A chart from a local repository has no Artifact Hub id.
+        self.local_pick = c.package_id.is_empty() && matches!(c.source, Source::Repo { .. });
+        if self.text(&self.namespace, cx) == "default" {
+            Self::set(&self.namespace, &c.name, cx);
+        }
+        self.values.set_text("", cx);
+        self.clear_defaults(cx);
         self.tab = Tab::Install;
+        self.load_defaults(cx);
+        cx.notify();
+    }
+
+    fn clear_defaults(&mut self, cx: &mut Context<Self>) {
+        self.defaults = None;
+        self.settings.clear();
+        self.setting_subs.clear();
+        self.show_defaults = false;
+        self.defaults_view.set_text("", cx);
+    }
+
+    /// The chart's defaults arrived: keep them for reference and pull out its key settings.
+    fn set_defaults(&mut self, text: String, cx: &mut Context<Self>) {
+        self.defaults_view.set_text(text.clone(), cx);
+        self.settings.clear();
+        self.setting_subs.clear();
+        let overrides = self.values.text(cx);
+        for s in helm_settings::detect(&text) {
+            let input = matches!(s.kind, SettingKind::Text | SettingKind::Number | SettingKind::Secret).then(|| {
+                let ph = if s.default.is_empty() { "Chart default".to_string() } else { s.default.clone() };
+                let e = cx.new(|cx| {
+                    let mut i = TextInput::new(ph, cx);
+                    i.set_masked(s.kind == SettingKind::Secret);
+                    i
+                });
+                if let Some(v) = helm_settings::get(&overrides, s.path) {
+                    e.update(cx, |i, cx| i.set_text(v, cx));
+                }
+                let setting = s.clone();
+                self.setting_subs.push(cx.subscribe(&e, move |this: &mut Self, e, ev: &InputEvent, cx| {
+                    if matches!(ev, InputEvent::Changed) {
+                        let v = e.read(cx).text().to_string();
+                        this.set_override(&setting, &v, cx);
+                    }
+                }));
+                e
+            });
+            self.settings.push((s, input));
+        }
+        self.defaults = Some(text);
+        cx.notify();
+    }
+
+    fn set_override(&mut self, s: &Setting, value: &str, cx: &mut Context<Self>) {
+        let next = helm_settings::apply(&self.values.text(cx), s, value);
+        self.values.show(&next, cx);
         cx.notify();
     }
 
@@ -538,9 +654,16 @@ impl HelmTools {
 
     /// "Load defaults": `helm show values` for the chart, into the editor.
     fn load_defaults(&mut self, cx: &mut Context<Self>) {
+        if self.demo {
+            self.defaults_note = None;
+            self.set_defaults(helm_settings::DEMO_DEFAULTS.to_string(), cx);
+            return;
+        }
         let version = self.text(&self.version, cx);
         let mut argv = vec!["helm".to_string(), "show".into(), "values".into()];
         let reference = match self.mode {
+            // A local repository's chart: helm reads it via the cached index.
+            Mode::Repo if self.local_pick => format!("{}/{}", self.text(&self.repo_name, cx), self.text(&self.chart, cx)),
             Mode::Repo => {
                 let url = self.text(&self.repo_url, cx);
                 if !http_url(&url) {
@@ -588,8 +711,8 @@ impl HelmTools {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if r.ok {
-                    this.values.set_text(r.output, cx);
                     this.defaults_note = None;
+                    this.set_defaults(r.output, cx);
                 } else {
                     this.defaults_note = Some(format!("Couldn't load defaults: {}", r.output.lines().last().unwrap_or("")));
                 }
@@ -1200,118 +1323,466 @@ impl HelmTools {
         div().flex().flex_col().gap(px(5.)).flex_1().min_w(px(0.)).child(sans(11.).text_color(t::fg2()).child(label)).child(crate::ui::input_box(e, false, cx))
     }
 
-    fn render_install(&mut self, context: String, demo: bool, cx: &mut Context<Self>) -> AnyElement {
-        let mode_btn = |id: &'static str, label: &'static str, m: Mode, cur: Mode| {
-            div()
-                .id(id)
-                .px(px(10.))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .bg(if m == cur { t::white_a(0x14) } else { t::transparent() })
-                .child(sans(13.).text_color(if m == cur { t::fg() } else { t::fg2() }).child(label))
-        };
-        let cur = self.mode;
-        let modes = div()
-            .flex()
-            .gap(px(6.))
-            .child(mode_btn("hm-repo", "Repo + chart", Mode::Repo, cur).on_click(cx.listener(|this, _, _, cx| {
-                this.mode = Mode::Repo;
-                cx.notify();
-            })))
-            .child(mode_btn("hm-oci", "OCI ref", Mode::Oci, cur).on_click(cx.listener(|this, _, _, cx| {
-                this.mode = Mode::Oci;
-                cx.notify();
-            })))
-            .child(mode_btn("hm-local", "Local file", Mode::Local, cur).on_click(cx.listener(|this, _, _, cx| {
-                this.mode = Mode::Local;
-                cx.notify();
-            })));
-        let row = || div().flex().gap(px(8.));
-        let source_fields = match self.mode {
-            Mode::Repo => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(row().child(Self::field("Repo name", &self.repo_name, cx)).child(Self::field("Repo URL", &self.repo_url, cx)))
-                .child(row().child(Self::field("Chart", &self.chart, cx)).child(Self::field("Version (optional)", &self.version, cx))),
-            Mode::Oci => row().child(Self::field("OCI ref (oci://…)", &self.oci_ref, cx)).child(Self::field("Version (optional)", &self.version, cx)),
-            Mode::Local => row().child(Self::field("Chart path (.tgz or folder)", &self.local_path, cx)),
-        };
-        let has_source = self.source(cx).is_some();
-        let ready = has_source && !self.text(&self.release, cx).is_empty() && !self.text(&self.namespace, cx).is_empty();
-        let values_head = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(ui::section_title("Values"))
-            .when(self.mode != Mode::Local, |d| {
-                d.child(
-                    div()
-                        .id("hv-defaults")
-                        .cursor_pointer()
-                        .child(sans(11.).text_color(t::fg2()).hover(|s| s.text_color(t::fg())).child("Load defaults"))
-                        .on_click(cx.listener(|this, _, _, cx| this.load_defaults(cx))),
-                )
-            });
-        let install_btn = div()
-            .id("helm-install-btn")
-            .flex()
-            .items_center()
-            .h(px(32.))
-            .px(px(16.))
-            .rounded(px(6.))
-            .bg(if ready { t::accent() } else { t::white_a(0x0d) })
-            .text_color(if ready { t::inverse() } else { t::fg3() })
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(12.8))
-            .when(ready, |d| d.cursor_pointer())
-            .child("Install")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if ready {
-                    this.open_sheet(context.clone(), demo, cx);
-                }
-            }));
+    fn step(n: usize, title: &'static str, sub: &'static str) -> gpui::Div {
         div()
-            .id("helm-install")
             .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .p(px(20.))
+            .items_start()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(t::border_strong())
+                    .child(crate::ui::mono(11.).text_color(t::fg2()).child(n.to_string())),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(14.))
-                    .max_w(px(680.))
-                    .child(modes)
-                    .child(source_fields)
-                    .child(row().child(Self::field("Release name", &self.release, cx)).child(Self::field("Namespace", &self.namespace, cx)))
+                    .gap(px(2.))
+                    .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(sans(12.).text_color(t::fg2()).child(sub)),
+            )
+    }
+
+    fn help(text: impl Into<gpui::SharedString>) -> gpui::Div {
+        sans(11.5).text_color(t::fg2()).line_height(px(16.)).child(text.into())
+    }
+
+    fn card() -> gpui::Div {
+        div().flex().flex_col().gap(px(10.)).p(px(14.)).rounded(px(8.)).bg(t::surface()).border_1().border_color(t::border())
+    }
+
+    fn render_chart_step(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let head = Self::step(1, "Chart", "What to install. Pick one from the catalog, or enter its details yourself.");
+        let body = if let (Some(p), false) = (self.picked.clone(), self.manual_open) {
+            Self::card().child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .child(icon("package", 22., t::fg2()))
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.))
-                            .child(values_head)
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
                             .child(
                                 div()
-                                    .h(px(340.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(t::border_strong())
-                                    .overflow_hidden()
-                                    .child(self.values.view().h_full()),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(p.name.clone()))
+                                    .when(!p.version.is_empty(), |d| {
+                                        d.child(crate::ui::mono(11.).px(px(6.)).py(px(1.)).rounded(px(4.)).bg(t::sunken()).text_color(t::fg2()).child(p.version.clone()))
+                                    }),
                             )
-                            .children(self.defaults_note.clone().map(|n| sans(11.).text_color(t::fg2()).child(n))),
+                            .child(sans(11.).text_color(t::fg2()).truncate().child(p.origin.clone()))
+                            .when(!p.description.is_empty(), |d| d.child(Self::help(p.description.clone()))),
                     )
-                    .children(self.form_error.clone().map(|e| sans(12.).text_color(t::bad()).child(e)))
-                    .child(div().flex().justify_end().child(install_btn)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap(px(6.))
+                            .child(ui::button("hi-change", Some("package"), "Change").on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Browse, cx))))
+                            .child(ui::button("hi-edit", Some("pencil"), "Edit details").on_click(cx.listener(|this, _, _, cx| {
+                                this.manual_open = true;
+                                cx.notify();
+                            }))),
+                    ),
             )
-            .into_any_element()
+        } else if !self.manual_open && self.source(cx).is_none() {
+            Self::card()
+                .items_center()
+                .py(px(22.))
+                .child(icon("package", 24., t::fg2()))
+                .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("No chart picked yet"))
+                .child(Self::help("Browse charts from your repositories or Artifact Hub, then pick one to fill this in."))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(ui::primary_button("hi-browse", Some("package"), "Browse the catalog").on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Browse, cx))))
+                        .child(ui::button("hi-manual", Some("pencil"), "Enter details by hand").on_click(cx.listener(|this, _, _, cx| {
+                            this.manual_open = true;
+                            cx.notify();
+                        }))),
+                )
+        } else {
+            self.render_source_fields(cx)
+        };
+        div().flex().flex_col().gap(px(10.)).child(head).child(body)
+    }
+
+    fn render_source_fields(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let mode_btn = |id: &'static str, label: &'static str, m: Mode, cur: Mode| {
+            div()
+                .id(id)
+                .px(px(10.))
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .rounded(px(4.8))
+                .cursor_pointer()
+                .when(m == cur, |d| d.bg(t::elevated()))
+                .child(sans(12.).text_color(if m == cur { t::fg() } else { t::fg2() }).child(label))
+        };
+        let cur = self.mode;
+        let set_mode = |m: Mode| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.mode = m;
+                this.local_pick = false;
+                cx.notify();
+            })
+        };
+        let modes = div()
+            .flex()
+            .flex_none()
+            .gap(px(2.))
+            .p(px(3.))
+            .rounded(px(6.))
+            .bg(t::sunken())
+            .border_1()
+            .border_color(t::border())
+            .child(mode_btn("hm-repo", "Repository", Mode::Repo, cur).on_click(set_mode(Mode::Repo)))
+            .child(mode_btn("hm-oci", "OCI registry", Mode::Oci, cur).on_click(set_mode(Mode::Oci)))
+            .child(mode_btn("hm-local", "File on this computer", Mode::Local, cur).on_click(set_mode(Mode::Local)));
+        let row = || div().flex().gap(px(10.));
+        let (fields, hint) = match self.mode {
+            Mode::Repo => (
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(row().child(Self::field("Repository name", &self.repo_name, cx)).child(Self::field("Repository URL", &self.repo_url, cx)))
+                    .child(row().child(Self::field("Chart", &self.chart, cx)).child(Self::field("Version", &self.version, cx))),
+                "The repository's short name and URL (as in helm repo add) and the chart's name in it. Leave Version blank for the newest.",
+            ),
+            Mode::Oci => (
+                row().child(Self::field("Chart reference", &self.oci_ref, cx)).child(Self::field("Version", &self.version, cx).flex_none().w(px(160.))),
+                "A chart in an OCI registry, such as oci://registry-1.docker.io/bitnamicharts/redis. Leave Version blank for the newest.",
+            ),
+            Mode::Local => (row().child(Self::field("Chart path", &self.local_path, cx)), "A packaged .tgz or an unpacked chart folder on this computer."),
+        };
+        let can_load = self.mode != Mode::Local && self.source(cx).is_some();
+        Self::card()
+            .child(div().flex().items_center().justify_between().child(modes).when(self.picked.is_some(), |d| {
+                d.child(ui::button("hi-done", None, "Done").on_click(cx.listener(|this, _, _, cx| {
+                    this.manual_open = false;
+                    cx.notify();
+                })))
+            }))
+            .child(fields)
+            .child(Self::help(hint))
+            .when(can_load, |d| {
+                d.child(div().flex().child(ui::button("hi-load", Some("refresh-cw"), "Load this chart's settings").on_click(cx.listener(|this, _, _, cx| {
+                    this.clear_defaults(cx);
+                    this.load_defaults(cx);
+                }))))
+            })
+    }
+
+    fn render_target_step(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let (release, ns) = (self.text(&self.release, cx), self.text(&self.namespace, cx));
+        let bad = |ok: bool, v: &str| !ok && !v.is_empty();
+        let release_err = bad(dns1123(&release), &release).then_some("Use lowercase letters, digits and '-', starting and ending with a letter or digit.");
+        let ns_err = bad(dns1123(&ns), &ns).then_some("Use lowercase letters, digits and '-'.");
+        let ns_exists = ns == "default" || self.cluster.namespaces.iter().any(|n| n == &ns);
+        let ns_note = if ns.is_empty() || ns_err.is_some() {
+            None
+        } else if ns_exists {
+            Some(("circle-check", t::ok(), format!("{ns} exists.")))
+        } else {
+            Some(("info", t::fg2(), format!("{ns} doesn't exist yet. Helm creates it.")))
+        };
+        let mut chips: Vec<String> = Vec::new();
+        if let Some(p) = &self.picked {
+            let c = self.text(&self.chart, cx);
+            chips.push(if c.is_empty() { p.name.to_lowercase() } else { c });
+        }
+        chips.push("default".into());
+        chips.retain(|c| c != &ns && dns1123(c));
+        chips.dedup();
+        let field = |label: &'static str, e: &Entity<TextInput>, help: &'static str, err: Option<&'static str>, cx: &gpui::App| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .flex_1()
+                .min_w_0()
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(label))
+                .child(crate::ui::input_box(e, false, cx))
+                .child(match err {
+                    Some(e) => sans(11.5).text_color(t::bad()).child(e),
+                    None => Self::help(help),
+                })
+        };
+        let ns_col = field("Namespace", &self.namespace, "Where its resources are created. Keeping each app in its own namespace makes it easy to find and remove.", ns_err, cx)
+            .when_some(ns_note, |d, (ic, col, text)| d.child(div().flex().items_center().gap(px(6.)).child(icon(ic, 12., col)).child(sans(11.5).text_color(t::fg2()).child(text))))
+            .when(!chips.is_empty(), |d| {
+                let mut row = div().flex().items_center().gap(px(6.)).child(sans(11.).text_color(t::faint()).child("Use"));
+                for (i, c) in chips.into_iter().enumerate() {
+                    let v = c.clone();
+                    row = row.child(
+                        div()
+                            .id(("hi-ns", i))
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded(px(10.))
+                            .border_1()
+                            .border_color(t::border_strong())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t::hover()))
+                            .child(crate::ui::mono(11.).text_color(t::fg2()).child(c))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                Self::set(&this.namespace, &v, cx);
+                                cx.notify();
+                            })),
+                    );
+                }
+                d.child(row)
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(Self::step(2, "Where it goes", "Name this install and choose its namespace."))
+            .child(
+                Self::card().child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(14.))
+                        .child(field("Release name", &self.release, "You'll use this name to upgrade or uninstall it later.", release_err, cx))
+                        .child(ns_col),
+                ),
+            )
+    }
+
+    fn render_settings_step(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let overrides = self.values.text(cx);
+        let changed = helm_settings::count(&overrides);
+        let head = Self::step(3, "Settings", "The chart's main options. Anything you leave alone keeps the chart's default.");
+        let mut body = Self::card();
+        if self.defaults.is_none() {
+            let msg = match (&self.defaults_note, self.mode) {
+                (Some(n), _) => n.clone(),
+                (None, Mode::Local) => "Charts from a file show no settings here. Set values in the values file below.".into(),
+                (None, _) if self.source(cx).is_none() => "Pick a chart to see its main settings.".into(),
+                (None, _) => "Load the chart's settings to see what you can change.".into(),
+            };
+            body = body.child(Self::help(msg));
+        } else if self.settings.is_empty() {
+            body = body.child(Self::help("This chart has none of the common settings Rigel knows. Its defaults are below; set what you need in the values file."));
+        } else {
+            let effective = |path: &str| {
+                helm_settings::get(&overrides, path).or_else(|| self.settings.iter().find(|(x, _)| x.path == path).map(|(x, _)| x.default.clone()))
+            };
+            let mut group = "";
+            let mut first = true;
+            for (i, (s, input)) in self.settings.iter().enumerate() {
+                if !helm_settings::active(s, &effective) {
+                    continue;
+                }
+                if s.group != group {
+                    group = s.group;
+                    body = body.child(
+                        sans(10.5)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t::faint())
+                            .when(!first, |d| d.pt(px(10.)))
+                            .child(group.to_uppercase()),
+                    );
+                    first = true;
+                }
+                let current = helm_settings::get(&overrides, s.path);
+                let is_changed = current.as_ref().is_some_and(|v| v != &s.default);
+                let value = current.clone().unwrap_or_else(|| s.default.clone());
+                let control: AnyElement = match (s.kind, input) {
+                    (SettingKind::Bool, _) => {
+                        let on = value == "true";
+                        let st = s.clone();
+                        crate::settings_page::switch(("hs-bool", i).into(), on)
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_override(&st, if on { "false" } else { "true" }, cx)))
+                            .into_any_element()
+                    }
+                    (SettingKind::Choice(opts), _) => {
+                        let mut seg = div().flex().gap(px(2.)).p(px(3.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
+                        for (j, o) in opts.iter().enumerate() {
+                            let st = s.clone();
+                            let active = value == *o;
+                            seg = seg.child(
+                                div()
+                                    .id(("hs-choice", i * 10 + j))
+                                    .px(px(8.))
+                                    .h(px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(4.))
+                                    .cursor_pointer()
+                                    .when(active, |d| d.bg(t::elevated()))
+                                    .child(sans(11.5).text_color(if active { t::fg() } else { t::fg2() }).child(*o))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.set_override(&st, o, cx))),
+                            );
+                        }
+                        seg.into_any_element()
+                    }
+                    (_, Some(e)) => crate::ui::input_box(e, s.kind != SettingKind::Secret, cx).w(px(240.)).into_any_element(),
+                    _ => div().into_any_element(),
+                };
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .py(px(8.))
+                        .when(!first, |d| d.border_t_1().border_color(t::border()))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(3.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).child(s.label))
+                                        .child(crate::ui::mono(10.5).text_color(t::faint()).child(s.path))
+                                        .when(is_changed, |d| d.child(sans(10.5).text_color(t::accent()).child("changed"))),
+                                )
+                                .child(Self::help(s.help.clone())),
+                        )
+                        .child(div().flex().flex_none().justify_end().child(control)),
+                );
+                first = false;
+            }
+        }
+        let disclosure = |id: &'static str, open: bool, label: String| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .child(icon(if open { "chevron-down" } else { "chevron-right" }, 13., t::fg2()))
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(label))
+        };
+        let has_source = self.source(cx).is_some();
+        let show_overrides = self.show_overrides || (has_source && (self.mode == Mode::Local || (self.defaults.is_some() && self.settings.is_empty())));
+        let values_label = match changed {
+            0 => "Values file · chart defaults".to_string(),
+            1 => "Values file · 1 change".to_string(),
+            n => format!("Values file · {n} changes"),
+        };
+        body = body
+            .child(div().h(px(1.)).bg(t::border()))
+            .child(disclosure("hi-vals", show_overrides, values_label).on_click(cx.listener(|this, _, _, cx| {
+                this.show_overrides = !this.show_overrides;
+                cx.notify();
+            })))
+            .when(show_overrides, |d| {
+                d.child(Self::help("Only what differs from the chart's defaults. The settings above write here, and you can add any other value by hand."))
+                    .child(div().h(px(200.)).rounded(px(6.)).border_1().border_color(t::border_strong()).overflow_hidden().child(self.values.view().h_full()))
+            })
+            .when(self.defaults.is_some(), |d| {
+                d.child(disclosure("hi-defs", self.show_defaults, "Chart defaults (read-only)".into()).on_click(cx.listener(|this, _, _, cx| {
+                    this.show_defaults = !this.show_defaults;
+                    cx.notify();
+                })))
+                .when(self.show_defaults, |d| {
+                    d.child(div().h(px(320.)).rounded(px(6.)).border_1().border_color(t::border()).overflow_hidden().child(self.defaults_view.preview().h_full()))
+                })
+            });
+        div().flex().flex_col().gap(px(10.)).child(head).child(body)
+    }
+
+    fn render_summary(&mut self, context: String, demo: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let source = self.source(cx);
+        let (release, ns) = (self.text(&self.release, cx), self.text(&self.namespace, cx));
+        let changed = helm_settings::count(&self.values.text(cx));
+        let existing = self.cluster.releases.iter().find(|r| r.0 == ns && r.1 == release).cloned();
+        let mut checks: Vec<(&'static str, gpui::Rgba, String)> = Vec::new();
+        match &source {
+            None => checks.push(("circle-alert", t::warn(), "Pick a chart.".into())),
+            Some(s) => checks.push(("circle-check", t::ok(), format!("Chart {}{}", s.chart_ref(), s.version().map(|v| format!(" {v}")).unwrap_or_default()))),
+        }
+        if !dns1123(&release) {
+            checks.push(("circle-alert", t::warn(), "Give the release a valid name.".into()));
+        } else if let Some((_, _, rev, chart)) = &existing {
+            checks.push(("triangle-alert", t::warn(), format!("{release} is already installed here (revision {rev}, {chart}). Installing upgrades it in place.")));
+        } else {
+            checks.push(("circle-check", t::ok(), format!("New release {release}")));
+        }
+        if !dns1123(&ns) {
+            checks.push(("circle-alert", t::warn(), "Choose a valid namespace.".into()));
+        } else if ns == "default" || self.cluster.namespaces.iter().any(|n| n == &ns) {
+            checks.push(("circle-check", t::ok(), format!("Into namespace {ns}")));
+        } else {
+            checks.push(("info", t::fg2(), format!("Creates namespace {ns}")));
+        }
+        checks.push((
+            "sliders-horizontal",
+            t::fg2(),
+            match changed {
+                0 => "Chart defaults, nothing changed".into(),
+                1 => "1 setting changed from the defaults".into(),
+                n => format!("{n} settings changed from the defaults"),
+            },
+        ));
+        let ready = source.is_some() && dns1123(&release) && dns1123(&ns);
+        let label = if existing.is_some() { "Review upgrade" } else { "Review install" };
+        let mut list = div().flex().flex_col().gap(px(8.));
+        for (ic, col, text) in checks {
+            list = list.child(div().flex().items_start().gap(px(8.)).child(div().pt(px(1.)).child(icon(ic, 13., col))).child(sans(12.).text_color(t::fg()).line_height(px(17.)).flex_1().min_w_0().child(text)));
+        }
+        let btn = if ready {
+            ui::primary_button("helm-install-btn", Some("play"), label).justify_center().on_click(cx.listener(move |this, _, _, cx| this.open_sheet(context.clone(), demo, cx)))
+        } else {
+            ui::button_unhovered("helm-install-btn", Some("play"), label).justify_center().opacity(0.5)
+        };
+        Self::card()
+            .w(px(300.))
+            .flex_none()
+            .gap(px(12.))
+            .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("Summary"))
+            .child(list)
+            .children(self.form_error.clone().map(|e| sans(12.).text_color(t::bad()).child(e)))
+            .child(btn)
+            .child(Self::help("Next you'll see the exact helm commands and values. Nothing runs until you confirm."))
+    }
+
+    fn render_install(&mut self, context: String, demo: bool, cx: &mut Context<Self>) -> AnyElement {
+        let chart = self.render_chart_step(cx);
+        let target = self.render_target_step(cx);
+        let settings = self.render_settings_step(cx);
+        let summary = self.render_summary(context, demo, cx);
+        // The form scrolls; the summary and its button stay in view.
+        let row = div().flex().flex_1().min_w_0().max_w(px(1200.)).min_h(px(0.));
+        div().flex().flex_1().min_h(px(0.)).child(
+            row.child(
+                div()
+                    .id("helm-install")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .p(px(20.))
+                    .pr(px(0.))
+                    .child(div().flex().flex_col().gap(px(22.)).pb(px(40.)).child(chart).child(target).child(settings)),
+            )
+            .child(div().flex_none().p(px(20.)).child(summary)),
+        )
+        .into_any_element()
     }
 
     /// The install confirm sheet (HelmConfirmModal), rendered over the window.

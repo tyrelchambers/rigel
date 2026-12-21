@@ -196,7 +196,20 @@ impl RigelApp {
             Panel::Helm if pages.helm_tools.read(cx).tab != crate::helm_page::Tab::Releases => {
                 let (ctx, demo) = (self.kube_context(), self.is_demo());
                 let tabs = self.helm_tabs(cx);
-                let body = pages.helm_tools.update(cx, |h, cx| h.render_tab(ctx, demo, cx));
+                let install = pages.helm_tools.read(cx).tab == crate::helm_page::Tab::Install;
+                let cluster = install.then(|| crate::helm_page::ClusterInfo {
+                    namespaces: self.store.of("namespaces").keys().map(|k| k.1.clone()).collect(),
+                    releases: crate::helm::releases(&self.store)
+                        .into_iter()
+                        .map(|r| (r.namespace, r.name, r.current, format!("{}-{}", r.chart_name, r.chart_version)))
+                        .collect(),
+                });
+                let body = pages.helm_tools.update(cx, |h, cx| {
+                    if let Some(c) = cluster {
+                        h.cluster = c;
+                    }
+                    h.render_tab(ctx, demo, cx)
+                });
                 div()
                     .flex()
                     .flex_col()
