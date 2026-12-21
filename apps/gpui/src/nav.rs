@@ -7,14 +7,14 @@ use crate::store::Store;
 
 /// NAV_GROUPS: the launcher's sections and the palette's panel order.
 pub const NAV_GROUPS: &[(Option<&str>, &[Panel])] = &[
-    (None, &[Panel::Overview, Panel::Issues, Panel::Assistant]),
+    (None, &[Panel::Overview, Panel::Issues, Panel::Assistant, Panel::Helm]),
     (Some("Workloads"), &[Panel::Deployments, Panel::Pods, Panel::Workloads, Panel::RightSizing]),
     (Some("Networking"), &[Panel::Services, Panel::Ingresses]),
     (Some("Config & Storage"), &[Panel::ConfigMaps, Panel::Secrets, Panel::Storage, Panel::Databases, Panel::Backups]),
     (Some("Cluster"), &[Panel::Namespaces, Panel::Nodes, Panel::Connectivity, Panel::Access]),
     (Some("Security & Certs"), &[Panel::Certificates, Panel::Orders, Panel::Challenges]),
     (Some("Observability"), &[Panel::Events, Panel::Timeline, Panel::Logs]),
-    (Some("Self-host"), &[Panel::Apps, Panel::Helm, Panel::Plugins]),
+    (Some("Self-host"), &[Panel::Apps, Panel::Plugins]),
     (Some("Tools"), &[Panel::Apply, Panel::Compose, Panel::GitOps]),
     (Some("System"), &[Panel::Accounts, Panel::Settings]),
 ];
