@@ -31,6 +31,7 @@ vi.mock("./notify.js", async (importOriginal) => {
   };
 });
 vi.mock("./runModel.js", () => ({ runModel: vi.fn() }));
+vi.mock("./helm.js", () => ({ helmJson: vi.fn(async () => null) }));
 
 import { kubectl } from "./kubectl.js";
 import { sendToChannel, receiveSignal, deliver } from "./notify.js";
@@ -975,5 +976,46 @@ describe("tick() — keeping the database up", () => {
     expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("The API went down; I restarted it."));
     expect(captured()!.delivery).toBeUndefined();
     expect(captured()!.report).not.toContain("can't reach you");
+  });
+});
+
+describe("wider senses and the app", () => {
+  test("a node that stops reporting opens a case of its own", async () => {
+    caseSays("worker-2 stopped reporting; its kubelet is down. It needs a look on the host.");
+    const node = { metadata: { name: "worker-2" }, status: { conditions: [{ type: "Ready", status: "Unknown", message: "Kubelet stopped posting node status." }] } };
+    const { captured } = wireCluster({ configData: ON, pods: [], nodes: [node] });
+    await tickAndSettle(makeConfig(), newCb(), createLoopState());
+    expect(captured()!.cases![0]).toMatchObject({ scope: "node:worker-2", fingerprints: ["nodeNotReady||worker-2|NotReady"] });
+    expect(caseCalls()[0]!.prompt).toContain("Kubelet stopped posting node status.");
+  });
+
+  test("an alert pushed by Alertmanager becomes a case and clears when it resolves", async () => {
+    const { ingestAlertmanager } = await import("./wideDetectors.js");
+    caseSays("Disk on the metrics volume is at 91%; I trimmed retention to 7 days.");
+    const loop = createLoopState();
+    const alert = (status: string) => ({ alerts: [{ status, labels: { alertname: "KubePersistentVolumeFillingUp", namespace: "monitoring", persistentvolumeclaim: "prom" }, annotations: { summary: "PV is filling up." } }] });
+    ingestAlertmanager(loop.alerts, alert("firing"));
+    const { captured } = wireCluster({ configData: ON, pods: [] });
+    await tickAndSettle(makeConfig(), newCb(), loop);
+    expect(captured()!.cases![0]).toMatchObject({ scope: "ns:monitoring", status: "watching" });
+    ingestAlertmanager(loop.alerts, alert("resolved"));
+    expect(loop.alerts.size).toBe(0);
+  });
+
+  test("the app chats with the same assistant, on its own thread, and is told when it is paused", async () => {
+    const { appChat } = await import("./index.js");
+    vi.mocked(runModel).mockResolvedValue({ isError: false, text: "api is healthy: 3 of 3 ready.", sessionId: "app-s1", costUsd: 0 } as never);
+    liveState = true;
+    wireCluster({ configData: ON, pods: [] });
+    const loop = createLoopState();
+    const progress: string[] = [];
+    const reply = await appChat(makeConfig(), newCb(), loop, "main", "how is api?", (t) => progress.push(t));
+    expect(reply).toBe("api is healthy: 3 of 3 ready.");
+    expect(vi.mocked(runModel).mock.calls[0]![0]).toMatchObject({ role: "chat", env: { RIGEL_ORIGIN: "chat:app:main" } });
+    await appChat(makeConfig(), newCb(), loop, "main", "and the db?", () => {});
+    expect(vi.mocked(runModel).mock.calls[1]![0]).toMatchObject({ resumeSessionId: "app-s1" });
+
+    wireCluster({ configData: { ...ON, enabled: "false" }, pods: [] });
+    expect(await appChat(makeConfig(), newCb(), createLoopState(), "main", "hello", () => {})).toMatch(/paused/);
   });
 });

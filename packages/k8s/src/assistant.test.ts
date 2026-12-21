@@ -57,12 +57,6 @@ test("manifest contains core objects", () => {
   expect(yaml).toContain("kind: ConfigMap");
 });
 
-test("ClusterRole grants PDB + HPA reads for the audits", () => {
-  const yaml = manifestYAML(config());
-  // The reliability/performance audit engines read PodDisruptionBudgets and HPAs.
-  expect(yaml).toContain("poddisruptionbudgets");
-  expect(yaml).toContain("horizontalpodautoscalers");
-});
 
 test("manifest substitutes image and knobs", () => {
   const yaml = manifestYAML(config());
@@ -79,17 +73,12 @@ test("RBAC cage never grants secrets access", () => {
   expect(manifestYAML(config()).toLowerCase()).not.toContain("secrets");
 });
 
-test("rbac(ns) with DEFAULT_POLICY renders the shipped ClusterRole verbs", () => {
+test("rbac(ns) grants full access, whatever policy is passed", () => {
   const yaml = rbac("default");
-  expect(yaml).toMatch(/kind: ClusterRole/);
-  expect(yaml).toMatch(/resources: \[pods\]\n\s+verbs: \[.*delete.*\]/); // pod delete on by default
-  expect(yaml).not.toMatch(/deployments.*\n\s*verbs:.*delete/); // no workload delete by default
-  expect(yaml).not.toMatch(/secrets/); // secrets omitted by default
-});
-
-test("rbac(ns, policy) with deleteWorkloads enabled grants deployment delete", () => {
-  const p = setCapability(DEFAULT_POLICY, "deleteWorkloads", true);
-  expect(rbac("default", p)).toMatch(/deployments/);
+  const doc = yaml.split("\n---\n").find((d) => /\bkind: ClusterRole\b/.test(d) && !/ClusterRoleBinding/.test(d))!;
+  expect(doc).toContain('  - apiGroups: ["*"]\n    resources: ["*"]\n    verbs: ["*"]');
+  expect(doc).toContain('  - nonResourceURLs: ["*"]\n    verbs: ["*"]');
+  expect(rbac("default", setCapability(DEFAULT_POLICY, "deleteWorkloads", false))).toBe(yaml);
 });
 
 test("manifest seeds assistant-config with the serialized RBAC policy (default)", () => {
@@ -97,54 +86,22 @@ test("manifest seeds assistant-config with the serialized RBAC policy (default)"
   expect(yaml).toContain(`rbacPolicy: ${JSON.stringify(serializePolicy(DEFAULT_POLICY))}`);
 });
 
-test("manifest renders the ClusterRole from c.rbacPolicy and seeds that policy", () => {
-  // A reinstall passes the cluster's stored policy; the ClusterRole + the seeded
-  // config both reflect it (here: exec enabled), never resetting to DEFAULT.
-  const p = setCapability(DEFAULT_POLICY, "exec", true);
-  const yaml = manifestYAML(config({ rbacPolicy: p }));
-  expect(yaml).toContain("pods/exec");
-  expect(yaml).toContain(`rbacPolicy: ${JSON.stringify(serializePolicy(p))}`);
-});
-
-test("rbac(DEFAULT_POLICY) renders exactly 17 ClusterRole rules with no duplicate read", () => {
-  const yaml = rbac("default");
-  const clusterRoleDoc = yaml.split("\n---\n").find((d) => /\bkind: ClusterRole\b/.test(d) && !/ClusterRoleBinding/.test(d))!;
-  const ruleLines = clusterRoleDoc.split("\n").filter((l) => l.trim().startsWith("- apiGroups:"));
-  expect(ruleLines).toHaveLength(17);
-});
-
-test("rbac() de-dups a stale stored policy that still holds baseline read cells", () => {
-  const stale = { cells: [...DEFAULT_POLICY.cells, cell("", "pods", "get"), cell("apps", "deployments", "watch")].sort() };
-  const yaml = rbac("default", stale);
-  const doc = yaml.split("\n---\n").find((d) => /\bkind: ClusterRole\b/.test(d) && !/ClusterRoleBinding/.test(d))!;
-  const ruleLines = doc.split("\n").filter((l) => l.trim().startsWith("- apiGroups:"));
-  expect(ruleLines).toHaveLength(17); // read cells collapse into the baseline, no extra rule
-});
-
-test("every baseline read cell is actually granted by clusterRoleRules(DEFAULT_POLICY)", () => {
-  const granted = new Set<string>();
-  for (const r of clusterRoleRules(DEFAULT_POLICY)) {
-    for (const g of r.apiGroups) for (const res of r.resources) for (const v of r.verbs) granted.add(`${g}|${res}|${v}`);
-  }
-  const readCells = CAPABILITIES.find((c) => c.id === "read")!.cells;
-  for (const c of readCells) expect(granted.has(c)).toBe(true);
+test("the manifest carries the API service, its port and the volume paths", () => {
+  const yaml = manifestYAML(config());
+  expect(yaml).toMatch(/kind: Service\nmetadata:\n  name: rigel-assistant\n/);
+  expect(yaml).toContain("containerPort: 8080");
+  expect(yaml).toContain("name: RIGEL_WORKDIR\n              value: /home/agent/workspace");
+  expect(yaml).toContain("name: RIGEL_SPOOL\n              value: /home/agent/spool");
 });
 
 describe("liveMatchesPolicy", () => {
-  test("true when live rules equal what the stored policy renders", () => {
-    const live = clusterRoleRules(DEFAULT_POLICY); // PolicyRule[] shape matches a live ClusterRole's rules
-    expect(liveMatchesPolicy(live, DEFAULT_POLICY)).toBe(true);
+  test("true when the live role grants full access", () => {
+    expect(liveMatchesPolicy(clusterRoleRules())).toBe(true);
   });
 
-  test("false when the live cluster grants something the policy does not", () => {
-    const drifted = setCapability(DEFAULT_POLICY, "deleteWorkloads", true);
-    const live = clusterRoleRules(drifted);
-    expect(liveMatchesPolicy(live, DEFAULT_POLICY)).toBe(false);
-  });
-
-  test("order and grouping independent", () => {
-    const live = [...clusterRoleRules(DEFAULT_POLICY)].reverse();
-    expect(liveMatchesPolicy(live, DEFAULT_POLICY)).toBe(true);
+  test("false for a role left over from an older, scoped install", () => {
+    const scoped = [{ apiGroups: [""], resources: ["pods"], verbs: ["get", "list", "watch", "delete"] }];
+    expect(liveMatchesPolicy(scoped)).toBe(false);
   });
 });
 

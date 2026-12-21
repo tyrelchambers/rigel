@@ -35,10 +35,16 @@ import {
   fingerprint,
   type Incident,
 } from "./detector.js";
+import {
+  detectCertificates, detectDegradedWorkloads, detectFailedJobs, detectHelmReleases, detectNodeTrouble, detectStuckPods,
+  firingAlerts, ingestAlertmanager, type PushedAlert,
+} from "./wideDetectors.js";
 import { planDatabaseRepair, type DatabaseRepairPlan } from "./databaseRepair.js";
 import { pendingVerification, verifyFix } from "./verify.js";
 import { composeUpdate } from "./summarize.js";
 import { kubectl, kubectlApply } from "./kubectl.js";
+import { helmJson } from "./helm.js";
+import { createApiServer, ensureApiToken } from "./api.js";
 import { CNPG_CLUSTER_RESOURCE, isRepoFixAction, resourceKeyFor, type SuggestedAction } from "./action.js";
 import { conjugateDone, couldntPhrase } from "./notifyVoice.js";
 import type { RepoFixDeps } from "./repoFixDispatch.js";
@@ -52,7 +58,7 @@ import {
   applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, caseSystemPrompt, casesContext, noteCase,
   parseCaseNotes, parseCaseReply, sweepCases, type CaseIncident, type CaseRecord,
 } from "./cases.js";
-import { hookSettings, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
+import { hookSettings, memoryDir, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
 import { drainJournal, floorAsks, spoolDir } from "./journal.js";
 import { floorReason, mutationKey } from "./operatorPolicy.js";
 import { executeAction } from "./executor.js";
@@ -198,12 +204,21 @@ function itemsOf(raw: unknown): Record<string, unknown>[] {
   return Array.isArray(list?.items) ? (list.items as Record<string, unknown>[]) : [];
 }
 
-async function detectAll(cfg: Config, autofix: AutofixConfig): Promise<{ incidents: Incident[]; pods: Record<string, unknown>[]; deps: Record<string, unknown>[]; nodes: Record<string, unknown>[]; clusters: Record<string, unknown>[]; podsOk: boolean; depsOk: boolean; nodesOk: boolean; clustersOk: boolean; staleCordonMarkers: string[]; logScanned: boolean }> {
-  const [podsRes, depsRes, nodesRes, clustersRes] = await Promise.all([
+/** Helm releases are listed this often, not every tick: the listing is heavy. */
+const HELM_CHECK_MS = 5 * 60_000;
+
+async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): Promise<{ incidents: Incident[]; pods: Record<string, unknown>[]; deps: Record<string, unknown>[]; nodes: Record<string, unknown>[]; clusters: Record<string, unknown>[]; podsOk: boolean; depsOk: boolean; nodesOk: boolean; clustersOk: boolean; staleCordonMarkers: string[]; logScanned: boolean; checked: string[] }> {
+  const quiet = (args: string[]) => kubectl(args).catch(() => ({ stdout: "", stderr: "", code: -1 }));
+  const [podsRes, depsRes, nodesRes, clustersRes, stsRes, dsRes, jobsRes, certsRes] = await Promise.all([
     kubectl(["get", "pods", ...nsArgs(cfg), "-o", "json"]),
     kubectl(["get", "deployments", ...nsArgs(cfg), "-o", "json"]),
     kubectl(["get", "nodes", "-o", "json"]),
     kubectl(["get", CNPG_CLUSTER_RESOURCE, ...nsArgs(cfg), "-o", "json"]),
+    quiet(["get", "statefulsets", ...nsArgs(cfg), "-o", "json"]),
+    quiet(["get", "daemonsets", ...nsArgs(cfg), "-o", "json"]),
+    quiet(["get", "jobs.batch", ...nsArgs(cfg), "-o", "json"]),
+    // Absent CRD → non-zero exit → simply not checked.
+    quiet(["get", "certificates.cert-manager.io", ...nsArgs(cfg), "-o", "json"]),
   ]);
   const parsedPods = podsRes.code === 0 ? safeParse(podsRes.stdout) : { items: [] };
   const parsedDeps = depsRes.code === 0 ? safeParse(depsRes.stdout) : { items: [] };
@@ -218,6 +233,43 @@ async function detectAll(cfg: Config, autofix: AutofixConfig): Promise<{ inciden
   const nodes = nodesRes.code === 0 ? itemsOf(safeParse(nodesRes.stdout)) : [];
   const selfCordon = detectSelfCordonedNodes(nodes, Date.now());
   if (nodesRes.code === 0) incidents.push(...selfCordon.incidents);
+
+  // The wider senses. Each is only "checked" (so its absence can clear things)
+  // when its list actually came back.
+  const now = Date.now();
+  const checked: string[] = [];
+  const ok = (r: { code: number } | undefined): boolean => r?.code === 0;
+  if (podsRes.code === 0) {
+    incidents.push(...detectStuckPods(parsedPods, now));
+    checked.push("stuckPod");
+  }
+  if (nodesRes.code === 0) {
+    incidents.push(...detectNodeTrouble({ items: nodes }));
+    checked.push("nodeNotReady", "nodePressure");
+  }
+  if (ok(stsRes) && ok(dsRes)) {
+    incidents.push(...detectDegradedWorkloads(safeParse(stsRes.stdout), safeParse(dsRes.stdout)));
+    checked.push("degradedWorkload");
+  }
+  if (ok(jobsRes)) {
+    incidents.push(...detectFailedJobs(safeParse(jobsRes.stdout), now));
+    checked.push("failedJob");
+  }
+  if (ok(certsRes)) {
+    incidents.push(...detectCertificates(safeParse(certsRes.stdout), now));
+    checked.push("certificateNotReady");
+  }
+  if (!loop.helm || now - loop.helm.at >= HELM_CHECK_MS) {
+    const releases = await helmJson(["list", "-A", "--failed", "--pending", "-o", "json"]);
+    loop.helm = { at: now, ok: releases !== null, incidents: releases === null ? [] : detectHelmReleases(releases, now) };
+  }
+  if (loop.helm.ok) {
+    incidents.push(...loop.helm.incidents);
+    checked.push("helmRelease");
+  }
+  // Alerts pushed in by Alertmanager.
+  incidents.push(...firingAlerts(loop.alerts, now));
+  checked.push("alert");
 
   // Slice-1 bounded log scan: running pods the status checks didn't already flag
   // may be logging errors WITHOUT crashing. Gated to the autofix opt-in — OFF
@@ -241,7 +293,7 @@ async function detectAll(cfg: Config, autofix: AutofixConfig): Promise<{ inciden
       (podsRes.code !== 0 ? ` | pods stderr: ${podsRes.stderr.slice(0, 200)}` : ""),
   );
   // (namespace filtering moved to tick() so it uses the LIVE rc.limits.namespaces)
-  return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned };
+  return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned, checked };
 }
 
 export interface LoopState {
@@ -257,6 +309,8 @@ export interface LoopState {
   matrixSince?: string;
   /** Per-sender Signal claude threads (a day's idle reset, in-memory). */
   sessions: SessionStore;
+  /** Threads opened from the desktop app through the in-cluster API. */
+  appSessions: SessionStore;
   /** Per-room Matrix claude threads (durable: no idle reset, persisted to the
    *  state ConfigMap and hydrated on the first inbound poll). */
   roomSessions: SessionStore;
@@ -272,6 +326,10 @@ export interface LoopState {
   stateLock: Mutex;
   /** The runtime config the chat path last read, and when. */
   chatConfig?: { rc: RuntimeConfig; at: number };
+  /** Alerts Alertmanager has pushed in and not yet resolved. */
+  alerts: Map<string, PushedAlert>;
+  /** The last Helm release check (it runs every few minutes, not every tick). */
+  helm?: { at: number; ok: boolean; incidents: Incident[] };
   /** Case turns in flight, by case id. They run beside the tick, not inside it. */
   caseRuns: Map<string, Promise<void>>;
   /** When each chat thread's current and previous turns began. A floor command
@@ -310,7 +368,7 @@ export async function tick(
   // — no detection, no action on those fingerprints. The agent's own auto-silence set
   // (benign incidents the worker judged "acceptable") is unioned in so they don't
   // re-fire.
-  const detection = await detectAll(cfg, rc.autofix);
+  const detection = await detectAll(cfg, rc.autofix, loop);
   // Live namespace scope from rc.limits (was deploy-time cfg.namespaces in detectAll).
   const nsAllow = rc.limits.namespaces;
   const scoped = nsAllow.length > 0
@@ -378,6 +436,7 @@ export async function tick(
       if (detection.depsOk) checkedKinds.add("degradedDeployment");
       if (detection.nodesOk) checkedKinds.add("cordonedNode");
       if (detection.clustersOk) checkedKinds.add("databaseNotReady");
+      for (const kind of detection.checked) checkedKinds.add(kind);
       const recon = reconcileQueue(state.queue, presentNow, checkedKinds, now, cfg.queueTtlMs);
       if (recon.cleared.length > 0) {
         state = { ...state, queue: recon.kept };
@@ -1234,14 +1293,79 @@ export function createLoopState(): LoopState {
     seenMatrix: new SeenEventIds(),
     sessions: new SessionStore(24 * ONE_HOUR_MS, normalizeNumber),
     roomSessions: new SessionStore(Number.POSITIVE_INFINITY),
+    appSessions: new SessionStore(7 * 24 * ONE_HOUR_MS),
     history: new ThreadHistory(),
     chatHydrated: false,
     threads: new ThreadQueue(),
     stateLock: new Mutex(),
+    alerts: new Map(),
     caseRuns: new Map(),
     turnStarts: new Map(),
     floorProposals: new Map(),
   };
+}
+
+/** The runtime config for a chat turn, re-read at most every few seconds. */
+async function chatRuntimeConfig(cfg: Config, loop: LoopState): Promise<RuntimeConfig> {
+  const now = Date.now();
+  if (!loop.chatConfig || now - loop.chatConfig.at >= CHAT_CONFIG_TTL_MS) {
+    loop.chatConfig = { rc: await readRuntimeConfig(cfg), at: now };
+  }
+  return loop.chatConfig.rc;
+}
+
+/** One chat turn from the desktop app. Same assistant, same cases and memory as
+ *  the messaging channels; the thread is keyed by the name the app gives it. */
+export async function appChat(
+  cfg: Config,
+  cb: CircuitBreaker,
+  loop: LoopState,
+  thread: string,
+  message: string,
+  onProgress: (text: string) => void,
+): Promise<string> {
+  const rc = await chatRuntimeConfig(cfg, loop);
+  if (!rc.enabled) return "I'm paused. Turn me back on in Rigel and I'll pick this up.";
+  if (!loop.chatHydrated) {
+    const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+    loop.matrixSince = s.matrixSince;
+    loop.roomSessions.load(s.threadSessions, Date.now());
+    loop.history.load(s.threadHistory);
+    loop.chatHydrated = true;
+  }
+  const key = `app:${thread}`;
+  const handler = buildMessageHandler(cfg, rc, cb, loop, loop.appSessions, () => key);
+  // Queued behind any turn already running on this thread.
+  return new Promise<string>((resolve, reject) => {
+    loop.threads.run(key, () => handler.respond(message, "app", Date.now(), thread, onProgress).then(resolve, reject));
+  });
+}
+
+/** What the app shows: the cases, what is waiting on the operator, and status. */
+async function overview(cfg: Config): Promise<unknown> {
+  const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+  return {
+    version: VERSION, status: s.status, report: s.report,
+    cases: s.cases ?? [], queue: s.queue, memory: !!memoryDir(),
+  };
+}
+
+/** Start the in-cluster API. Off when RIGEL_API_PORT is 0 or no token can be set up. */
+async function startApi(cfg: Config, cb: CircuitBreaker, loop: LoopState): Promise<void> {
+  const port = Number(process.env.RIGEL_API_PORT ?? "8080");
+  if (!Number.isFinite(port) || port <= 0) return;
+  const token = await ensureApiToken(cfg.stateNamespace, { kubectl, env: process.env.RIGEL_API_TOKEN });
+  if (!token) log("api: no token could be read or created; every request will be refused");
+  const server = createApiServer({
+    token: () => token,
+    overview: () => overview(cfg),
+    chat: (thread, message, onProgress) => appChat(cfg, cb, loop, thread, message, onProgress),
+    alerts: (payload) => ingestAlertmanager(loop.alerts, payload),
+    memoryDir,
+    log,
+  });
+  server.on("error", (e) => log(`api: ${String(e)}`));
+  server.listen(port, () => log(`api: listening on :${port}`));
 }
 
 async function main(): Promise<void> {
@@ -1263,6 +1387,7 @@ async function main(): Promise<void> {
     windowMs: cfg.windowMs,
   });
   const loop = createLoopState();
+  void startApi(cfg, cb, loop).catch((e) => log(`api: failed to start: ${String(e)}`));
 
   // Chat runs on its own fast loop beside the incident loop, so a message is
   // answered while a diagnosis is still in flight.

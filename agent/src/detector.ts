@@ -7,7 +7,11 @@
  */
 import { scanLogsForErrors } from "./logScan.js";
 
-export type IncidentKind = "unhealthyPod" | "degradedDeployment" | "loggedError" | "cordonedNode" | "databaseNotReady";
+export type IncidentKind =
+  | "unhealthyPod" | "degradedDeployment" | "loggedError" | "cordonedNode" | "databaseNotReady"
+  // The wider senses (wideDetectors.ts) and alerts pushed in from Alertmanager.
+  | "stuckPod" | "nodeNotReady" | "nodePressure" | "degradedWorkload" | "failedJob"
+  | "certificateNotReady" | "helmRelease" | "alert";
 
 export interface Incident {
   incidentKind: IncidentKind;

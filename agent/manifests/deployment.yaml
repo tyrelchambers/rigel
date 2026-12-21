@@ -29,7 +29,7 @@ spec:
         runAsGroup: 1000
         fsGroup: 1000
         # Unconfined required: Claude Code's Bun runtime segfaults during GC under
-        # RuntimeDefault on kernel 6.17. Still caged by non-root + dropped caps + RBAC.
+        # RuntimeDefault on kernel 6.17. Still non-root with every capability dropped.
         seccompProfile:
           type: Unconfined
       containers:
@@ -82,15 +82,70 @@ spec:
               value: "3" # diagnose up to N confirmed incidents at once per tick
             - name: NAMESPACES
               value: "" # empty = all namespaces
+            # On the data volume, so the assistant's notes, its model sessions and
+            # the journal of changes it made all survive a restart.
+            - name: HOME
+              value: /home/agent
+            - name: RIGEL_WORKDIR
+              value: /home/agent/workspace
+            - name: RIGEL_SPOOL
+              value: /home/agent/spool
+            # The in-cluster API (desktop app chat, cases, memory, Alertmanager).
+            # Every route needs the token in the rigel-assistant-api Secret, which
+            # the assistant creates on first start.
+            - name: RIGEL_API_PORT
+              value: "8080"
+          ports:
+            - name: api
+              containerPort: 8080
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: false # claude writes cache under $HOME
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - name: agent-home
+              mountPath: /home/agent
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 256Mi
+            # Several investigations can run at once, each a model CLI process.
             limits:
-              cpu: "1"
-              memory: 512Mi
+              cpu: "2"
+              memory: 2Gi
+      volumes:
+        - name: agent-home
+          persistentVolumeClaim:
+            claimName: rigel-assistant-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rigel-assistant-data
+  namespace: default
+  labels:
+    app.kubernetes.io/name: rigel-assistant
+    app.kubernetes.io/managed-by: rigel-assistant
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rigel-assistant
+  namespace: default
+  labels:
+    app.kubernetes.io/name: rigel-assistant
+    app.kubernetes.io/managed-by: rigel-assistant
+spec:
+  selector:
+    app.kubernetes.io/name: rigel-assistant
+  ports:
+    - name: api
+      port: 8080
+      targetPort: api
