@@ -10,14 +10,14 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::list_parity::{self as lp, Summary, Tone};
-use crate::model::Node;
+use crate::model::{Node, Pod, PodState};
 use crate::store::Store;
 
 /// Health groups (NODE_GROUPS), in list order.
 pub const GROUPS: [&str; 3] = ["Needs attention", "Not taking new pods", "Ready"];
 
 /// The sort select (NodesPanel sortOptions).
-pub const SORTS: [&str; 5] = ["Name", "Most memory used", "Most CPU used", "Most disk used", "Most pods"];
+pub const SORTS: [&str; 7] = ["Name", "Most memory used", "Most CPU used", "Most disk used", "Most pods", "Most free memory", "Most free CPU"];
 
 /// "Group:" choices.
 pub const GROUP_BYS: [&str; 2] = ["Health", "Role"];
@@ -199,6 +199,81 @@ fn capacity<'a>(v: &'a Value, key: &str) -> &'a str {
     v["status"]["capacity"][key].as_str().or(v["status"]["allocatable"][key].as_str()).unwrap_or("")
 }
 
+/// status.allocatable[key] (what pods may reserve), or capacity when it isn't reported.
+fn allocatable<'a>(v: &'a Value, key: &str) -> &'a str {
+    v["status"]["allocatable"][key].as_str().or(v["status"]["capacity"][key].as_str()).unwrap_or("")
+}
+
+/// One resource's reservations, the way the scheduler counts them: pods claim
+/// their requests out of what's allocatable, whether or not they use it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reserved {
+    /// Summed requests of the node's unfinished pods.
+    pub amount: f64,
+    /// What pods may reserve.
+    pub allocatable: f64,
+    /// The whole machine.
+    pub capacity: f64,
+}
+
+impl Reserved {
+    /// What new pods can still reserve.
+    pub fn free(&self) -> f64 {
+        (self.allocatable - self.amount).max(0.)
+    }
+    /// Kept back for the kubelet and the operating system.
+    pub fn system(&self) -> f64 {
+        (self.capacity - self.allocatable).max(0.)
+    }
+    /// The share of allocatable that's reserved (over 1 when overcommitted).
+    pub fn fraction(&self) -> f64 {
+        ratio(Some(self.amount), self.allocatable).unwrap_or(0.)
+    }
+    pub fn percent(&self) -> i64 {
+        (self.fraction() * 100.).round() as i64
+    }
+    /// (reserved, system) as shares of the whole machine, for a meter whose track is the capacity.
+    pub fn segments(&self) -> (f64, f64) {
+        let of = |x| ratio(Some(x), self.capacity).unwrap_or(0.);
+        (of(self.amount), of(self.system()))
+    }
+    /// "74% reserved, 4.10 cores free".
+    pub fn text(&self, format: fn(f64) -> String) -> String {
+        let free = if self.free() > 0. { format(self.free()) } else { "none".into() };
+        format!("{}% reserved, {free} free", self.percent())
+    }
+}
+
+/// A CPU amount with its unit: "250m CPU", "4.10 cores".
+pub fn cpu_amount(cores: f64) -> String {
+    if cores < 1. { format!("{}m CPU", (cores * 1000.).round()) } else { format!("{} cores", format_cores(cores)) }
+}
+
+/// The pods placed on one node.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Load {
+    pub pods: usize,
+    /// Requested cores and bytes; finished pods no longer hold any.
+    pub cpu: f64,
+    pub mem: f64,
+    /// Unfinished pods with no CPU or no memory request.
+    pub no_cpu: usize,
+    pub no_mem: usize,
+}
+
+impl Load {
+    fn add(&mut self, p: &Pod) {
+        self.pods += 1;
+        if matches!(p.phase, PodState::Succeeded | PodState::Failed) {
+            return;
+        }
+        self.cpu += p.requests.0 as f64 / 1000.;
+        self.mem += p.requests.1 as f64 * MIB;
+        self.no_cpu += (p.requests.0 <= 0.) as usize;
+        self.no_mem += (p.requests.1 <= 0.) as usize;
+    }
+}
+
 /// What a node has and uses (NodeCapacity and NodeUsage).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Usage {
@@ -210,6 +285,9 @@ pub struct Usage {
     pub disk_total: f64,
     pub pods: usize,
     pub max_pods: usize,
+    /// None until the pods are known: a node isn't free just because its pods haven't loaded.
+    pub cpu_reserved: Option<Reserved>,
+    pub mem_reserved: Option<Reserved>,
 }
 
 fn ratio(used: Option<f64>, total: f64) -> Option<f64> {
@@ -256,28 +334,39 @@ fn used_of(used: Option<f64>, total: f64) -> String {
 }
 
 /// A node's usage: metrics-server for CPU and memory, the kubelet for disk.
-pub fn usage(store: &Store, n: &Node, disk: Option<(f64, f64)>, pods: usize) -> Usage {
+pub fn usage(store: &Store, n: &Node, disk: Option<(f64, f64)>, load: Load) -> Usage {
     let v = &*n.raw;
+    let known = !store.pods.is_empty();
+    let (cpu_total, mem_total) = (parse_cores(capacity(v, "cpu")), parse_bytes(capacity(v, "memory")));
     let metrics = store.node_usage.get(&n.name);
     Usage {
         cpu_used: metrics.map(|m| m.0 as f64 / 1000.),
-        cpu_total: parse_cores(capacity(v, "cpu")),
+        cpu_total,
         mem_used: metrics.map(|m| m.1 as f64 * MIB),
-        mem_total: parse_bytes(capacity(v, "memory")),
+        mem_total,
         disk_used: disk.map(|d| d.0),
         disk_total: disk.map(|d| d.1).filter(|c| *c > 0.).unwrap_or_else(|| parse_bytes(capacity(v, "ephemeral-storage"))),
-        pods,
+        pods: load.pods,
         max_pods: capacity(v, "pods").parse().unwrap_or(0),
+        cpu_reserved: known.then(|| Reserved { amount: load.cpu, allocatable: parse_cores(allocatable(v, "cpu")), capacity: cpu_total }),
+        mem_reserved: known.then(|| Reserved { amount: load.mem, allocatable: parse_bytes(allocatable(v, "memory")), capacity: mem_total }),
     }
 }
 
-/// Pods scheduled on each node.
-pub fn pods_per_node(store: &Store) -> HashMap<&str, usize> {
-    let mut m: HashMap<&str, usize> = HashMap::new();
+/// The pods scheduled on each node and what they reserve.
+pub fn loads(store: &Store) -> HashMap<&str, Load> {
+    let mut m: HashMap<&str, Load> = HashMap::new();
     for p in store.pods.values().filter(|p| !p.node.is_empty()) {
-        *m.entry(p.node.as_str()).or_default() += 1;
+        m.entry(p.node.as_str()).or_default().add(p);
     }
     m
+}
+
+/// One node's `loads` entry.
+pub fn load(store: &Store, node: &str) -> Load {
+    let mut l = Load::default();
+    store.pods.values().filter(|p| p.node == node).for_each(|p| l.add(p));
+    l
 }
 
 /// Name or a label key or value contains the (lowercased) query, or an address does.
@@ -295,13 +384,16 @@ pub fn matches(v: &Value, name: &str, query: &str) -> bool {
     arr(&v["status"]["addresses"]).iter().any(|a| a["address"].as_str().is_some_and(|a| a.contains(q)))
 }
 
-/// The sort metric for `sort` (1 memory, 2 CPU, 3 disk, 4 pods): bigger first.
+/// The sort metric for `sort` (1 memory, 2 CPU, 3 disk, 4 pods, 5 free
+/// memory, 6 free CPU): bigger first.
 pub fn metric(u: &Usage, sort: usize) -> f64 {
     match sort {
         1 => u.memory().unwrap_or(-1.),
         2 => u.cpu().unwrap_or(-1.),
         3 => u.disk().unwrap_or(-1.),
         4 => u.pods as f64,
+        5 => u.mem_reserved.map_or(-1., |r| r.free()),
+        6 => u.cpu_reserved.map_or(-1., |r| r.free()),
         _ => 0.,
     }
 }
@@ -476,7 +568,7 @@ mod tests {
 
     #[test]
     fn usage_texts_match_the_row_labels() {
-        let u = Usage { cpu_used: Some(1.5), cpu_total: 4., mem_used: Some(15. * 1024. * MIB), mem_total: 16. * 1024. * MIB, disk_used: None, disk_total: 100. * 1024. * MIB, pods: 2, max_pods: 110 };
+        let u = Usage { cpu_used: Some(1.5), cpu_total: 4., mem_used: Some(15. * 1024. * MIB), mem_total: 16. * 1024. * MIB, disk_used: None, disk_total: 100. * 1024. * MIB, pods: 2, max_pods: 110, cpu_reserved: None, mem_reserved: None };
         assert_eq!(u.cpu_text(), "1.50 of 4.00 cores");
         assert_eq!(u.memory_text(), "15 GiB of 16 GiB");
         assert_eq!(u.disk_text(), "100 GiB");
@@ -487,6 +579,46 @@ mod tests {
         assert_eq!(Usage { max_pods: 0, ..u.clone() }.pods_text(), "2 / ? pods");
         assert_eq!(metric(&u, 3), -1.);
         assert_eq!(metric(&u, 4), 2.);
+    }
+
+    #[test]
+    fn reservations_come_out_of_allocatable() {
+        let gib = 1024. * MIB;
+        let node = Node::from_json(&json!({"metadata": {"name": "a"}, "status": {
+            "capacity": {"cpu": "4", "memory": "16Gi", "pods": "110"}, "allocatable": {"cpu": "3500m", "memory": "14Gi"}}}));
+        let mut s = Store::default();
+        // Nothing is known about reservations until the pods load.
+        assert_eq!(usage(&s, &node, None, load(&s, "a")).cpu_reserved, None);
+        let pod = |name: &str, node: &str, phase: &str, requests: Value| {
+            Pod::from_json(&json!({"metadata": {"name": name, "namespace": "x"}, "status": {"phase": phase},
+                "spec": {"nodeName": node, "containers": [{"name": "c", "resources": {"requests": requests}}]}}))
+        };
+        for p in [
+            pod("web", "a", "Running", json!({"cpu": "1", "memory": "7Gi"})),
+            pod("done", "a", "Succeeded", json!({"cpu": "2", "memory": "4Gi"})),
+            pod("bare", "a", "Running", json!({"cpu": "750m"})),
+            pod("other", "b", "Running", json!({"cpu": "1", "memory": "1Gi"})),
+        ] {
+            s.pods.insert((p.namespace.clone(), p.name.clone()), p);
+        }
+        let l = load(&s, "a");
+        assert_eq!(l, Load { pods: 3, cpu: 1.75, mem: 7. * gib, no_cpu: 0, no_mem: 1 });
+        assert_eq!(loads(&s)["a"], l);
+        let u = usage(&s, &node, None, l);
+        let (cpu, mem) = (u.cpu_reserved.unwrap(), u.mem_reserved.unwrap());
+        assert_eq!((cpu.free(), cpu.system(), cpu.percent()), (1.75, 0.5, 50));
+        assert_eq!((mem.free(), mem.system(), mem.percent()), (7. * gib, 2. * gib, 50));
+        assert_eq!(mem.segments(), (7. / 16., 2. / 16.));
+        assert_eq!(cpu.text(cpu_amount), "50% reserved, 1.75 cores free");
+        assert_eq!(mem.text(format_bytes), "50% reserved, 7.0 GiB free");
+        assert_eq!((metric(&u, 5), metric(&u, 6)), (7. * gib, 1.75));
+    }
+
+    #[test]
+    fn an_overcommitted_node_has_nothing_free() {
+        let r = Reserved { amount: 4.2, allocatable: 4., capacity: 4. };
+        assert_eq!((r.free(), r.text(cpu_amount)), (0., "105% reserved, none free".into()));
+        assert_eq!(cpu_amount(0.25), "250m CPU");
     }
 
     #[test]

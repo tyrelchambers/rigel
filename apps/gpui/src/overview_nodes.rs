@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 
-use crate::model::{Node, PodState};
+use crate::model::Node;
 use crate::nodes;
 use crate::store::Store;
 
@@ -92,17 +92,7 @@ fn short(v: f64) -> String {
 /// The card's data: totals and rows, worst first.
 pub fn build(store: &Store) -> (Totals, Vec<Row>) {
     let now = Utc::now();
-    // Requests of the pods placed on each node that still hold resources.
-    let mut req: HashMap<&str, (f64, f64)> = HashMap::new();
-    let mut pods: HashMap<&str, usize> = HashMap::new();
-    for p in store.pods.values().filter(|p| !p.node.is_empty()) {
-        *pods.entry(p.node.as_str()).or_default() += 1;
-        if !matches!(p.phase, PodState::Succeeded | PodState::Failed) {
-            let e = req.entry(p.node.as_str()).or_default();
-            e.0 += p.requests.0 as f64 / 1000.;
-            e.1 += p.requests.1 as f64 * MIB;
-        }
-    }
+    let loads = nodes::loads(store);
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for n in store.nodes.values() {
         *counts.entry(n.version.as_str()).or_default() += 1;
@@ -114,8 +104,9 @@ pub fn build(store: &Store) -> (Totals, Vec<Row>) {
     let mut t = Totals { versions, nodes: store.nodes.len(), ..Totals::default() };
     let mut rows = Vec::new();
     for n in store.nodes.values() {
-        let u = nodes::usage(store, n, None, pods.get(n.name.as_str()).copied().unwrap_or(0));
-        let (cr, mr) = req.get(n.name.as_str()).copied().unwrap_or_default();
+        let load = loads.get(n.name.as_str()).copied().unwrap_or_default();
+        let u = nodes::usage(store, n, None, load);
+        let (cr, mr) = (load.cpu, load.mem);
         t.cpu_total += u.cpu_total;
         t.mem_total += u.mem_total;
         t.cpu_req += cr;
