@@ -72,28 +72,35 @@ pub(in crate::app) fn usage_cell(label: &'static str, fraction: Option<f64>, det
         .into_any_element()
 }
 
-fn reserved_color() -> Rgba {
-    t::accent_a(0x59)
-}
-
-/// Used over reserved from the left, and what the system keeps at the right
-/// end, so the empty part of the track is what new pods can reserve.
+/// Used as a solid fill, what's reserved as a dashed outline, and what's free
+/// as the plain track after it. The outline stays visible when more is used
+/// than reserved. The track stops short by what the system keeps.
 fn capacity_bar(used: Option<f64>, reserved: Option<nd::Reserved>, w: Option<f32>, h: f32) -> gpui::Div {
-    let seg = |f: f64| div().absolute().top_0().h_full().w(gpui::relative(f.clamp(0., 1.) as f32));
+    const OUTLINE: f32 = 3.;
+    let seg = |f: f64| div().absolute().left_0().w(gpui::relative(f.clamp(0., 1.) as f32));
     let (res, sys) = reserved.map_or((0., 0.), |r| r.segments());
+    let track = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(OUTLINE))
+        .bottom(px(OUTLINE))
+        .child(seg(1. - sys).h_full().rounded(px(2.)).bg(free_color()))
+        .when(res > 0., |d| d.child(seg(res).h_full().bg(t::sunken())))
+        .children(used.map(|u| seg(u).h_full().rounded(px(2.)).bg(lp::meter_color(u))));
     div()
         .relative()
         .map(|d| match w {
             Some(w) => d.w(px(w)).flex_none(),
             None => d.w_full(),
         })
-        .h(px(h))
-        .rounded(px(h))
-        .bg(t::border())
-        .overflow_hidden()
-        .when(sys > 0., |d| d.child(seg(sys).right_0().bg(t::sunken()).when(w.is_none(), |d| d.border_1().border_color(t::border_strong()))))
-        .when(res > 0., |d| d.child(seg(res).left_0().rounded(px(h)).bg(reserved_color())))
-        .children(used.map(|u| seg(u).left_0().rounded(px(h)).bg(lp::meter_color(u))))
+        .h(px(h + 2. * OUTLINE))
+        .child(track)
+        .when(res > 0., |d| d.child(seg(res).top_0().h_full().rounded(px(3.)).border_1().border_dashed().border_color(t::fg())))
+}
+
+fn free_color() -> Rgba {
+    t::border_strong()
 }
 
 /// A node's CPU or memory in its row: the bar and percent used, over
@@ -137,17 +144,18 @@ pub(in crate::app) fn capacity_cell(label: &'static str, used: Option<f64>, used
 
 /// The drawer's CPU or memory: the bar, then what each part of it is.
 fn capacity_row(label: &'static str, used: Option<f64>, used_amount: Option<f64>, total: f64, reserved: Option<nd::Reserved>, format: fn(f64) -> String) -> gpui::Div {
-    let part = |c: Rgba, l: &'static str, value: String| {
+    let swatch = || div().w(px(14.)).h(px(8.)).flex_none().rounded(px(2.));
+    let part = |swatch: gpui::Div, l: &'static str, value: String| {
         div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().w(px(14.)).h(px(6.)).flex_none().rounded_full().bg(c).when(c == t::sunken(), |d| d.border_1().border_color(t::border_strong())))
+            .child(swatch)
             .child(sans(11.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(l))
             .child(mono(11.).flex_none().text_color(t::fg()).child(value))
     };
     let mut parts = div().flex().flex_col().gap(px(4.)).pt(px(2.)).child(part(
-        lp::meter_color(used.unwrap_or(0.)),
+        swatch().bg(lp::meter_color(used.unwrap_or(0.))),
         "Used now",
         match (used, used_amount) {
             (Some(f), Some(u)) => format!("{} ({:.0}%)", format(u), f * 100.),
@@ -156,10 +164,10 @@ fn capacity_row(label: &'static str, used: Option<f64>, used_amount: Option<f64>
     ));
     if let Some(r) = reserved {
         parts = parts
-            .child(part(reserved_color(), "Reserved by pods", format!("{} ({}%)", format(r.amount), r.percent())))
-            .child(part(t::border(), "Free for new pods", format(r.free())));
+            .child(part(swatch().border_1().border_dashed().border_color(t::fg()), "Reserved by pods", format!("{} ({}%)", format(r.amount), r.percent())))
+            .child(part(swatch().bg(free_color()), "Free for new pods", format(r.free())));
         if r.system() > 0. {
-            parts = parts.child(part(t::sunken(), "Kept for the system", format(r.system())));
+            parts = parts.child(part(swatch(), "Kept for the system", format(r.system())));
         }
     }
     div()
