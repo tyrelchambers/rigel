@@ -2,6 +2,12 @@
 import { Icon } from "astro-icon/components";
 import Logo from "./Logo.astro";
 
+interface Props {
+  /** Let the page's own backdrop show through (the home page's sky). */
+  clear?: boolean;
+}
+const { clear = false } = Astro.props;
+
 const links = [
   { label: "Features", href: "/features" },
   { label: "Agent", href: "/agent" },
@@ -11,10 +17,18 @@ const links = [
 ---
 
 <header
-  class="sticky top-0 z-40 border-b border-line-subtle bg-surface-sunken/80 backdrop-blur-md"
+  class:list={[
+    "top-0 z-40",
+    clear
+      ? "fixed inset-x-0 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:-z-10 before:h-24 before:bg-gradient-to-b before:from-void before:from-35% before:via-void/85 before:via-70% before:to-transparent"
+      : "sticky border-b border-line-subtle bg-surface-sunken/80 backdrop-blur-md",
+  ]}
 >
   <nav
-    class="mx-auto flex max-w-[1200px] items-center justify-between px-6 py-4 sm:px-8 lg:px-12"
+    class:list={[
+      "mx-auto flex items-center justify-between py-4",
+      clear ? "w-[calc(100%-48px)] max-w-[1240px]" : "max-w-[1200px] px-6 sm:px-8 lg:px-12",
+    ]}
     aria-label="Primary"
   >
     <a href="/#top" class="flex items-center gap-2.5">

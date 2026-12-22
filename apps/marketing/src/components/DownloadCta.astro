@@ -11,6 +11,8 @@ interface Props {
   showMeta?: boolean;
   // Show the macOS/Windows/Linux chip row (default true).
   showChips?: boolean;
+  // Line the buttons up with left-aligned copy (default centred).
+  align?: "center" | "start";
 }
 
 const {
@@ -19,6 +21,7 @@ const {
   secondaryIcon,
   showMeta = true,
   showChips = true,
+  align = "center",
 } = Astro.props;
 
 // Resolved at build time. With zero releases this returns a safe fallback
@@ -39,8 +42,8 @@ const chips = [
 ];
 ---
 
-<div class="flex flex-col items-center gap-4">
-  <div class="flex flex-wrap items-center justify-center gap-3.5">
+<div class:list={["flex flex-col gap-4", align === "center" && "items-center"]}>
+  <div class:list={["flex flex-wrap items-center gap-3.5", align === "center" && "justify-center"]}>
     <a
       data-download
       href={primaryHref}
@@ -49,7 +52,7 @@ const chips = [
       data-mac-intel={assets.macIntel ?? RELEASES_URL}
       data-win={assets.win ?? RELEASES_URL}
       data-linux={assets.linuxAppImage ?? RELEASES_URL}
-      class="group inline-flex items-center gap-2.5 rounded-[9px] bg-accent px-6 py-3.5 text-[15px] font-bold text-fg-inverse shadow-[0_0_28px_-4px_rgba(56,189,248,0.45)] transition-[background-color,transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:bg-accent-hover hover:shadow-[0_0_34px_-2px_rgba(56,189,248,0.55)] active:translate-y-0"
+      class="group inline-flex items-center gap-2.5 rounded-[9px] bg-accent px-6 py-3.5 text-[15px] font-bold text-fg-inverse shadow-[0_0_28px_-4px_rgba(202,216,255,0.45)] transition-[background-color,transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:bg-accent-hover hover:shadow-[0_0_34px_-2px_rgba(202,216,255,0.55)] active:translate-y-0"
     >
       <Icon name="lucide:download" class="size-[17px]" />
       <span data-download-label>Download for macOS</span>

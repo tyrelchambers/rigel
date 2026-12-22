@@ -2,9 +2,15 @@
 import { Icon } from "astro-icon/components";
 import Logo from "./Logo.astro";
 
+interface Props {
+    /** Credit the star catalogue behind the home page's sky. */
+    credit?: boolean;
+}
+const { credit = false } = Astro.props;
+
 const columns = [
     {
-        title: "PRODUCT",
+        title: "Product",
         links: [
             { label: "Features", href: "/features" },
             { label: "Overview", href: "/overview" },
@@ -14,16 +20,16 @@ const columns = [
         ],
     },
     {
-        title: "FEATURES",
+        title: "Features",
         links: [
-            { label: "AI assistant", href: "/#crew" },
+            { label: "AI assistant", href: "/#assistant" },
             { label: "Diagnostics", href: "/features#rigel" },
             { label: "Auto-fix", href: "/features#watch" },
             { label: "Autonomous agent", href: "/features#watch" },
         ],
     },
     {
-        title: "RESOURCES",
+        title: "Resources",
         links: [
             { label: "Docs", href: "/docs" },
             { label: "Who it's for", href: "/use-cases" },
@@ -47,7 +53,7 @@ const social = [
 ];
 ---
 
-<footer class="border-t border-line-subtle bg-surface">
+<footer class="relative z-[1] border-t border-line-subtle bg-surface">
     <div class="mx-auto max-w-[1200px] px-6 py-16 sm:px-8 lg:px-12 lg:pt-20">
         <div
             class="flex flex-col gap-12 lg:flex-row lg:justify-between lg:gap-20"
@@ -73,7 +79,7 @@ const social = [
                 {
                     columns.map((col) => (
                         <div class="flex flex-col gap-4">
-                            <span class="font-mono text-[11px] tracking-[0.12em] text-fg-tertiary">
+                            <span class="text-[13.5px] font-semibold text-fg">
                                 {col.title}
                             </span>
                             <ul class="flex flex-col gap-3.5">
@@ -99,9 +105,14 @@ const social = [
         <div
             class="mt-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center"
         >
-            <span class="text-[12.5px] text-fg-tertiary"
-                >©{new Date(Date.now()).getFullYear()} Rigel</span
-            >
+            <p class="text-[12.5px] text-fg-tertiary">
+                ©{new Date(Date.now()).getFullYear()} Rigel{credit && (
+                    <>
+                        {". Star positions from the "}
+                        <a class="underline hover:text-fg" href="https://github.com/astronexus/HYG-Database">HYG database</a>, CC BY-SA 4.0.
+                    </>
+                )}
+            </p>
             <div class="flex items-center gap-2">
                 {
                     social.map((s) => (

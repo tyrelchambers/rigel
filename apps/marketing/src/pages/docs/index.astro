@@ -53,7 +53,7 @@ const guides = entries.filter((e) => e.data.category === "Guides");
         getStarted && (
           <a
             href={`/docs/${getStarted.id}`}
-            class="group relative flex flex-col gap-4 overflow-hidden rounded-2xl border border-line-subtle bg-surface-elevated p-7 transition-[transform,border-color,box-shadow] duration-300 hover:-translate-y-1 hover:border-line-strong hover:shadow-[0_18px_50px_-22px_rgba(56,189,248,0.4)] sm:p-9"
+            class="group relative flex flex-col gap-4 overflow-hidden rounded-2xl border border-line-subtle bg-surface-elevated p-7 transition-[transform,border-color,box-shadow] duration-300 hover:-translate-y-1 hover:border-line-strong hover:shadow-[0_18px_50px_-22px_rgba(202,216,255,0.4)] sm:p-9"
           >
             <div class="glow absolute -right-16 -top-16 size-[300px] opacity-[0.08]" />
             <div class="relative flex items-start justify-between gap-4">
@@ -95,7 +95,7 @@ const guides = entries.filter((e) => e.data.category === "Guides");
             guides.map((g) => (
               <a
                 href={`/docs/${g.id}`}
-                class="group flex flex-col gap-3 rounded-[12px] border border-line-subtle bg-surface-elevated p-5 transition-[transform,border-color,box-shadow] duration-300 hover:-translate-y-1 hover:border-line-strong hover:shadow-[0_10px_34px_-14px_rgba(56,189,248,0.28)]"
+                class="group flex flex-col gap-3 rounded-[12px] border border-line-subtle bg-surface-elevated p-5 transition-[transform,border-color,box-shadow] duration-300 hover:-translate-y-1 hover:border-line-strong hover:shadow-[0_10px_34px_-14px_rgba(202,216,255,0.28)]"
               >
                 <span class="grid size-[34px] place-items-center rounded-lg bg-accent/15 text-accent transition-colors group-hover:bg-accent/25">
                   <Icon name={g.data.icon} class="size-[18px]" />

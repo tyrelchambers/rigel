@@ -1,7 +1,6 @@
 ---
 // Fonts imported from JS so Vite bundles + fingerprints the woff2 files
 // (a CSS @import leaves the relative url()s unresolved).
-import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "../styles/global.css";
 
@@ -12,7 +11,7 @@ interface Props {
 
 const {
   title = "Rigel: run Kubernetes without an ops team",
-  description = "Rigel is an AI-native desktop app for macOS that connects to your clusters, diagnoses issues, monitors them around the clock, and applies the fixes you approve.",
+  description = "Rigel is a desktop app for your Kubernetes clusters, with an assistant that lives inside them. It finds what broke, fixes what it safely can, and asks you about the rest.",
 } = Astro.props;
 
 const canonical = new URL(Astro.url.pathname, Astro.site);
@@ -35,7 +34,7 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
 
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#0c0d0f" />
+    <meta name="theme-color" content="#0e0f11" />
 
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />

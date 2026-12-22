@@ -1,0 +1,104 @@
+---
+import type { ImageMetadata } from "astro";
+import Shot from "./Shot.astro";
+
+interface Props {
+  label: string;
+  tabs: { id: string; name: string; text: string; src: ImageMetadata; alt: string }[];
+}
+const { label, tabs } = Astro.props;
+---
+
+<div class="tabs" data-tabs>
+  <div class="list" role="tablist" aria-label={label}>
+    {
+      tabs.map((t, i) => (
+        <button
+          type="button"
+          role="tab"
+          id={`tab-${t.id}`}
+          aria-controls={`panel-${t.id}`}
+          aria-selected={i === 0 ? "true" : "false"}
+          tabindex={i === 0 ? 0 : -1}
+        >
+          {t.name}
+        </button>
+      ))
+    }
+  </div>
+  {
+    tabs.map((t, i) => (
+      <div role="tabpanel" id={`panel-${t.id}`} aria-labelledby={`tab-${t.id}`} hidden={i !== 0}>
+        <p>{t.text}</p>
+        <Shot src={t.src} alt={t.alt} />
+      </div>
+    ))
+  }
+</div>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>("[data-tabs]")) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const select = (tab: HTMLButtonElement, focus = false) => {
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute("aria-selected", String(on));
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute("aria-controls")!)!.hidden = !on;
+      }
+      if (focus) tab.focus();
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener("click", () => select(t));
+      t.addEventListener("keydown", (e) => {
+        const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        select(tabs[(to + tabs.length) % tabs.length], true);
+      });
+    });
+  }
+</script>
+
+<style>
+  .list {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline: -14px;
+  }
+  button {
+    flex: none;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    padding: 9px 14px;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--color-fg-secondary);
+    cursor: pointer;
+    transition: color 0.15s, background-color 0.15s;
+  }
+  button:hover {
+    color: var(--color-fg);
+  }
+  button[aria-selected="true"] {
+    background: rgb(202 216 255 / 0.13);
+    color: var(--color-accent);
+  }
+  p {
+    margin: 18px 0 28px;
+    max-width: 62ch;
+    min-height: 1.6em;
+    font-size: 17px;
+    line-height: 1.6;
+    color: var(--color-fg-secondary);
+  }
+  @media (max-width: 899px) {
+    [role="tabpanel"] > :global(.shot) {
+      margin-right: -55vw;
+    }
+  }
+</style>

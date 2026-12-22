@@ -6,7 +6,7 @@ order: 12
 icon: "lucide:package"
 ---
 
-Browse a catalog of 58 self-hostable apps and install any of them onto your own cluster in a few clicks. A guided wizard fills in sensible defaults, each app ships with resource presets that already work, and a node-fit check confirms the target node has room before you commit. Everything runs on your hardware, so your data stays with you and there's no monthly bill.
+Browse a catalog of 56 self-hostable apps and install any of them onto your own cluster in a few clicks. A guided wizard fills in sensible defaults, each app ships with resource presets that already work, and a node-fit check confirms the target node has room before you commit. Everything runs on your hardware, so your data stays with you and there's no monthly bill.
 
 **Where:** **Catalog** (`/catalog`). Pick an app to open its install wizard.
 

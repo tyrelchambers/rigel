@@ -1,39 +1,51 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
-/* ─── Rigel design tokens (clankerlocal.pen · midnight palette) ───────────
- * Mirrors apps/web/src/index.css so the marketing site and the product app
- * share one visual language.
- *   Surface:  primary #121315 · elevated #1B1C1F · sunken #0C0D0F
- *   Fg:       primary #FFFFFF · secondary #A1A1AA · tertiary #6B6B73 · inverse #0A0A0A
- *   Border:   subtle #26272B · strong #34353A
- *   Accent:   #38BDF8 (sky) · hover #0EA5E9 · soft #7DD3FC
- *   Status:   running #10B981 · pending #F59E0B · failed #EF4444
+/* Manrope is the app's own UI face; Mona Sans (wide cut) is for headlines.
+   Vendored under src/assets/fonts, both SIL OFL 1.1. */
+@font-face {
+  font-family: "Manrope Variable";
+  src: url("../assets/fonts/manrope-latin-wght-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Mona Sans Variable";
+  src: url("../assets/fonts/mona-sans-latin-wdth-normal.woff2") format("woff2");
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  font-display: swap;
+}
+
+/* ─── Rigel design tokens ─────────────────────────────────────────────────
+ * The native app's graphite palette (apps/gpui/src/theme.rs). One hue: Rigel
+ * blue, the star's own colour. `corona` and `void` are only for the sky.
  * ──────────────────────────────────────────────────────────────────────── */
 @theme {
-  --color-surface: #121315;
-  --color-surface-elevated: #1b1c1f;
-  --color-surface-sunken: #0c0d0f;
+  --color-surface: #131416;
+  --color-surface-elevated: #1a1b1e;
+  --color-surface-sunken: #0e0f11;
 
-  --color-fg: #ffffff;
+  --color-fg: #f4f4f5;
   --color-fg-secondary: #a1a1aa;
-  --color-fg-tertiary: #6b6b73;
-  --color-fg-inverse: #0a0a0a;
+  --color-fg-tertiary: #85858f;
+  --color-fg-inverse: #0b0c0e;
 
-  --color-line-subtle: #26272b;
-  --color-line-strong: #34353a;
+  --color-line-subtle: #2a2b30;
+  --color-line-strong: #3f3f46;
 
-  --color-accent: #38bdf8;
-  --color-accent-hover: #0ea5e9;
-  --color-accent-soft: #7dd3fc;
+  --color-accent: #cad8ff;
+  --color-accent-hover: #dce5ff;
+  --color-accent-soft: #dce5ff;
+  --color-corona: #8ea6ff;
+  --color-void: #05060b;
 
-  --color-running: #10b981;
+  --color-running: #22c55e;
   --color-pending: #f59e0b;
   --color-failed: #ef4444;
-  --color-cyan: #22d3ee;
-  --color-violet: #a855f7;
 
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Mona Sans Variable", "Manrope Variable", ui-sans-serif, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 
   --radius-sm: 4px;
@@ -77,7 +89,7 @@
   background-size: 128px 120px;
 }
 
-/* Soft sky glow blob. Place absolutely; size via width/height utilities. */
+/* Soft glow blob. Place absolutely; size via width/height utilities. */
 .glow {
   border-radius: 9999px;
   background: var(--color-accent);
@@ -87,7 +99,7 @@
 }
 
 .ink-gradient {
-  background: linear-gradient(180deg, #ffffff 0%, #bae6fd 55%, #38bdf8 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #cad8ff 60%, #8ea6ff 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;

@@ -1,170 +1,393 @@
 ---
-import { Icon } from "astro-icon/components";
+import catalog from "../../../../packages/catalog/catalog.json";
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
-import Hero from "../components/Hero.astro";
-import CrewManifest from "../components/CrewManifest.astro";
-import FeaturePillar from "../components/FeaturePillar.astro";
-import ShowcasePillar from "../components/ShowcasePillar.astro";
-import CapabilitySection from "../components/CapabilitySection.astro";
-import FinalCta from "../components/FinalCta.astro";
 import Footer from "../components/Footer.astro";
-import ChatWindow from "../components/mocks/ChatWindow.astro";
-import WatchPanel from "../components/mocks/WatchPanel.astro";
-import LookoutMock from "../components/mocks/LookoutMock.astro";
-import HarborMock from "../components/mocks/HarborMock.astro";
+import DownloadCta from "../components/DownloadCta.astro";
+import Sky from "../components/home/Sky.astro";
+import Shot from "../components/home/Shot.astro";
+import Tabs from "../components/home/Tabs.astro";
 
-const navigatorPoints = [
-    {
-        icon: "lucide:search",
-        text: "Automatic investigation across logs, events & dependencies",
-    },
-    {
-        icon: "lucide:mouse-pointer-click",
-        text: "Custom action buttons to increase your efficiency",
-    },
-];
+import overview from "../assets/shots/overview.webp";
+import cases from "../assets/shots/cases.webp";
+import autofix from "../assets/shots/autofix.webp";
+import chat from "../assets/shots/chat.webp";
+import confirm from "../assets/shots/confirm.webp";
+import timeline from "../assets/shots/timeline.webp";
+import checks from "../assets/shots/checks.webp";
+import apps from "../assets/shots/apps.webp";
+import helm from "../assets/shots/helm.webp";
+import pods from "../assets/shots/pods.webp";
+import logs from "../assets/shots/logs.webp";
+import files from "../assets/shots/files.webp";
+import nodes from "../assets/shots/nodes.webp";
 
-const nightWatchPoints = [
-    {
-        icon: "lucide:shield-check",
-        text: "Your supervisor and worker team up to keep your apps running",
-    },
-    {
-        icon: "lucide:moon",
-        text: "Non-critical issus are handled by the assistant. Critical issues are escalated to you.",
-    },
-];
-
-const lookoutNegatives = ["no config", "no Prometheus", "no YAML"];
-
-const harborFeatures = [
-    "Quick deploy from a 58-app catalog",
-    "No manifests to hand-write",
-    "Runs on your hardware, so your data stays yours",
-];
-
-const consoleItems = [
-    {
-        icon: "lucide:git-branch",
-        title: "Every cluster, one window",
-        desc: "Switch between all your clusters from a rail down the side. Connect EKS, GKE, AKS, or DigitalOcean, import a kubeconfig, or spin up a local one.",
-    },
-    {
-        icon: "lucide:layout-grid",
-        title: "25+ live panels",
-        desc: "Deployments, pods, services, ingresses, config, storage, nodes, events, and more, streaming live. No refresh button.",
-    },
-    {
-        icon: "lucide:ship",
-        title: "Deploy how you like",
-        desc: "Helm charts, one-click add-ons, GitOps from a repo, raw YAML, or an old Compose file. Every apply is one click from undo.",
-    },
-    {
-        icon: "lucide:key-round",
-        title: "RBAC & audits",
-        desc: "Trace who can do what, catch grants that are too broad, and run reliability, security, and performance sweeps that hand back fixes.",
-    },
-    {
-        icon: "lucide:mouse-pointer-click",
-        title: "The everyday operations",
-        desc: "Port-forward, tail logs, scale, restart, edit env and images, cordon a node. The buttons you'd otherwise type out as kubectl.",
-    },
-    {
-        icon: "lucide:shield-check",
-        title: "Guarded by default",
-        desc: "Every change shows you the exact command and waits for your click. Nothing touches the cluster on its own.",
-    },
+const tabs = [
+  { id: "pods", name: "Pods", src: pods, text: "Every pod, live, with what it's using. Open one to restart it, get a shell in it, or attach a debug container.", alt: "The Pods page with one pod's details open beside the list" },
+  { id: "logs", name: "Logs", src: logs, text: "Tail as many pods as you like in one stream, coloured by pod and searchable as it moves.", alt: "The Logs page streaming several pods at once" },
+  { id: "files", name: "Files", src: files, text: "Browse a container's files, preview them, and copy them in or out.", alt: "The file browser open on a running container" },
+  { id: "nodes", name: "Nodes", src: nodes, text: "See how full every machine is. Cordon or drain one when you need to work on it.", alt: "The Nodes page showing processor and memory use on every machine" },
 ];
 ---
 
 <Base>
-    <Nav />
-    <main id="main">
-        <Hero />
-        <CrewManifest />
+  <Sky />
+  <Nav clear />
+  <main id="main" class="home">
+    <section id="top" class="hero" data-sky-hero>
+      <div class="wrap hero-copy">
+        <h1>Run Kubernetes without an ops team</h1>
+        <p class="lede">
+          Rigel is a desktop app for your clusters, with an assistant that lives
+          inside them. It finds what broke, fixes what it safely can, and asks
+          you about the rest.
+        </p>
+        <DownloadCta align="start" showMeta={false} showChips={false} secondaryHref="#assistant" secondaryLabel="See what it does" />
+        <p class="small">Free while in beta, for macOS, Windows and Linux.</p>
+      </div>
+      <div class="wrap hero-shot">
+        <Shot src={overview} alt="Rigel's Overview page: cluster health, nodes and what needs attention" lean="back" eager />
+      </div>
+    </section>
 
-        <FeaturePillar
-            id="features"
-            variant="primary"
-            eyebrow="AI CHAT"
-            heading="Your next Kubernetes assistant."
-            copy="Connect an AI agent to track cluster health, diagnose issues, set up your self-hosted apps, and ensure smooth operation of your Kubernetes cluster."
-            points={navigatorPoints}
-        >
-            <ChatWindow />
-        </FeaturePillar>
+    <section id="assistant" class="part">
+      <div class="wrap head">
+        <h2>It takes the night shift</h2>
+        <p>
+          The assistant runs in your cluster around the clock. When something
+          breaks it opens a case, works out why, and fixes it. When it isn't
+          sure, it stops and asks you.
+        </p>
+      </div>
+      <div class="bleed-right">
+        <Shot src={cases} alt="The Assistant page: two cases waiting for an answer and two being worked on" lean="right" />
+      </div>
+      <dl class="wrap facts">
+        <div>
+          <dt>It keeps a way back</dt>
+          <dd>Before every change it saves how things were, so you can put them back.</dd>
+        </div>
+        <div>
+          <dt>Some things always wait for you</dt>
+          <dd>Deleting a volume, a namespace or a node never happens without your yes.</dd>
+        </div>
+        <div>
+          <dt>You can just text it</dt>
+          <dd>Talk to it on Matrix or Signal. It writes to you there when a case needs an answer.</dd>
+        </div>
+      </dl>
+    </section>
 
-        <FeaturePillar
-            variant="sunken"
-            reverse
-            eyebrow="AUTONOMOUS AGENT"
-            heading="It watches while you're away."
-            copy="An in-cluster agent runs around the clock, catching drift and remediating within the guardrails you set. It helps address issues during the night to keep your apps running."
-            points={nightWatchPoints}
-        >
-            <WatchPanel />
-        </FeaturePillar>
+    <section class="part wrap pair shot-first">
+      <Shot src={autofix} alt="Auto-fix settings listing apps and the repository each one is built from" lean="left" />
+      <div class="copy">
+        <h2>If the bug is in your code, you get a pull request</h2>
+        <p>
+          Tell Rigel which repository an app is built from. When the app logs an
+          error, the assistant finds the cause in the source, writes the fix and
+          opens a pull request. You review it and you merge it.
+        </p>
+      </div>
+    </section>
 
-        <ShowcasePillar
-            id="lookout"
-            variant="primary"
-            eyebrow="SMART ALERTS"
-            heading="Tell it what to worry about."
-            copy={"Describe what matters: “text me if the postgres database goes down.” Rigel keeps watch and pings you the moment it happens."}
-        >
-            <div slot="extras" class="flex flex-wrap gap-2.5">
-                {
-                    lookoutNegatives.map((c) => (
-                        <span class="flex items-center gap-1.5 rounded-full border border-line-strong bg-surface-elevated px-3 py-1.5 font-mono text-[11.5px] text-fg-secondary">
-                            <Icon
-                                name="lucide:ban"
-                                class="size-3 text-fg-tertiary"
-                            />
-                            {c}
-                        </span>
-                    ))
-                }
-            </div>
-            <LookoutMock />
-        </ShowcasePillar>
+    <section class="part wrap pair">
+      <div class="copy">
+        <h2>Ask it why</h2>
+        <p>
+          Ask in plain English and it reads the logs, events and rollout history
+          for you. Fixes come back as buttons, and each one shows you the exact
+          command before it runs.
+        </p>
+        <p>Use Claude, Codex, Gemini or OpenCode, with your own account.</p>
+      </div>
+      <div class="stack">
+        <Shot src={chat} alt="A chat explaining why api-gateway is crash-looping, with two buttons that fix it" lean="right" />
+        <div class="over">
+          <Shot src={confirm} alt="The confirmation for a rollback, showing the kubectl command it will run" />
+        </div>
+      </div>
+    </section>
 
-        <ShowcasePillar
-            id="harbor"
-            variant="sunken"
-            reverse
-            eyebrowIcon="lucide:anchor"
-            eyebrow="APP CATALOG"
-            heading="Your own private cloud."
-            copy={"The catalog turns “I want to self-host X” into a running app in one click, with sensible defaults and no manifests to hand-write. Host on your hardware."}
-        >
-            <div slot="extras" class="flex flex-col gap-3.5">
-                {
-                    harborFeatures.map((t) => (
-                        <div class="flex items-center gap-2.5">
-                            <span class="grid size-5 shrink-0 place-items-center rounded bg-running/15 text-running">
-                                <Icon name="lucide:check" class="size-3" />
-                            </span>
-                            <span class="text-[14.5px] text-fg-secondary">
-                                {t}
-                            </span>
-                        </div>
-                    ))
-                }
-            </div>
-            <HarborMock />
-        </ShowcasePillar>
+    <section class="part">
+      <div class="wrap head">
+        <h2>See what changed right before it broke</h2>
+        <p>
+          Rigel records changes across the cluster and lines them up by time, so
+          the deploy and the crash it caused sit next to each other. Drag the
+          handles to close in on the minute it happened.
+        </p>
+      </div>
+      <div class="wrap wide">
+        <Shot src={timeline} alt="The Timeline page: deployments, pods and config changes on a shared time axis" lean="back" />
+      </div>
+    </section>
 
-        <CapabilitySection
-            id="console"
-            variant="primary"
-            eyebrow="THE FULL CONSOLE"
-            heading="Not just a chat box."
-            copy="The AI is the headline, but underneath it Rigel is a complete Kubernetes console: every cluster, every resource, and the everyday work, all in one window."
-            items={consoleItems}
-        />
+    <section class="part wrap pair shot-first uneven">
+      <Shot src={checks} alt="The Checks tab listing what an upgrade to the next Kubernetes version would break" lean="left" />
+      <div class="copy">
+        <h2>Know what an upgrade breaks before you upgrade</h2>
+        <p>
+          Pick the Kubernetes version you're moving to. Rigel lists the workloads
+          and charts that rely on something it removes, and what to change in
+          each one.
+        </p>
+      </div>
+    </section>
 
-        <FinalCta />
-    </main>
-    <Footer />
+    <section class="part">
+      <div class="wrap head">
+        <h2>Install it without the YAML</h2>
+        <p>
+          Pick from {catalog.length} self-hosted apps that are ready to go, or add a Helm
+          repository and fill in a form instead of a values file.
+        </p>
+      </div>
+      <div class="wrap cascade">
+        <Shot src={apps} alt="The app catalog" lean="left" />
+        <Shot src={helm} alt="Installing a Helm chart with a guided form" lean="right" />
+      </div>
+    </section>
+
+    <section class="part wrap">
+      <h2 class="solo">Everything else you'd open a terminal for</h2>
+      <Tabs label="More of the app" tabs={tabs} />
+    </section>
+
+    <section id="cta" class="home-end" data-sky-end>
+      <div class="wrap">
+        <h2>A fixed point to navigate by</h2>
+        <p class="lede">
+          Sailors have steered by Rigel for centuries. It's the bright one at
+          Orion's foot, 863 light-years from here. This one opens on your desktop.
+        </p>
+        <DownloadCta align="start" showMeta={false} showChips={false} secondaryHref="/docs" secondaryLabel="Read the docs" />
+      </div>
+    </section>
+  </main>
+  <Footer credit />
 </Base>
+
+<style>
+  .home {
+    position: relative;
+    z-index: 1;
+    overflow-x: clip;
+  }
+  .wrap {
+    width: min(100% - 48px, 1240px);
+    margin-inline: auto;
+  }
+  h1,
+  h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-stretch: 118%;
+    font-weight: 560;
+    letter-spacing: -0.028em;
+    line-height: 1.04;
+    text-wrap: balance;
+    color: var(--color-fg);
+  }
+  h1 {
+    font-size: clamp(2.7rem, 5.5vw, 5.3rem);
+  }
+  h2 {
+    font-size: clamp(2rem, 3.7vw, 3.4rem);
+  }
+  p {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.6;
+    color: #b9bdcc;
+    text-wrap: pretty;
+  }
+  .lede {
+    font-size: clamp(18px, 1.45vw, 21px);
+  }
+  .small {
+    font-size: 14px;
+  }
+
+  .hero-copy {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 28px;
+    min-height: max(600px, 88svh);
+    padding-top: 72px;
+  }
+  .hero-copy > :global(*) {
+    max-width: 500px;
+  }
+  .hero-copy h1 {
+    max-width: 10.5ch;
+  }
+  .hero-copy .small {
+    margin-top: -8px;
+  }
+
+  .part {
+    padding-top: clamp(140px, 19vw, 260px);
+  }
+  .head {
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: 24px 64px;
+    align-items: end;
+    margin-bottom: clamp(40px, 5vw, 72px);
+  }
+  .head h2 {
+    max-width: 13ch;
+  }
+
+  /* Runs off the edge of the window, towards the star. */
+  .bleed-right {
+    margin-left: max(24px, calc((100% - 1240px) / 2));
+    margin-right: -7vw;
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 32px 56px;
+    margin-block: 64px 0;
+  }
+  dt {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--color-fg);
+  }
+  dd {
+    margin: 8px 0 0;
+    line-height: 1.6;
+    color: #b9bdcc;
+  }
+
+  .pair {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(40px, 6vw, 96px);
+    align-items: center;
+  }
+  .pair.shot-first {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  }
+  .pair.uneven > :global(.shot) {
+    margin-left: min(0px, calc((1240px - 100vw) / 2 + 24px));
+  }
+  .copy {
+    display: grid;
+    gap: 22px;
+  }
+  .copy h2 {
+    font-size: clamp(2rem, 3.1vw, 2.9rem);
+  }
+
+  .stack {
+    position: relative;
+    max-width: 500px;
+    margin-inline: auto 40px;
+  }
+  .over {
+    position: absolute;
+    left: -34%;
+    bottom: 7%;
+    width: 92%;
+  }
+
+  .wide {
+    width: min(100% - 48px, 1400px);
+  }
+
+  .cascade {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+  .cascade > :global(:first-child) {
+    grid-area: 1 / 1 / 2 / 10;
+  }
+  .cascade > :global(:last-child) {
+    grid-area: 1 / 4 / 2 / 13;
+    margin-top: 24%;
+  }
+
+  .solo {
+    max-width: 17ch;
+    margin-bottom: 40px;
+  }
+
+  .home-end {
+    display: flex;
+    align-items: center;
+    min-height: 130svh;
+    padding-block: 30svh 0;
+  }
+  .home-end .wrap {
+    display: grid;
+    gap: 28px;
+  }
+  .home-end h2 {
+    max-width: 9ch;
+    font-size: clamp(2.6rem, 5.2vw, 5rem);
+  }
+  .home-end .lede {
+    max-width: 30em;
+  }
+
+  @media (max-width: 899px) {
+    .hero-copy {
+      justify-content: flex-end;
+      min-height: 92svh;
+      padding-bottom: 48px;
+      gap: 22px;
+    }
+    .head,
+    .pair,
+    .pair.shot-first,
+    .facts {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .pair .copy {
+      order: -1;
+    }
+    .bleed-right {
+      margin-right: -40vw;
+    }
+    /* Whole windows are unreadable this small, so they run off the edge. */
+    .hero-shot,
+    .wide,
+    .uneven > :global(.shot) {
+      margin-right: -55vw;
+    }
+    .hero-shot,
+    .wide {
+      width: auto;
+      margin-left: 24px;
+    }
+    .stack {
+      margin-inline: 0;
+    }
+    .over {
+      position: relative;
+      left: 0;
+      width: 100%;
+      margin-top: -20%;
+    }
+    .cascade > :global(:first-child),
+    .cascade > :global(:last-child) {
+      grid-column: 1 / -1;
+    }
+    .cascade > :global(:last-child) {
+      grid-row: 2;
+      margin-top: 24px;
+    }
+    .home-end {
+      align-items: flex-end;
+      padding-bottom: 36px;
+    }
+    .home-end .lede,
+    .home-end h2 {
+      max-width: none;
+    }
+  }
+</style>
