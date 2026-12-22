@@ -202,11 +202,13 @@ impl RigelApp {
         })
         .detach();
 
-        // Ages tick even when the cluster is quiet.
+        // Ages tick even when the cluster is quiet: every second while one is
+        // shown in seconds, every ten otherwise.
         cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(10)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+            for tick in 1u64.. {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let seconds = crate::model::take_counts_seconds();
+                if (seconds || tick % 10 == 0) && this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
             }

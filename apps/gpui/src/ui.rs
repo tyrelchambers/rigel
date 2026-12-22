@@ -217,6 +217,7 @@ pub fn ago(t: Option<chrono::DateTime<chrono::Utc>>) -> String {
 pub fn ago_words(t: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
     let future = t > now;
     let s = (now - t).num_seconds().abs();
+    crate::model::counts_seconds(s);
     let (n, unit) = match s {
         0..60 => (s, "second"),
         60..3600 => ((s as f64 / 60.).round() as i64, "minute"),

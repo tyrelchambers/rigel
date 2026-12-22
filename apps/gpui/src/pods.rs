@@ -136,6 +136,7 @@ pub fn compare(sort: usize, a: &Pod, b: &Pod) -> Ordering {
 pub fn compact_age(t: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
     let Some(t) = t else { return "—".into() };
     let s = (now - t).num_seconds().max(0);
+    crate::model::counts_seconds(s);
     match s {
         0..60 => format!("{s}s"),
         60..3600 => format!("{}m", s / 60),
@@ -340,6 +341,9 @@ mod tests {
         assert_eq!(compact_age(Some(now - chrono::Duration::hours(3)), now), "3h");
         assert_eq!(compact_age(Some(now + chrono::Duration::hours(3)), now), "0s");
         assert_eq!(compact_age(None, now), "—");
+        // An age in seconds asks for a redraw every second.
+        compact_age(Some(now), now);
+        assert!(crate::model::take_counts_seconds());
     }
 
     #[test]

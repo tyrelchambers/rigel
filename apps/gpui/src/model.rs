@@ -477,9 +477,27 @@ impl Event {
     }
 }
 
+/// Whether a time counted in seconds was drawn since the app's clock last asked.
+static SHOWS_SECONDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Call when drawing a time that is `secs` from now: while it is counted in
+/// seconds, the app redraws every second to keep it right. Nothing else does,
+/// short of the mouse moving.
+pub fn counts_seconds(secs: i64) {
+    if secs < 60 {
+        SHOWS_SECONDS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Whether the screen needs a redraw for a time in seconds; asking resets it.
+pub fn take_counts_seconds() -> bool {
+    SHOWS_SECONDS.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn age(t: Option<DateTime<Utc>>) -> String {
     let Some(t) = t else { return "—".into() };
     let secs = (Utc::now() - t).num_seconds().max(0);
+    counts_seconds(secs);
     match secs {
         0..60 => format!("{secs}s"),
         60..3600 => format!("{}m", secs / 60),
