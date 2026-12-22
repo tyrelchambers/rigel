@@ -45,9 +45,7 @@ pub enum PageEvent {
     OpenIn(Panel, Option<String>, Option<RowId>),
     /// A run finished: (summary command, ok, output) for the activity record.
     Finished(String, bool, String),
-    /// Bind the assistant's ServiceAccount (in this namespace) to a role.
-    GrantRole(String),
-    /// The assistant's own ClusterRole: edit it on Assistant → Permissions.
+    /// The assistant's own ClusterRole: open the Assistant page.
     ManageAssistant,
     /// Open the GitOps sync sheet for the deployment this slug names.
     SyncSource(String),
@@ -159,10 +157,8 @@ impl RigelApp {
                 self.recent.update(cx, |r, cx| r.mark_stale(cx));
             }
             PageEvent::CompareVersion(id, label, v) => self.open_compare_version(id.clone(), label.clone(), v.clone(), window, cx),
-            PageEvent::GrantRole(ns) => self.pages.rbac.update(cx, |r, cx| r.open_grant(ns, cx)),
             PageEvent::ManageAssistant => {
                 self.navigate(Panel::Assistant);
-                self.pages.assistant.update(cx, |a, cx| a.open_permissions(cx));
             }
             PageEvent::SyncSource(source) => {
                 let sources = crate::gitops::sources(&self.store).unwrap_or_default();
@@ -268,13 +264,7 @@ impl RigelApp {
                 let header = self.page_header("Assistant", None);
                 let (ctx, demo) = (self.kube_context(), self.is_demo());
                 let store = &self.store;
-                let page = pages.assistant.update(cx, |a, cx| a.render_page(store, ctx, demo, header, cx));
-                // "Grant a role" opens the Access page's binding editor over this page.
-                let ctx = self.kube_context();
-                match pages.rbac.update(cx, |r, cx| r.render_binding_overlay(store, ctx, window, cx)) {
-                    Some(o) => div().relative().size_full().child(page).child(o).into_any_element(),
-                    None => page,
-                }
+                pages.assistant.update(cx, |a, cx| a.render_page(store, ctx, demo, header, cx))
             }
             Panel::Compose => {
                 let header = self.page_title("Migrate from Compose", None);
@@ -359,6 +349,10 @@ impl RigelApp {
             Some(esc.then(|| p.plugins.update(cx, |p, cx| p.escape(cx))))
         } else if !purge && !confirm && !batch && self.recent.read(cx).has_overlay() {
             Some(esc.then(|| self.recent.update(cx, |r, cx| r.escape(cx))))
+        } else if !purge && !confirm && !batch && p.assistant.read(cx).talk.is_open() {
+            Some(esc.then(|| {
+                p.assistant.update(cx, |a, cx| a.close_talk(cx));
+            }))
         } else if !purge && !confirm && p.overview.read(cx).has_overlay() {
             Some(esc.then(|| p.overview.update(cx, |o, cx| o.escape(cx))))
         } else {

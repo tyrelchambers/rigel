@@ -106,9 +106,6 @@ struct BindingEditor {
     subjects: Vec<SubjectDraft>,
     labels: std::collections::BTreeMap<String, String>,
     annotations: std::collections::BTreeMap<String, String>,
-    /// The name the binding was last given from its role (`nameSuggestion`):
-    /// picking a role renames it until the name is edited by hand.
-    suggested: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -440,7 +437,6 @@ impl RbacPage {
                     subjects,
                     labels: b.meta.labels.clone(),
                     annotations: b.meta.annotations.clone(),
-                    suggested: None,
                     _subs: subs,
                 }
             }
@@ -456,7 +452,6 @@ impl RbacPage {
                 subjects: Vec::new(),
                 labels: Default::default(),
                 annotations: Default::default(),
-                suggested: None,
                 _subs: subs,
             },
         };
@@ -465,34 +460,6 @@ impl RbacPage {
         self.binding_editor = Some(editor);
         self.menu = None;
         cx.notify();
-    }
-
-    /// GrantRoleButton: a new ClusterRoleBinding for the assistant's
-    /// ServiceAccount, named after the role picked.
-    pub fn open_grant(&mut self, ns: &str, cx: &mut Context<Self>) {
-        self.open_binding_editor(None, cx);
-        let mut subs = Vec::new();
-        let sa = self.new_subject_draft(&SubjectRef { kind: "ServiceAccount".into(), name: "rigel-assistant".into(), namespace: Some(ns.to_string()) }, &mut subs, cx);
-        if let Some(e) = self.binding_editor.as_mut() {
-            e.kind = BindingKind::ClusterRoleBinding;
-            e.role_kind = "ClusterRole".into();
-            e.subjects.push(sa);
-            e._subs.extend(subs);
-            e.suggested = Some(String::new());
-        }
-        cx.notify();
-    }
-
-    /// The binding editor (and its dropdown scrim) drawn over another page.
-    pub fn render_binding_overlay(&mut self, store: &Store, context: String, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.binding_editor.as_ref()?;
-        if self.context != context {
-            self.tests.clear();
-            self.context = context;
-        }
-        let data = self.data(store, None, cx);
-        let editor = self.render_binding_editor(&data, store, cx)?;
-        Some(div().absolute().inset_0().child(editor).children(self.menu_scrim(window, cx)).into_any_element())
     }
 
     /// Clicking anywhere outside an open dropdown closes it.
@@ -619,14 +586,6 @@ impl RbacPage {
                 if let Some(e) = self.binding_editor.as_mut() {
                     e.role_name = value.clone();
                     e.role_input.update(cx, |i, cx| i.set_text(value.clone(), cx));
-                    let current = e.name.read(cx).text().to_string();
-                    if let Some(prev) = e.suggested.as_mut()
-                        && *prev == current
-                    {
-                        *prev = crate::assistant_permissions::grant_name_suggestion(&value);
-                        let next = prev.clone();
-                        e.name.update(cx, |i, cx| i.set_text(next, cx));
-                    }
                 }
             }
             Menu::SubjectKind(i) => {
@@ -1401,7 +1360,7 @@ impl RbacPage {
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.85))
                     .child(icon("shield-half", 13., t::accent()))
-                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child("Manage in Assistant"))
+                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child("Open Assistant"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RbacEvent::ManageAssistant))),
             );
         } else {
@@ -1457,7 +1416,7 @@ impl RbacPage {
                     .border_1()
                     .border_color(t::border())
                     .text_color(t::fg3())
-                    .child("Rigel manages this role from a saved policy. Edit it under Assistant → Permissions so your changes persist — edits made here are reverted to the saved policy."),
+                    .child("This is the in-cluster assistant's own role. It has full access by design, so there is nothing to edit here."),
             );
         }
         col = col.child(div().flex().flex_col().gap(px(3.)).child(mono(11.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child("BOUND TO")).child(sans(12.).text_color(t::fg3()).child("Subjects that receive this role")));

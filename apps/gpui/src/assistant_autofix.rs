@@ -1,6 +1,6 @@
-//! Assistant page, Auto Fix tab: port of tabs/AutoFixTab.tsx (opt-in,
-//! daily cap, per-project scope with link status and the "Add project"
-//! search) and components/LinkRepoModal.tsx. Scope and cap changes are
+//! Assistant page, the auto-fix card in Settings: port of
+//! tabs/AutoFixTab.tsx (opt-in, per-project scope with link status and the "Add project"
+//! search) and components/LinkRepoModal.tsx. Changes are
 //! merge patches of assistant-config; linking a project writes the
 //! rigel-git-sources entry, stamps the Deployment, then opts it in, each
 //! step through its own confirm sheet (the POST /api/git/link writes).
@@ -21,10 +21,6 @@ const SEARCH: Menu = Menu::Pick("autofix-add");
 impl AssistantPage {
     pub fn render_autofix(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
         let af = r::parse_autofix(&d.config);
-        if self.tabs.max_seed != Some(af.max_per_day) {
-            set_text(&self.tabs.max_prs, af.max_per_day.to_string(), cx);
-            self.tabs.max_seed = Some(af.max_per_day);
-        }
         let ns = d.ns();
         let seg = |id: &'static str, label: &'static str, active: bool| {
             div()
@@ -48,27 +44,11 @@ impl AssistantPage {
             .border_color(t::border_strong())
             .bg(t::sunken())
             .child(seg("as-af-off", "Off", !af.enabled).on_click(cx.listener(move |this, _, _, cx| {
-                this.patch_config(&ns_off, "Turn auto-fix off", r::autofix_updates(Some(false), None, None), None, cx);
+                this.patch_config(&ns_off, "Turn auto-fix off", r::autofix_updates(Some(false), None), None, cx);
             })))
             .child(seg("as-af-on", "On", af.enabled).on_click(cx.listener(move |this, _, _, cx| {
-                this.patch_config(&ns_on, "Turn auto-fix on", r::autofix_updates(Some(true), None, None), None, cx);
+                this.patch_config(&ns_on, "Turn auto-fix on", r::autofix_updates(Some(true), None), None, cx);
             })));
-
-        let max_text = read(&self.tabs.max_prs, cx);
-        let max_dirty = max_text.trim().parse::<f64>().ok().is_some_and(|n| n.is_finite() && n >= 0. && n.floor() as i64 != af.max_per_day);
-        let max = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Max PRs per day"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(input_box(&self.tabs.max_prs, true, cx))
-                    .when(max_dirty, |d| d.child(ui::button("as-af-max-save", None, "Save").on_click(cx.listener(|this, _, _, cx| this.commit_max_prs(cx))))),
-            );
 
         let mut scope = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border()).bg(t::sunken());
         if af.projects.is_empty() {
@@ -121,7 +101,7 @@ impl AssistantPage {
                     .child(
                         div().flex().flex_none().items_center().gap(px(10.)).child(right).child(div().id(eid(format!("as-af-rm-{p}"))).cursor_pointer().child(icon("x", 14., t::fg3())).on_click(cx.listener(move |this, _, _, cx| {
                             let next: Vec<String> = r::parse_autofix(&this.cfg()).projects.into_iter().filter(|x| *x != rm_id).collect();
-                            this.patch_config(&rm_ns, &format!("Remove {} from auto-fix", r::split_project(&rm_id).1), r::autofix_updates(None, None, Some(&next)), None, cx);
+                            this.patch_config(&rm_ns, &format!("Remove {} from auto-fix", r::split_project(&rm_id).1), r::autofix_updates(None, Some(&next)), None, cx);
                         }))),
                     ),
             );
@@ -143,34 +123,18 @@ impl AssistantPage {
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
-                    .child(div().flex().flex_col().gap(px(2.)).child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Auto-fix")).child(sans(12.).text_color(t::fg2()).child("Open a pull request when Rigel finds a fixable error")))
+                    .child(div().flex().flex_col().gap(px(2.)).child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Auto-fix")).child(sans(12.).text_color(t::fg2()).child("Open a pull request with the fix. You review and merge.")))
                     .child(toggle),
             )
-            .child(sans(12.).line_height(px(18.)).text_color(t::fg2()).child("When Rigel diagnoses an error it can fix, it opens a pull request with the change and an explanation. You review and merge. Rigel only pushes a branch; it never merges or deploys."))
-            .child(div().h(px(1.)).bg(t::border()))
-            .child(max)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
                     .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Applies to"))
-                    .child(scope)
-                    .child(sans(11.).line_height(px(16.)).text_color(t::fg3()).child("Add each project (deployment) Rigel may open fixes for. Adding an unlinked project lets you create its GitOps source on the spot; once linked, Rigel can open fixes against it.")),
+                    .child(scope),
             )
-            .child(div().flex().items_center().gap(px(8.)).child(icon("bell", 14., t::fg3())).child(sans(11.).text_color(t::fg3()).child("Notifications use your configured channel (Matrix, Signal, or webhook).")))
             .into_any_element()
-    }
-
-    /// `commitMax`: write the cap when it changed (Enter or Save).
-    pub fn commit_max_prs(&mut self, cx: &mut Context<Self>) {
-        let cur = r::parse_autofix(&self.cfg()).max_per_day;
-        let Some(n) = read(&self.tabs.max_prs, cx).trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.) else { return };
-        if n.floor() as i64 == cur {
-            return;
-        }
-        let ns = self.cache.as_ref().map(|(_, _, d)| d.ns()).unwrap_or_default();
-        self.patch_config(&ns, "Set the auto-fix daily cap", r::autofix_updates(None, Some(n.floor() as i64), None), None, cx);
     }
 
     /// The "Add project" row and its deployment search.
@@ -278,7 +242,7 @@ impl AssistantPage {
         if d.tabs.deployments.get(&(ns.to_string(), name.to_string())).is_some_and(Option::is_some) {
             let mut next = r::parse_autofix(&d.config).projects;
             next.push(format!("{ns}/{name}"));
-            self.patch_config(&d.ns(), &format!("Add {name} to auto-fix"), r::autofix_updates(None, None, Some(&next)), None, cx);
+            self.patch_config(&d.ns(), &format!("Add {name} to auto-fix"), r::autofix_updates(None, Some(&next)), None, cx);
         } else {
             self.open_link(ns, name, cx);
         }
@@ -347,7 +311,7 @@ impl AssistantPage {
         };
         let mut projects = r::parse_autofix(&d.config).projects;
         projects.push(format!("{ns}/{dep}"));
-        let mut opt_in = command(crate::assistant_model::config_patch_args(agent_ns, &r::autofix_updates(None, None, Some(&projects))));
+        let mut opt_in = command(crate::assistant_model::config_patch_args(agent_ns, &r::autofix_updates(None, Some(&projects))));
         opt_in.label = Some(format!("Add {dep} to auto-fix"));
         let mut stamp = crate::gitops::link_action(ns, dep, &plan.dep);
         stamp.then = Some(Box::new(opt_in));

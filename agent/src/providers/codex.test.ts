@@ -20,6 +20,10 @@ describe("buildCodexArgs", () => {
     expect(argv[mIdx + 1]).toBe("gpt-5-codex");
     expect(argv[argv.length - 1]).toBe("list pods");
   });
+  test("passes the reasoning effort, and drops one it doesn't know", () => {
+    expect(buildCodexArgs("hi", { prompt: "hi", model: "gpt-6.2-sol", effort: "high" })).toContain("model_reasoning_effort=high");
+    expect(buildCodexArgs("hi", { prompt: "hi", model: "gpt-6.2-sol", effort: "x y" }).join(" ")).not.toContain("reasoning_effort");
+  });
   test("no -m when model is absent or a bare Claude alias", () => {
     expect(buildCodexArgs("hi", { prompt: "hi" } as any)).not.toContain("-m");
     expect(buildCodexArgs("hi", { model: "opus", prompt: "hi" } as any)).not.toContain("-m");

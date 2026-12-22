@@ -44,7 +44,7 @@ import { pendingVerification, verifyFix } from "./verify.js";
 import { composeUpdate } from "./summarize.js";
 import { kubectl, kubectlApply } from "./kubectl.js";
 import { helmJson } from "./helm.js";
-import { createApiServer, ensureApiToken } from "./api.js";
+import { createApiServer, ensureApiToken, type SteerResult } from "./api.js";
 import { CNPG_CLUSTER_RESOURCE, isRepoFixAction, resourceKeyFor, type SuggestedAction } from "./action.js";
 import { conjugateDone, couldntPhrase } from "./notifyVoice.js";
 import type { RepoFixDeps } from "./repoFixDispatch.js";
@@ -55,7 +55,7 @@ import { pendingFixesContext, sameAction } from "./chatQueue.js";
 import { approveQueuedFix, consumeFixApprovals, type ApproveFixContext, type ApproveFixDeps } from "./approveQueuedFix.js";
 import { runModel } from "./runModel.js";
 import {
-  applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, caseSystemPrompt, casesContext, noteCase,
+  applyCaseFailure, applyCaseReply, assignIncidents, isOpen, keepSteer, steerCase, casePrompt, caseSystemPrompt, casesContext, noteCase,
   parseCaseNotes, parseCaseReply, sweepCases, type CaseIncident, type CaseRecord,
 } from "./cases.js";
 import { hookSettings, memoryDir, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
@@ -69,9 +69,9 @@ import { runSelfCheck, formatSelfCheck } from "./selfCheck.js";
 import {
   appendAudit,
   autoSilence,
-  countFixPrBudget,
+  pruneAutoSilenced,
   dispositionFromAudit,
-  fixBudgetHold,
+  hasRecentFixPr,
   isApprovable,
   readState,
   reconcileQueue,
@@ -134,7 +134,6 @@ function repoFixDeps(): RepoFixDeps {
 function approveFixDeps(cfg: Config, rc: RuntimeConfig): ApproveFixDeps {
   return {
     repoFix: repoFixDeps(),
-    listFixJobs: () => fixReconcileDeps(cfg).listFixJobs(),
     eligibility: async (incident) => {
       const res = await kubectl(["get", "pods", "-n", incident.namespace, "-o", "json"]);
       return resolveAutofixEligibility(rc.autofix, incident, res.code === 0 ? itemsOf(safeParse(res.stdout)) : [], {
@@ -144,10 +143,10 @@ function approveFixDeps(cfg: Config, rc: RuntimeConfig): ApproveFixDeps {
   };
 }
 
-function approveFixContext(cfg: Config, rc: RuntimeConfig, actor: ApproveFixContext["actor"], nowMs: number): ApproveFixContext {
+function approveFixContext(cfg: Config, actor: ApproveFixContext["actor"], nowMs: number): ApproveFixContext {
   return {
     at: new Date(nowMs).toISOString(), nowMs, actor, tier: "ask",
-    maxPerDay: rc.autofix.maxPerDay, auditMaxEntries: cfg.auditMaxEntries,
+    auditMaxEntries: cfg.auditMaxEntries,
     namespace: cfg.stateNamespace, image: cfg.fixRunnerImage,
   };
 }
@@ -292,8 +291,24 @@ async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): 
       (incidents.length ? `: ${incidents.map((i) => `${i.namespace}/${i.name}:${i.reason}`).join(", ")}` : "") +
       (podsRes.code !== 0 ? ` | pods stderr: ${podsRes.stderr.slice(0, 200)}` : ""),
   );
-  // (namespace filtering moved to tick() so it uses the LIVE rc.limits.namespaces)
   return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned, checked };
+}
+
+/** Whether the object an incident names is certainly gone: its kind was listed
+ *  this tick and it isn't there. Kinds that aren't listed here never are. */
+function objectGone(d: { pods: Record<string, unknown>[]; deps: Record<string, unknown>[]; nodes: Record<string, unknown>[]; podsOk: boolean; depsOk: boolean; nodesOk: boolean }): (kind: string, namespace: string, name: string) => boolean {
+  const names = (list: Record<string, unknown>[]): Set<string> => new Set(list.map((o) => {
+    const meta = (o.metadata ?? {}) as { namespace?: string; name?: string };
+    return `${meta.namespace ?? ""}/${meta.name ?? ""}`;
+  }));
+  const pods = names(d.pods), deps = names(d.deps), nodes = names(d.nodes);
+  return (kind, namespace, name) => {
+    const key = `${namespace}/${name}`;
+    if (kind === "unhealthyPod" || kind === "stuckPod" || kind === "loggedError") return d.podsOk && !pods.has(key);
+    if (kind === "degradedDeployment") return d.depsOk && !deps.has(key);
+    if (kind === "nodeNotReady" || kind === "nodePressure" || kind === "cordonedNode") return d.nodesOk && !nodes.has(key);
+    return false;
+  };
 }
 
 export interface LoopState {
@@ -349,11 +364,6 @@ export async function tick(
   let state = await readState(cfg.stateConfigMap, cfg.stateNamespace);
 
   const rc = await readRuntimeConfig(cfg);
-  // Live operational limits: push the breaker caps from the ConfigMap (defaults
-  // to the deploy-time Config when unset — see parseLimits), so a setLimits edit
-  // goes live next tick without a restart.
-  cb.updateLimits(rc.limits);
-
   const notifications: string[] = [];
   state = {
     ...state,
@@ -366,14 +376,20 @@ export async function tick(
   // while remediation is paused, so this is no longer gated on rc.enabled — only the
   // remediate phase below is. Drop incidents the operator has silenced (known noise)
   // — no detection, no action on those fingerprints. The agent's own auto-silence set
-  // (benign incidents the worker judged "acceptable") is unioned in so they don't
+  // (benign incidents the assistant judged "acceptable") is unioned in so they don't
   // re-fire.
   const detection = await detectAll(cfg, rc.autofix, loop);
-  // Live namespace scope from rc.limits (was deploy-time cfg.namespaces in detectAll).
-  const nsAllow = rc.limits.namespaces;
+  const nsAllow = cfg.namespaces;
   const scoped = nsAllow.length > 0
     ? detection.incidents.filter((i) => i.namespace === "" || nsAllow.includes(i.namespace))
     : detection.incidents;
+  // Forget silenced issues that are over, so the list only holds live ones.
+  const silencedBefore = state.autoSilenced?.length ?? 0;
+  state = pruneAutoSilenced(state, new Set(scoped.map(fingerprint)), objectGone(detection), now);
+  if ((state.autoSilenced?.length ?? 0) !== silencedBefore) {
+    log(`forgot ${silencedBefore - (state.autoSilenced?.length ?? 0)} silenced issue(s) that are over`);
+    state = { ...state, report: withAutoSilenceLine(state.report, state.autoSilenced ?? []) };
+  }
   const autoSilenced = new Set(state.autoSilenced ?? []);
   const incidents = scoped.filter((i) => {
     const fp = fingerprint(i);
@@ -403,7 +419,7 @@ export async function tick(
   );
   const confirmed = incidents.filter((i) => {
     const fp = fingerprint(i);
-    return (loop.streaks.get(fp) ?? 0) >= rc.limits.confirmPolls && !loop.handled.has(fp) && repairPlans.get(fp)?.kind !== "wait";
+    return (loop.streaks.get(fp) ?? 0) >= cfg.confirmPolls && !loop.handled.has(fp) && repairPlans.get(fp)?.kind !== "wait";
   });
 
   // Note every confirmed incident in the rolling history (create as "flagged" if
@@ -479,7 +495,7 @@ export async function tick(
     for (const ev of alertResult.events) notifications.push(ev.message);
 
     if (incidents.length > 0) {
-      log(`tick: ${incidents.length} present, confirmPolls=${rc.limits.confirmPolls}, streaks=[${[...loop.streaks.entries()].map(([k, v]) => `${k}=${v}`).join("; ")}], ${confirmed.length} confirmed, ${loop.handled.size} handled`);
+      log(`tick: ${incidents.length} present, confirmPolls=${cfg.confirmPolls}, streaks=[${[...loop.streaks.entries()].map(([k, v]) => `${k}=${v}`).join("; ")}], ${confirmed.length} confirmed, ${loop.handled.size} handled`);
     }
     if (confirmed.length > 0) log(`handling ${confirmed.length} confirmed incident(s)`);
 
@@ -534,7 +550,7 @@ export async function tick(
 
     // Fix PRs the operator approved from the desktop since the last tick.
     if (rc.approvedFixes.length > 0) {
-      const approved = await consumeFixApprovals(approveFixDeps(cfg, rc), cb, state, rc.approvedFixes, approveFixContext(cfg, rc, "desktop", now));
+      const approved = await consumeFixApprovals(approveFixDeps(cfg, rc), cb, state, rc.approvedFixes, approveFixContext(cfg, "desktop", now));
       state = approved.state;
       notifications.push(...approved.notifications);
     }
@@ -752,7 +768,7 @@ async function executeChatAction(
       const fresh = await readState(cfg.stateConfigMap, cfg.stateNamespace);
       const item = fresh.queue.filter(isApprovable).find((q) => sameAction(q.action, action));
       if (!item) return `"${matched.suggestion}" is no longer waiting for approval.`;
-      const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, fresh, item, approveFixContext(cfg, rc, "chat", Date.now()));
+      const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, fresh, item, approveFixContext(cfg, "chat", Date.now()));
       if (out.state !== fresh) await writeState(cfg.stateConfigMap, cfg.stateNamespace, out.state);
       return out.reply;
     });
@@ -884,17 +900,21 @@ function record(state: AssistantState, cfg: Config, entry: AuditEntry): Assistan
   return next;
 }
 
-/** Surface a loud report when the worker provider's credential is failing (an
- * expired Claude token, a bad API key, etc.). Provider-agnostic: the Assistant
- * tab shows which provider each role uses and where to update its credential.
- * A no-op for non-auth failures. Fires for BOTH a thrown worker error and a
- * fail-closed (isError) provider/credential error. */
-function workerAuthReport(state: AssistantState, msg: string): AssistantState {
+const MODEL_AUTH_REPORT = "⚠️ The assistant can't sign in to its AI model";
+
+/** Surface a loud report when the model's credential is failing (an expired
+ * Claude token, a bad API key, etc.). A no-op for non-auth failures. */
+function modelAuthReport(state: AssistantState, msg: string): AssistantState {
   if (!/auth|oauth|401|token|unauthor/i.test(msg)) return state;
   return {
     ...state,
-    report: `⚠️ The worker AI's credentials are failing (auth error). Update the worker provider's key/token in the Assistant tab. (${msg})`,
+    report: `${MODEL_AUTH_REPORT}, so it isn't working on anything. Update the credential on the Assistant page, under Settings. (${msg})`,
   };
+}
+
+/** A turn that ran proves the credential works again. */
+function clearModelAuthReport(state: AssistantState): AssistantState {
+  return state.report?.startsWith(MODEL_AUTH_REPORT) ? { ...state, report: "" } : state;
 }
 
 /** Queue a suggestion, deduped by incident + label + action args. The args
@@ -1173,7 +1193,6 @@ async function runCase(
   const hints = live.flatMap((i) => (i.incidentKind === "cordonedNode" ? [`${i.name} was cordoned by you earlier and is Ready again; uncordoning it has already been tried several times this hour.`] : []));
   const turn = (resume: string | undefined) =>
     runModel({
-      role: "chat",
       config: rc,
       prompt: casePrompt(resume ? c : { ...c, sessionId: undefined }, { incidents: live.map(toCaseIncident), hints, fixRepo: fix?.eligibility.repo as ResolvedRepo | null | undefined }),
       systemPrompt: caseSystemPrompt(operatingPrinciples()),
@@ -1206,9 +1225,10 @@ async function runCase(
       const msg = result.errorMessage ?? "the model call failed";
       log(`case ${c.id} turn failed: ${msg}`);
       updated = applyCaseFailure(cur, msg, now);
-      state = workerAuthReport(state, msg);
+      state = modelAuthReport(state, msg);
       state = record(state, cfg, { ...audit, outcome: "skipped", detail: `couldn't work the case: ${truncate(msg)}` });
     } else {
+      state = clearModelAuthReport(state);
       const reply = parseCaseReply(result.text);
       updated = applyCaseReply(cur, reply, result.sessionId, 0, now);
       let message = reply.message;
@@ -1236,13 +1256,13 @@ async function runCase(
       });
       if (message) state = await sendText(rc, state, message, ts);
     }
-    state = { ...state, cases: (state.cases ?? []).map((x) => (x.id === c.id ? { ...updated, changes: x.changes } : x)) };
+    state = { ...state, cases: (state.cases ?? []).map((x) => (x.id === c.id ? { ...keepSteer(c, cur, updated, now), changes: x.changes } : x)) };
     await writeState(cfg.stateConfigMap, cfg.stateNamespace, state);
   });
 }
 
-/** Open the pull request a case asked for, inside the daily budget. Returns the
- *  line to add to the case's message. */
+/** Open the pull request a case asked for. Returns the line to add to the
+ *  case's message. */
 async function openCaseFixPr(
   cfg: Config,
   rc: RuntimeConfig,
@@ -1260,18 +1280,9 @@ async function openCaseFixPr(
     const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: "no source repository is connected for this workload" });
     return { state: next, line: "I couldn't open a pull request for that: no source repository is connected for this workload." };
   }
-  let inFlight: unknown[] | null;
-  try {
-    inFlight = await fixReconcileDeps(cfg).listFixJobs();
-  } catch {
-    inFlight = null;
-  }
-  // Fail closed: an unreadable job list must never read as "none in flight".
-  const hold = fixBudgetHold(inFlight === null ? null : countFixPrBudget(state.pullRequests, inFlight.length, now), rc.autofix.maxPerDay);
-  if (hold) {
-    log(`${hold}; skipping ${action.label}`);
-    const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: hold, analysis: truncate(analysis) });
-    return { state: next, line: `I held back the pull request (${hold}).` };
+  if (hasRecentFixPr(state.pullRequests, fp, action.filePath ?? "", now)) {
+    const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: "a pull request for this is already open", analysis: truncate(analysis) });
+    return { state: next, line: "A pull request for this is already open, so I didn't open another." };
   }
   const outcome = await dispatchRepoFix(repoFixDeps(), state, {
     at: ts, fingerprint: fp, incident, action, analysis,
@@ -1341,6 +1352,26 @@ export async function appChat(
   });
 }
 
+/** The operator pressed a button (or wrote a reply) on a case in the app. The
+ *  next tick starts the turn. */
+export async function steer(cfg: Config, loop: LoopState, id: string, note: string, leave: boolean): Promise<SteerResult> {
+  const rc = await chatRuntimeConfig(cfg, loop);
+  if (!rc.enabled && !leave) return "paused";
+  return loop.stateLock.run(async () => {
+    const state = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+    const target = (state.cases ?? []).find((c) => c.id === id && isOpen(c));
+    if (!target) return "gone";
+    await writeState(cfg.stateConfigMap, cfg.stateNamespace, {
+      ...state,
+      cases: (state.cases ?? []).map((c) => (c.id === id ? steerCase(c, note, leave, Date.now()) : c)),
+      // Their answer settles whatever this case had waiting on them.
+      queue: state.queue.filter((q) => q.caseId !== id),
+    });
+    log(`case ${id} ${leave ? "left alone" : "steered"} by the operator`);
+    return "ok";
+  });
+}
+
 /** What the app shows: the cases, what is waiting on the operator, and status. */
 async function overview(cfg: Config): Promise<unknown> {
   const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
@@ -1360,6 +1391,7 @@ async function startApi(cfg: Config, cb: CircuitBreaker, loop: LoopState): Promi
     token: () => token,
     overview: () => overview(cfg),
     chat: (thread, message, onProgress) => appChat(cfg, cb, loop, thread, message, onProgress),
+    steer: (id, note, leave) => steer(cfg, loop, id, note, leave),
     alerts: (payload) => ingestAlertmanager(loop.alerts, payload),
     memoryDir,
     log,
@@ -1378,7 +1410,7 @@ async function main(): Promise<void> {
     log(`fix-runner image resolved to the agent's running image: ${fixRunnerImage}`);
   }
   const cfg: Config = { ...base, fixRunnerImage };
-  log(`starting v${VERSION} — worker=${cfg.workerModel} poll=${cfg.pollIntervalMs}ms`);
+  log(`starting v${VERSION} — poll=${cfg.pollIntervalMs}ms`);
   log(`provider CLI self-check — ${formatSelfCheck(await runSelfCheck())}`);
   const cb = new CircuitBreaker({
     maxPerResourcePerHour: cfg.maxPerResourcePerHour,

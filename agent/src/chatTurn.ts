@@ -54,7 +54,6 @@ export async function runChatTurn(
   origin = "chat",
 ): Promise<ChatTurnOutput> {
   const result = await runModel({
-    role: "chat",
     config: rc,
     prompt: message,
     systemPrompt: chatSystemPrompt(),

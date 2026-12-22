@@ -48,6 +48,8 @@ export interface CaseRecord {
   checkNote?: string;
   /** Epoch ms since every fingerprint has been absent. */
   clearSince?: number;
+  /** Epoch ms the operator last told this case what to do, until a turn acts on it. */
+  steeredAt?: number;
   /** Changes made to the cluster while working it. */
   changes: number;
   /** What the operator said or did about it over chat, newest first. */
@@ -282,6 +284,8 @@ export function applyCaseReply(c: CaseRecord, reply: CaseReply, sessionId: strin
     ask: undefined,
     checkNote: undefined,
   };
+  // What the operator said has been acted on by this turn.
+  delete base.steeredAt;
   if (reply.silence) return { ...base, status: "resolved", resolvedAt: base.updatedAt, nextCheckAt: undefined };
   if (reply.ask) return { ...base, status: "waiting", ask: reply.ask.question.slice(0, REPORT_MAX), nextCheckAt: undefined };
   if (reply.followup) {
@@ -301,11 +305,29 @@ export function applyCaseFailure(c: CaseRecord, error: string, now: number): Cas
 
 /** Record what the operator decided about a case over chat. */
 export function noteCase(c: CaseRecord, note: string, leave: boolean, now: number): CaseRecord {
-  const notes = [note.slice(0, 400), ...(c.notes ?? [])].filter(Boolean).slice(0, MAX_NOTES);
+  const notes = [note.slice(0, 1000), ...(c.notes ?? [])].filter(Boolean).slice(0, MAX_NOTES);
   const base = { ...c, notes, updatedAt: new Date(now).toISOString(), ask: undefined };
   if (leave) return { ...base, status: "parked", nextCheckAt: undefined };
   // They answered or acted: look again once things have had time to settle.
   return { ...base, status: "watching", nextCheckAt: now + CASE_SETTLE_MS, turns: Math.min(base.turns, MAX_CASE_TURNS - 1) };
+}
+
+/** The operator told a case what to do from the app: take it up now with a full
+ *  set of turns, or leave it alone. */
+export function steerCase(c: CaseRecord, note: string, leave: boolean, now: number): CaseRecord {
+  const noted = noteCase(c, note, leave, now);
+  if (leave) return { ...noted, steeredAt: now };
+  return { ...noted, status: "working", nextCheckAt: now, turns: 0, clearSince: undefined, lastError: undefined, steeredAt: now };
+}
+
+/** A turn finished on a case the operator steered while it was running: that
+ *  turn never saw what they said, so their word stands over its outcome. */
+export function keepSteer(started: CaseRecord, current: CaseRecord, updated: CaseRecord, now: number): CaseRecord {
+  if (!current.steeredAt || current.steeredAt === started.steeredAt || updated.status === "resolved") return updated;
+  const base = { ...updated, steeredAt: current.steeredAt, ask: undefined };
+  return current.status === "parked"
+    ? { ...base, status: "parked", nextCheckAt: undefined }
+    : { ...base, status: "working", nextCheckAt: now, turns: 0 };
 }
 
 // ---- prompts ----
@@ -352,6 +374,8 @@ export function casePrompt(c: CaseRecord, input: CasePromptInput): string {
   const lines: string[] = [];
   if (c.turns === 0 || !c.sessionId) {
     lines.push(`[Case ${c.id}] The cluster monitor found this and it has persisted across several checks:`);
+  } else if (c.steeredAt) {
+    lines.push(`[Case ${c.id}] The operator has just told you what to do about this case (their latest message is the first one below). Act on it now. Still detected:`);
   } else if (c.lastError) {
     lines.push(`[Case ${c.id}] Your last turn on this case did not finish (${c.lastError}). Pick it up again. Still detected:`);
   } else if (input.incidents.length > 0) {
@@ -361,7 +385,8 @@ export function casePrompt(c: CaseRecord, input: CasePromptInput): string {
   }
   for (const i of input.incidents) lines.push(`- ${i.text}`);
   if (c.sessionId === undefined && c.report) lines.push("", `What you last told the operator about this case: ${c.report}`);
-  if (c.notes?.length) lines.push("", "The operator said, over chat (newest first):", ...c.notes.map((n) => `- ${n}`));
+  if (c.notes?.length) lines.push("", "The operator said (newest first):", ...c.notes.map((n) => `- ${n}`));
+  if (c.steeredAt) lines.push("", "Their word settles the question you asked. A command on the fixed floor still can't run in this turn, even with a yes: put it in an ask block with its command, and they run it themselves with one press.");
   if (input.hints?.length) lines.push("", "Known-safe starting points (verify before you rely on them):", ...input.hints.map((h) => `- ${h}`));
   if (input.fixRepo) {
     lines.push("", `A source repository is connected for this workload (${input.fixRepo.repoURL}, branch ${input.fixRepo.branch}, path ${input.fixRepo.path || "/"}), so a fix that belongs in its manifests can be opened as a pull request with an openFixPR block.`);

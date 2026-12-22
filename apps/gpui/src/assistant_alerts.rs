@@ -1,5 +1,6 @@
-//! Assistant page, Alerts tab: port of tabs/AlertsTab.tsx, AlertsCard.tsx
-//! (rules list + New/Edit alert dialog) and ActionLevelsCard.tsx. Every
+//! Assistant page, Notifications tab: the alert rules (AlertsCard.tsx, with
+//! its New/Edit dialog), the scheduled digests (assistant_reports.rs) and
+//! what is silenced. Every
 //! change is a merge patch of assistant-config through the confirm sheet,
 //! with the whole new value of the key it changes.
 
@@ -21,24 +22,13 @@ const SUGGESTIONS: [(&str, &str, &str, bool); 3] = [
     ("circle-x", "Any deployment fails", "Alert me when any deployment fails to roll out.", false),
 ];
 
-const LEVEL_META: [(&str, &str, &str); 4] = [("auto", "Auto", "Runs it"), ("review", "Review", "Supervisor must approve"), ("ask", "Ask me", "Waits for your OK"), ("off", "Off", "Never does it")];
-
-fn level_dot(level: &str) -> Rgba {
-    match level {
-        "auto" => t::ok(),
-        "review" => t::accent(),
-        "ask" => t::warn(),
-        _ => t::fg3(),
-    }
-}
-
 fn sev_colors(critical: bool) -> Rgba {
     if critical { t::bad() } else { crate::theme::warn_soft() }
 }
 
 impl AssistantPage {
-    pub fn render_alerts(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        let mut col = div().flex().flex_col().gap(px(20.)).child(self.alerts_card(d, cx));
+    pub fn render_notifications(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div().flex().flex_col().gap(px(20.)).child(self.alerts_card(d, cx)).child(self.render_reports(d, cx));
         let silenced: Vec<String> = crate::assistant_model::silenced(&d.config).into_iter().collect();
         if !silenced.is_empty() {
             let ns = d.ns();

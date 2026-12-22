@@ -19,6 +19,9 @@ export interface MemoryFile {
   updatedAt: string;
 }
 
+/** `gone`: no open case has that id. `paused`: the assistant is switched off. */
+export type SteerResult = "ok" | "gone" | "paused";
+
 export interface ApiDeps {
   /** The shared token, or null when none could be established. */
   token(): string | null;
@@ -26,6 +29,8 @@ export interface ApiDeps {
   overview(): Promise<unknown>;
   /** One chat turn. `onProgress` receives interim lines as they are written. */
   chat(thread: string, message: string, onProgress: (text: string) => void): Promise<string>;
+  /** The operator told a case what to do, or to leave it alone. */
+  steer(id: string, note: string, leave: boolean): Promise<SteerResult>;
   /** Take an Alertmanager webhook payload; returns how many alerts it held. */
   alerts(payload: unknown): number;
   /** The assistant's memory directory, or undefined when it has no volume. */
@@ -136,6 +141,22 @@ async function route(deps: ApiDeps, req: IncomingMessage, res: ServerResponse): 
     const dir = deps.memoryDir();
     const text = dir ? await readMemory(dir, url.searchParams.get("path") ?? "") : null;
     return text === null ? send(res, 404, { error: "no such note" }) : send(res, 200, text);
+  }
+
+  if (req.method === "POST" && path === "/v1/cases/steer") {
+    let body: { id?: unknown; note?: unknown; leave?: unknown };
+    try {
+      body = JSON.parse(await readBody(req)) as typeof body;
+    } catch {
+      return send(res, 400, { error: "expected JSON" });
+    }
+    const id = typeof body?.id === "string" ? body.id : "";
+    const note = typeof body?.note === "string" ? body.note.trim() : "";
+    const leave = body?.leave === true;
+    if (!id || (!note && !leave)) return send(res, 400, { error: "id and note are required" });
+    const result = await deps.steer(id, note || "Leave this alone.", leave);
+    // Always 200: the app tells "case gone" from "this agent has no such route" (404).
+    return send(res, 200, { result });
   }
 
   if (req.method === "POST" && path === "/v1/alertmanager") {

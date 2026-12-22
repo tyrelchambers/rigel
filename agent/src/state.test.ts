@@ -4,7 +4,7 @@ import {
   appendAudit,
   autoSilence,
   capBackups,
-  countFixPrBudget,
+  hasRecentFixPr,
   dispositionFromAudit,
   emptyState,
   readState,
@@ -20,8 +20,7 @@ import {
   type AssistantState,
   type AuditEntry,
   type PullRequestRecord,
-  type QueuedSuggestion,
-} from "./state.js";
+  type QueuedSuggestion, pruneAutoSilenced, AUTO_SILENCE_KEEP_MS } from "./state.js";
 
 vi.mock("./kubectl.js", () => ({ kubectl: vi.fn(), kubectlApply: vi.fn() }));
 
@@ -140,45 +139,26 @@ describe("recordPullRequest", () => {
   });
 });
 
-describe("countFixPrBudget", () => {
+describe("hasRecentFixPr", () => {
   const NOW = Date.parse("2026-06-30T12:00:00Z");
   const DAY = 24 * 3_600_000;
-  function rec(over: Partial<PullRequestRecord>): PullRequestRecord {
-    return {
-      at: new Date(NOW).toISOString(), fingerprint: "fp", filePath: "a.yaml", incident: "i",
-      app: "memos", repo: "https://github.com/me/infra", title: "t", summary: "",
-      status: "open", kind: "config", ...over,
-    };
-  }
+  const pr = (over: Partial<PullRequestRecord> = {}): PullRequestRecord => ({
+    at: new Date(NOW - 1000).toISOString(), fingerprint: "fp", filePath: "a.yaml", incident: "i",
+    app: "memos", repo: "https://github.com/me/infra", title: "t", summary: "", status: "open", kind: "config", ...over,
+  });
+  const has = (p: PullRequestRecord[] | undefined) => hasRecentFixPr(p, "fp", "a.yaml", NOW);
 
-  test("counts only OPEN records inside the 24h window", () => {
-    const prs = [
-      rec({ status: "open", at: new Date(NOW - 1000).toISOString() }), // in window
-      rec({ status: "failed", at: new Date(NOW - 1000).toISOString() }), // not an opened PR
-      rec({ status: "open", at: new Date(NOW - DAY - 1000).toISOString() }), // aged out
-    ];
-    expect(countFixPrBudget(prs, 0, NOW)).toBe(1);
+  test("matches an open PR for the same incident and file within a day", () => {
+    expect(has([pr()])).toBe(true);
+    expect(has([pr({ at: new Date(NOW - DAY).toISOString() })])).toBe(true);
   });
 
-  test("adds the in-flight Job count to the recorded-open count", () => {
-    expect(countFixPrBudget([rec({ status: "open" })], 2, NOW)).toBe(3);
-  });
-
-  test("a record exactly at the window edge still counts (>= since)", () => {
-    expect(countFixPrBudget([rec({ status: "open", at: new Date(NOW - DAY).toISOString() })], 0, NOW)).toBe(1);
-  });
-
-  test("a record aging just past the window frees its slot", () => {
-    expect(countFixPrBudget([rec({ status: "open", at: new Date(NOW - DAY - 1).toISOString() })], 0, NOW)).toBe(0);
-  });
-
-  test("an unparsable `at` is dropped (not counted)", () => {
-    expect(countFixPrBudget([rec({ status: "open", at: "not-a-date" })], 0, NOW)).toBe(0);
-  });
-
-  test("undefined / empty pullRequests with no in-flight is 0", () => {
-    expect(countFixPrBudget(undefined, 0, NOW)).toBe(0);
-    expect(countFixPrBudget([], 0, NOW)).toBe(0);
+  test("ignores other incidents and files, failed or old PRs, and bad dates", () => {
+    expect(has([
+      pr({ fingerprint: "other" }), pr({ filePath: "b.yaml" }), pr({ status: "failed" }),
+      pr({ at: new Date(NOW - DAY - 1).toISOString() }), pr({ at: "not-a-date" }),
+    ])).toBe(false);
+    expect(has(undefined)).toBe(false);
   });
 });
 
@@ -413,5 +393,25 @@ describe("writeState", () => {
   it("THROWS when the apply is rejected, so a failed write is never silent", async () => {
     vi.mocked(kubectl).mockResolvedValue(res({ code: 1, stderr: "metadata.annotations: Too long: may not be more than 262144 bytes" }));
     await expect(writeState("assistant-state", "ns", emptyState())).rejects.toThrow(/Too long/);
+  });
+});
+
+describe("pruneAutoSilenced", () => {
+  const T = Date.parse("2026-01-10T00:00:00Z");
+  const fps = ["unhealthyPod|web|api-1|OOMKilled", "loggedError|web|api-2|boom", "certificateNotReady|web|tls|NotIssued"];
+  const base = { ...emptyState(), autoSilenced: fps, autoSilencedReasons: { [fps[1]!]: "boom at 12" } };
+
+  test("drops what is gone, keeps what is live, and forgets what has not been seen for two days", () => {
+    const gone = (_k: string, _n: string, name: string) => name === "api-1";
+    const first = pruneAutoSilenced(base, new Set([fps[1]!]), gone, T);
+    expect(first.autoSilenced).toEqual([fps[1], fps[2]]);
+    expect(first.autoSilencedReasons).toEqual({ [fps[1]!]: "boom at 12" });
+    const later = pruneAutoSilenced(first, new Set([fps[1]!]), gone, T + AUTO_SILENCE_KEEP_MS + 1);
+    expect(later.autoSilenced).toEqual([fps[1]]);
+    expect(Object.keys(later.autoSilencedSeen!)).toEqual([fps[1]]);
+  });
+
+  test("an unchecked object is never taken as gone", () => {
+    expect(pruneAutoSilenced(base, new Set(), () => false, T).autoSilenced).toEqual(fps);
   });
 });

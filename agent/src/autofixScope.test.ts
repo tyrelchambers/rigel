@@ -58,7 +58,7 @@ describe("podInAutofixScope", () => {
 });
 
 describe("selectLogScanPods", () => {
-  const enabled = (s: AutofixScope): AutofixConfig => ({ enabled: true, scope: s, maxPerDay: 5 });
+  const enabled = (s: AutofixScope): AutofixConfig => ({ enabled: true, scope: s });
   const pods = [
     pod("api-7d8f99-xyz", "prod", "api-7d8f99"),
     pod("web-aaa-bbb", "prod", "web-aaa"),
@@ -66,7 +66,7 @@ describe("selectLogScanPods", () => {
   ];
 
   test("disabled → no pods scanned at all (regardless of scope)", () => {
-    expect(selectLogScanPods({ enabled: false, scope: scope(["prod/api"]), maxPerDay: 5 }, pods)).toEqual([]);
+    expect(selectLogScanPods({ enabled: false, scope: scope(["prod/api"]) }, pods)).toEqual([]);
   });
   test("enabled + project in scope → scans only that project's pods", () => {
     const selected = selectLogScanPods(enabled(scope(["prod/api"])), pods);

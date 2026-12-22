@@ -1,5 +1,5 @@
-//! Shared pieces of the Assistant page's Alerts, Auto Fix, Reports and
-//! Audits tabs (assistant_alerts.rs, assistant_autofix.rs,
+//! Shared pieces of the Assistant page's alerts, auto-fix and digests
+//! (assistant_alerts.rs, assistant_autofix.rs,
 //! assistant_reports.rs): the extra store data they read, their dialog
 //! state, and the select / card / switch primitives they share.
 
@@ -102,8 +102,6 @@ pub struct TabsState {
     pub alert_cooldown: Entity<TextInput>,
     pub alert_label: Entity<TextInput>,
     pub alert_pct: Entity<TextInput>,
-    pub quiet: Entity<TextInput>,
-    pub quiet_seed: Option<String>,
     // reports
     pub digest_open: bool,
     pub digest_editing: Option<String>,
@@ -121,8 +119,6 @@ pub struct TabsState {
     pub zones: Vec<&'static str>,
     pub local_tz: String,
     // auto fix
-    pub max_prs: Entity<TextInput>,
-    pub max_seed: Option<i64>,
     pub project_search: Entity<TextInput>,
     /// The picked deployment whose GitOps sources couldn't be read yet.
     pub check_error: Option<(String, String)>,
@@ -132,14 +128,12 @@ pub struct TabsState {
     pub link_branch: Entity<TextInput>,
     pub link_path: Entity<TextInput>,
     pub link_error: Option<String>,
-    // agents tab: the namespace multi-select's filter box
-    pub ns_filter: Entity<TextInput>,
 }
 
 impl TabsState {
     pub fn new(cx: &mut Context<AssistantPage>, subs: &mut Vec<Subscription>) -> Self {
         let mut i = |ph: &str, text: &str| text_input(cx, subs, ph, text);
-        let state = TabsState {
+        TabsState {
             alert_open: false,
             alert_editing: None,
             alert_form: r::AlertForm::default(),
@@ -150,8 +144,6 @@ impl TabsState {
             alert_cooldown: i("", "0"),
             alert_label: i("", ""),
             alert_pct: i("", "90"),
-            quiet: i("22:00-07:00", ""),
-            quiet_seed: None,
             digest_open: false,
             digest_editing: None,
             digest_channel: String::new(),
@@ -166,8 +158,6 @@ impl TabsState {
             awaiting: None,
             zones: r::timezones(),
             local_tz: r::local_timezone(),
-            max_prs: i("", ""),
-            max_seed: None,
             project_search: i("Search deployments…", ""),
             check_error: None,
             link: None,
@@ -175,14 +165,7 @@ impl TabsState {
             link_branch: i("main", "main"),
             link_path: i("k8s/", ""),
             link_error: None,
-            ns_filter: i("Filter namespaces…", ""),
-        };
-        subs.push(cx.subscribe(&state.max_prs, |this: &mut AssistantPage, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Submit) {
-                this.commit_max_prs(cx);
-            }
-        }));
-        state
+        }
     }
 }
 

@@ -17,7 +17,7 @@ const depInc = (name: string, namespace = "default"): Incident =>
   ({ incidentKind: "degradedDeployment", name, namespace, reason: "Degraded", detail: "" });
 
 const autofix = (enabled: boolean, projects: string[] = []): AutofixConfig =>
-  ({ enabled, scope: { projects }, maxPerDay: 5 });
+  ({ enabled, scope: { projects } });
 
 describe("incidentDeployment", () => {
   test("a degradedDeployment incident IS the deployment (name used directly)", () => {

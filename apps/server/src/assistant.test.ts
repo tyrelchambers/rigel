@@ -82,8 +82,8 @@ test("buildInstallConfig carries the role selections + limits onto the install c
 test("buildInstallConfig falls back to legacy model knobs + defaults when no selection/limits given", () => {
   const cfg = buildInstallConfig({ action: "install" });
   expect(cfg.installNamespace).toBe("default");
-  expect(cfg.workerModel).toBe("claude-sonnet-5-5");
-  expect(cfg.supervisorModel).toBe("claude-opus-5-5");
+  expect(cfg.workerModel).toBe("claude-sonnet-5-6");
+  expect(cfg.supervisorModel).toBe("claude-opus-5-6");
   expect(cfg.pollIntervalMs).toBe(30000);
   expect(cfg.worker).toBeUndefined();
   expect(cfg.supervisor).toBeUndefined();
@@ -1082,7 +1082,7 @@ describe("setRbac", () => {
     expect(applied[0]!.stdin).toContain("rbacPolicy");
     expect(applied[1]!.stdin).toMatch(/kind: ClusterRole\b/);
     expect(applied[1]!.stdin).not.toMatch(/kind: ClusterRoleBinding/);
-    expect(applied[1]!.stdin).toMatch(/pods\/eviction/);
+    expect(applied[1]!.stdin).toMatch(/resources: \["\*"\]/);
   });
 
   test("omitted contexts falls back to the active context alone", async () => {

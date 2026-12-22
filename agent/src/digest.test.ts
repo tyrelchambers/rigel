@@ -111,7 +111,7 @@ describe("renderDigestText (model-down fallback)", () => {
 import * as runModelMod from "./runModel.js";
 import { composeDigestMessage } from "./digest.js";
 
-const rc = { worker: { provider: "claude", model: "m" }, supervisor: { provider: "claude", model: "m" } } as any;
+const rc = { model: { provider: "claude", model: "m" }, legacyModel: { provider: "claude", model: "m" } } as any;
 
 const dataFixture = () => {
   const now = Date.parse("2026-06-30T07:00:00.000Z");
@@ -152,7 +152,7 @@ import * as notify from "./notify.js";
 import { evaluateDigests } from "./digest.js";
 
 const rcWith = (over: any) => ({
-  worker: { provider: "claude", model: "m" }, supervisor: { provider: "claude", model: "m" },
+  model: { provider: "claude", model: "m" }, legacyModel: { provider: "claude", model: "m" },
   webhookUrl: undefined, signalApiUrl: "http://sig", signalNumber: "+1", signalRecipients: ["+2"],
   matrix: {}, digests: [], digestRunNow: undefined, ...over,
 }) as any;

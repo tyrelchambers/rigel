@@ -1,7 +1,6 @@
 //! The in-cluster assistant's install manifests, RBAC policy, credential
-//! resolution and state decoding. Port of packages/k8s/src/assistant.ts,
-//! rbacPolicy.ts and actionLevels.ts (the parts the Assistant page uses), and
-//! of the pure request builders in apps/server/src/assistant.ts.
+//! resolution and state decoding. Port of packages/k8s/src/assistant.ts and
+//! rbacPolicy.ts (the parts the Assistant page uses), and of the pure request builders in apps/server/src/assistant.ts.
 //!
 //! Nothing here runs a command: builders return YAML, JSON or kubectl argv,
 //! which the page hands to the confirm sheet.
@@ -42,28 +41,21 @@ impl Role {
     }
 }
 
-pub fn default_worker() -> Role {
-    Role::new("claude", "claude-sonnet-5-5", Some("high"))
-}
-pub fn default_supervisor() -> Role {
-    Role::new("claude", "claude-opus-5-5", Some("high"))
+/// The one model that does everything, unless the operator picks another.
+pub fn default_model() -> Role {
+    Role::new("claude", "claude-opus-5-6", Some("high"))
 }
 
 #[derive(Clone, Debug)]
 pub struct InstallConfig {
     pub image: String,
     pub install_namespace: String,
-    /// Comma-separated namespaces to scope remediation to; empty = all.
-    pub namespaces: String,
-    pub worker_model: String,
-    pub supervisor_model: String,
     pub poll_interval_ms: i64,
     pub max_per_resource_per_hour: i64,
     pub max_per_night: i64,
     pub max_attempts_per_incident: i64,
     pub confirm_polls: i64,
-    pub worker: Option<Role>,
-    pub supervisor: Option<Role>,
+    pub model: Role,
 }
 
 impl Default for InstallConfig {
@@ -71,16 +63,12 @@ impl Default for InstallConfig {
         InstallConfig {
             image: "ghcr.io/tyrelchambers/rigel-assistant:latest".into(),
             install_namespace: "default".into(),
-            namespaces: String::new(),
-            worker_model: "claude-sonnet-5-5".into(),
-            supervisor_model: "claude-opus-5-5".into(),
             poll_interval_ms: 30000,
             max_per_resource_per_hour: 3,
             max_per_night: 20,
             max_attempts_per_incident: 3,
             confirm_polls: 2,
-            worker: None,
-            supervisor: None,
+            model: default_model(),
         }
     }
 }
@@ -391,28 +379,7 @@ automountServiceAccountToken: false"#
 
 pub fn config_maps(c: &InstallConfig) -> String {
     let ns = &c.install_namespace;
-    let worker = c.worker.clone().unwrap_or_else(|| Role::new("claude", &c.worker_model, None));
-    let supervisor = c.supervisor.clone().unwrap_or_else(|| Role::new("claude", &c.supervisor_model, None));
-    let mut role_lines = vec![format!("  workerProvider: {}", worker.provider), format!("  workerModel: {}", worker.model)];
-    if let Some(e) = worker.effort.as_ref().filter(|e| !e.is_empty()) {
-        role_lines.push(format!("  workerEffort: {e}"));
-    }
-    role_lines.push(format!("  supervisorProvider: {}", supervisor.provider));
-    role_lines.push(format!("  supervisorModel: {}", supervisor.model));
-    if let Some(e) = supervisor.effort.as_ref().filter(|e| !e.is_empty()) {
-        role_lines.push(format!("  supervisorEffort: {e}"));
-    }
-    let ns_list = c.namespaces.split(',').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-    let limit_lines = [
-        format!("  pollIntervalMs: \"{}\"", c.poll_interval_ms),
-        format!("  maxPerResourcePerHour: \"{}\"", c.max_per_resource_per_hour),
-        format!("  maxPerNight: \"{}\"", c.max_per_night),
-        format!("  maxAttemptsPerIncident: \"{}\"", c.max_attempts_per_incident),
-        format!("  confirmPolls: \"{}\"", c.confirm_polls),
-        format!("  namespaces: \"{ns_list}\""),
-    ]
-    .join("\n");
-    let role_lines = role_lines.join("\n");
+    let model_lines = model_updates(&c.model).iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("  {k}: {v}")).collect::<Vec<_>>().join("\n");
     format!(
         r#"apiVersion: v1
 kind: ConfigMap
@@ -423,12 +390,7 @@ metadata:
     app.kubernetes.io/managed-by: rigel-assistant
 data:
   enabled: "true"
-  # Seed advisory (observe + queue + notify, no autonomous action). Turning on
-  # autonomy is only ever reachable through setMode, which is Pro-gated — so a
-  # fresh install never grants autonomous remediation without an entitled opt-in.
-  mode: "advisory"
-{role_lines}
-{limit_lines}
+{model_lines}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -515,9 +477,9 @@ spec:
             - name: RIGEL_API_PORT
               value: "8080"
             - name: WORKER_MODEL
-              value: "{wm}"
+              value: "{model}"
             - name: SUPERVISOR_MODEL
-              value: "{sm}"
+              value: "{model}"
             - name: POLL_INTERVAL_MS
               value: "{poll}"
             - name: MAX_PER_RESOURCE_PER_HOUR
@@ -528,8 +490,6 @@ spec:
               value: "{mapi}"
             - name: CONFIRM_POLLS
               value: "{cp}"
-            - name: NAMESPACES
-              value: "{nss}"
             # The one-shot fix-runner Job runs the SAME image as the agent so an
             # approved fix PR is opened by the exact reviewed code (CI pins the
             # immutable per-sha tag via kubectl set image — see agent-build.yml).
@@ -575,14 +535,12 @@ spec:
         - name: agent-home
           persistentVolumeClaim:
             claimName: rigel-assistant-data"#,
-        wm = c.worker_model,
-        sm = c.supervisor_model,
+        model = c.model.model,
         poll = c.poll_interval_ms,
         mprh = c.max_per_resource_per_hour,
         mpn = c.max_per_night,
         mapi = c.max_attempts_per_incident,
         cp = c.confirm_polls,
-        nss = c.namespaces,
     )
 }
 
@@ -716,18 +674,6 @@ pub fn has_full_access(applied_rules: &[Value]) -> bool {
     applied_rules.iter().any(|r| star(r, "apiGroups") && star(r, "resources") && star(r, "verbs"))
 }
 
-// ── action levels (actionLevels.ts) ──────────────────────────────────────
-
-pub fn tier_label(tier: &str) -> String {
-    match tier {
-        "auto" => "Auto".into(),
-        "review" => "Review".into(),
-        "ask" => "Ask me".into(),
-        "off" => "Off".into(),
-        t => t.into(),
-    }
-}
-
 // ── agent state (state.json) ─────────────────────────────────────────────
 
 #[derive(Clone, Debug, Default)]
@@ -736,7 +682,6 @@ pub struct AuditEntry {
     pub fingerprint: String,
     pub incident: String,
     pub proposal: Option<String>,
-    pub tier: String,
     pub outcome: String,
     pub detail: String,
     pub analysis: Option<String>,
@@ -755,6 +700,8 @@ pub struct Queued {
     pub fingerprint: Option<String>,
     pub action: Option<Value>,
     pub pending: bool,
+    /// The case that asked for it.
+    pub case_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -765,8 +712,9 @@ pub struct ClusterState {
     pub report: String,
     pub auto_silenced: Vec<String>,
     pub auto_silenced_reasons: HashMap<String, String>,
+    /// When each was last detected (absent from older assistants).
+    pub auto_silenced_seen: HashMap<String, String>,
     /// Fix PRs the agent opened (only the count is shown here).
-    pub pull_requests: usize,
     /// Per-rule last-fired timestamps (`alertState.lastFiredAt`).
     pub alert_last_fired_at: HashMap<String, String>,
     /// Scheduled-digest send state (`digestState`), absent until one fired.
@@ -825,7 +773,6 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
                 fingerprint: req_str(e, "fingerprint"),
                 incident: req_str(e, "incident"),
                 proposal: opt_str(e, "proposal"),
-                tier: req_str(e, "tier"),
                 outcome: req_str(e, "outcome"),
                 detail: req_str(e, "detail"),
                 analysis: opt_str(e, "analysis"),
@@ -844,12 +791,13 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
                 fingerprint: opt_str(q, "fingerprint"),
                 action: q.get("action").filter(|a| a.is_object()).cloned(),
                 pending: q["pending"].as_bool() == Some(true),
+                case_id: opt_str(q, "caseId"),
             })
             .collect(),
         report: v["report"].as_str().unwrap_or("").to_string(),
         auto_silenced: arr("autoSilenced").iter().filter_map(|x| x.as_str().map(String::from)).collect(),
         auto_silenced_reasons: str_map(&v["autoSilencedReasons"]),
-        pull_requests: arr("pullRequests").len(),
+        auto_silenced_seen: str_map(&v["autoSilencedSeen"]),
         alert_last_fired_at: str_map(&v["alertState"]["lastFiredAt"]),
         digest_state: v["digestState"].is_object().then(|| {
             let d = &v["digestState"];
@@ -884,6 +832,20 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
     })
 }
 
+impl ClusterState {
+    /// Drops reviewed issues that are over: no longer detected as of the
+    /// assistant's last check, or naming an object that's gone.
+    pub fn drop_cleared(&mut self, gone: impl Fn(&Fingerprint) -> bool) {
+        let time = |s: &str| chrono::DateTime::parse_from_rfc3339(s).ok();
+        let checked = self.updated_at.as_deref().and_then(time);
+        let seen = &self.auto_silenced_seen;
+        self.auto_silenced.retain(|fp| {
+            let quiet = matches!((checked, seen.get(fp).and_then(|s| time(s))), (Some(c), Some(s)) if (c - s).num_minutes() >= 15);
+            !quiet && !parse_fingerprint(fp).is_some_and(|p| gone(&p))
+        });
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fingerprint {
     pub kind: String,
@@ -913,95 +875,25 @@ pub fn silenced(c: &Config) -> BTreeSet<String> {
     c.get("silenced").map(String::as_str).unwrap_or("").split(['\n', ',']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
-/// `parseRolesFromConfig`: a role with neither provider nor model is the default.
-pub fn roles(c: &Config) -> (Role, Role) {
-    let role = |p: &str, m: &str, e: &str, fallback: Role| {
-        let (p, m, e) = (c.get(p), c.get(m), c.get(e).filter(|e| !e.is_empty()));
-        if p.is_none() && m.is_none() {
-            return fallback;
-        }
-        Role { provider: p.cloned().unwrap_or(fallback.provider), model: m.cloned().unwrap_or(fallback.model), effort: e.cloned() }
-    };
-    (
-        role("workerProvider", "workerModel", "workerEffort", default_worker()),
-        role("supervisorProvider", "supervisorModel", "supervisorEffort", default_supervisor()),
-    )
+/// The model the assistant runs on. Its keys are named `supervisor…` from when
+/// there were two; that one did the investigating, so it is the one kept.
+pub fn model(c: &Config) -> Role {
+    let (p, m) = (c.get("supervisorProvider"), c.get("supervisorModel"));
+    if p.is_none() && m.is_none() {
+        return default_model();
+    }
+    let d = default_model();
+    Role { provider: p.cloned().unwrap_or(d.provider), model: m.cloned().unwrap_or(d.model), effort: c.get("supervisorEffort").filter(|e| !e.is_empty()).cloned() }
 }
 
-/// Operational limits as shown in the form (strings, defaults applied).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Limits {
-    pub poll_interval_ms: String,
-    pub max_per_resource_per_hour: String,
-    pub max_per_night: String,
-    pub max_attempts_per_incident: String,
-    pub confirm_polls: String,
-    pub namespaces: Vec<String>,
-}
-
-pub const LIMIT_FIELDS: [(&str, &str); 5] = [
-    ("pollIntervalMs", "Poll interval (ms)"),
-    ("maxPerResourcePerHour", "Max per resource / hr"),
-    ("maxPerNight", "Max per night"),
-    ("maxAttemptsPerIncident", "Attempts per incident"),
-    ("confirmPolls", "Confirm polls"),
-];
-
-impl Limits {
-    pub fn get(&self, key: &str) -> &str {
-        match key {
-            "pollIntervalMs" => &self.poll_interval_ms,
-            "maxPerResourcePerHour" => &self.max_per_resource_per_hour,
-            "maxPerNight" => &self.max_per_night,
-            "maxAttemptsPerIncident" => &self.max_attempts_per_incident,
-            _ => &self.confirm_polls,
-        }
-    }
-    pub fn set(&mut self, key: &str, v: String) {
-        match key {
-            "pollIntervalMs" => self.poll_interval_ms = v,
-            "maxPerResourcePerHour" => self.max_per_resource_per_hour = v,
-            "maxPerNight" => self.max_per_night = v,
-            "maxAttemptsPerIncident" => self.max_attempts_per_incident = v,
-            _ => self.confirm_polls = v,
-        }
-    }
-    /// `limitsConfigUpdates`: blank numbers are omitted; namespaces newline-joined.
-    pub fn updates(&self) -> BTreeMap<String, String> {
-        let mut u = BTreeMap::new();
-        for (k, _) in LIMIT_FIELDS {
-            let v = self.get(k).trim();
-            if !v.is_empty() {
-                u.insert(k.to_string(), v.to_string());
-            }
-        }
-        u.insert("namespaces".into(), self.namespaces.join("\n"));
-        u
-    }
-}
-
-/// `parseLimitsFromConfig` over DEFAULT_LIMITS.
-pub fn limits(c: &Config) -> Limits {
-    let num = |k: &str, d: &str| c.get(k).map_or(d.to_string(), |v| v.trim().to_string());
-    Limits {
-        poll_interval_ms: num("pollIntervalMs", "30000"),
-        max_per_resource_per_hour: num("maxPerResourcePerHour", "3"),
-        max_per_night: num("maxPerNight", "20"),
-        max_attempts_per_incident: num("maxAttemptsPerIncident", "3"),
-        confirm_polls: num("confirmPolls", "2"),
-        namespaces: c.get("namespaces").map(|n| n.split(['\n', ',']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default(),
-    }
-}
-
-/// `roleConfigUpdates`.
-pub fn role_updates(worker: &Role, supervisor: &Role) -> BTreeMap<String, String> {
+/// Written under both old names, so an agent from before the change runs
+/// everything on this model too.
+pub fn model_updates(r: &Role) -> BTreeMap<String, String> {
     let mut u = BTreeMap::new();
-    for (prefix, r) in [("worker", worker), ("supervisor", supervisor)] {
+    for prefix in ["supervisor", "worker"] {
         u.insert(format!("{prefix}Provider"), r.provider.clone());
         u.insert(format!("{prefix}Model"), r.model.clone());
-        if let Some(e) = r.effort.as_ref().filter(|e| !e.trim().is_empty()) {
-            u.insert(format!("{prefix}Effort"), e.clone());
-        }
+        u.insert(format!("{prefix}Effort"), r.effort.clone().unwrap_or_default().trim().to_string());
     }
     u
 }
@@ -1106,6 +998,7 @@ mod tests {
         assert!(y.contains("kind: Service\n"));
         assert!(y.contains("name: RIGEL_WORKDIR"));
         assert!(!y.contains("rbacPolicy"));
+        assert!(y.contains("  supervisorModel: claude-opus-5-6\n") && !y.contains("NAMESPACES"));
         assert!(uninstall_args("x").contains(&"service/rigel-assistant".to_string()));
     }
 
@@ -1190,19 +1083,19 @@ mod tests {
     fn config_parsing() {
         let mut c = Config::new();
         assert!(is_enabled(&c));
-        assert_eq!(roles(&c).0, default_worker());
+        assert_eq!(model(&c), default_model());
         c.insert("enabled".into(), "false".into());
         c.insert("workerProvider".into(), "codex".into());
-        c.insert("namespaces".into(), "a\nb".into());
+        c.insert("supervisorProvider".into(), "gemini".into());
+        c.insert("supervisorModel".into(), "gemini-3-pro".into());
         c.insert("silenced".into(), "x,y\nz".into());
         assert!(!is_enabled(&c));
-        assert_eq!(roles(&c).0, Role { provider: "codex".into(), model: "claude-sonnet-5-5".into(), effort: None });
-        assert_eq!(limits(&c).namespaces, vec!["a", "b"]);
-        assert_eq!(limits(&c).poll_interval_ms, "30000");
+        assert_eq!(model(&c), Role::new("gemini", "gemini-3-pro", None));
         assert_eq!(silenced(&c).len(), 3);
-        let u = role_updates(&default_worker(), &Role::new("gemini", "gemini-3-pro", None));
-        assert_eq!(u["workerEffort"], "high");
-        assert!(!u.contains_key("supervisorEffort"));
+        let u = model_updates(&default_model());
+        assert_eq!((u["workerModel"].as_str(), u["supervisorModel"].as_str()), ("claude-opus-5-6", "claude-opus-5-6"));
+        // A provider without effort levels clears the old one.
+        assert_eq!(model_updates(&Role::new("gemini", "gemini-3-pro", None))["supervisorEffort"], "");
     }
 
     #[test]
@@ -1233,6 +1126,14 @@ mod tests {
         let s = decode_state(Some(r#"{"cases":[{"id":"a","title":"Old","scope":"cluster","status":"resolved","updatedAt":"2026-01-03","changes":1,"fingerprints":[]},{"id":"b","title":"Api down","scope":"ns:web","status":"waiting","updatedAt":"2026-01-02","ask":"Roll back?","changes":0,"fingerprints":["x"]}]}"#)).unwrap();
         assert_eq!(s.cases.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
         assert_eq!(s.cases[0].ask.as_deref(), Some("Roll back?"));
+    }
+
+    #[test]
+    fn cleared_issues_leave_the_report() {
+        let raw = r#"{"updatedAt":"2026-01-02T00:00:00Z","autoSilenced":["unhealthyPod|web|gone|X","unhealthyPod|web|quiet|X","unhealthyPod|web|live|X","unhealthyPod|web|unknown|X"],"autoSilencedSeen":{"unhealthyPod|web|quiet|X":"2026-01-01T20:00:00Z","unhealthyPod|web|live|X":"2026-01-02T00:00:00Z"}}"#;
+        let mut s = decode_state(Some(raw)).unwrap();
+        s.drop_cleared(|f| f.name == "gone");
+        assert_eq!(s.auto_silenced, ["unhealthyPod|web|live|X", "unhealthyPod|web|unknown|X"]);
     }
 
     #[test]

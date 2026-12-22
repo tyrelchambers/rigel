@@ -1,15 +1,14 @@
-//! Assistant page, Reports and Audits tabs: port of tabs/ReportsTab.tsx
-//! (scheduled digests + the digest editor) and tabs/AuditSkillsTab.tsx with
-//! audits/AuditSkillCard.tsx. Digest writes are merge patches of
-//! assistant-config (`digests`, `digestRunNow`) through the confirm sheet;
-//! running an audit hands its skill to a new chat thread.
+//! Assistant page, the scheduled digests under Notifications: port of
+//! tabs/ReportsTab.tsx (the list and the digest editor). Digest writes are
+//! merge patches of assistant-config (`digests`, `digestRunNow`) through the
+//! confirm sheet.
 
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
 
 use crate::assistant_forms::{input_box, segmented};
-use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, eid, primary_button};
+use crate::assistant_page::{AssistantPage, Derived, eid, primary_button};
 use crate::assistant_rules::{self as r, ListOp};
 use crate::assistant_tabs::{caption, close_x, dialog_title, ghost, number, read, set_text, switch};
 use crate::theme as t;
@@ -403,58 +402,5 @@ impl AssistantPage {
             .child(covers)
             .child(preview);
         self.modal("as-digest-dialog", 576., title, body, footer, cx)
-    }
-
-    // ── audits ──────────────────────────────────────────────────────────
-
-    pub fn render_audits(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div().flex().flex_col().gap(px(10.));
-        for (kind, title, ic, desc, display) in r::AUDIT_SKILLS {
-            let action = div()
-                    .flex_none()
-                    .child(primary_button(eid(format!("as-audit-{kind}")), "Run audit", true).on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(AssistantEvent::Ask(r::audit_command(kind), Some(display.to_string())));
-                    })))
-                    .into_any_element();
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .p(px(16.))
-                    .rounded(px(8.4))
-                    .bg(t::elevated())
-                    .border_1()
-                    .border_color(t::border())
-                    .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(px(12.))
-                            .child(div().mt(px(2.)).child(icon(ic, 18., t::accent())))
-                            .child(div().flex().flex_col().min_w(px(0.)).gap(px(2.)).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(title)).child(sans(12.).text_color(t::fg3()).child(desc))),
-                    )
-                    .child(action),
-                    )
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Audit skills"))
-                    .child(sans(12.).text_color(t::fg3()).child("Focused, deterministic audits of your cluster. Run one and Rigel walks the findings with you in chat, with a one-click fix for each.")),
-            )
-            .child(list)
-            .into_any_element()
     }
 }

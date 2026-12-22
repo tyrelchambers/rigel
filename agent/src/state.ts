@@ -34,7 +34,7 @@ export interface AuditEntry {
   outcome: Outcome;
   detail: string;
   backupRef?: string;
-  /** The worker's full prose reasoning + the supervisor verdict reason, for the
+  /** The model's full prose reasoning, for the
    * Rigel drill-down (why the agent did what it did). */
   analysis?: string;
   /** Who initiated this action. Absent on entries written before actor stamping. */
@@ -203,6 +203,9 @@ export interface AssistantState {
    *  line behind the normalized signature), for display. Kept in lockstep with
    *  `autoSilenced` (same cap/prune). Absent until the first log-error silence. */
   autoSilencedReasons?: Record<string, string>;
+  /** When each auto-silenced fingerprint was last detected, so one that has
+   *  cleared can be dropped (see pruneAutoSilenced). */
+  autoSilencedSeen?: Record<string, string>;
   /** Fix PRs the agent opened (or tried to), recorded by the reconcile once each
    *  one-shot fix-runner Job finishes. Capped, newest-first. Absent until the
    *  first fix is reconciled. */
@@ -357,6 +360,38 @@ export function autoSilence(
   return { ...state, autoSilenced, autoSilencedReasons };
 }
 
+/** How long an auto-silenced issue may go undetected before it is forgotten.
+ *  Long enough that something harmless that happens nightly stays silenced. */
+export const AUTO_SILENCE_KEEP_MS = 48 * 3_600_000;
+
+/** Drop auto-silenced issues that are over: the object is gone, or the issue
+ *  has not been detected for AUTO_SILENCE_KEEP_MS. `present` is every
+ *  fingerprint detected this tick, silenced ones included. */
+export function pruneAutoSilenced(
+  state: AssistantState,
+  present: ReadonlySet<string>,
+  isGone: (kind: string, namespace: string, name: string) => boolean,
+  now: number,
+): AssistantState {
+  const all = state.autoSilenced ?? [];
+  if (all.length === 0) return state;
+  const autoSilenced: string[] = [];
+  const autoSilencedSeen: Record<string, string> = {};
+  const autoSilencedReasons: Record<string, string> = {};
+  for (const fp of all) {
+    const [kind = "", namespace = "", name = ""] = fp.split("|");
+    const live = present.has(fp);
+    if (!live && isGone(kind, namespace, name)) continue;
+    const seen = live ? now : Date.parse(state.autoSilencedSeen?.[fp] ?? "") || now;
+    if (now - seen > AUTO_SILENCE_KEEP_MS) continue;
+    autoSilenced.push(fp);
+    autoSilencedSeen[fp] = new Date(seen).toISOString();
+    const reason = state.autoSilencedReasons?.[fp];
+    if (reason) autoSilencedReasons[fp] = reason;
+  }
+  return { ...state, autoSilenced, autoSilencedSeen, autoSilencedReasons };
+}
+
 /** Cap on the recorded fix-PR history, so it can't grow without bound. */
 const MAX_PULL_REQUESTS = 100;
 
@@ -379,39 +414,15 @@ export function recordPullRequest(
   return { state: { ...state, pullRequests: [record, ...existing].slice(0, max) }, added: true };
 }
 
-/** The rolling window for the per-day fix-PR budget (24h). */
-export const FIX_PR_BUDGET_WINDOW_MS = 24 * 3_600_000;
+/** How long a fix PR stands in the way of the assistant opening the same one again. */
+export const FIX_PR_REPEAT_MS = 24 * 3_600_000;
 
-/**
- * Count fix PRs that consume the rolling-24h budget: real opened PRs recorded in
- * the window (`status: "open"`) PLUS the fix Jobs currently in flight (dispatched
- * but not yet reconciled into `pullRequests`). The two are disjoint in steady
- * state — a reconciled Job is GC'd the same tick it is recorded — so the only
- * overlap is a Job whose post-record GC failed, which OVER-counts (conservative,
- * never under-counts), keeping the cap unbreachable. A "failed" record never
- * counts (it opened no PR); a record whose `at` is unparsable is dropped. Pure —
- * the caller adds any same-tick dispatches on top of this baseline. */
-export function countFixPrBudget(
-  pullRequests: PullRequestRecord[] | undefined,
-  inFlightJobCount: number,
-  nowMs: number,
-  windowMs = FIX_PR_BUDGET_WINDOW_MS,
-): number {
-  const since = nowMs - windowMs;
-  const recordedOpen = (pullRequests ?? []).filter((p) => {
-    if (p.status !== "open") return false;
-    const at = Date.parse(p.at);
-    return Number.isFinite(at) && at >= since;
-  }).length;
-  return recordedOpen + Math.max(0, inFlightJobCount);
-}
-
-/** Why a fix PR can't be opened against the daily budget right now, or null
- *  when it can. `used` is null when the in-flight fix Jobs couldn't be listed. */
-export function fixBudgetHold(used: number | null, cap: number): string | null {
-  if (used === null) return "fix-PR budget unverifiable (the in-flight fix-Job list was unreadable this tick): deferring";
-  if (used >= cap) return `daily fix-PR budget reached (${cap}/${cap}): not opening another fix PR until a slot frees up`;
-  return null;
+/** Whether a PR for this incident and file was opened in the last day, so a
+ *  problem that comes back before it is merged doesn't open a second one. */
+export function hasRecentFixPr(pullRequests: PullRequestRecord[] | undefined, fingerprint: string, filePath: string, nowMs: number): boolean {
+  return (pullRequests ?? []).some(
+    (p) => p.status === "open" && p.fingerprint === fingerprint && p.filePath === filePath && nowMs - Date.parse(p.at) <= FIX_PR_REPEAT_MS,
+  );
 }
 
 /**

@@ -86,21 +86,22 @@ pub fn get_agent(id: &str) -> Option<&'static AgentDescriptor> {
 // ── models (agentModels.ts) ────────────────────────────────────────────────
 
 /// Claude model ids (`ALLOWED_MODELS`) and the bare aliases the CLI accepts.
-pub const CLAUDE_MODELS: [&str; 4] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001", "claude-fable-5-1"];
+pub const CLAUDE_MODELS: [&str; 4] = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"];
 const CLAUDE_ALIASES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 pub const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// Curated: the codex CLI has no list-models command.
-pub const CODEX_MODELS: [&str; 3] = ["gpt-5-codex", "gpt-5.4", "gpt-5"];
-pub const CODEX_EFFORTS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
+pub const CODEX_MODELS: [&str; 4] = ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"];
+pub const CODEX_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// Curated: gemini-cli has no list-models command (and no effort lever).
-pub const GEMINI_MODELS: [&str; 4] = ["gemini-3-pro", "gemini-3-flash", "gemini-2.5-pro", "gemini-2.5-flash"];
+pub const GEMINI_MODELS: [&str; 5] = ["gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
 /// OpenCode `--variant` levels.
 pub const OPENCODE_EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
 /// A model string the `claude` CLI accepts. The other runners use it to skip a
 /// stale Claude selection rather than pass it as their own `-m`.
 pub fn is_claude_model(model: &str) -> bool {
-    CLAUDE_MODELS.contains(&model) || CLAUDE_ALIASES.contains(&model)
+    // Any Claude id, so a choice saved before a newer model shipped keeps working.
+    model.starts_with("claude-") || CLAUDE_ALIASES.contains(&model)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -409,7 +410,7 @@ mod tests {
     #[test]
     fn models_per_agent() {
         assert_eq!(agent_models("claude").efforts, ["low", "medium", "high", "xhigh", "max"]);
-        assert_eq!(agent_models("codex").models, ["gpt-5-codex", "gpt-5.4", "gpt-5"]);
+        assert_eq!(agent_models("codex").models, ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"]);
         assert!(agent_models("gemini").efforts.is_empty());
         assert_eq!(agent_models("nope"), AgentModels::default());
     }

@@ -5,8 +5,8 @@ import { getManifestYaml, kubectl } from "./kubectl.js";
 /**
  * Runs an approved action against the cluster, capturing a pre-mutation backup
  * first so the change is revertible. This is deterministic — no model is
- * involved; by the time we get here the action has already cleared its action
- * level (Review = the supervisor) and the circuit breaker.
+ * involved; by the time we get here the action has been approved and has
+ * cleared the circuit breaker.
  */
 
 export interface ExecutionResult {

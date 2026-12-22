@@ -21,10 +21,10 @@ beforeEach(() => {
 
 describe("modelLabel / modelName", () => {
   it("pretty-prints Claude model ids and shows the raw id for other agents", () => {
-    expect(modelLabel("claude", "claude-opus-5-5")).toBe("Opus 5.5");
-    expect(modelLabel("claude", "claude-sonnet-5-5")).toBe("Sonnet 5.5");
-    expect(modelLabel("claude", "claude-haiku-4-5-20251001")).toBe("Haiku 4.5");
-    expect(modelLabel("claude", "claude-fable-5-1")).toBe("Fable 5.1");
+    expect(modelLabel("claude", "claude-opus-5-6")).toBe("Opus 5.6");
+    expect(modelLabel("claude", "claude-sonnet-5-6")).toBe("Sonnet 5.6");
+    expect(modelLabel("claude", "claude-haiku-5-5")).toBe("Haiku 5.5");
+    expect(modelLabel("claude", "claude-fable-5-2")).toBe("Fable 5.2");
     // Unknown Claude id falls back to the raw id.
     expect(modelLabel("claude", "weird")).toBe("weird");
     // Other agents always show the raw id.
@@ -48,10 +48,10 @@ describe("per-agent persistence", () => {
   it("merges new saves into the existing map without clobbering other agents", () => {
     saveModelConfig("claude", { model: "claude-opus-4-8", effort: "high" });
     saveModelConfig("opencode", { model: "openai/gpt-5" });
-    saveModelConfig("claude", { model: "claude-haiku-4-5-20251001", effort: "max" });
+    saveModelConfig("claude", { model: "claude-haiku-5-5", effort: "max" });
 
     const map = loadModelConfigs();
-    expect(map.claude).toEqual({ model: "claude-haiku-4-5-20251001", effort: "max" });
+    expect(map.claude).toEqual({ model: "claude-haiku-5-5", effort: "max" });
     expect(map.opencode).toEqual({ model: "openai/gpt-5" });
   });
 
@@ -77,7 +77,7 @@ describe("resolveModelConfig", () => {
   const claudeModels = [
     "claude-opus-4-8",
     "claude-sonnet-4-6",
-    "claude-haiku-4-5-20251001",
+    "claude-haiku-5-5",
     "claude-fable-5",
   ];
   const claudeEfforts = ["low", "medium", "high", "xhigh", "max"];

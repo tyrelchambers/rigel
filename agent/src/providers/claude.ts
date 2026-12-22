@@ -22,6 +22,7 @@ export const claudeBridge: ProviderBridge = {
     try {
       const r = await runClaude({
         model: input.model,
+        effort: input.effort,
         prompt: input.prompt,
         appendSystemPrompt: input.systemPrompt,
         allowedTools: input.allowedReads,

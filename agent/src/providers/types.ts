@@ -2,16 +2,11 @@ import type { CommandVerdict } from "@rigel/k8s/src/commandPolicy.js";
 
 export type { CommandVerdict };
 
-/** The provider this role uses. Mirrors the chat's AgentId. */
+/** The provider the assistant runs on. Mirrors the chat's AgentId. */
 export type ProviderId = "claude" | "codex" | "gemini" | "opencode";
 
-/** Which role we are running the model for. */
-/** `chat` is a conversation with the operator: it runs on the supervisor's
- *  (stronger) selection, falling back to the worker's when that has no key. */
-export type Role = "worker" | "supervisor" | "chat";
-
-/** Per-role selection, parsed from the assistant-config ConfigMap. */
-export interface RoleSelection {
+/** The model the assistant runs on, parsed from the assistant-config ConfigMap. */
+export interface ModelSelection {
   provider: ProviderId;
   model: string;
   /** Claude-family only; ignored by other providers. */
@@ -20,7 +15,7 @@ export interface RoleSelection {
 
 /**
  * The single normalized result EVERY bridge returns and runModel passes back.
- * Superset of the legacy ClaudeResult so worker/supervisor/diagnose keep working.
+ * Superset of the legacy ClaudeResult so every caller keeps working.
  * A bridge NEVER throws for an expected failure (missing cred, absent CLI, bad
  * exit, malformed structured output) — it returns { isError: true, errorMessage }
  * so the caller fails closed deterministically.
@@ -53,7 +48,7 @@ export interface RunModelInput {
   allowedReads?: string[];
   /** When set, request structured JSON matching this JSON-Schema string. */
   structuredSchema?: string;
-  /** Claude-family reasoning effort; ignored by other providers. */
+  /** Reasoning effort, in the provider's own words; Gemini's CLI takes none. */
   effort?: string;
   /** Prior CLI session id (Claude resumes; others run fresh per turn). */
   resumeSessionId?: string;

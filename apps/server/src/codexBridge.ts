@@ -31,12 +31,11 @@ import { isClaudeModel, type RunClaudeOpts } from "./claudeBridge";
 
 /**
  * Reasoning-effort levels Codex accepts for `model_reasoning_effort`. Hardcoded —
- * update when OpenAI ships a new one. `xhigh` only works on the newest codex models
- * (gpt-5.1-codex-max / gpt-5.2-codex); Codex ignores/rejects a level its model can't
- * run, so an over-reach degrades gracefully. Feeds the picker (agentModels) and the
+ * update when OpenAI ships a new one. These are the levels every model in
+ * CODEX_MODELS takes. Feeds the picker (agentModels) and the
  * buildCodexArgs guard.
  */
-export const CODEX_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
+export const CODEX_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
 /**
  * Build the `codex exec` argv for one turn. Pure + exported so it can be unit

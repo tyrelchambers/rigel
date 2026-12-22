@@ -1,9 +1,8 @@
-//! Pure logic behind the Assistant page's Alerts, Auto Fix, Reports and
-//! Audits tabs. Ports packages/k8s/src/alerts.ts, digest.ts, actionLevels.ts,
-//! channels.ts (connected set), the autofix keys in
-//! assistant.ts, and the assistant-config updates apps/server/src/assistant.ts
-//! builds for setMode / silence / setActionLevels / setAutofix / saveAlert /
-//! saveDigest / sendDigestNow. Every function returns the keys to merge into
+//! Pure logic behind the Assistant page's alerts, digests and auto-fix, and
+//! the audits on the Checks tab. Ports packages/k8s/src/alerts.ts, digest.ts,
+//! channels.ts (connected set), the autofix keys in assistant.ts, and the
+//! assistant-config updates apps/server/src/assistant.ts builds for silence /
+//! setAutofix / saveAlert / saveDigest / sendDigestNow. Every function returns the keys to merge into
 //! assistant-config; the page sends them through the confirm sheet.
 
 use std::collections::BTreeMap;
@@ -481,20 +480,7 @@ impl AlertForm {
     }
 }
 
-// ── autonomy, silence (assistant.ts setModeUpdates / silencedSet) ──────────
-
-pub fn autonomy_mode(c: &Config) -> &str {
-    c.get("mode").map_or("auto", String::as_str)
-}
-
-pub fn quiet_window(c: &Config) -> &str {
-    c.get("window").map_or("", String::as_str)
-}
-
-/// `setModeUpdates` (no webhook): `mode` and the trimmed `window`.
-pub fn mode_updates(mode: &str, window: &str) -> Updates {
-    BTreeMap::from([("mode".to_string(), mode.to_string()), ("window".to_string(), window.trim().to_string())])
-}
+// ── silence (assistant.ts silencedSet) ─────────────────────────────────
 
 /// `silenceIncident`: the sorted, newline-joined set with `fp` added or removed.
 pub fn silence_updates(c: &Config, fp: &str, add: bool) -> Updates {
@@ -507,77 +493,15 @@ pub fn silence_updates(c: &Config, fp: &str, add: bool) -> Updates {
     one("silenced", s.into_iter().collect::<Vec<_>>().join("\n"))
 }
 
-// ── action levels (actionLevels.ts) ──────────────────────────────────────
-
-pub const LEVELS: [&str; 4] = ["auto", "review", "ask", "off"];
-
-/// (kind, label, description, icon)
-pub const ACTION_KINDS: [(&str, &str, &str, &str); 9] = [
-    ("restart", "Restart", "Roll out a fresh copy of a deployment", "refresh-cw"),
-    ("rollback", "Roll back", "Return a deployment to its previous version", "history"),
-    ("deletePod", "Delete pod", "Remove a stuck pod so its controller replaces it", "trash-2"),
-    ("cordon", "Cordon", "Stop new pods landing on an unhealthy node", "ban"),
-    ("uncordon", "Uncordon", "Let pods schedule on a node again", "circle-check"),
-    ("scale", "Scale", "Change how many replicas a deployment runs", "layers"),
-    ("setEnv", "Set env", "Change a deployment's environment variables", "sliders-horizontal"),
-    ("openFixPR", "Open fix PR", "Open a pull request against the workload's repo", "git-pull-request"),
-    ("repairDatabase", "Repair database", "Unstick a Postgres cluster whose failover has stalled", "database"),
-];
-
-pub type Levels = [&'static str; 9];
-
-pub const PRESETS: [(&str, &str, Levels); 3] = [
-    ("loose", "Loose", ["auto", "auto", "auto", "auto", "auto", "auto", "review", "review", "auto"]),
-    ("balanced", "Balanced", ["auto", "auto", "auto", "auto", "auto", "review", "review", "review", "auto"]),
-    ("strict", "Strict", ["review", "ask", "review", "ask", "ask", "ask", "ask", "ask", "review"]),
-];
-
-fn balanced() -> Levels {
-    PRESETS[1].2
-}
-
-/// `parseActionLevels`: missing → Balanced; unparseable → every kind "ask";
-/// a missing kind keeps Balanced; an unknown value fails closed to "ask".
-pub fn parse_action_levels(raw: Option<&str>) -> Levels {
-    let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else { return balanced() };
-    let Some(map) = serde_json::from_str::<Value>(raw).ok().and_then(|v| v.as_object().cloned()) else { return ["ask"; 9] };
-    let mut out = balanced();
-    for (i, (kind, ..)) in ACTION_KINDS.iter().enumerate() {
-        if let Some(v) = map.get(*kind) {
-            out[i] = LEVELS.iter().copied().find(|l| v.as_str() == Some(l)).unwrap_or("ask");
-        }
-    }
-    out
-}
-
-pub fn match_preset(levels: &Levels) -> Option<&'static str> {
-    PRESETS.iter().find(|(_, _, p)| p == levels).map(|(id, ..)| *id)
-}
-
-/// `serializeActionLevels`, in ACTION_KINDS order.
-pub fn serialize_action_levels(levels: &Levels) -> String {
-    let pairs: Vec<String> = ACTION_KINDS.iter().zip(levels).map(|((k, ..), v)| format!("{}:{}", json!(k), json!(v))).collect();
-    format!("{{{}}}", pairs.join(","))
-}
-
-pub fn action_levels_updates(levels: &Levels) -> Updates {
-    one("actionLevels", serialize_action_levels(levels))
-}
-
 // ── autofix (useAssistant parseAutofixFromConfig / autofixConfigUpdates) ───
-
-pub const DEFAULT_AUTOFIX_MAX_PER_DAY: i64 = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Autofix {
     pub enabled: bool,
-    pub max_per_day: i64,
     pub projects: Vec<String>,
 }
 
 pub fn parse_autofix(c: &Config) -> Autofix {
-    let raw = c.get("autofixMaxPerDay").map_or("", |s| s.trim());
-    let max_per_day = raw.parse::<f64>().ok().filter(|n| !raw.is_empty() && n.is_finite() && *n >= 0.).map_or(DEFAULT_AUTOFIX_MAX_PER_DAY, |n| n.floor() as i64);
     let projects = c
         .get("autofixScope")
         .filter(|s| !s.trim().is_empty())
@@ -585,17 +509,14 @@ pub fn parse_autofix(c: &Config) -> Autofix {
         .and_then(|v| v["projects"].as_array().cloned())
         .map(|a| a.iter().filter_map(|x| x.as_str()).filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string()).collect())
         .unwrap_or_default();
-    Autofix { enabled: c.get("autofixEnabled").is_some_and(|v| v == "true"), max_per_day, projects }
+    Autofix { enabled: c.get("autofixEnabled").is_some_and(|v| v == "true"), projects }
 }
 
 /// `autofixConfigUpdates`: only the provided fields; the scope trimmed and deduped.
-pub fn autofix_updates(enabled: Option<bool>, max_per_day: Option<i64>, projects: Option<&[String]>) -> Updates {
+pub fn autofix_updates(enabled: Option<bool>, projects: Option<&[String]>) -> Updates {
     let mut u = Updates::new();
     if let Some(e) = enabled {
         u.insert("autofixEnabled".into(), e.to_string());
-    }
-    if let Some(m) = max_per_day {
-        u.insert("autofixMaxPerDay".into(), m.max(0).to_string());
     }
     if let Some(p) = projects {
         let mut clean: Vec<String> = Vec::new();
@@ -889,11 +810,6 @@ pub const AUDIT_SKILLS: [(&str, &str, &str, &str, &str); 4] = [
 ];
 
 
-/// Modes that act on their own, gated behind agentAutonomy ("advisory" stays free).
-pub fn is_autonomous_mode(mode: &str) -> bool {
-    mode == "auto" || mode == "window"
-}
-
 /// The chat prompt that runs an audit skill.
 pub fn audit_command(kind: &str) -> String {
     format!("/rigel-{kind}-audit")
@@ -1003,44 +919,22 @@ mod tests {
     }
 
     #[test]
-    fn mode_and_silence_updates() {
-        let u = mode_updates("window", " 22:00-07:00 ");
-        assert_eq!(u["window"], "22:00-07:00");
-        assert_eq!(u["mode"], "window");
+    fn silence_updates_patch_the_set() {
         let c = cfg(&[("silenced", "b\na")]);
         assert_eq!(silence_updates(&c, "a", false)["silenced"], "b");
         assert_eq!(silence_updates(&c, "c", true)["silenced"], "a\nb\nc");
-        assert_eq!(autonomy_mode(&cfg(&[])), "auto");
-    }
-
-    #[test]
-    fn action_levels_parse_presets_and_serialize() {
-        assert_eq!(parse_action_levels(None), PRESETS[1].2);
-        let l = parse_action_levels(Some(r#"{"scale":"off"}"#));
-        assert_eq!((l[5], l[4]), ("off", "auto"));
-        assert_eq!(parse_action_levels(Some(r#"{"restart":"yolo"}"#))[0], "ask");
-        for raw in ["{nope", "[]", "null", "42"] {
-            assert_eq!(parse_action_levels(Some(raw)), ["ask"; 9]);
-        }
-        assert_eq!(match_preset(&PRESETS[2].2), Some("strict"));
-        let mut custom = PRESETS[1].2;
-        custom[0] = "off";
-        assert_eq!(match_preset(&custom), None);
-        assert_eq!(parse_action_levels(Some(&serialize_action_levels(&PRESETS[0].2))), PRESETS[0].2);
-        assert!(serialize_action_levels(&PRESETS[0].2).starts_with(r#"{"restart":"auto","rollback":"auto""#));
     }
 
     #[test]
     fn autofix_parse_and_updates() {
-        assert_eq!(parse_autofix(&cfg(&[])), Autofix { enabled: false, max_per_day: 5, projects: vec![] });
-        let a = parse_autofix(&cfg(&[("autofixEnabled", "true"), ("autofixMaxPerDay", "2.9"), ("autofixScope", r#"{"projects":[" a/b ","",3]}"#)]));
-        assert_eq!(a, Autofix { enabled: true, max_per_day: 2, projects: vec!["a/b".into()] });
-        assert_eq!(parse_autofix(&cfg(&[("autofixMaxPerDay", "-1"), ("autofixScope", "{bad")])).max_per_day, 5);
-        let u = autofix_updates(Some(true), None, None);
+        assert_eq!(parse_autofix(&cfg(&[])), Autofix { enabled: false, projects: vec![] });
+        let a = parse_autofix(&cfg(&[("autofixEnabled", "true"), ("autofixScope", r#"{"projects":[" a/b ","",3]}"#)]));
+        assert_eq!(a, Autofix { enabled: true, projects: vec!["a/b".into()] });
+        assert_eq!(parse_autofix(&cfg(&[("autofixScope", "{bad")])).projects, Vec::<String>::new());
+        let u = autofix_updates(Some(true), None);
         assert_eq!(u.len(), 1);
         assert_eq!(u["autofixEnabled"], "true");
-        let u = autofix_updates(None, Some(-3), Some(&["a/b".into(), " a/b".into(), "".into(), "c/d".into()]));
-        assert_eq!(u["autofixMaxPerDay"], "0");
+        let u = autofix_updates(None, Some(&["a/b".into(), " a/b".into(), "".into(), "c/d".into()]));
         assert_eq!(u["autofixScope"], r#"{"projects":["a/b","c/d"]}"#);
         assert_eq!(split_project("ns/web"), ("ns".into(), "web".into()));
     }
@@ -1115,6 +1009,5 @@ mod tests {
     fn audits_hand_off_their_skill() {
         assert_eq!(audit_command("ha"), "/rigel-ha-audit");
         assert_eq!(AUDIT_SKILLS.map(|s| s.0), ["reliability", "security", "performance", "ha"]);
-        assert!(is_autonomous_mode("window") && !is_autonomous_mode("advisory"));
     }
 }

@@ -80,7 +80,7 @@ const LOG_POD = {
 const LOG_TEXT = "panic: runtime error: nil pointer dereference";
 // autofix on + project "default/logger" in scope → LOG_POD's logs are scanned.
 const LOG_SCAN_CONFIG = {
-  enabled: "true", confirmPolls: "1", autofixEnabled: "true",
+  enabled: "true", autofixEnabled: "true",
   autofixScope: JSON.stringify({ projects: ["default/logger"] }),
 };
 
@@ -193,14 +193,11 @@ function openPr(over: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
-/** An autofix-on, in-scope config with a per-day fix-PR cap. */
-function budgetConfig(maxPerDay: string): Record<string, string> {
-  return {
-    enabled: "true", confirmPolls: "1", mode: "auto", autofixEnabled: "true",
-    autofixScope: JSON.stringify({ projects: ["default/memos"] }),
-    autofixMaxPerDay: maxPerDay,
-  };
-}
+/** An autofix-on, in-scope config. */
+const AUTOFIX_ON: Record<string, string> = {
+  enabled: "true", autofixEnabled: "true",
+  autofixScope: JSON.stringify({ projects: ["default/memos"] }),
+};
 
 /** Whether any applied manifest was a `rigel-fix-*` resource (a dispatched fix). */
 function dispatchedAFix(): boolean {
@@ -282,7 +279,7 @@ describe("tick() — fix-Job reconcile (Phase 4 loop close)", () => {
     vi.mocked(kubectl).mockImplementation(async (args: string[], stdin?: string) => {
       const cm = args[0] === "get" && args[1] === "configmap" ? args[2] : null;
       if (cm === "assistant-state") return res("{}");
-      if (cm === "assistant-config") return res(JSON.stringify({ data: { enabled: "true", confirmPolls: "1", mode: "auto" } }));
+      if (cm === "assistant-config") return res(JSON.stringify({ data: { enabled: "true" } }));
       if (args[0] === "get" && args[1] === "pods") return res(JSON.stringify({ items: [] }));
       if (args[0] === "get" && args[1] === "deployments") return res(JSON.stringify({ items: [] }));
       if (args[0] === "get" && args[1] === "jobs") return res(JSON.stringify({ items: [fixJob] }));
@@ -315,7 +312,7 @@ describe("tick() — two-phase split: incident history + scheduled digests", () 
   };
 
   test("records a confirmed incident to history even while paused (enabled=false)", async () => {
-    const { captured } = wireCluster({ configData: { enabled: "false", confirmPolls: "1" } });
+    const { captured } = wireCluster({ configData: { enabled: "false" } });
 
     await tick(makeConfig(), newCb(), createLoopState());
 
@@ -331,7 +328,7 @@ describe("tick() — two-phase split: incident history + scheduled digests", () 
 
   test("an incident a case dealt with is recorded as autoFixed (single record)", async () => {
     caseSays("memos was crash-looping on a bad flag. I rolled it back and it is serving.");
-    const { captured } = wireCluster({ configData: { enabled: "true", confirmPolls: "1" } });
+    const { captured } = wireCluster({ configData: { enabled: "true" } });
 
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
 
@@ -354,7 +351,7 @@ describe("tick() — two-phase split: incident history + scheduled digests", () 
         reason: "CrashLoopBackOff", disposition: "flagged",
       }],
     };
-    const { captured } = wireCluster({ configData: { enabled: "true", confirmPolls: "1" }, pods: [], stateSeed: seed });
+    const { captured } = wireCluster({ configData: { enabled: "true" }, pods: [], stateSeed: seed });
 
     await tick(makeConfig(), newCb(), loop);
 
@@ -367,7 +364,7 @@ describe("tick() — two-phase split: incident history + scheduled digests", () 
   test("a due digest sends to its channel and stamps lastSentAt before writeState", async () => {
     const { captured } = wireCluster({
       configData: {
-        enabled: "true", confirmPolls: "1",
+        enabled: "true",
         signalApiUrl: "http://sig", signalNumber: "+15550001111",
         digests: JSON.stringify([SIGNAL_DIGEST]),
       },
@@ -397,7 +394,7 @@ describe("tick() — two-phase split: incident history + scheduled digests", () 
     const future = new Date(Date.now() + 3_600_000).toISOString();
     const { captured } = wireCluster({
       configData: {
-        enabled: "true", confirmPolls: "1",
+        enabled: "true",
         signalApiUrl: "http://sig", signalNumber: "+15550001111",
         digests: JSON.stringify([SIGNAL_DIGEST]),
         digestRunNow: JSON.stringify({ id: "a", mode: "send", token: "tok-1" }),
@@ -422,7 +419,7 @@ const OUR_CORDONED_NODE = {
 };
 const mutated = (verb: string) => vi.mocked(kubectl).mock.calls.some((c) => c[0]?.[0] === verb);
 
-const ON = { enabled: "true", confirmPolls: "1", webhookUrl: "http://hook" };
+const ON = { enabled: "true", webhookUrl: "http://hook" };
 
 describe("tick() — cases", () => {
   test("confirmed trouble opens a case, runs a turn beside the loop and sends its report as written", async () => {
@@ -432,7 +429,6 @@ describe("tick() — cases", () => {
     await tickAndSettle(makeConfig(), newCb(), loop);
 
     const turn = caseCalls()[0]!;
-    expect(turn.role).toBe("chat");
     expect(turn.prompt).toContain("default/memos-7d9f-abc: CrashLoopBackOff");
     expect(turn.systemPrompt).toMatch(/YOU ARE WORKING A CASE ON YOUR OWN/);
     expect(turn.systemPrompt).toMatch(/THE FIXED FLOOR/);
@@ -499,7 +495,7 @@ describe("tick() — cases", () => {
     const s = captured()!;
     expect(s.cases![0]).toMatchObject({ status: "watching", turns: 1, lastError: "401 OAuth token has expired" });
     expect(s.cases![0]!.nextCheckAt).toBeGreaterThan(Date.now());
-    expect(s.report).toMatch(/credentials are failing/);
+    expect(s.report).toMatch(/can.t sign in/);
     expect(vi.mocked(deliver)).not.toHaveBeenCalled();
   });
 
@@ -543,10 +539,10 @@ describe("tick() — cases", () => {
     expect(caseCalls()).toHaveLength(1);
   });
 
-  test("a fix that belongs in the repo is opened as a pull request, inside the daily budget", async () => {
+  test("a fix that belongs in the repo is opened as a pull request, once", async () => {
     const reply = "The pinned image tag crash-loops. I rolled back live and opened a PR for the manifest.\n```action\n" + JSON.stringify(OPEN_FIX_PR) + "\n```";
     caseSays(reply);
-    const { captured } = wireCluster({ configData: budgetConfig("5"), deploymentJSON: DEPLOYMENT_JSON });
+    const { captured } = wireCluster({ configData: AUTOFIX_ON, deploymentJSON: DEPLOYMENT_JSON });
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
     expect(caseCalls()[0]!.prompt).toContain("https://github.com/me/infra");
     expect(dispatchedAFix()).toBe(true);
@@ -554,7 +550,7 @@ describe("tick() — cases", () => {
 
     vi.mocked(kubectl).mockClear();
     caseSays(reply);
-    const capped = wireCluster({ configData: budgetConfig("1"), deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [], report: "", pullRequests: [openPr()] } });
+    const capped = wireCluster({ configData: AUTOFIX_ON, deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [], report: "", pullRequests: [openPr({ fingerprint: "unhealthyPod|default|memos-abc|CrashLoopBackOff", filePath: OPEN_FIX_PR.filePath })] } });
     liveState = false;
     await tick(makeConfig(), newCb(), createLoopState());
     expect(dispatchedAFix()).toBe(false);
@@ -626,7 +622,7 @@ async function chatTick(cfg: Config, cb: CircuitBreaker, loop: LoopState): Promi
   await loop.stateLock.run(async () => {});
 }
 
-const CHAT_CONFIG = { enabled: "true", confirmPolls: "1", mode: "auto", signalApiUrl: "http://sig", signalNumber: "+15550001111", signalRecipients: "+15550002222" };
+const CHAT_CONFIG = { enabled: "true", signalApiUrl: "http://sig", signalNumber: "+15550001111", signalRecipients: "+15550002222" };
 const UNCORDON = { label: "Uncordon k3s-slave", kind: "uncordon", node: "k3s-slave" };
 const QUEUED_UNCORDON = { at: "2026-10-11T00:00:00.000Z", fingerprint: "cordonedNode||k3s-slave|ReadyAgain", incident: "k3s-slave: ReadyAgain", suggestion: UNCORDON.label, reason: "set to Ask me in Action levels", action: UNCORDON };
 
@@ -714,7 +710,7 @@ describe("pollInbound() — threads", () => {
     await chatTick(makeConfig(), newCb(), createLoopState());
     const saved = first.captured()!;
     expect(saved.threadHistory!["signal:+15550002222"]![0]).toMatchObject({ q: "why is api down?", a: "api was OOMKilled; I raised its limit." });
-    expect(vi.mocked(runModel).mock.calls[0]![0]).toMatchObject({ role: "chat", prompt: "why is api down?" });
+    expect(vi.mocked(runModel).mock.calls[0]![0]).toMatchObject({ prompt: "why is api down?" });
 
     // A new pod: no in-memory session, only what the state ConfigMap holds.
     vi.mocked(runModel).mockClear();
@@ -827,7 +823,7 @@ function handledLoop() {
 
 describe("tick() — approving a queued fix PR", () => {
   test("a desktop approval opens the queued fix PR once", async () => {
-    const configData = { ...budgetConfig("5"), approvedFixes: JSON.stringify([FIX_APPROVAL]) };
+    const configData = { ...AUTOFIX_ON, approvedFixes: JSON.stringify([FIX_APPROVAL]) };
     const { captured } = wireCluster({ configData, deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" } });
     await tick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(true);
@@ -847,7 +843,7 @@ describe("tick() — approving a queued fix PR", () => {
     const { label, source, filePath } = OPEN_FIX_PR;
     chatSays({ kind: "openFixPR", label, source, filePath });
     const { captured } = wireCluster({
-      configData: { ...budgetConfig("5"), ...CHAT_CONFIG },
+      configData: { ...AUTOFIX_ON, ...CHAT_CONFIG },
       deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" },
     });
     await chatTick(makeConfig(), newCb(), handledLoop());
@@ -861,7 +857,7 @@ describe("tick() — approving a queued fix PR", () => {
     const { label, source, filePath } = OPEN_FIX_PR;
     chatSays({ kind: "openFixPR", label, source, filePath });
     wireCluster({
-      configData: { ...budgetConfig("5"), ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON,
+      configData: { ...AUTOFIX_ON, ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON,
       stateSeed: { updatedAt: "", audit: [], queue: [{ ...QUEUED_FIX, reason: "fix PR pending the fix-runner", pending: true }], report: "" },
     });
     await chatTick(makeConfig(), newCb(), handledLoop());
@@ -871,7 +867,7 @@ describe("tick() — approving a queued fix PR", () => {
   test("a chat fix PR that matches nothing queued is refused", async () => {
     const { label, source, filePath } = OPEN_FIX_PR;
     chatSays({ kind: "openFixPR", label, source, filePath });
-    wireCluster({ configData: { ...budgetConfig("5"), ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON });
+    wireCluster({ configData: { ...AUTOFIX_ON, ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON });
     await chatTick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(false);
   });
@@ -1011,7 +1007,7 @@ describe("wider senses and the app", () => {
     const progress: string[] = [];
     const reply = await appChat(makeConfig(), newCb(), loop, "main", "how is api?", (t) => progress.push(t));
     expect(reply).toBe("api is healthy: 3 of 3 ready.");
-    expect(vi.mocked(runModel).mock.calls[0]![0]).toMatchObject({ role: "chat", env: { RIGEL_ORIGIN: "chat:app:main" } });
+    expect(vi.mocked(runModel).mock.calls[0]![0]).toMatchObject({ env: { RIGEL_ORIGIN: "chat:app:main" } });
     await appChat(makeConfig(), newCb(), loop, "main", "and the db?", () => {});
     expect(vi.mocked(runModel).mock.calls[1]![0]).toMatchObject({ resumeSessionId: "app-s1" });
 

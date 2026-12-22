@@ -11,6 +11,7 @@ let server: Server;
 let base: string;
 let token: string | null;
 let alerts: unknown[];
+let steers: unknown[];
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "rigel-api-"));
@@ -19,6 +20,7 @@ beforeEach(async () => {
   writeFileSync(join(dir, "runbooks", "oom.md"), "raise the limit\n");
   token = "s3cret";
   alerts = [];
+  steers = [];
   const deps: ApiDeps = {
     token: () => token,
     overview: async () => ({ cases: [{ id: "c-1" }] }),
@@ -27,6 +29,7 @@ beforeEach(async () => {
       onProgress("Checking the api pods.");
       return `[${thread}] you said: ${message}`;
     },
+    steer: async (id, note, leave) => { steers.push([id, note, leave]); return id === "c-1" ? "ok" : "gone"; },
     alerts: (p) => { alerts.push(p); return 2; },
     memoryDir: () => dir,
     log: () => {},
@@ -58,6 +61,18 @@ describe("auth", () => {
 });
 
 describe("routes", () => {
+  test("a case is steered by id; a missing note is refused unless it is to be left alone", async () => {
+    const post = async (body: unknown) => {
+      const r = await fetch(`${base}/v1/cases/steer`, { method: "POST", headers: auth, body: JSON.stringify(body) });
+      return [r.status, ((await r.json()) as { result?: string }).result];
+    };
+    expect(await post({ id: "c-1", note: " roll it back " })).toEqual([200, "ok"]);
+    expect(await post({ id: "c-1", leave: true })).toEqual([200, "ok"]);
+    expect(await post({ id: "nope", note: "x" })).toEqual([200, "gone"]);
+    expect((await post({ id: "c-1" }))[0]).toBe(400);
+    expect(steers.slice(0, 2)).toEqual([["c-1", "roll it back", false], ["c-1", "Leave this alone.", true]]);
+  });
+
   test("overview", async () => {
     expect(await (await fetch(`${base}/v1/overview`, { headers: auth })).json()).toEqual({ cases: [{ id: "c-1" }] });
   });
