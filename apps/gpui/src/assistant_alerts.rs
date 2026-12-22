@@ -7,19 +7,12 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, Context, FontWeight, Rgba, div, prelude::*, px};
 
-use crate::assistant_forms::{input_box, segmented};
-use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, Tab, eid, primary_button};
+use crate::assistant_forms::input_box;
+use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, eid, primary_button};
 use crate::assistant_rules::{self as r, ListOp};
-use crate::assistant_tabs::{caption, close_x, dialog_title, form_field, ghost, heading, info_line, number, panel, read, set_text, switch};
+use crate::assistant_tabs::{caption, close_x, dialog_title, form_field, ghost, heading, number, panel, read, set_text, switch};
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
-
-/// (mode, label, icon, description) — the autonomy cards.
-const MODES: [(&str, &str, &str, &str); 3] = [
-    ("auto", "Auto", "zap", "Apply safe fixes automatically, no approval needed."),
-    ("advisory", "Advisory", "hand", "Suggest fixes and wait for your approval."),
-    ("window", "Quiet-hours", "moon", "Auto by day, hold changes overnight."),
-];
 
 /// The empty state's "Try" chips: (icon, label, prompt, opens the node-memory form).
 const SUGGESTIONS: [(&str, &str, &str, bool); 3] = [
@@ -45,13 +38,7 @@ fn sev_colors(critical: bool) -> Rgba {
 
 impl AssistantPage {
     pub fn render_alerts(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        let window = r::quiet_window(&d.config);
-        let saved_window = if window.is_empty() { "22:00-07:00".to_string() } else { window.to_string() };
-        if self.tabs.quiet_seed.as_deref() != Some(&saved_window) {
-            set_text(&self.tabs.quiet, saved_window.clone(), cx);
-            self.tabs.quiet_seed = Some(saved_window.clone());
-        }
-        let mut col = div().flex().flex_col().gap(px(20.)).child(self.alerts_card(d, cx)).child(self.autonomy_card(d, &saved_window, cx)).child(self.action_levels_card(d, cx));
+        let mut col = div().flex().flex_col().gap(px(20.)).child(self.alerts_card(d, cx));
         let silenced: Vec<String> = crate::assistant_model::silenced(&d.config).into_iter().collect();
         if !silenced.is_empty() {
             let ns = d.ns();
@@ -268,158 +255,6 @@ impl AssistantPage {
             metric_pct: number(&st.alert_pct, 1., 1., 100., cx),
             ..st.alert_form.clone()
         }
-    }
-
-    fn autonomy_card(&mut self, d: &Rc<Derived>, saved_window: &str, cx: &mut Context<Self>) -> AnyElement {
-        let mode = r::autonomy_mode(&d.config).to_string();
-        let ns = d.ns();
-        let mut grid = div().grid().grid_cols(3).gap(px(12.));
-        for (value, label, ic, desc) in MODES {
-            let on = mode == value;
-            let ns = ns.clone();
-            grid = grid.child(
-                div()
-                    .id(eid(format!("as-mode-{value}")))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .p(px(16.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(if on { t::accent() } else { t::border() })
-                    .bg(if on { t::accent_dim() } else { t::sunken() })
-                    .cursor_pointer()
-                    .when(!on, |d| d.hover(|s| s.border_color(t::border_strong())))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(div().size(px(26.)).flex_none().rounded(px(6.)).flex().items_center().justify_center().bg(if on { t::accent_dim() } else { t::white_a(0x0d) }).child(icon(ic, 15., if on { t::accent() } else { t::fg2() })))
-                            .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(label))
-                            .child(div().flex_1())
-                            .when(on, |d| d.child(icon("check", 16., t::accent()))),
-                    )
-                    .child(sans(12.).line_height(px(17.)).text_color(t::fg2()).child(desc))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let window = read(&this.tabs.quiet, cx);
-                        this.patch_config(&ns, &format!("Set autonomy to {label}"), r::mode_updates(value, &window), None, cx);
-                    })),
-            );
-        }
-        let mut card = panel().gap(px(18.)).child(heading("Autonomy", "How the agent acts on safe fixes.")).child(grid);
-        if mode == "window" {
-            let current = read(&self.tabs.quiet, cx);
-            let dirty = current != saved_window;
-            let (ns, saved) = (ns.clone(), saved_window.to_string());
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(12.))
-                    .p(px(12.))
-                    .rounded(px(6.))
-                    .bg(t::sunken())
-                    .border_1()
-                    .border_color(t::border())
-                    .child(sans(13.).text_color(t::fg2()).child("Quiet window"))
-                    .child(div().w(px(160.)).flex().child(input_box(&self.tabs.quiet, true, cx)))
-                    .child(ui::button("as-window-cancel", None, "Cancel").when(!dirty, |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, _, cx| {
-                        set_text(&this.tabs.quiet.clone(), saved.clone(), cx);
-                    })))
-                    .child(ui::button("as-window-save", None, "Save window").on_click(cx.listener(move |this, _, _, cx| {
-                        let window = read(&this.tabs.quiet, cx);
-                        this.patch_config(&ns, "Save the quiet window", r::mode_updates("window", &window), None, cx);
-                    })))
-                    .child(sans(12.).w_full().text_color(t::fg3()).child("Outside the window (agent timezone), safe fixes are queued for approval instead of auto-run.")),
-            );
-        }
-        card = card.child(div().h(px(1.)).w_full().bg(t::border())).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(icon("info", 14., t::fg3()))
-                .child(sans(12.).text_color(t::fg3()).child("Notification channels are set up in the"))
-                .child(div().id("as-to-settings").cursor_pointer().child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child("Settings tab.")).on_click(cx.listener(|this, _, _, cx| {
-                    this.tab = Tab::Settings;
-                    cx.notify();
-                }))),
-        );
-        card.into_any_element()
-    }
-
-    fn action_levels_card(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        let levels = r::parse_action_levels(d.config.get("actionLevels").map(String::as_str));
-        let current = r::match_preset(&levels);
-        let ns = d.ns();
-        let (rail, tabs) = segmented("as-preset", r::PRESETS.iter().map(|(id, label, _)| (label.to_string(), current == Some(*id))).collect());
-        let mut presets = rail;
-        for (i, tab) in tabs.into_iter().enumerate() {
-            let (ns, (_, label, preset)) = (ns.clone(), r::PRESETS[i]);
-            presets = presets.child(tab.on_click(cx.listener(move |this, _, _, cx| {
-                this.patch_config(&ns, &format!("Apply the {label} action levels"), r::action_levels_updates(&preset), None, cx);
-            })));
-        }
-        let header_right = div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .when(current.is_none(), |d| {
-                d.child(div().flex().items_center().gap(px(6.)).px(px(10.)).py(px(4.)).rounded_full().bg(t::warn().alpha(0.1)).child(div().size(px(6.)).rounded_full().bg(t::warn())).child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::warn()).child("Custom")))
-            })
-            .child(presets);
-        let mut legend = div().flex().flex_wrap().gap(px(18.)).px(px(12.)).py(px(10.)).rounded(px(6.)).bg(t::sunken());
-        for (v, label, def) in LEVEL_META {
-            legend = legend.child(div().flex().items_center().gap(px(6.)).child(div().size(px(7.)).rounded_full().bg(level_dot(v))).child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(label)).child(sans(12.).text_color(t::fg3()).child(def)));
-        }
-        let mut rows = div().flex().flex_col();
-        for (i, (kind, label, desc, ic)) in r::ACTION_KINDS.into_iter().enumerate() {
-            let mut seg = div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
-            for (v, vlabel, _) in LEVEL_META {
-                let on = levels[i] == v;
-                let ns = ns.clone();
-                seg = seg.child(
-                    div()
-                        .id(eid(format!("as-lvl-{kind}-{v}")))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(5.))
-                        .w(px(66.))
-                        .h(px(26.))
-                        .rounded(px(4.8))
-                        .cursor_pointer()
-                        .bg(if on { t::white_a(0x14) } else { t::transparent() })
-                        .child(div().size(px(6.)).rounded_full().bg(level_dot(v)))
-                        .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(if on { t::fg() } else { t::fg2() }).child(vlabel))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let mut next = r::parse_action_levels(this.cfg().get("actionLevels").map(String::as_str));
-                            next[i] = v;
-                            this.patch_config(&ns, &format!("{label}: {vlabel}"), r::action_levels_updates(&next), None, cx);
-                        })),
-                );
-            }
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .py(px(12.))
-                    .when(i > 0, |d| d.border_t_1().border_color(t::border()))
-                    .child(div().size(px(28.)).flex_none().rounded(px(6.)).flex().items_center().justify_center().bg(t::white_a(0x0d)).child(icon(ic, 14., t::fg2())))
-                    .child(div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(2.)).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child(label)).child(sans(12.).text_color(t::fg3()).child(desc)))
-                    .child(seg),
-            );
-        }
-        panel()
-            .gap(px(18.))
-            .child(div().flex().items_center().justify_between().gap(px(12.)).child(heading("Action levels", "How much the agent may do on its own, per action.")).child(header_right))
-            .child(legend)
-            .child(rows)
-            .child(info_line("Autonomy mode still applies on top: Advisory and quiet hours hold every change for your OK."))
-            .into_any_element()
     }
 
     // ── New / Edit alert dialog ─────────────────────────────────────────

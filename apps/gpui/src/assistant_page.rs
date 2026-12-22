@@ -29,25 +29,29 @@ pub type AssistantEvent = crate::app::PageEvent;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     Overview,
+    Chat,
+    Cases,
     Needs,
     Alerts,
     AutoFix,
     Agents,
-    Permissions,
     Activity,
+    Memory,
     Reports,
     Audits,
     Settings,
 }
 
-const TABS: [(Tab, &str); 10] = [
+const TABS: [(Tab, &str); 12] = [
     (Tab::Overview, "Overview"),
+    (Tab::Chat, "Chat"),
+    (Tab::Cases, "Cases"),
     (Tab::Needs, "Needs you"),
     (Tab::Alerts, "Alerts"),
     (Tab::AutoFix, "Auto Fix"),
     (Tab::Agents, "Agents"),
-    (Tab::Permissions, "Permissions"),
     (Tab::Activity, "Activity"),
+    (Tab::Memory, "Memory"),
     (Tab::Reports, "Reports"),
     (Tab::Audits, "Audits"),
     (Tab::Settings, "Settings"),
@@ -121,6 +125,8 @@ pub struct Derived {
     pub ns_secrets: Vec<(String, String, Vec<String>)>,
     pub resolution: m::Resolution,
     pub needs_reconcile: bool,
+    /// Installed before the assistant had full access and its own API.
+    pub needs_upgrade: bool,
     pub foreign_deployment: bool,
     /// Owned-object presence by (kind, key): Some(true) present, Some(false)
     /// missing (the kind loaded without it), None still loading.
@@ -242,6 +248,9 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
     }
     let foreign_deployment = store.deployments.get(&(hint.to_string(), m::DEPLOYMENT_NAME.to_string())).is_some_and(|d| !m::is_managed(&d.labels));
     let extra = crate::assistant_permissions::extra(store, &state_ns);
+    let services = store.of("services");
+    let no_service = !services.is_empty() && !services.contains_key(&(state_ns.clone(), m::DEPLOYMENT_NAME.to_string()));
+    let needs_upgrade = installed_ns.is_some() && (extra.live_rules.as_ref().is_some_and(|r| !m::has_full_access(r)) || no_service);
     let tabs = crate::assistant_tabs::derive_tabs(store, &state_ns);
     Derived {
         deployments_ready: !store.deployments.is_empty(),
@@ -260,6 +269,7 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         ns_secrets,
         resolution,
         needs_reconcile,
+        needs_upgrade,
         foreign_deployment,
         present,
         extra,
@@ -311,6 +321,8 @@ pub struct AssistantPage {
     activity_page: usize,
     clear_armed: Option<Instant>,
     pub perms: crate::assistant_permissions::PermsState,
+    /// Chat, Cases and Memory: the tabs that talk to the assistant itself.
+    pub remote: crate::assistant_remote::RemoteState,
     /// Alerts / Auto Fix / Reports dialogs and fields.
     pub tabs: crate::assistant_tabs::TabsState,
     _subs: Vec<Subscription>,
@@ -332,6 +344,7 @@ impl AssistantPage {
         cred_blob.update(cx, |i, _| i.set_multiline(5, 10));
         let limit_inputs = m::LIMIT_FIELDS.iter().map(|_| input(cx, "", "")).collect();
         let tabs = crate::assistant_tabs::TabsState::new(cx, &mut subs);
+        let remote = crate::assistant_remote::RemoteState::new(cx, &mut subs);
         AssistantPage {
             tab: Tab::Overview,
             error: None,
@@ -369,6 +382,7 @@ impl AssistantPage {
             activity_page: 0,
             clear_armed: None,
             perms: Default::default(),
+            remote,
             tabs,
             _subs: subs,
         }
@@ -623,6 +637,7 @@ impl AssistantPage {
                     let on = self.tab == tab;
                     let badge = match tab {
                         Tab::Needs if ready => Some(d.queue().len() + d.live_issues),
+                        Tab::Cases if ready => d.state.as_ref().map(|s| s.cases.iter().filter(|c| c.status != "resolved").count()),
                         Tab::Activity if ready => Some(d.audit().len()),
                         _ => None,
                     };
@@ -652,7 +667,7 @@ impl AssistantPage {
             Phase::Loading => div().flex().flex_col().gap(px(12.)).children((0..3).map(|_| div().h(px(84.)).rounded(px(8.4)).bg(t::white_a(0x0a)))).into_any_element(),
             Phase::Install => self.render_install(d, cx),
             Phase::Ready => {
-                let needs_state = matches!(self.tab, Tab::Overview | Tab::Needs | Tab::Alerts | Tab::AutoFix | Tab::Activity);
+                let needs_state = matches!(self.tab, Tab::Overview | Tab::Cases | Tab::Needs | Tab::Alerts | Tab::AutoFix | Tab::Activity);
                 if needs_state && d.state.is_none() {
                     return div()
                         .flex()
@@ -671,7 +686,9 @@ impl AssistantPage {
                     Tab::Activity => self.render_activity(d, cx),
                     Tab::Agents => self.render_agents(d, cx),
                     Tab::Settings => self.render_settings(d, cx),
-                    Tab::Permissions => self.render_permissions(d, cx),
+                    Tab::Chat => self.render_chat(d, cx),
+                    Tab::Cases => self.render_cases(d, cx),
+                    Tab::Memory => self.render_memory(d, cx),
                     Tab::Alerts => self.render_alerts(d, cx),
                     Tab::AutoFix => self.render_autofix(d, cx),
                     Tab::Reports => self.render_reports(d, cx),
@@ -689,6 +706,13 @@ impl AssistantPage {
         let st = d.state.as_ref();
         if let Some(s) = st.filter(|s| !s.report.is_empty()) {
             col = col.child(self.render_report(s, &ns, cx));
+        }
+        if d.needs_upgrade {
+            col = col.child(self.upgrade_notice(d, cx));
+        }
+        let waiting = st.map_or(0, |s| s.cases.iter().filter(|c| c.status == "waiting").count());
+        if waiting > 0 {
+            col = col.child(banner("as-cases-waiting", "circle-help", t::warn(), format!("The assistant is waiting on your answer in {waiting} case{}", if waiting == 1 { "" } else { "s" })).on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Cases, cx))));
         }
         let queue = d.queue().len();
         if queue > 0 {
@@ -730,6 +754,34 @@ impl AssistantPage {
         }
         col = col.child(section).child(self.render_owned(d, cx));
         col.into_any_element()
+    }
+
+    /// An install from before full access: one confirm brings it up to date
+    /// without touching its settings or credentials.
+    fn upgrade_notice(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
+        let ns = d.ns();
+        let container = d.extra.agent.as_ref().map(|a| a.1.clone()).unwrap_or_else(|| "agent".to_string());
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .p(px(12.))
+            .rounded(px(8.4))
+            .border_1()
+            .border_color(t::warn().alpha(0.3))
+            .bg(t::warn().alpha(0.08))
+            .child(icon("circle-arrow-up", 16., t::warn()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.))
+                    .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("This assistant was installed with the old, limited access"))
+                    .child(sans(12.).text_color(t::fg3()).child("Upgrade it to give it full access, lasting memory and in-app chat. Your settings and credentials stay as they are.")),
+            )
+            .child(div().flex_1())
+            .child(primary_button("as-upgrade", "Upgrade", true).on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::Batch(m::upgrade_actions(&ns, &container))))))
+            .into_any_element()
     }
 
     fn render_report(&mut self, s: &ClusterState, ns: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -1111,7 +1163,7 @@ impl AssistantPage {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(section_header("boxes", "".into(), Some(title.into_any_element()), format!("Kubernetes objects this assistant owns in {ns}."), Some(self.grant_role_button(&ns, cx))))
+            .child(section_header("boxes", "".into(), Some(title.into_any_element()), format!("Kubernetes objects this assistant owns in {ns}."), None))
             .child(div().flex().gap(px(16.)).child(left).child(right))
             .into_any_element()
     }

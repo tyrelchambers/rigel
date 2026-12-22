@@ -64,7 +64,6 @@ pub struct InstallConfig {
     pub confirm_polls: i64,
     pub worker: Option<Role>,
     pub supervisor: Option<Role>,
-    pub rbac_policy: Option<Policy>,
 }
 
 impl Default for InstallConfig {
@@ -82,7 +81,6 @@ impl Default for InstallConfig {
             confirm_polls: 2,
             worker: None,
             supervisor: None,
-            rbac_policy: None,
         }
     }
 }
@@ -305,51 +303,12 @@ pub fn credentials_secret_yaml(creds: &Creds, ns: &str, redact: bool) -> String 
     )
 }
 
-pub use crate::rbac::Rule;
+/// The assistant's ClusterRole: full access. Its limits are its judgment and
+/// the fixed floor in the agent, not RBAC.
+const FULL_ACCESS_RULES: &str = "  - apiGroups: [\"*\"]\n    resources: [\"*\"]\n    verbs: [\"*\"]\n  - nonResourceURLs: [\"*\"]\n    verbs: [\"*\"]";
 
-fn rule(groups: &[&str], resources: &[&str], verbs: &[&str]) -> Rule {
-    Rule { api_groups: strs(groups), resources: strs(resources), verbs: strs(verbs) }
-}
-
-fn baseline_rules() -> Vec<Rule> {
-    const R: [&str; 3] = ["get", "list", "watch"];
-    vec![
-        rule(&[""], &["pods", "pods/log", "pods/status", "nodes", "events", "namespaces", "services", "endpoints", "persistentvolumeclaims", "persistentvolumes", "replicationcontrollers", "configmaps", "serviceaccounts", "resourcequotas", "limitranges"], &R),
-        rule(&[""], &["services/proxy"], &["get"]),
-        rule(&["apps"], &["deployments", "replicasets", "statefulsets", "daemonsets", "deployments/scale", "statefulsets/scale"], &R),
-        rule(&["batch"], &["jobs", "cronjobs"], &R),
-        rule(&["policy"], &["poddisruptionbudgets"], &R),
-        rule(&["autoscaling"], &["horizontalpodautoscalers"], &R),
-        rule(&["networking.k8s.io"], &["ingresses", "networkpolicies"], &R),
-        rule(&["events.k8s.io"], &["events"], &R),
-        rule(&["metrics.k8s.io"], &["pods", "nodes"], &["get", "list"]),
-        rule(&["postgresql.cnpg.io"], &["clusters"], &R),
-    ]
-}
-
-fn rules_yaml(rules: &[Rule]) -> String {
-    rules
-        .iter()
-        .map(|r| {
-            format!(
-                "  - apiGroups: [{}]\n    resources: [{}]\n    verbs: [{}]",
-                r.api_groups.iter().map(|g| format!("\"{g}\"")).collect::<Vec<_>>().join(", "),
-                r.resources.join(", "),
-                r.verbs.join(", ")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-pub fn cluster_role_rules(p: &Policy) -> Vec<Rule> {
-    let mut v = baseline_rules();
-    v.extend(policy_rules(&subtract_baseline(p)));
-    v
-}
-
-pub fn rbac(ns: &str, p: &Policy) -> String {
-    let rules = rules_yaml(&cluster_role_rules(p));
+pub fn rbac(ns: &str) -> String {
+    let rules = FULL_ACCESS_RULES;
     format!(
         r#"apiVersion: v1
 kind: ServiceAccount
@@ -444,7 +403,6 @@ pub fn config_maps(c: &InstallConfig) -> String {
         role_lines.push(format!("  supervisorEffort: {e}"));
     }
     let ns_list = c.namespaces.split(',').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-    let policy = serialize_policy(c.rbac_policy.as_ref().unwrap_or(&default_policy()));
     let limit_lines = [
         format!("  pollIntervalMs: \"{}\"", c.poll_interval_ms),
         format!("  maxPerResourcePerHour: \"{}\"", c.max_per_resource_per_hour),
@@ -452,7 +410,6 @@ pub fn config_maps(c: &InstallConfig) -> String {
         format!("  maxAttemptsPerIncident: \"{}\"", c.max_attempts_per_incident),
         format!("  confirmPolls: \"{}\"", c.confirm_polls),
         format!("  namespaces: \"{ns_list}\""),
-        format!("  rbacPolicy: {}", serde_json::to_string(&policy).unwrap_or_default()),
     ]
     .join("\n");
     let role_lines = role_lines.join("\n");
@@ -538,8 +495,8 @@ spec:
         fsGroup: 1000
         # Unconfined is required: Claude Code's Bun runtime crashes during
         # GC under RuntimeDefault on kernel 6.17 (it needs thread-suspension
-        # syscalls the default profile filters). The agent is still caged by
-        # non-root + dropped caps + tightly-scoped RBAC.
+        # syscalls the default profile filters). The container still runs
+        # non-root with every capability dropped.
         seccompProfile:
           type: Unconfined
       containers:
@@ -550,6 +507,13 @@ spec:
 {env}
             - name: HOME
               value: /home/agent
+            # Notes, sessions and the change journal live on the data volume.
+            - name: RIGEL_WORKDIR
+              value: /home/agent/workspace
+            - name: RIGEL_SPOOL
+              value: /home/agent/spool
+            - name: RIGEL_API_PORT
+              value: "8080"
             - name: WORKER_MODEL
               value: "{wm}"
             - name: SUPERVISOR_MODEL
@@ -590,6 +554,9 @@ spec:
                   name: {CREDENTIALS_SECRET_NAME}
                   key: {AGENT_TOKEN_SECRET_KEY}
                   optional: true
+          ports:
+            - name: api
+              containerPort: 8080
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -600,10 +567,10 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 256Mi
             limits:
-              cpu: "1"
-              memory: 512Mi
+              cpu: "2"
+              memory: 2Gi
       volumes:
         - name: agent-home
           persistentVolumeClaim:
@@ -626,10 +593,45 @@ pub fn pvc(c: &InstallConfig) -> String {
     )
 }
 
-/// The previewable manifest: RBAC + ConfigMaps + PVC + Deployment (no Secret).
+/// The in-cluster API the app talks to (chat, cases, notes) and Alertmanager posts to.
+pub fn service(c: &InstallConfig) -> String {
+    format!(
+        "apiVersion: v1\nkind: Service\nmetadata:\n  name: rigel-assistant\n  namespace: {}\n  labels:\n    app.kubernetes.io/name: rigel-assistant\n    app.kubernetes.io/managed-by: rigel-assistant\nspec:\n  selector:\n    app.kubernetes.io/name: rigel-assistant\n  ports:\n    - name: api\n      port: 8080\n      targetPort: api",
+        c.install_namespace
+    )
+}
+
+/// The previewable manifest: RBAC + ConfigMaps + PVC + Deployment + Service (no Secret).
 pub fn manifest_yaml(c: &InstallConfig) -> String {
-    let p = c.rbac_policy.clone().unwrap_or_else(default_policy);
-    [rbac(&c.install_namespace, &p), config_maps(c), pvc(c), deployment(c)].join("\n---\n")
+    [rbac(&c.install_namespace), config_maps(c), pvc(c), deployment(c), service(c)].join("\n---\n")
+}
+
+/// Brings an older install up to date without re-applying its ConfigMaps or
+/// Deployment (which would reset settings and credential wiring): the RBAC
+/// and Service are applied, and the Deployment gets a patch.
+pub fn upgrade_actions(ns: &str, container: &str) -> Vec<crate::actions::Action> {
+    let c = InstallConfig { install_namespace: ns.to_string(), ..Default::default() };
+    let apply = crate::actions::Action {
+        kind: "applyManifest".into(),
+        label: Some("Give the assistant full access and its API".into()),
+        manifest: Some([rbac(ns), service(&c)].join("\n---\n")),
+        ..Default::default()
+    };
+    let patch = json!({"spec": {"template": {"spec": {"containers": [{
+        "name": container,
+        "env": [
+            {"name": "RIGEL_WORKDIR", "value": "/home/agent/workspace"},
+            {"name": "RIGEL_SPOOL", "value": "/home/agent/spool"},
+            {"name": "RIGEL_API_PORT", "value": "8080"},
+        ],
+        "ports": [{"name": "api", "containerPort": 8080}],
+        "resources": {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"cpu": "2", "memory": "2Gi"}},
+    }]}}}})
+    .to_string();
+    let mut dep = crate::actions::Action::new("command");
+    dep.args = Some(strs(&["patch", "deployment", DEPLOYMENT_NAME, "-n", ns, "--type=strategic", "-p", &patch]));
+    dep.label = Some("Point the assistant at its volume and open its API port".into());
+    vec![apply, dep]
 }
 
 /// Everything `installAssistant` applies, in its order, as one stream: the
@@ -672,6 +674,8 @@ pub fn uninstall_args(ns: &str) -> Vec<String> {
         "configmap/assistant-backups",
         "persistentvolumeclaim/rigel-assistant-data",
         "deployment/rigel-assistant",
+        "service/rigel-assistant",
+        "secret/rigel-assistant-api",
     ] {
         v.push(r.into());
     }
@@ -700,34 +704,13 @@ pub fn cleared_state_args(ns: &str, state_json: &str, patch: Value) -> Option<Ve
     Some(strs(&["patch", "configmap", "assistant-state", "-n", ns, "--type=merge", "-p", &p]))
 }
 
-// ── RBAC policy: rbac_policy.rs (rbacPolicy.ts) ──────────────────────────
+// ── access ───────────────────────────────────────────────────────────────
 
-pub use crate::rbac_policy::{RbacPolicy as Policy, default_policy, serialize_policy};
-use crate::rbac_policy::{policy_to_cluster_role_rules as policy_rules, subtract_baseline};
-
-/// `liveMatchesPolicy`: the live ClusterRole rules grant exactly what the
-/// stored policy renders (baseline + policy), order and grouping aside.
-pub fn live_matches_policy(applied_rules: &[Value], p: &Policy) -> bool {
-    fn tuples<'a>(groups: impl Iterator<Item = &'a str> + Clone, resources: impl Iterator<Item = &'a str> + Clone, verbs: impl Iterator<Item = &'a str> + Clone, out: &mut BTreeSet<String>) {
-        for g in groups {
-            for r in resources.clone() {
-                for v in verbs.clone() {
-                    out.insert(format!("{g}|{r}|{v}"));
-                }
-            }
-        }
-    }
-    let mut live = BTreeSet::new();
-    for r in applied_rules {
-        let list = |k: &str| r[k].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>()).unwrap_or_default();
-        let (g, res, v) = (list("apiGroups"), list("resources"), list("verbs"));
-        tuples(g.iter().copied(), res.iter().copied(), v.iter().copied(), &mut live);
-    }
-    let mut expected = BTreeSet::new();
-    for r in cluster_role_rules(p) {
-        tuples(r.api_groups.iter().map(String::as_str), r.resources.iter().map(String::as_str), r.verbs.iter().map(String::as_str), &mut expected);
-    }
-    live == expected
+/// The live ClusterRole grants everything (a rule with `*` groups, resources
+/// and verbs). False on an install from before the assistant had full access.
+pub fn has_full_access(applied_rules: &[Value]) -> bool {
+    let star = |r: &Value, k: &str| r[k].as_array().is_some_and(|a| a.iter().any(|x| x == "*"));
+    applied_rules.iter().any(|r| star(r, "apiGroups") && star(r, "resources") && star(r, "verbs"))
 }
 
 // ── action levels (actionLevels.ts) ──────────────────────────────────────
@@ -785,6 +768,24 @@ pub struct ClusterState {
     pub alert_last_fired_at: HashMap<String, String>,
     /// Scheduled-digest send state (`digestState`), absent until one fired.
     pub digest_state: Option<DigestState>,
+    /// The problems the assistant is working, newest first.
+    pub cases: Vec<Case>,
+}
+
+/// One problem the assistant is working (the agent's `CaseRecord`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Case {
+    pub id: String,
+    pub title: String,
+    pub scope: String,
+    pub status: String,
+    pub updated_at: String,
+    pub report: Option<String>,
+    pub ask: Option<String>,
+    pub check_note: Option<String>,
+    pub last_error: Option<String>,
+    pub changes: u64,
+    pub fingerprints: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -855,6 +856,28 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
                 last_preview: p.is_object().then(|| (req_str(p, "id"), req_str(p, "at"), req_str(p, "text"))),
             }
         }),
+        cases: {
+            let mut cases: Vec<Case> = arr("cases")
+                .iter()
+                .filter(|c| c["id"].is_string())
+                .map(|c| Case {
+                    id: req_str(c, "id"),
+                    title: req_str(c, "title"),
+                    scope: req_str(c, "scope"),
+                    status: req_str(c, "status"),
+                    updated_at: req_str(c, "updatedAt"),
+                    report: opt_str(c, "report"),
+                    ask: opt_str(c, "ask"),
+                    check_note: opt_str(c, "checkNote"),
+                    last_error: opt_str(c, "lastError"),
+                    changes: c["changes"].as_u64().unwrap_or(0),
+                    fingerprints: c["fingerprints"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+                })
+                .collect();
+            // Open cases first, then the most recently touched.
+            cases.sort_by(|a, b| (a.status == "resolved").cmp(&(b.status == "resolved")).then(b.updated_at.cmp(&a.updated_at)));
+            cases
+        },
     })
 }
 
@@ -1063,30 +1086,24 @@ pub fn validate_install(ns: &str, has_cred: bool, image: &str) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rbac_policy::{cell, set_capability};
 
     #[test]
     fn rbac_matches_generated_snapshot() {
         let expected = format!(
-            "# GENERATED from packages/k8s rbac() — do not edit by hand.\n# Regenerate: UPDATE_RBAC=1 pnpm -C packages/k8s exec vitest run rbacManifest\n# The live ClusterRole is rendered from code + the operator's stored RBAC policy.\n{}\n",
-            rbac("default", &default_policy())
+            "# GENERATED from packages/k8s rbac() — do not edit by hand.\n# Regenerate: UPDATE_RBAC=1 pnpm -C packages/k8s exec vitest run rbacManifest\n# The assistant has full access; its limits are its judgment and the fixed floor in the agent.\n{}\n",
+            rbac("default")
         );
         assert_eq!(include_str!("../../../agent/manifests/rbac.yaml"), expected);
     }
 
     #[test]
-    fn rbac_has_17_rules_and_dedups_stale_reads() {
-        let count = |p: &Policy| {
-            let y = rbac("default", p);
-            let doc = y.split("\n---\n").find(|d| d.contains("kind: ClusterRole\n")).unwrap().to_string();
-            doc.lines().filter(|l| l.trim().starts_with("- apiGroups:")).count()
-        };
-        assert_eq!(count(&default_policy()), 17);
-        let mut stale = default_policy();
-        stale.cells.push(cell("", "pods", "get"));
-        stale.cells.push(cell("apps", "deployments", "watch"));
-        stale.cells.sort();
-        assert_eq!(count(&stale), 17);
+    fn manifest_grants_full_access_and_exposes_the_api() {
+        let y = manifest_yaml(&InstallConfig::default());
+        assert!(y.contains("  - apiGroups: [\"*\"]\n    resources: [\"*\"]\n    verbs: [\"*\"]"));
+        assert!(y.contains("kind: Service\n"));
+        assert!(y.contains("name: RIGEL_WORKDIR"));
+        assert!(!y.contains("rbacPolicy"));
+        assert!(uninstall_args("x").contains(&"service/rigel-assistant".to_string()));
     }
 
     #[test]
@@ -1116,7 +1133,7 @@ mod tests {
         let real = install_stream(&cfg, &c, "2026-01-01T00:00:00.000Z", false);
         assert!(real.contains("token: \"sk-secret\""));
         assert!(real.contains("kind: Deployment"));
-        assert!(real.contains("rbacPolicy: \"{\\\"cells\\\":["));
+        assert!(real.contains("kind: Service"));
     }
 
     fn secret(name: &str, labels: Value, anns: Value, data: Value) -> Value {
@@ -1203,14 +1220,21 @@ mod tests {
     }
 
     #[test]
-    fn live_matches_policy_cases() {
-        let as_json = |p: &Policy| cluster_role_rules(p).iter().map(|r| json!({"apiGroups": r.api_groups, "resources": r.resources, "verbs": r.verbs})).collect::<Vec<_>>();
-        let d = default_policy();
-        assert!(live_matches_policy(&as_json(&d), &d));
-        let drifted = set_capability(&d, "deleteWorkloads", true);
-        assert!(!live_matches_policy(&as_json(&drifted), &d));
-        let mut rev = as_json(&d);
-        rev.reverse();
-        assert!(live_matches_policy(&rev, &d));
+    fn upgrade_keeps_settings_and_decodes_cases() {
+        let a = upgrade_actions("ops", "agent");
+        let manifest = a[0].manifest.clone().unwrap();
+        assert!(manifest.contains("kind: ClusterRole") && manifest.contains("kind: Service"));
+        assert!(!manifest.contains("kind: ConfigMap") && !manifest.contains("kind: Deployment"));
+        assert!(a[1].args.as_ref().unwrap().iter().any(|s| s.contains("RIGEL_WORKDIR")));
+        let s = decode_state(Some(r#"{"cases":[{"id":"a","title":"Old","scope":"cluster","status":"resolved","updatedAt":"2026-01-03","changes":1,"fingerprints":[]},{"id":"b","title":"Api down","scope":"ns:web","status":"waiting","updatedAt":"2026-01-02","ask":"Roll back?","changes":0,"fingerprints":["x"]}]}"#)).unwrap();
+        assert_eq!(s.cases.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!(s.cases[0].ask.as_deref(), Some("Roll back?"));
+    }
+
+    #[test]
+    fn full_access_detection() {
+        assert!(has_full_access(&[json!({"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]})]));
+        assert!(!has_full_access(&[json!({"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"]})]));
+        assert!(!has_full_access(&[]));
     }
 }
