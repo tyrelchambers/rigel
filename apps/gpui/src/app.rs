@@ -673,6 +673,9 @@ impl RigelApp {
         if key == "escape" && !m.modified() && self.chat.update(cx, |c, cx| c.close_trigger(cx)) {
             return;
         }
+        if key == "escape" && ui::close_dropdown(cx) {
+            return;
+        }
         if key == "escape" && self.list_menu.is_some() {
             self.list_menu = None;
             cx.notify();
@@ -1522,24 +1525,32 @@ impl RigelApp {
             .children(self.list_selects(cx))
             .when(self.panel.group_bys().is_empty() && self.panel.groups().len() > 1 && self.selected.is_none(), |d| {
                 d.child(
-                    ui::select("group", if self.grouped { "Group: Health" } else { "Group: None" }, 152., 36.).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.grouped = !this.grouped;
+                    ui::dropdown(
+                        "group",
+                        if self.grouped { "Group: Health" } else { "Group: None" },
+                        (152., 36.),
+                        ["Group: Health", "Group: None"],
+                        Some(usize::from(!self.grouped)),
+                        cx.listener(|this, i: &usize, _, cx| {
+                            this.grouped = *i == 0;
                             cx.notify();
-                        },
-                    )),
+                        }),
+                    ),
                 )
             })
             .child(
-                ui::select("sort", format!("Sort: {}", sorts[sort.min(sorts.len() - 1)]), 142., 36.).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let n = if this.panel == Panel::Pods { crate::pods::sort_count(&this.store) } else { this.panel.sorts().len() };
+                ui::dropdown(
+                    "sort",
+                    format!("Sort: {}", sorts[sort.min(sorts.len() - 1)]),
+                    (142., 36.),
+                    sorts.iter().copied(),
+                    Some(sort.min(sorts.len() - 1)),
+                    cx.listener(|this, i: &usize, _, cx| {
                         let d = this.panel.default_sort();
-                        let e = this.sort.entry(this.panel).or_insert((d, false));
-                        e.0 = (e.0.min(n - 1) + 1) % n;
+                        this.sort.entry(this.panel).or_insert((d, false)).0 = *i;
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             )
             .child(
                 div()
