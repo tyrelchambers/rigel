@@ -2,12 +2,6 @@
 import { Icon } from "astro-icon/components";
 import Logo from "./Logo.astro";
 
-interface Props {
-    /** Credit the star catalogue behind the home page's sky. */
-    credit?: boolean;
-}
-const { credit = false } = Astro.props;
-
 const columns = [
     {
         title: "Product",
@@ -105,12 +99,7 @@ const social = [
             class="mt-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center"
         >
             <p class="text-[12.5px] text-fg-tertiary">
-                ©{new Date(Date.now()).getFullYear()} Rigel{credit && (
-                    <>
-                        {". Star positions from the "}
-                        <a class="underline hover:text-fg" href="https://github.com/astronexus/HYG-Database">HYG database</a>, CC BY-SA 4.0.
-                    </>
-                )}
+                ©{new Date(Date.now()).getFullYear()} Rigel
             </p>
             <div class="flex items-center gap-2">
                 {
