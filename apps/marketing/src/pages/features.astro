@@ -3,6 +3,8 @@ import type { ImageMetadata } from "astro";
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
 import PageSky from "../components/PageSky.astro";
+import PageTop from "../components/PageTop.astro";
+import Facts from "../components/Facts.astro";
 import Shot from "../components/home/Shot.astro";
 import Tabs from "../components/home/Tabs.astro";
 import FinalCta from "../components/FinalCta.astro";
@@ -24,13 +26,10 @@ const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
   <PageSky />
   <Nav clear />
   <main id="main" class="page">
-    <header class="wrap top">
-      <h1>Features</h1>
-      <p>
-        Rigel is a desktop app for Kubernetes with an AI assistant that runs in
-        your cluster. This page covers what each part does.
-      </p>
-    </header>
+    <PageTop title="Features">
+      Rigel is a desktop app for Kubernetes with an AI assistant that runs in
+      your cluster. This page covers what each part does.
+    </PageTop>
 
     <div class="wrap body">
       <nav class="index" aria-label="On this page" data-index>
@@ -47,7 +46,7 @@ const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
               <p class="intro">{f.intro}</p>
               {f.shot && (
                 <div class:list={["media", f.shot[0] === "autofix" && "small"]}>
-                  <Shot src={shot(f.shot[0])} alt={f.shot[1]} />
+                  <Shot src={shot(f.shot[0])} alt={f.shot[1]} keep={f.id === "chat" ? "right" : "left"} />
                 </div>
               )}
               {f.id === "workloads" && (
@@ -55,14 +54,7 @@ const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
                   <Tabs label="Workload pages" tabs={tabs} />
                 </div>
               )}
-              <dl>
-                {f.facts.map(([name, text]) => (
-                  <div>
-                    <dt>{name}</dt>
-                    <dd>{text}</dd>
-                  </div>
-                ))}
-              </dl>
+              <Facts items={f.facts} />
             </section>
           ))
         }
@@ -76,38 +68,17 @@ const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
 <script>
   // Marks the section being read in the side index.
   const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-index] a")];
-  const byId = new Map(links.map((a) => [a.hash.slice(1), a]));
-  const io = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) {
-        if (!e.isIntersecting) continue;
-        links.forEach((a) => a.removeAttribute("aria-current"));
-        byId.get(e.target.id)?.setAttribute("aria-current", "true");
-      }
-    },
-    { rootMargin: "-25% 0px -70% 0px" },
-  );
-  byId.forEach((_, id) => io.observe(document.getElementById(id)!));
+  const sections = links.map((a) => document.getElementById(a.hash.slice(1))!);
+  const mark = () => {
+    const last = scrollY + innerHeight > document.documentElement.scrollHeight - 700;
+    const reading = last ? sections.length - 1 : sections.findLastIndex((s) => s.getBoundingClientRect().top < innerHeight * 0.4);
+    links.forEach((a, i) => a.toggleAttribute("aria-current", i === reading));
+  };
+  addEventListener("scroll", mark, { passive: true });
+  mark();
 </script>
 
 <style>
-  .wrap {
-    width: min(100% - 48px, 1180px);
-    margin-inline: auto;
-  }
-  .top {
-    display: grid;
-    gap: 22px;
-    padding-block: clamp(150px, 19vh, 220px) clamp(72px, 9vw, 120px);
-  }
-  h1 {
-    font-size: clamp(2.6rem, 5vw, 4.4rem);
-  }
-  .top p {
-    max-width: 30em;
-    font-size: clamp(18px, 1.45vw, 21px);
-  }
-
   .body {
     display: grid;
     grid-template-columns: 190px minmax(0, 1fr);
@@ -161,29 +132,6 @@ const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
   .small {
     max-width: 620px;
   }
-  dl {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 48px;
-    margin: 32px 0 0;
-  }
-  dl div {
-    padding-block: 20px;
-    border-top: 1px solid rgb(202 216 255 / 0.13);
-  }
-  dt {
-    font-size: 17px;
-    font-weight: 700;
-    color: var(--color-fg);
-  }
-  dd {
-    margin: 5px 0 0;
-    font-size: 16px;
-    line-height: 1.55;
-    color: #b9bdcc;
-    text-wrap: pretty;
-  }
-
   @media (max-width: 899px) {
     .body {
       grid-template-columns: minmax(0, 1fr);
@@ -195,9 +143,6 @@ const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
     .index ul {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       column-gap: 24px;
-    }
-    dl {
-      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

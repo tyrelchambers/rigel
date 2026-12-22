@@ -3,7 +3,7 @@ import DownloadCta from "./DownloadCta.astro";
 import "../styles/page.css";
 ---
 
-<section id="cta" class="page cta">
+<section id="cta" class="page wrap cta">
   <div class="panel">
     <h2>Try Rigel on your own cluster</h2>
     <p>
@@ -16,8 +16,7 @@ import "../styles/page.css";
 
 <style>
   .cta {
-    width: min(100% - 48px, 1180px);
-    margin: clamp(80px, 10vw, 140px) auto;
+    margin-block: clamp(80px, 10vw, 140px);
   }
   .panel {
     display: grid;

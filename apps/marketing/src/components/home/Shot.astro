@@ -9,13 +9,14 @@ interface Props {
   /** Which way the window leans as it enters: it straightens as you scroll. */
   lean?: "left" | "right" | "back" | "none";
   eager?: boolean;
-  sizes?: string;
+  /** Which side to keep when a phone crops it. */
+  keep?: "left" | "right";
   class?: string;
 }
-const { src, alt, lean = "none", eager = false, class: className } = Astro.props;
+const { src, alt, lean = "none", eager = false, keep = "left", class: className } = Astro.props;
 ---
 
-<div class:list={["shot", src.width > 2000 && "crop", className]} data-shot>
+<div class:list={["shot", src.width > 2000 && "crop", keep === "right" && "right", className]} data-shot>
   <div class="frame" data-lit data-lean={lean}>
     <img
       src={src.src}
@@ -70,6 +71,9 @@ const { src, alt, lean = "none", eager = false, class: className } = Astro.props
       aspect-ratio: 1;
       object-fit: cover;
       object-position: 0 0;
+    }
+    .right img {
+      object-position: 100% 0;
     }
   }
 </style>

@@ -1,183 +1,295 @@
 ---
+import { Icon } from "astro-icon/components";
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
-import PageHeader from "../components/PageHeader.astro";
-import CapabilitySection from "../components/CapabilitySection.astro";
+import PageSky from "../components/PageSky.astro";
+import PageTop from "../components/PageTop.astro";
+import Facts from "../components/Facts.astro";
+import Shot from "../components/home/Shot.astro";
 import FinalCta from "../components/FinalCta.astro";
 import Footer from "../components/Footer.astro";
+import cases from "../assets/shots/cases.webp";
+import autofix from "../assets/shots/autofix.webp";
+import "../styles/page.css";
 
-const how = [
-    {
-        icon: "lucide:download",
-        title: "Deploy it in",
-        desc: "A guided install adds its RBAC, config, a token, and a deployment to your cluster.",
-    },
-    {
-        icon: "lucide:eye",
-        title: "It watches",
-        desc: "Around the clock, only in the namespaces you put on its allowlist.",
-    },
-    {
-        icon: "lucide:wrench",
-        title: "It fixes what it can",
-        desc: "Crash loops, OOM kills, pending pods, bad rollouts, a node going NotReady.",
-    },
-    {
-        icon: "lucide:hand",
-        title: "It asks about the rest",
-        desc: "Anything it won't decide on its own goes into a Needs You queue for you.",
-    },
+// Every line here describes the current agent (agent/src). The approval list is
+// the fixed floor in operatorPolicy.ts.
+const steps = [
+  ["Detects a problem", "It checks the cluster every 30 seconds. Related symptoms go into one case, so a failing node doesn't turn into a case for every pod on it."],
+  ["Finds the cause", "It reads logs, events, rollout history and the resources involved, and keeps what it learned for the rest of the case."],
+  ["Makes a change", "It snapshots the resource, then runs the fix. If the fix needs your approval, it messages you and waits."],
+  ["Checks the result", "It looks again after a while. If the problem is still there, it tries something else or tells you what it has ruled out."],
+  ["Closes the case", "You get a message with the cause and what changed, and the case stays in the activity log."],
 ];
 
-const modes = [
-    {
-        icon: "lucide:zap",
-        title: "Auto",
-        desc: "Fixes what it knows how to handle without asking, within the limits you set.",
-    },
-    {
-        icon: "lucide:message-square",
-        title: "Advisory",
-        desc: "Shows what it would do and waits for you to approve before it touches anything.",
-    },
-    {
-        icon: "lucide:moon",
-        title: "Quiet hours",
-        desc: "Holds off during the hours you pick, so nothing changes overnight unless you allow it.",
-    },
+const checks = [
+  ["Pods", "Crash loops, OOM kills, failed image pulls, stuck pending"],
+  ["Workloads", "Deployments, StatefulSets and DaemonSets with fewer replicas than they should have"],
+  ["Nodes", "Not ready, or low on memory, disk or process IDs"],
+  ["Jobs", "Failed Jobs and CronJob runs"],
+  ["Postgres", "CloudNativePG clusters with no ready primary or missing replicas"],
+  ["Certificates", "cert-manager certificates that weren't issued or expire soon"],
+  ["Helm", "Releases that failed or are stuck partway through an upgrade"],
+  ["Logs", "Panics, stack traces, and the same error over and over"],
+  ["Alertmanager", "Any alert you route to its webhook"],
 ];
 
-const guardrails = [
-    {
-        icon: "lucide:power",
-        title: "Kill switch",
-        desc: "Turn it off anytime. If it can't read its own config, it stops instead of guessing.",
-    },
-    {
-        icon: "lucide:gauge",
-        title: "Rate limits",
-        desc: "Caps on how often it acts: per resource per hour, per night, and per incident.",
-    },
-    {
-        icon: "lucide:circle-dollar-sign",
-        title: "Spend cap",
-        desc: "A dollar limit on what it can spend on the AI on its own.",
-    },
-    {
-        icon: "lucide:save",
-        title: "Backs up first",
-        desc: "It saves a resource's YAML before it changes anything, so you can put it back.",
-    },
-    {
-        icon: "lucide:key-round",
-        title: "No access to Secrets",
-        desc: "Its RBAC leaves Secrets out, so it can't read them and can't leak them.",
-    },
-    {
-        icon: "lucide:rotate-ccw",
-        title: "Logged, with undo",
-        desc: "Every action is recorded with a before and after, and an undo button next to it.",
-    },
+const alone = [
+  "Restart, scale or roll back a workload",
+  "Change resource limits, images and environment variables",
+  "Fix ConfigMaps, Services and Ingresses",
+  "Cordon or drain a node",
+  "Remove failed pods and finished jobs",
+];
+const asks = [
+  "Delete a volume or volume claim",
+  "Delete a database cluster, or drop or truncate a table",
+  "Delete a namespace",
+  "Delete a node",
+  "Delete a custom resource definition",
+  "Change its own settings or permissions",
 ];
 
-const loop = [
-    {
-        icon: "lucide:inbox",
-        title: "Needs You queue",
-        desc: "Approve or dismiss anything it flagged, in one tap.",
-    },
-    {
-        icon: "lucide:message-circle",
-        title: "Two-way chat",
-        desc: "Message it over Signal or Matrix to ask what happened or approve a flagged fix.",
-    },
-    {
-        icon: "lucide:newspaper",
-        title: "Digests",
-        desc: "A short cluster summary on your phone, on a schedule you set.",
-    },
+const safeguards: [string, string][] = [
+  ["Snapshots", "The manifest is saved before every change. Revert it from the Activity tab."],
+  ["No repeat attempts", "The same change to the same resource is blocked after three tries in an hour, so it has to look for another cause."],
+  ["Pause", "One button in the app stops it. Digests still go out while it's paused."],
+  ["Activity log", "Each action is listed with its reason, the command and the result."],
 ];
 
-const prs = [
-    {
-        icon: "lucide:git-branch",
-        title: "It opens a PR",
-        desc: "It clones your linked GitHub repo, makes a branch, and commits the change.",
-    },
-    {
-        icon: "lucide:git-merge",
-        title: "You review it",
-        desc: "It comes in as a normal pull request. Nothing merges without you.",
-    },
-    {
-        icon: "lucide:shield-check",
-        title: "Capped",
-        desc: "A daily limit on how many it opens, plus a list of the recent ones.",
-    },
+const contact: [string, string][] = [
+  ["Matrix and Signal", "Ask what happened, approve a fix, or tell it to leave something alone. Replies go to the same assistant that is working the case."],
+  ["Alerts", "Rules for crash loops, restarts, degraded deployments, or a node above a CPU or memory limit. They can also go to Discord, Slack or a webhook."],
+  ["Digests", "A summary of the cluster on a schedule you set."],
+  ["Memory", "Tell it what's normal for your cluster and it writes that down. You can read its notes in the app."],
+];
+
+const fixes: [string, string][] = [
+  ["Your repositories", "Rigel suggests a GitHub repository for each app. Confirm the matches, and turn off any app you want left alone."],
+  ["Separate credentials", "The step that runs your code can't see your GitHub token, and the job has no access to the cluster."],
+  ["Tests", "It runs the project's tests where it can. This works for Node projects today."],
+  ["Merging", "That's always up to you. The case stays open until the pull request is merged or closed."],
+];
+
+const access: [string, string][] = [
+  ["Cluster access", "It has full access to the cluster, including Secrets, because it can't fix what it can't see. Install it only where you're comfortable with that."],
+  ["Your AI provider", "What it reads to answer a question or work a case is sent to the provider you chose, under your own account."],
+  ["Rigel's servers", "There aren't any involved. The app reaches the assistant through your cluster's API server."],
+  ["Removing it", "Uninstall it from the app. That deletes its deployment, permissions and token."],
 ];
 ---
 
 <Base
-    title="The autonomous agent"
-    description="An optional agent you run inside your own cluster. It fixes common problems in the namespaces you allow, within limits you set, and asks you about anything it's unsure of."
+  title="The Rigel assistant"
+  description="An AI agent that runs in your Kubernetes cluster. It finds problems, fixes the routine ones and asks before anything that can't be undone."
 >
-    <Nav />
-    <main id="main">
-        <PageHeader
-            eyebrowIcon="lucide:shield-check"
-            eyebrow="AUTONOMOUS AGENT"
-            title="An agent that fixes the routine stuff."
-            subtitle="It's optional. You run it inside your own cluster, and it handles common problems in the namespaces you allow, within limits you set. Anything it's unsure about, it leaves for you."
-        />
+  <PageSky />
+  <Nav clear />
+  <main id="main" class="page">
+    <PageTop title="The assistant">
+      An AI agent you install in your cluster. It finds problems, fixes the
+      routine ones, and asks before anything that can't be undone.
+    </PageTop>
 
-        <CapabilitySection
-            id="how"
-            variant="sunken"
-            eyebrow="HOW IT WORKS"
-            heading="Install it, then let it run."
-            copy="You deploy it into your cluster as its own service and turn it on. From there it watches the namespaces you allow and fixes what it can, and asks you about the rest."
-            items={how}
-        />
+    <div class="wrap list">
+      <Shot src={cases} alt="The Assistant page: two cases waiting for an answer and two being worked on" eager />
 
-        <CapabilitySection
-            id="autonomy"
-            variant="primary"
-            reverse
-            eyebrow="AUTONOMY"
-            heading="You set how much it does."
-            copy="Start it in advisory mode and watch what it would do. Move it to auto once you trust it. Either way, quiet hours keep it out of your night."
-            items={modes}
-        />
+      <section id="how">
+        <h2>How it handles a problem</h2>
+        <ol>
+          {steps.map(([name, text]) => (
+            <li>
+              <h3>{name}</h3>
+              <p>{text}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
 
-        <CapabilitySection
-            id="guardrails"
-            variant="sunken"
-            eyebrow="GUARDRAILS"
-            heading="The limits it works inside."
-            copy="It can act, but only inside the limits you set, and it keeps a record of everything it does so you can check its work or undo it."
-            items={guardrails}
-        />
+      <section id="checks">
+        <h2>What it checks</h2>
+        <table>
+          <tbody>
+            {checks.map(([name, text]) => (
+              <tr>
+                <th scope="row">{name}</th>
+                <td>{text}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
 
-        <CapabilitySection
-            id="loop"
-            variant="primary"
-            reverse
-            eyebrow="STAYING IN THE LOOP"
-            heading="It keeps you posted."
-            copy="You don't have to open the app to know what's going on. It comes to you, and hands you the calls it shouldn't make alone."
-            items={loop}
-        />
+      <section id="approval">
+        <h2>What needs your approval</h2>
+        <p class="intro">
+          Actions that would lose data always wait for you. That list is written
+          into the agent's code, so a setting or a prompt can't change it.
+        </p>
+        <div class="split">
+          <div class="card">
+            <h3>Does on its own</h3>
+            <ul>{alone.map((t) => <li><Icon name="lucide:check" aria-hidden="true" />{t}</li>)}</ul>
+          </div>
+          <div class="card">
+            <h3>Asks you first</h3>
+            <ul>{asks.map((t) => <li class="ask"><Icon name="lucide:lock" aria-hidden="true" />{t}</li>)}</ul>
+          </div>
+        </div>
+        <Facts items={safeguards} />
+      </section>
 
-        <CapabilitySection
-            id="prs"
-            variant="sunken"
-            eyebrow="AUTO-FIX PRS"
-            heading="For fixes that belong in code."
-            copy="Some problems aren't a live change, they're a fix in your repo. Turn it on per project and it opens a pull request for you to review. GitHub only."
-            items={prs}
-        />
+      <section id="messages">
+        <h2>Talking to it</h2>
+        <Facts items={contact} />
+      </section>
 
-        <FinalCta />
-    </main>
-    <Footer />
+      <section id="code">
+        <h2>Fixing bugs in your code</h2>
+        <p class="intro">
+          When an app keeps throwing the same error, the assistant can fix the
+          source and open a pull request. If it isn't confident, it sends you
+          what it found.
+        </p>
+        <div class="media">
+          <Shot src={autofix} alt="Auto-fix settings listing apps and the repository each one is built from" />
+        </div>
+        <Facts items={fixes} />
+      </section>
+
+      <section id="access">
+        <h2>Access and data</h2>
+        <Facts items={access} />
+      </section>
+    </div>
+    <FinalCta />
+  </main>
+  <Footer />
 </Base>
+
+<style>
+  .list {
+    display: grid;
+    grid-template-columns: minmax(0, 940px);
+    gap: clamp(88px, 10vw, 136px);
+  }
+  section {
+    scroll-margin-top: 104px;
+  }
+  h2 {
+    font-size: clamp(1.75rem, 2.7vw, 2.35rem);
+  }
+  .intro {
+    max-width: 36em;
+    margin-top: 16px;
+  }
+  .media {
+    max-width: 620px;
+    margin-top: 36px;
+  }
+
+  ol {
+    margin: 32px 0 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+  }
+  ol li {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 4fr) minmax(0, 9fr);
+    padding-block: 20px;
+    border-top: 1px solid rgb(202 216 255 / 0.13);
+    counter-increment: step;
+  }
+  ol li::before {
+    content: counter(step);
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: var(--color-accent);
+  }
+  h3 {
+    font-size: 17px;
+    line-height: 1.5;
+  }
+  ol p {
+    font-size: 16px;
+  }
+
+  table {
+    width: 100%;
+    margin-top: 32px;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  tr {
+    border-top: 1px solid rgb(202 216 255 / 0.13);
+  }
+  th,
+  td {
+    padding-block: 15px;
+    vertical-align: top;
+  }
+  th {
+    width: 190px;
+    padding-right: 24px;
+    font-weight: 700;
+    color: var(--color-fg);
+  }
+  td {
+    color: #b9bdcc;
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 36px;
+  }
+  .card ul {
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .card li :global(svg) {
+    flex: none;
+    width: 17px;
+    height: 17px;
+    margin-top: 3px;
+    color: var(--color-accent);
+  }
+  .card .ask :global(svg) {
+    color: #f59e0b;
+  }
+  .card li {
+    display: flex;
+    gap: 12px;
+    padding-block: 10px;
+    border-top: 1px solid var(--color-line-subtle);
+    font-size: 16px;
+    line-height: 1.5;
+    color: #b9bdcc;
+  }
+  .card li:first-child {
+    border-top: 0;
+  }
+
+  @media (max-width: 899px) {
+    ol li {
+      grid-template-columns: 32px minmax(0, 1fr);
+    }
+    ol p {
+      grid-column: 2;
+      margin-top: 4px;
+    }
+    th {
+      width: 118px;
+      padding-right: 16px;
+    }
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

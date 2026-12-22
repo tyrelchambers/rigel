@@ -69,3 +69,9 @@
   border-radius: 9px;
   background: #0a0b0f;
 }
+
+/* The inner pages' column and section headings. */
+.wrap {
+  width: min(100% - 48px, 1180px);
+  margin-inline: auto;
+}
