@@ -105,9 +105,20 @@ pub fn primary_button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static
         .child(label.into())
 }
 
+/// [`button`] for anything that deletes, removes or disconnects: icon, label,
+/// border and fill all red.
+pub fn danger_button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
+    tint_button(id, icon_name, label, t::bad(), t::bad_a(0x1a), t::bad_a(0x59)).hover(|s| s.bg(t::bad_a(0x29)))
+}
+
 /// [`button`] without its hover style, for callers that set their own
 /// (GPUI allows one `.hover` per element; a second panics in debug builds).
 pub fn button_unhovered(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
+    tint_button(id, icon_name, label, t::accent(), t::accent_dim(), t::accent_line())
+}
+
+/// The shape shared by [`button`] and [`danger_button`]; `fg` colours icon and label.
+fn tint_button(id: impl Into<gpui::ElementId>, icon_name: Option<&'static str>, label: impl Into<SharedString>, fg: Rgba, bg: Rgba, line: Rgba) -> Stateful<Div> {
     sans(12.8)
         .id(id)
         .flex()
@@ -116,13 +127,13 @@ pub fn button_unhovered(id: impl Into<gpui::ElementId>, icon_name: Option<&'stat
         .h(px(30.))
         .px(px(10.))
         .rounded(px(6.))
-        .bg(t::accent_dim())
+        .bg(bg)
         .border_1()
-        .border_color(t::accent_line())
+        .border_color(line)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(t::accent())
+        .text_color(fg)
         .cursor_pointer()
-        .children(icon_name.map(|n| icon(n, 14., t::accent())))
+        .children(icon_name.map(|n| icon(n, 14., fg)))
         .child(label.into())
 }
 

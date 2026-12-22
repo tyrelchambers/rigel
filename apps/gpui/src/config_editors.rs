@@ -477,7 +477,7 @@ impl ConfigEditors {
 
     fn delete_button(&self, store: &Store, kind: &str, key: &Key, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let a = crate::row_menu::delete_action(store, kind, key);
-        ui::button(SharedString::from(format!("cfg-delete-{kind}")), Some("trash-2"), "Delete").on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::Confirm(a.clone()))))
+        ui::danger_button(SharedString::from(format!("cfg-delete-{kind}")), Some("trash-2"), "Delete").on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::Confirm(a.clone()))))
     }
 
     fn problem(&self, sm: &cu::Summary, action: Option<gpui::Stateful<gpui::Div>>) -> Option<gpui::Div> {

@@ -1964,8 +1964,7 @@ impl Catalog {
             let target = workload.clone();
             footer = footer
                 .child(
-                    ui::button("cat-uninstall", Some("trash-2"), "Uninstall")
-                        .text_color(t::bad())
+                    ui::danger_button("cat-uninstall", Some("trash-2"), "Uninstall")
                         .when(target.is_none(), |d| d.opacity(0.5))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(w) = &target {

@@ -487,7 +487,7 @@ impl RigelApp {
         if let Some(c) = ctx {
             body = body.child(
                 div().flex().gap(px(8.)).mt(px(16.)).pt(px(12.)).border_t_1().border_color(t::border()).child(
-                    ui::button("icon-remove", Some("unplug"), "Remove from Rigel").on_click(cx.listener(move |this, _, window, cx| {
+                    ui::danger_button("icon-remove", Some("unplug"), "Remove from Rigel").on_click(cx.listener(move |this, _, window, cx| {
                         this.close_dialogs(window, cx);
                         this.open_remove(c.clone(), cx);
                     })),
@@ -602,7 +602,7 @@ impl RigelApp {
                 let busy = matches!(state, RemoveState::Busy);
                 footer
                     .child(ui::button("rm-cancel", None, "Cancel").on_click(cx.listener(|this, _, window, cx| this.close_dialogs(window, cx))))
-                    .child(primary("rm-go", Some("unplug"), if busy { "Removing…" } else { "Remove from Rigel" }, can && !busy).on_click(cx.listener(|this, _, _, cx| this.run_remove(cx))))
+                    .child(crate::modal::action_button("rm-go", Some("unplug"), if busy { "Removing…" } else { "Remove from Rigel" }, crate::modal::Kind::Destructive, can && !busy).on_click(cx.listener(|this, _, _, cx| this.run_remove(cx))))
             }
         };
         dialog_frame("remove-cluster", "unplug", "Remove cluster".into(), 520., body.child(footer), |this, window, cx| this.close_dialogs(window, cx), cx)

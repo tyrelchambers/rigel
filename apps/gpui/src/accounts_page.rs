@@ -415,7 +415,7 @@ impl Accounts {
                         ),
                 )
                 .child(div().flex_1())
-                .child(ui::button("gh-disconnect", None, "Disconnect").on_click(cx.listener(|_, _, _, cx| cx.emit(AccountsEvent::Confirm(Self::disconnect_action())))))
+                .child(ui::danger_button("gh-disconnect", None, "Disconnect").on_click(cx.listener(|_, _, _, cx| cx.emit(AccountsEvent::Confirm(Self::disconnect_action())))))
                 .into_any_element();
         }
         let has_token = !self.gh_token.read(cx).text().is_empty();
