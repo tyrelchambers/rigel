@@ -1213,7 +1213,8 @@ impl RigelApp {
         self.source.demo
     }
     fn action_button(&self, id: &'static str, ic: &'static str, label: &'static str, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        ui::button(id, Some(ic), label).on_click(cx.listener(move |this, _, window, cx| {
+        let b = if action.destructive() { ui::danger_button(id, Some(ic), label) } else { ui::button(id, Some(ic), label) };
+        b.on_click(cx.listener(move |this, _, window, cx| {
             actions::open_confirm(this, action.clone(), window, cx);
         }))
     }
@@ -2378,7 +2379,8 @@ impl RigelApp {
     }
 
     fn action_button_owned(&self, id: impl Into<gpui::ElementId>, ic: &'static str, label: String, action: Action, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        ui::button(id, Some(ic), label).on_click(cx.listener(move |this, _, window, cx| {
+        let b = if action.destructive() { ui::danger_button(id, Some(ic), label) } else { ui::button(id, Some(ic), label) };
+        b.on_click(cx.listener(move |this, _, window, cx| {
             actions::open_confirm(this, action.clone(), window, cx);
         }))
     }

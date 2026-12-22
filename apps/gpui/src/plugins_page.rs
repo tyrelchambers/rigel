@@ -414,7 +414,10 @@ impl Plugins {
             .cursor_pointer()
             .map(|d| {
                 if installed {
-                    d.border_color(t::border_strong()).hover(|s| s.bg(t::white_a(0x0a))).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Uninstall"))
+                    d.bg(t::bad_a(0x1a))
+                        .border_color(t::bad_a(0x59))
+                        .hover(|s| s.bg(t::bad_a(0x29)))
+                        .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::bad()).child("Uninstall"))
                 } else {
                     d.bg(crate::theme::accent_a(0x1a))
                         .border_color(crate::theme::accent_a(0x66))
