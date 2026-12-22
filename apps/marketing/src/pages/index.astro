@@ -232,13 +232,14 @@ const tabs = [
   }
   .head {
     display: grid;
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    gap: 24px 64px;
-    align-items: end;
+    gap: 22px;
     margin-bottom: clamp(40px, 5vw, 72px);
   }
   .head h2 {
-    max-width: 13ch;
+    max-width: 16ch;
+  }
+  .head p {
+    max-width: 34em;
   }
 
   /* Runs off the edge of the window, towards the star. */
@@ -341,7 +342,6 @@ const tabs = [
       padding-bottom: 48px;
       gap: 22px;
     }
-    .head,
     .pair,
     .pair.shot-first,
     .facts {
