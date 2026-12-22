@@ -91,7 +91,6 @@ pub struct IssuesPage {
     show_system: bool,
     git_found: Vec<crate::api_removals::Found>,
     git_scan: GitScan,
-    target_open: bool,
     /// The release the Checks tab is checking against, once the server version is known.
     check_target: Option<crate::api_removals::Release>,
     /// Update on catalog Helm findings, by (namespace, release): a check in
@@ -146,7 +145,6 @@ impl IssuesPage {
             show_system: false,
             git_found: Vec::new(),
             git_scan: GitScan::Idle,
-            target_open: false,
             check_target: None,
             chart_checks: HashMap::new(),
             _subs: subs,
@@ -461,27 +459,28 @@ impl IssuesPage {
             .child(ui::count_pill(live.len()))
             .child(div().flex_1())
             .child(search)
-            .child(
-                ui::select("iss-sev", self.severity.map_or("All severities", |s| issues::SEVERITY_LABELS[s]), 150., 36.).on_click(cx.listener(|this, _, _, cx| {
-                    this.severity = match this.severity {
-                        None => Some(0),
-                        Some(2) => None,
-                        Some(s) => Some(s + 1),
-                    };
+            .child(ui::dropdown(
+                "iss-sev",
+                self.severity.map_or("All severities", |s| issues::SEVERITY_LABELS[s]),
+                (150., 36.),
+                std::iter::once("All severities").chain(issues::SEVERITY_LABELS.iter().copied()),
+                Some(self.severity.map_or(0, |s| s + 1)),
+                cx.listener(|this, i: &usize, _, cx| {
+                    this.severity = i.checked_sub(1);
                     cx.notify();
-                })),
-            )
-            .child(
-                ui::select("iss-cat", self.category.map_or("All categories", issues::category_label), 160., 36.).on_click(cx.listener(|this, _, _, cx| {
-                    let ids: Vec<&'static str> = issues::CATEGORIES.iter().map(|c| c.0).collect();
-                    this.category = match this.category.and_then(|c| ids.iter().position(|x| *x == c)) {
-                        None => Some(ids[0]),
-                        Some(i) if i + 1 == ids.len() => None,
-                        Some(i) => Some(ids[i + 1]),
-                    };
+                }),
+            ))
+            .child(ui::dropdown(
+                "iss-cat",
+                self.category.map_or("All categories", issues::category_label),
+                (160., 36.),
+                std::iter::once("All categories").chain(issues::CATEGORIES.iter().map(|c| c.1)),
+                Some(self.category.and_then(|c| issues::CATEGORIES.iter().position(|x| x.0 == c)).map_or(0, |i| i + 1)),
+                cx.listener(|this, i: &usize, _, cx| {
+                    this.category = i.checked_sub(1).map(|i| issues::CATEGORIES[i].0);
                     cx.notify();
-                })),
-            );
+                }),
+            ));
 
         let mut chips = div().flex().flex_none().items_center().gap(px(8.)).px(px(20.)).py(px(10.)).border_b_1().border_color(t::border());
         for sev in 0..3 {
@@ -1018,7 +1017,6 @@ impl IssuesPage {
     pub fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.menu = None;
-        self.target_open = false;
         cx.notify();
     }
 
@@ -1120,27 +1118,26 @@ impl IssuesPage {
         let target = self.target(&context);
 
         // Header: the target picker.
-        let picker = ui::select("chk-target", format!("Upgrade to {}", target.label(server)), 270., 36.).on_click(cx.listener(|this, _, _, cx| {
-            this.target_open = !this.target_open;
-            cx.notify();
-        }));
+        let options = Target::options(server);
+        // A saved "Latest known" reads as the option it's the same release as.
+        let current = options.iter().position(|t| *t == target).or_else(|| server.and_then(|s| options.iter().position(|t| t.release(s) == target.release(s)))).unwrap_or(0);
+        let labels: Vec<String> = options.iter().map(|t| t.label(server)).collect();
+        let ctx = context.clone();
+        let picker = ui::dropdown(
+            "chk-target",
+            format!("Upgrade to {}", labels[current]),
+            (270., 36.),
+            labels,
+            Some(current),
+            cx.listener(move |this, i: &usize, _, cx| {
+                this.targets.insert(ctx.clone(), options[*i].id().to_string());
+                crate::prefs::save_json(TARGETS_FILE, &this.targets);
+                cx.notify();
+            }),
+        );
         let header = header.child(ui::count_pill(live.len())).child(div().flex_1()).child(picker);
 
         let mut list = div().flex().flex_col().gap(px(8.)).px(px(20.)).pt(px(14.)).pb(px(20.));
-        let mut overlay = None;
-        if self.target_open {
-            let mut menu = ui::menu_box("chk-target-menu", 270.);
-            for (i, t) in Target::ALL.into_iter().enumerate() {
-                let ctx = context.clone();
-                menu = menu.child(ui::menu_item(("chk-target-item", i), None, t.label(server), false, t == target).on_click(cx.listener(move |this, _, _, cx| {
-                    this.targets.insert(ctx.clone(), t.id().to_string());
-                    crate::prefs::save_json(TARGETS_FILE, &this.targets);
-                    this.target_open = false;
-                    cx.notify();
-                })));
-            }
-            overlay = Some(div().absolute().top(px(6.)).right(px(20.)).child(menu));
-        }
 
         // Status line: versions, table date, and the Git scan.
         let version_line = match (&store.server_version, server) {
@@ -1304,7 +1301,7 @@ impl IssuesPage {
             .size_full()
             .child(header)
             .child(status)
-            .child(div().relative().flex_1().min_h(px(0.)).child(div().id("chk-scroll").size_full().overflow_y_scroll().child(page)).children(overlay))
+            .child(div().relative().flex_1().min_h(px(0.)).child(div().id("chk-scroll").size_full().overflow_y_scroll().child(page)))
             .into_any_element()
     }
 }

@@ -1,8 +1,10 @@
 //! Small building blocks that mirror the web app's components: icons, pills,
 //! keyboard chips, buttons, selects and section titles.
 
+use std::rc::Rc;
+
 use gpui::{
-    Div, FontWeight, Rgba, SharedString, Stateful, Svg, div, prelude::*, px, svg,
+    App, Div, Entity, FontWeight, MouseButton, Rgba, SharedString, Stateful, Svg, WeakEntity, Window, anchored, deferred, div, prelude::*, px, relative, svg,
 };
 
 use crate::theme::{self as t, MONO, SANS};
@@ -160,6 +162,92 @@ pub fn select(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, w:
         .hover(|s| s.border_color(t::border_strong()))
         .child(label.into())
         .child(icon("chevron-down", 14., t::fg2()))
+}
+
+type Pick = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
+
+/// Whether a [`Dropdown`]'s menu is open, and when a click outside closed it.
+#[derive(Default)]
+struct DropdownState {
+    open: bool,
+    closed_at: Option<std::time::Instant>,
+}
+
+thread_local! {
+    static OPEN_DROPDOWN: std::cell::RefCell<Option<WeakEntity<DropdownState>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A [`select`] with its menu of `choices`, opened right under it. It keeps
+/// its own open state for as long as it is on screen; `on_pick` gets the index
+/// of the choice (use `cx.listener`).
+#[derive(IntoElement)]
+pub struct Dropdown {
+    id: SharedString,
+    label: SharedString,
+    w: f32,
+    h: f32,
+    choices: Vec<SharedString>,
+    current: Option<usize>,
+    on_pick: Pick,
+}
+
+pub fn dropdown<C: Into<SharedString>>(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    (w, h): (f32, f32),
+    choices: impl IntoIterator<Item = C>,
+    current: Option<usize>,
+    on_pick: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> Dropdown {
+    Dropdown { id: id.into(), label: label.into(), w, h, choices: choices.into_iter().map(Into::into).collect(), current, on_pick: Rc::new(on_pick) }
+}
+
+/// Close the open [`Dropdown`], if there is one (Escape).
+pub fn close_dropdown(cx: &mut App) -> bool {
+    let Some(state) = OPEN_DROPDOWN.with(|o| o.borrow_mut().take()).and_then(|s| s.upgrade()) else { return false };
+    state.update(cx, |s, cx| {
+        cx.notify();
+        std::mem::take(&mut s.open)
+    })
+}
+
+impl RenderOnce for Dropdown {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state: Entity<DropdownState> = window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownState::default());
+        let toggle = state.clone();
+        let trigger = select(self.id.clone(), self.label, self.w, self.h).on_click(move |_, _, cx| {
+            toggle.update(cx, |s, cx| {
+                // The click that closed the menu from outside was on this trigger.
+                let just_closed = s.closed_at.take().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400));
+                s.open = !s.open && !just_closed;
+                cx.notify();
+            });
+            OPEN_DROPDOWN.with(|o| *o.borrow_mut() = Some(toggle.downgrade()));
+        });
+        let wrap = div().relative().flex_none().child(trigger);
+        if !state.read(cx).open {
+            return wrap;
+        }
+        let outside = state.clone();
+        let mut menu = menu_box(SharedString::from(format!("{}-menu", self.id)), self.w).on_mouse_down_out(move |_, _, cx| {
+            outside.update(cx, |s, cx| {
+                *s = DropdownState { open: false, closed_at: Some(std::time::Instant::now()) };
+                cx.notify();
+            });
+        });
+        for (i, text) in self.choices.into_iter().enumerate() {
+            let (state, pick) = (state.clone(), self.on_pick.clone());
+            menu = menu.child(menu_item(SharedString::from(format!("{}-{i}", self.id)), None, text, false, self.current == Some(i)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                state.update(cx, |s, cx| {
+                    s.open = false;
+                    cx.notify();
+                });
+                pick(&i, window, cx);
+            }));
+        }
+        wrap.child(div().absolute().top(relative(1.)).left_0().child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(div().pt(px(4.)).child(menu))).with_priority(3)))
+    }
 }
 
 /// Uppercase section label in drawers and cards.

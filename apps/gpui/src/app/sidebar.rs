@@ -49,7 +49,7 @@ pub(super) fn group_of(p: Panel) -> Option<usize> {
     nav::NAV_GROUPS.iter().position(|(_, ps)| ps.contains(&p))
 }
 
-/// Live issues per page: (count, any critical).
+/// Live issues per page, in the picked namespace: (count, any critical).
 type Badges = HashMap<Panel, (usize, bool)>;
 
 fn badge(n: usize, critical: bool) -> Div {
@@ -87,7 +87,7 @@ impl RigelApp {
 
     fn badges(&self, cx: &mut Context<Self>) -> (Badges, usize, bool) {
         let (store, ctx, demo) = (&self.store, self.kube_context(), self.is_demo());
-        let live = self.pages.issues_page.update(cx, |p, cx| p.live(store, None, &ctx, demo, cx));
+        let live = self.pages.issues_page.update(cx, |p, cx| p.live(store, self.ns.as_ref(), &ctx, demo, cx));
         let mut out: Badges = HashMap::new();
         let critical = live.iter().any(|i| i.severity == crate::issues::CRITICAL);
         for i in &live {
