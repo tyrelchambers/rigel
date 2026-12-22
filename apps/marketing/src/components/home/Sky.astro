@@ -9,17 +9,12 @@ import star from "../../assets/star.webp";
   <canvas data-sky></canvas>
 </div>
 <p class="sky-name" data-sky-name aria-hidden="true">Rigel</p>
-<p class="sky-distance" data-sky-distance aria-hidden="true">
-  <span data-sky-ly>0</span> light-years from Rigel
-</p>
 
 <script>
   import { startSky } from "../../lib/sky/sky";
 
   const canvas = document.querySelector<HTMLCanvasElement>("[data-sky]")!;
   const name = document.querySelector<HTMLElement>("[data-sky-name]")!;
-  const distance = document.querySelector<HTMLElement>("[data-sky-distance]")!;
-  const ly = document.querySelector<HTMLElement>("[data-sky-ly]")!;
 
   // Window frames catch the star's light: each one on screen is told where
   // Rigel is relative to it. They also tilt level as they scroll in. That's done
@@ -44,13 +39,12 @@ import star from "../../assets/star.webp";
   }, { rootMargin: "200px" });
   document.querySelectorAll<HTMLElement>("[data-lit]").forEach((el) => io.observe(el));
 
-  let shown = -1;
   try {
     startSky({
       canvas,
       hero: document.querySelector<HTMLElement>("[data-sky-hero]")!,
       end: document.querySelector<HTMLElement>("[data-sky-end]")!,
-      onFrame({ lightYears, x, y, figure }) {
+      onFrame({ x, y, figure }) {
         for (const el of near) {
           tilt(el);
           const r = el.getBoundingClientRect();
@@ -59,12 +53,6 @@ import star from "../../assets/star.webp";
         }
         name.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
         name.style.opacity = String(figure);
-        const n = Math.round(lightYears);
-        if (n !== shown) {
-          shown = n;
-          ly.textContent = String(n);
-          distance.classList.toggle("is-on", n > 0);
-        }
       },
     });
     canvas.classList.add("is-on");
@@ -113,28 +101,5 @@ import star from "../../assets/star.webp";
     font-size: 15px;
     color: var(--color-accent);
     pointer-events: none;
-  }
-  .sky-distance {
-    position: fixed;
-    left: 24px;
-    bottom: 20px;
-    z-index: 2;
-    margin: 0;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    color: var(--color-fg-secondary);
-    text-shadow: 0 0 12px var(--color-void);
-    opacity: 0;
-    transition: opacity 0.4s;
-    pointer-events: none;
-  }
-  .sky-distance.is-on {
-    opacity: 1;
-  }
-  /* Only where there's a margin for it to sit in. */
-  @media (max-width: 1599px) {
-    .sky-distance {
-      display: none;
-    }
   }
 </style>

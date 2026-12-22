@@ -7,9 +7,8 @@
 
 import { BACK_FS, FIELD_FS, FIELD_VS, LINE_FS, LINE_VS, NEBULA_FS, QUAD_VS, STAR_FS } from "./shaders";
 
-/** Parsecs from the Sun to Rigel, and light-years per parsec. */
+/** Parsecs from the Sun to Rigel. */
 const RIGEL_PC = 264.55;
-const LY = 3.26156;
 
 // Orion's figure, in the same frame as stars.bin.
 type V3 = [number, number, number];
@@ -63,8 +62,6 @@ function program(gl: WebGL2RenderingContext, vs: string, fs: string): Program {
 }
 
 export interface SkyFrame {
-  /** Light-years travelled from Rigel. */
-  lightYears: number;
   /** Rigel's position in CSS pixels. */
   x: number;
   y: number;
@@ -250,7 +247,7 @@ export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
     gl!.uniform1f(star.u("uPx"), dpr);
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
 
-    onFrame?.({ lightYears: travelled * LY, x: cx, y: cy, figure });
+    onFrame?.({ x: cx, y: cy, figure });
   }
 
   let raf = 0;
