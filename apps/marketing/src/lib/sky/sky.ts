@@ -2,31 +2,13 @@
 //
 // Scrolling moves a camera. It starts beside the star, backs away until Rigel
 // is a point, then travels the 863 light-years to Earth facing it the whole
-// way. The stars are real (HYG catalogue, see public/sky/README.md) and sit at
-// their real distances, so they drift past and settle into Orion on arrival.
+// way. The stars sit at different distances (see stars.ts), so they drift past
+// and settle into Orion on arrival.
 
 import { startFlare } from "./flare";
 import { clamp, mix, program, smooth } from "./gl";
 import { BACK_FS, FIELD_FS, FIELD_VS, LINE_FS, LINE_VS, NEBULA_FS, QUAD_VS, STAR_FS } from "./shaders";
-
-/** Parsecs from the Sun to Rigel. */
-const RIGEL_PC = 264.55;
-
-// Orion's figure, in the same frame as stars.bin.
-type V3 = [number, number, number];
-const RIG: V3 = [0, 0, RIGEL_PC];
-const BET: V3 = [-26.7, 40.74, 144.69];
-const BEL: V3 = [-3.55, 19.43, 74.84];
-const MIN: V3 = [-16.17, 29.1, 209.69];
-const NIL: V3 = [-57.22, 73.47, 598.86];
-const TAK: V3 = [-25.76, 24.4, 222.93];
-const SAI: V3 = [-28.25, -5.38, 196.32];
-const MEI: V3 = [-29.77, 104.61, 318.65];
-// Drawn outwards from Rigel: from, to, when it starts (0 to 0.65).
-const FIGURE: [V3, V3, number][] = [
-  [RIG, MIN, 0], [RIG, SAI, 0], [SAI, TAK, 0.2], [MIN, NIL, 0.2], [NIL, TAK, 0.3],
-  [MIN, BEL, 0.4], [TAK, BET, 0.4], [BEL, BET, 0.55], [BEL, MEI, 0.6], [BET, MEI, 0.6],
-];
+import { FIGURE, RIGEL_PC, starField } from "./stars";
 
 export interface SkyOptions {
   canvas: HTMLCanvasElement;
@@ -79,21 +61,14 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
   }
 
   const fieldVao = gl.createVertexArray();
-  let starCount = 0;
-  const ready = fetch("/sky/stars.bin")
-    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
-    .then((buf) => {
-      gl.bindVertexArray(fieldVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 2, gl.UNSIGNED_BYTE, false, 16, 12);
-      starCount = buf.byteLength / 16;
-      wake();
-    })
-    .catch(() => {}); // The star and nebula stand on their own.
+  const stars = starField();
+  gl.bindVertexArray(fieldVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, stars, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
 
   const lineVao = gl.createVertexArray();
   gl.bindVertexArray(lineVao);
@@ -192,18 +167,16 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
 
     gl!.enable(gl!.BLEND);
     gl!.blendFunc(gl!.ONE, gl!.ONE_MINUS_SRC_ALPHA);
-    if (starCount) {
-      gl!.useProgram(field.p);
-      gl!.bindVertexArray(fieldVao);
-      gl!.uniform2f(field.u("uC"), X, Y);
-      gl!.uniform2f(field.u("uRes"), canvas.width, canvas.height);
-      gl!.uniform1f(field.u("uZ"), RIGEL_PC - travelled);
-      gl!.uniform1f(field.u("uF"), f * dpr);
-      gl!.uniform1f(field.u("uPx"), dpr);
-      gl!.uniform1f(field.u("uT"), t);
-      gl!.uniform1f(field.u("uDim"), dim * gain);
-      gl!.drawArrays(gl!.POINTS, 0, starCount);
-    }
+    gl!.useProgram(field.p);
+    gl!.bindVertexArray(fieldVao);
+    gl!.uniform2f(field.u("uC"), X, Y);
+    gl!.uniform2f(field.u("uRes"), canvas.width, canvas.height);
+    gl!.uniform1f(field.u("uZ"), RIGEL_PC - travelled);
+    gl!.uniform1f(field.u("uF"), f * dpr);
+    gl!.uniform1f(field.u("uPx"), dpr);
+    gl!.uniform1f(field.u("uT"), t);
+    gl!.uniform1f(field.u("uDim"), dim * gain);
+    gl!.drawArrays(gl!.POINTS, 0, stars.length / 5);
     if (figure > 0) {
       gl!.useProgram(line.p);
       gl!.bindVertexArray(lineVao);
@@ -293,7 +266,6 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
     // Lets a script stop the loop and photograph single frames.
     Object.assign(window, {
       __sky: {
-        ready,
         still(t: number) {
           frozen = true;
           cancelAnimationFrame(raf);

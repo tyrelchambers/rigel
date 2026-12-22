@@ -94,14 +94,14 @@ void main(){
 
 export const FIELD_VS = /* glsl */ `#version 300 es
 layout(location=0) in vec3 aPos; // parsecs, +z towards Rigel
-layout(location=1) in vec2 aMag; // absolute magnitude, colour index (bytes)
+layout(location=1) in vec2 aMag; // absolute magnitude, colour index
 uniform vec2 uC, uRes; uniform float uZ, uF, uPx, uT, uDim;
 out vec4 vCol; out float vSize;
 void main(){
   vec3 rel = aPos - vec3(0., 0., uZ);
   float dist = length(rel);
-  float mag = aMag.x / 8. - 12. + 5. * (log(dist) / 2.302585 - 1.);
-  float ci = aMag.y / 85. - .5;
+  float mag = aMag.x + 5. * (log(dist) / 2.302585 - 1.);
+  float ci = aMag.y;
   float flux = pow(10., -.4 * (mag - 2.));
   vec2 s = uC + rel.xy / max(rel.z, .01) * uF;
   gl_Position = rel.z < .4 ? vec4(2., 2., 2., 1.) : vec4(s / uRes * 2. - 1., 0., 1.);
