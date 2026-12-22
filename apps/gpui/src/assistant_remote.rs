@@ -1,7 +1,6 @@
-//! Assistant page: the tabs that talk to the in-cluster assistant itself.
-//! Chat sends a message to the assistant's own API (the same assistant that
-//! answers on the chat channels), Cases lists the problems it is working from
-//! its state, and Memory shows the notes it keeps.
+//! Assistant page: Cases lists the problems the in-cluster assistant is
+//! working, from its state, and Memory shows the notes it keeps, read from
+//! the assistant's own API. Talking to it happens on your chat channel.
 //!
 //! The API is reached through the API server's Service proxy with the token
 //! the assistant wrote to its own Secret, so nothing is exposed outside the
@@ -10,49 +9,22 @@
 use std::rc::Rc;
 
 use base64::Engine;
-use futures::channel::mpsc::{UnboundedSender, unbounded};
-use futures::{AsyncBufReadExt, StreamExt};
-use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, Subscription, div, prelude::*, px};
-use serde_json::{Value, json};
+use gpui::{AnyElement, Context, FontWeight, Rgba, div, prelude::*, px};
+use serde_json::Value;
 
-use crate::assistant_forms::input_box;
 use crate::assistant_model as m;
-use crate::assistant_page::{AssistantPage, Derived, eid, pill, primary_button};
+use crate::assistant_page::{AssistantPage, Derived, eid, pill};
 use crate::assistant_tabs::{heading, info_line, panel};
-use crate::input::{InputEvent, TextInput};
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
 pub const API_SECRET: &str = "rigel-assistant-api";
 const TOKEN_HEADER: &str = "x-rigel-token";
-/// One conversation per app, kept by the assistant across restarts.
-const THREAD: &str = "app";
 
 // ── pure ───────────────────────────────────────────────────────────────────
 
 pub fn proxy_path(ns: &str, path: &str) -> String {
     format!("/api/v1/namespaces/{ns}/services/{}:8080/proxy{path}", m::DEPLOYMENT_NAME)
-}
-
-/// One line of the chat stream.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ChatEvent {
-    Progress(String),
-    Reply(String),
-    Error(String),
-}
-
-/// A line of the chat reply (one JSON object per line); None for keep-alives
-/// and anything unreadable.
-pub fn parse_line(line: &str) -> Option<ChatEvent> {
-    let v: Value = serde_json::from_str(line.trim()).ok()?;
-    let text = v["text"].as_str().unwrap_or("").to_string();
-    match v["type"].as_str()? {
-        "progress" if !text.is_empty() => Some(ChatEvent::Progress(text)),
-        "reply" => Some(ChatEvent::Reply(text)),
-        "error" => Some(ChatEvent::Error(text)),
-        _ => None,
-    }
 }
 
 /// (path, bytes, updatedAt) for each note in a `/v1/memory` reply.
@@ -81,7 +53,7 @@ pub fn status_style(status: &str) -> (&'static str, Rgba) {
 fn explain(code: u16, message: &str) -> String {
     match code {
         401 | 403 => "The assistant refused the request. Its API token may have changed; try again in a moment.".into(),
-        404 | 503 => "The assistant isn't answering yet. It may still be starting, or this install is older than the in-app chat (see the upgrade notice on Overview).".into(),
+        404 | 503 => "The assistant isn't answering yet. It may still be starting, or this install is older than this view (see the upgrade notice on Overview).".into(),
         _ => format!("Couldn't reach the assistant: {message}"),
     }
 }
@@ -128,52 +100,10 @@ pub fn get(ctx: &str, ns: &str, path: &str) -> Result<String, String> {
     })
 }
 
-/// Sends one chat message and forwards the stream as it arrives. Always ends
-/// with a Reply or an Error.
-pub fn chat(ctx: &str, ns: &str, message: &str, tx: &UnboundedSender<ChatEvent>) {
-    let r: Result<bool, String> = block_on(async {
-        let c = client(ctx).await?;
-        let tok = token(&c, ns).await?;
-        let body = json!({ "thread": THREAD, "message": message }).to_string().into_bytes();
-        let req = http::Request::post(proxy_path(ns, "/v1/chat")).header(TOKEN_HEADER, tok).header("content-type", "application/json").body(body).expect("request");
-        let stream = c.request_stream(req).await.map_err(fail)?;
-        let mut lines = Box::pin(stream).lines();
-        let mut ended = false;
-        while let Some(line) = lines.next().await {
-            let line = line.map_err(|e| explain(0, &e.to_string()))?;
-            if let Some(ev) = parse_line(&line) {
-                ended |= !matches!(ev, ChatEvent::Progress(_));
-                let _ = tx.unbounded_send(ev);
-            }
-        }
-        Ok(ended)
-    });
-    match r {
-        Ok(true) => {}
-        Ok(false) => {
-            let _ = tx.unbounded_send(ChatEvent::Error("The assistant stopped answering before it finished. Ask again to pick up where it left off.".into()));
-        }
-        Err(e) => {
-            let _ = tx.unbounded_send(ChatEvent::Error(e));
-        }
-    }
-}
-
 // ── state ──────────────────────────────────────────────────────────────────
 
-pub struct Message {
-    pub mine: bool,
-    pub failed: bool,
-    pub text: String,
-}
-
 pub struct RemoteState {
-    pub input: Entity<TextInput>,
-    pub messages: Vec<Message>,
-    /// What the assistant is doing right now, newest last.
-    pub progress: Vec<String>,
-    pub busy: bool,
-    /// The cluster the conversation and notes belong to.
+    /// The cluster the notes belong to.
     context: String,
     /// The notes list: None until asked, then the result.
     notes: Option<Result<Vec<(String, u64, String)>, String>>,
@@ -184,15 +114,8 @@ pub struct RemoteState {
 }
 
 impl RemoteState {
-    pub fn new(cx: &mut Context<AssistantPage>, subs: &mut Vec<Subscription>) -> Self {
-        let input = crate::assistant_tabs::text_input(cx, subs, "Ask the assistant to check, fix or change something…", "");
-        input.update(cx, |i, _| i.set_multiline(1, 6));
-        subs.push(cx.subscribe(&input, |this: &mut AssistantPage, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Submit) {
-                this.send_chat(cx);
-            }
-        }));
-        RemoteState { input, messages: Vec::new(), progress: Vec::new(), busy: false, context: String::new(), notes: None, notes_loading: false, note: None, open_case: None }
+    pub fn new() -> Self {
+        RemoteState { context: String::new(), notes: None, notes_loading: false, note: None, open_case: None }
     }
 }
 
@@ -201,66 +124,10 @@ impl AssistantPage {
     fn remote_for_context(&mut self) {
         if self.remote.context != self.context {
             self.remote.context = self.context.clone();
-            self.remote.messages.clear();
-            self.remote.progress.clear();
             self.remote.notes = None;
             self.remote.note = None;
             self.remote.open_case = None;
         }
-    }
-
-    fn send_chat(&mut self, cx: &mut Context<Self>) {
-        let text = self.remote.input.read(cx).text().trim().to_string();
-        let Some(ns) = self.cache.as_ref().map(|c| c.2.ns()) else { return };
-        if text.is_empty() || self.remote.busy {
-            return;
-        }
-        self.remote.input.update(cx, |i, cx| i.set_text("", cx));
-        self.remote.messages.push(Message { mine: true, failed: false, text: text.clone() });
-        self.remote.busy = true;
-        self.remote.progress.clear();
-        cx.notify();
-        if self.demo {
-            self.remote.busy = false;
-            self.remote.messages.push(Message { mine: false, failed: false, text: "This is the demo cluster, so there is no assistant to answer. On a real cluster the assistant replies here and acts on what you ask.".into() });
-            return;
-        }
-        let ctx = self.context.clone();
-        let (tx, mut rx) = unbounded::<ChatEvent>();
-        cx.background_spawn(async move { chat(&ctx, &ns, &text, &tx) }).detach();
-        let for_ctx = self.context.clone();
-        cx.spawn(async move |this, cx| {
-            while let Some(ev) = rx.next().await {
-                let alive = this.update(cx, |p, cx| {
-                    if p.remote.context != for_ctx {
-                        return;
-                    }
-                    match ev {
-                        ChatEvent::Progress(s) => {
-                            p.remote.progress.push(s);
-                            let extra = p.remote.progress.len().saturating_sub(6);
-                            p.remote.progress.drain(..extra);
-                        }
-                        ChatEvent::Reply(s) => {
-                            p.remote.busy = false;
-                            p.remote.progress.clear();
-                            let text = if s.trim().is_empty() { "Done. The assistant had nothing to add.".to_string() } else { s };
-                            p.remote.messages.push(Message { mine: false, failed: false, text });
-                        }
-                        ChatEvent::Error(s) => {
-                            p.remote.busy = false;
-                            p.remote.progress.clear();
-                            p.remote.messages.push(Message { mine: false, failed: true, text: s });
-                        }
-                    }
-                    cx.notify();
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     fn load_notes(&mut self, ns: String, cx: &mut Context<Self>) {
@@ -300,58 +167,6 @@ impl AssistantPage {
             });
         })
         .detach();
-    }
-
-    // ── chat ────────────────────────────────────────────────────────────
-
-    pub fn render_chat(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        self.remote_for_context();
-        let mut list = div().flex().flex_col().gap(px(12.));
-        if self.remote.messages.is_empty() {
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.))
-                    .py(px(36.))
-                    .child(icon("rigel", 26., t::accent()))
-                    .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Talk to the assistant in this cluster"))
-                    .child(sans(12.).max_w(px(520.)).text_color(t::fg3()).child("It can look at anything and change almost anything. It acts on its own for ordinary fixes, and asks you first before anything that can't be undone.")),
-            );
-        }
-        for msg in &self.remote.messages {
-            let bubble = div()
-                .max_w(px(720.))
-                .min_w(px(0.))
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(px(8.4))
-                .border_1()
-                .border_color(if msg.failed { t::bad().alpha(0.4) } else { t::border() })
-                .bg(if msg.mine { t::white_a(0x14) } else if msg.failed { t::bad().alpha(0.08) } else { t::elevated() })
-                .child(sans(13.).text_color(if msg.failed { t::bad() } else { t::fg() }).child(msg.text.clone()));
-            list = list.child(div().flex().when(msg.mine, |d| d.justify_end()).child(bubble));
-        }
-        if self.remote.busy {
-            let mut working = div().flex().flex_col().gap(px(4.)).child(div().flex().items_center().gap(px(8.)).child(icon("rigel", 14., t::accent())).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Working on it…")));
-            for p in &self.remote.progress {
-                working = working.child(mono(11.).pl(px(22.)).text_color(t::fg3()).child(p.clone()));
-            }
-            list = list.child(working);
-        }
-        let can_send = !self.remote.busy && !self.remote.input.read(cx).text().trim().is_empty();
-        let composer = div()
-            .flex()
-            .items_end()
-            .gap(px(8.))
-            .child(input_box(&self.remote.input, false, cx).child(self.remote.input.clone()))
-            .child(primary_button("as-chat-send", if self.remote.busy { "Working…" } else { "Send" }, can_send).on_click(cx.listener(|this, _, _, cx| this.send_chat(cx))));
-        let mut col = div().flex().flex_col().gap(px(16.));
-        if d.needs_upgrade {
-            col = col.child(info_line("This install is older than the in-app chat. Upgrade it from the notice on Overview."));
-        }
-        col.child(panel().gap(px(16.)).child(list).child(composer)).into_any_element()
     }
 
     // ── cases ───────────────────────────────────────────────────────────
@@ -408,7 +223,7 @@ impl AssistantPage {
             }
             col = col.child(card);
         }
-        col.child(info_line("Answer a question, or steer a case, by replying to the assistant in Chat or on your chat channel.")).into_any_element()
+        col.child(info_line("Answer a question, or steer a case, by replying to the assistant on your chat channel.")).into_any_element()
     }
 
     // ── memory ──────────────────────────────────────────────────────────
@@ -478,20 +293,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chat_lines() {
-        assert_eq!(parse_line(r#"{"type":"progress","text":"kubectl get pods"}"#), Some(ChatEvent::Progress("kubectl get pods".into())));
-        assert_eq!(parse_line(r#"{"type":"reply","text":"All good."}"#), Some(ChatEvent::Reply("All good.".into())));
-        assert_eq!(parse_line(r#"{"type":"error","text":"boom"}"#), Some(ChatEvent::Error("boom".into())));
-        assert_eq!(parse_line(r#"{"type":"working"}"#), None);
-        assert_eq!(parse_line("not json"), None);
-    }
-
-    #[test]
     fn memory_listing_and_paths() {
         let files = parse_memory(r#"{"available":true,"files":[{"path":"cluster.md","bytes":12,"updatedAt":"2026-01-01T00:00:00.000Z"},{"bytes":1}]}"#);
         assert_eq!(files, vec![("cluster.md".to_string(), 12, "2026-01-01T00:00:00.000Z".to_string())]);
         assert!(parse_memory("nope").is_empty());
-        assert_eq!(proxy_path("ops", "/v1/chat"), "/api/v1/namespaces/ops/services/rigel-assistant:8080/proxy/v1/chat");
+        assert_eq!(proxy_path("ops", "/v1/memory"), "/api/v1/namespaces/ops/services/rigel-assistant:8080/proxy/v1/memory");
     }
 
     #[test]

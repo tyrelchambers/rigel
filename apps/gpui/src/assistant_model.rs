@@ -609,14 +609,8 @@ pub fn manifest_yaml(c: &InstallConfig) -> String {
 /// Brings an older install up to date without re-applying its ConfigMaps or
 /// Deployment (which would reset settings and credential wiring): the RBAC
 /// and Service are applied, and the Deployment gets a patch.
-pub fn upgrade_actions(ns: &str, container: &str) -> Vec<crate::actions::Action> {
+pub fn upgrade_action(ns: &str, container: &str) -> crate::actions::Action {
     let c = InstallConfig { install_namespace: ns.to_string(), ..Default::default() };
-    let apply = crate::actions::Action {
-        kind: "applyManifest".into(),
-        label: Some("Give the assistant full access and its API".into()),
-        manifest: Some([rbac(ns), service(&c)].join("\n---\n")),
-        ..Default::default()
-    };
     let patch = json!({"spec": {"template": {"spec": {"containers": [{
         "name": container,
         "env": [
@@ -631,7 +625,16 @@ pub fn upgrade_actions(ns: &str, container: &str) -> Vec<crate::actions::Action>
     let mut dep = crate::actions::Action::new("command");
     dep.args = Some(strs(&["patch", "deployment", DEPLOYMENT_NAME, "-n", ns, "--type=strategic", "-p", &patch]));
     dep.label = Some("Point the assistant at its volume and open its API port".into());
-    vec![apply, dep]
+    // A manifest apply can't share a batch, so the patch follows it as the
+    // sheet's next step.
+    crate::actions::Action {
+        kind: "applyManifest".into(),
+        label: Some("Upgrade the assistant: full access and its API".into()),
+        manifest: Some([rbac(ns), service(&c)].join("\n---\n")),
+        notice: Some("Step 1 of 2. After this applies, the sheet offers step 2, which restarts the assistant with its volume paths and API port.".into()),
+        then: Some(Box::new(dep)),
+        ..Default::default()
+    }
 }
 
 /// Everything `installAssistant` applies, in its order, as one stream: the
@@ -1221,11 +1224,12 @@ mod tests {
 
     #[test]
     fn upgrade_keeps_settings_and_decodes_cases() {
-        let a = upgrade_actions("ops", "agent");
-        let manifest = a[0].manifest.clone().unwrap();
+        let a = upgrade_action("ops", "agent");
+        let manifest = a.manifest.clone().unwrap();
         assert!(manifest.contains("kind: ClusterRole") && manifest.contains("kind: Service"));
         assert!(!manifest.contains("kind: ConfigMap") && !manifest.contains("kind: Deployment"));
-        assert!(a[1].args.as_ref().unwrap().iter().any(|s| s.contains("RIGEL_WORKDIR")));
+        assert!(a.then.as_ref().unwrap().args.as_ref().unwrap().iter().any(|s| s.contains("RIGEL_WORKDIR")));
+        assert!(!crate::actions::is_batchable(&a));
         let s = decode_state(Some(r#"{"cases":[{"id":"a","title":"Old","scope":"cluster","status":"resolved","updatedAt":"2026-01-03","changes":1,"fingerprints":[]},{"id":"b","title":"Api down","scope":"ns:web","status":"waiting","updatedAt":"2026-01-02","ask":"Roll back?","changes":0,"fingerprints":["x"]}]}"#)).unwrap();
         assert_eq!(s.cases.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
         assert_eq!(s.cases[0].ask.as_deref(), Some("Roll back?"));

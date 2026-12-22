@@ -189,7 +189,7 @@ impl Panel {
             Panel::Timeline => &crate::timeline_page::KINDS,
             Panel::Apps => &["statefulsets", "daemonsets", "clusterissuers"],
             Panel::RightSizing => &["statefulsets", "daemonsets", "namespaces", "horizontalpodautoscalers"],
-            Panel::Assistant => &["configmaps", "secrets", "namespaces", "serviceaccounts", "clusterroles", "clusterrolebindings"],
+            Panel::Assistant => &["configmaps", "secrets", "namespaces", "serviceaccounts", "clusterroles", "clusterrolebindings", "services"],
             _ => &[],
         }
     }
