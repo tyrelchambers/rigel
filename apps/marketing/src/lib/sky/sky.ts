@@ -32,7 +32,7 @@ export interface SkyOptions {
   canvas: HTMLCanvasElement;
   /** The camera leaves the star while this scrolls away. */
   hero: HTMLElement;
-  /** The camera reaches Earth as this comes into view. */
+  /** The camera reaches Earth when this fills the screen. */
   end: HTMLElement;
   /** Screenshots the flare visits on its way down, in order. */
   shots: HTMLElement[];
@@ -137,7 +137,7 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
     if (canvas.width !== cw) canvas.width = cw;
     if (canvas.height !== ch) canvas.height = ch;
     heroH = hero.offsetHeight;
-    endTop = end.getBoundingClientRect().top + scrollY + end.offsetHeight - h;
+    endTop = end.getBoundingClientRect().top + scrollY;
     const star0 = parked(0);
     flare.measure({ w, h, limb: [star0.x - star0.r * 0.2, star0.y + star0.r * 0.96] });
     wake();
@@ -161,13 +161,14 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
     }
     const travelled = RIGEL_PC * smooth(0, 1, trip) * 0.5 + RIGEL_PC * trip * 0.5;
 
-    const f = (wide ? h * 1.5 : Math.min(w * 1.9, h * 1.05));
-    const home = wide ? [mix(w * 0.5, Math.min(w * 0.5 + 540, w - 24), 0.68), h * 0.74] : [w * 0.72, h * 0.44];
+    const f = (wide ? Math.min(h * 1.92, w * 1.2) : Math.min(w * 1.9, h * 0.95));
+    const home = wide ? [w * 0.83, h * 0.8] : [w * 0.72, h * 0.42];
     const k = smooth(0.35, 1, trip);
     const p = parked(away);
     const r = p.r;
     const cx = mix(p.x, home[0], k) + px * (1 - away * 0.6);
-    // Orion sits inside the last panel, so they scroll away together.
+    // Orion hangs beside the last panel (above it on a phone), so they scroll
+    // away together.
     const past = Math.max(0, y - endTop);
     const cy = mix(p.y, home[1], k) + py * (1 - away * 0.6) - past;
     const X = cx * dpr;

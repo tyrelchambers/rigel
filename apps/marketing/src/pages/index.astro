@@ -305,15 +305,17 @@ const tabs = [
     </section>
 
     <section id="cta" class="home-end" data-sky-end>
-      <div class="wrap" data-shot>
-        <div class="panel try" data-lit>
-          <h2>Try Rigel on your own cluster</h2>
-          <p class="lede">
-            Connect with the kubeconfig you already have, or let Rigel create a
-            local cluster to test on. It's free while in beta and there's no
-            account to create.
-          </p>
-          <DownloadCta align="start" showMeta={false} showChips={false} secondaryHref="/docs" secondaryLabel="Read the docs" />
+      <div class="wrap">
+        <div class="try-box" data-shot>
+          <div class="panel try" data-lit>
+            <h2>Try Rigel on your own cluster</h2>
+            <p class="lede">
+              Connect with the kubeconfig you already have, or let Rigel create a
+              local cluster to test on. It's free while in beta and there's no
+              account to create.
+            </p>
+            <DownloadCta align="start" showMeta={false} showChips={false} secondaryHref="/docs" secondaryLabel="Read the docs" />
+          </div>
         </div>
       </div>
     </section>
@@ -725,32 +727,19 @@ const tabs = [
   .home-end .wrap {
     width: min(100% - 48px, 1080px);
   }
-  /* A window onto Orion: dark and frosted under the copy, clear beside it. */
+  /* It keeps to the left half, so Orion has open sky beside it. */
+  .try-box {
+    width: min(54%, 580px);
+  }
   .try {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 28px;
-    min-height: min(74svh, 680px);
+    display: grid;
+    gap: 26px;
     border-color: rgb(202 216 255 / 0.3);
-    background: none;
+    background: #0d0e13;
     backdrop-filter: none;
   }
-  .try::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 12px;
-    background: rgb(13 14 19 / 0.86);
-    backdrop-filter: blur(22px);
-    mask-image: linear-gradient(90deg, #000 38%, transparent 66%);
-  }
-  .try > :global(*) {
-    position: relative;
-    max-width: 460px;
-  }
   .try h2 {
-    font-size: clamp(2.3rem, 4.4vw, 4rem);
+    font-size: clamp(2.1rem, 3.6vw, 3.2rem);
   }
 
   @media (max-width: 899px) {
@@ -814,12 +803,11 @@ const tabs = [
       grid-row: 2;
       margin-top: 24px;
     }
-    .try {
-      justify-content: flex-end;
-      min-height: 88svh;
+    .home-end {
+      padding-top: 50svh;
     }
-    .try::before {
-      mask-image: linear-gradient(0deg, #000 46%, transparent 66%);
+    .try-box {
+      width: 100%;
     }
   }
 </style>
