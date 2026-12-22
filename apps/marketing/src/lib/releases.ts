@@ -133,13 +133,16 @@ export interface GitHubReleaseListItem extends GitHubRelease {
 }
 
 /** Pure: turn a release's markdown body into flat display lines. Splits on
- * newlines, strips a leading list/heading marker, and drops blank lines. */
+ * newlines, strips a leading list/heading marker, and drops blank lines. Also
+ * drops what GitHub's generated notes add: the "What's Changed" heading, the
+ * compare link, and each line's author and pull request. */
 export function bodyToNotes(body: string | undefined): string[] {
   if (!body) return [];
   return body
     .split(/\r?\n/)
     .map((l) => l.replace(/^\s*(?:[-*+]|#{1,6}|\d+\.)\s+/, "").trim())
-    .filter((l) => l.length > 0);
+    .map((l) => l.replace(/ by @\S+ in https:\/\/\S+$/, "").replace(/^Native: (.)/, (_, c: string) => c.toUpperCase()))
+    .filter((l) => l.length > 0 && !/^(What's Changed$|\*\*Full Changelog\*\*)/.test(l));
 }
 
 /** Pure mapper: GitHub releases-list JSON → changelog entries, newest first,
@@ -148,7 +151,7 @@ export function mapReleases(list: GitHubReleaseListItem[]): ChangelogEntry[] {
   return list
     .filter((r) => !r.draft)
     .map((r) => ({
-      version: (r.name || r.tag_name || "").replace(/^v/, "") || "untagged",
+      version: (r.name || r.tag_name || "").replace(/^(Rigel )?(native )?(native-)?v?(?=\d)/i, "") || "untagged",
       date: r.published_at ? r.published_at.slice(0, 10) : "",
       url: r.html_url ?? RELEASES_URL,
       notes: bodyToNotes(r.body),

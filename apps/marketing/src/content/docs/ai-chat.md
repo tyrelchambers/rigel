@@ -1,52 +1,35 @@
 ---
-title: "AI chat: your cluster copilot"
-description: "An in-app chat copilot that investigates your cluster in plain English and proposes fixes you approve before anything runs."
+title: "Chat"
+description: "Ask about your cluster and approve the fixes it suggests."
 category: "Guides"
 order: 9
 icon: "lucide:message-square-text"
 ---
 
-A persistent chat copilot lives alongside the app. Ask about your cluster in plain English and it investigates using structured read tools, streaming its thinking and its answer as it goes. It reads on its own but never changes anything on its own: when it wants to fix something it hands you a button, and the exact `kubectl` command is shown before it runs.
+Ask a question in plain English, such as "why is this pod restarting?" or "what's using the most memory?". The chat reads what it needs from your cluster and explains what it found.
 
-**Where:** the **chat pane**, docked alongside every panel. Any panel can hand you off to it with context already loaded.
+**Where:** the panel on the right of the window. Click **Show chat** in the status bar if it's hidden.
 
----
+## Set it up
 
-## Ask about your cluster
+The chat uses your own account with Claude, Codex, Gemini or OpenCode, through that provider's command-line tool. Install the tool and sign in, then choose the provider and model in Rigel.
 
-Type a question the way you'd ask a teammate: *why is this pod restarting?*, *what's using the most memory in `payments`?*, *is this rollout stuck?* The copilot picks the right read tools, gathers what it needs across your cluster, and streams its reasoning and the answer back as it works, so you can follow along and stop early once you've seen enough.
+## Approve a fix
 
-Chat history is kept, so you can scroll back through an investigation or pick up where you left off.
+The chat can read from your cluster by itself, but it can't change anything. When it suggests a fix, you get a button. Click it to see the exact command, and confirm to run it.
 
-## Fixes are proposed, never applied
+It can suggest restarting, scaling or rolling back a workload, changing its image, resources or environment variables, draining a node, applying a manifest, and more.
 
-The copilot cannot change your cluster by itself. When it decides on a fix, it renders an **action block** as a button instead of running anything. Click it and a guarded **confirm sheet** opens showing the exact `kubectl` command it intends to run. Nothing happens until you approve; no click, no change.
+## Give it context
 
-Actions it can propose include:
+* Type `@` to mention a pod, deployment, service or other resource.
+* Right-click a resource, an event or a log line and send it to the chat.
+* Type `/` to see the commands.
 
-* **Restart**, **scale**, or **rollback** a workload.
-* **Set env / image / resources** on a workload.
-* **Pause** or **resume** a rollout.
-* **Delete** a pod or a workload.
-* **Cordon**, **uncordon**, or **drain** a node.
-* **Create** or **delete** a namespace.
-* **Apply a manifest**.
+## Have it keep watching
 
-## Pull resources and context into the chat
+Ask it to keep an eye on something, such as a rollout, and it checks again later and tells you how it went. This needs the app to be open. To have something watch all the time, install the [assistant](/docs/autonomous-agent).
 
-* **`@`-mention** any resource, a pod, deployment, service, and so on, to drop it into the conversation. Autocomplete finds it as you type.
-* **`/` commands** are available right in the composer.
-* **Right-click** a resource, a log line, or an event and choose **Ask** to hand that item, along with the surrounding lines, straight to the chat so it can investigate in context.
-* From any panel, hand off **what you're currently viewing** to the chat with its context preloaded.
+## What gets sent
 
-## Bring your own model
-
-The chat runs on the AI model *you* choose: **Claude**, **Codex**, **Gemini**, or **OpenCode**, using your own key or credentials. Pick a fast model for quick looks and a heavier one for hard problems, and switch as the task demands.
-
----
-
-## Notes & limitations
-
-* The chat needs an AI CLI on your `PATH` (for example `claude`) and your own key or credentials. There's no bundled or managed AI, and it doesn't work offline.
-* It only **reads** on its own. Every change is a proposed action you approve in the confirm sheet, which shows the exact command first.
-* Rigel is a macOS desktop app; the read and observe panels work without an AI key, but the chat copilot doesn't.
+Your question and whatever the chat reads to answer it go to the provider you chose.

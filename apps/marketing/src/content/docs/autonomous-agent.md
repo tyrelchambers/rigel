@@ -1,94 +1,71 @@
 ---
-title: "The autonomous agent"
-description: "An opt-in in-cluster agent that watches your allowlisted namespaces and remediates common issues within the limits you set."
+title: "Assistant"
+description: "Install the AI agent that watches your cluster and fixes problems while the app is closed."
 category: "Guides"
 order: 10
-icon: "lucide:shield-check"
+icon: "lucide:bot"
 ---
 
-Rigel can run an **opt-in agent inside your own cluster** that watches your allowlisted namespaces around the clock and fixes issues it knows how to handle, within limits you set. You deploy it yourself as its own service, choose how much it does on its own, and keep a human in the loop for anything it won't decide alone. It runs in a tight RBAC cage that can't read your Secrets, and every action is logged with a before/after and an undo.
+The assistant is an AI agent that runs in your cluster. It looks for problems every 30 seconds, finds the cause, and fixes what it can. It's optional, and nothing runs until you install it.
 
-**Where:** deploy it from **Assistant** (the guided install), then manage autonomy, guardrails, the **Needs You** queue, and the activity timeline from there.
+**Where:** **Assistant** in the sidebar.
 
----
+## Before you install it
 
-## Install & uninstall (opt-in)
+The assistant has full access to your cluster, including Secrets. What it reads while working on a problem is sent to the AI provider you chose, under your account. Install it only where you're comfortable with that.
 
-The agent is off until you deploy it. A **guided install** sets up everything it needs inside your cluster:
+## Install it
 
-* **RBAC** for the agent's service account (the cage it operates in).
-* **ConfigMaps** for its configuration.
-* A **Secret** for its AI subscription token.
-* A **Deployment** that runs the agent as its own service.
+Open **Assistant** and follow the setup. It creates a Deployment, a service account with its permissions, its settings, and a Secret for your AI account.
 
-There's a **guided uninstall** to remove all of that cleanly. The agent needs an **AI subscription token** to run, and Rigel **tracks the token's expiry** so you know before it lapses.
+## Cases
 
----
+Each problem becomes a case. The assistant keeps everything it learns about the problem in that case, applies a fix, and checks later that it worked.
 
-## Autonomy modes
+Cases that need an answer from you are listed first. For each one you can:
 
-You choose how much the agent does on its own:
+* **Go ahead** with the fix it suggests.
+* **Investigate** it yourself with the chat.
+* **Leave it alone**, if it isn't a problem.
 
-* **Auto**: it remediates issues it knows how to handle without waiting on you.
-* **Advisory**: it surfaces what it would do and waits for your approval.
-* **Quiet-hours**: it holds back during the hours you set.
+## What it asks about first
 
-Whatever the mode, it only ever acts in your **allowlisted namespaces**.
+These always wait for your approval, and no setting changes that:
 
----
+* Deleting a volume, a volume claim or a database cluster
+* Dropping or truncating a database table
+* Deleting a namespace, a node or a custom resource definition
+* Changing the assistant's own resources
 
-## What it watches and fixes
+It also asks when it isn't sure of a fix.
 
-It watches your allowlisted namespaces continuously and remediates common failures within your limits:
+## Undo and pause
 
-* **Crash loops** (`CrashLoopBackOff`).
-* **OOM kills**.
-* Pods **stuck pending**.
-* **Rollouts going sideways**.
-* A **node going `NotReady`**.
+It saves a resource's manifest before each change. To go back, open **Activity**, find the change and revert it.
 
----
+**Pause agent** stops it from working on problems. Scheduled digests still go out.
 
-## Guardrails
+If it makes the same change to the same resource three times in an hour, it has to stop and look for another cause.
 
-The agent is bounded on every side:
+## Messages
 
-* **Kill-switch**: turn it off anytime. If it can't read its own config, it **shuts down rather than guess**.
-* **Circuit breaker** with hard caps: **per-resource-per-hour**, a **nightly total**, and **per-incident attempts**.
-* **Spend cap**: a hard dollar limit on the agent's own AI spend.
-* **YAML snapshot**: it snapshots a resource's manifest **before** changing it.
-* **Audit + undo**: every action is logged with a before/after and an **undo**.
-* **RBAC cage**: it **never touches Secrets** and can't read them.
+Set up Matrix or Signal under **Notifications** to talk to it. You can ask what happened, approve a fix, or tell it to leave something alone.
 
-Anything the agent won't decide on its own goes into a **Needs You** queue for you to approve.
+You can also schedule a digest, which is a summary of the cluster, and [set up alerts](/docs/alerts).
 
----
+## Memory
 
-## Activity & incident timeline
+The **Memory** tab shows what it has learned about your cluster and what you've told it. If something looks wrong but is normal for you, tell it, and it will remember.
 
-The agent keeps an **activity / incident / audit timeline** of everything it's done, so you can see what happened, when, and why, with the before/after and undo attached to each action.
+## Fix bugs in your code
 
----
+When an app keeps logging the same error, the assistant can fix the source and open a pull request. Turn this on under **Settings** and check the repository Rigel suggests for each app.
 
-## Auto-fix PRs (opt-in per project)
+* It needs a GitHub token, which you add on the [GitOps](/docs/gitops) page.
+* It can run tests for Node projects.
+* It doesn't change CI files, and it never merges.
+* If it isn't confident in a fix, it tells you what it found and doesn't open a pull request.
 
-When a fix belongs in **code** rather than the live cluster, the agent can open a pull request instead. Per project, you opt in; then when a fix belongs in the repo, it **clones your linked GitHub repo, branches, commits, and opens a pull request** for you to review. There's a **daily cap** and a **recent-PR list**.
+## Uninstall it
 
-**GitHub only**: auto-fix PRs don't support other providers.
-
----
-
-## Scheduled digests
-
-The agent can send a **plain-English cluster summary to your phone** on a **cadence you set**, so you get a periodic readout without opening the app.
-
----
-
-## Notes & limitations
-
-* **Opt-in**: nothing runs until you deploy the agent into your own cluster.
-* **AI token required**: the agent needs an AI subscription token; Rigel tracks its expiry.
-* **Allowlisted namespaces only**: it never acts outside the namespaces you allow.
-* **Never touches Secrets**: its RBAC cage can't read them.
-* **Auto-fix PRs are GitHub-only**: no GitLab or Bitbucket.
-* **Human-in-the-loop by design**: anything outside its guardrails, or that it won't decide alone, waits for you in the **Needs You** queue.
+Uninstall it from the **Assistant** page. This removes its deployment, permissions and token.

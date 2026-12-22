@@ -61,7 +61,7 @@ const install = FEATURES.find((f) => f.id === "apps")!;
                   <a href={linkFor(a)} target="_blank" rel="noopener noreferrer">
                     <Icon name={iconForApp(a)} aria-hidden="true" />
                     <h3>{a.name}</h3>
-                    <p>{a.tagline}</p>
+                    <p>{a.tagline.replace(" — ", ": ")}</p>
                   </a>
                 </li>
               ))}
