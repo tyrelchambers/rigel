@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, casesContext, CASE_SETTLE_MS, MAX_CASE_TURNS,
-  noteCase, parseCaseNotes, parseCaseReply, scopeOf, sweepCases, type CaseIncident, type CaseRecord,
+  keepSteer, noteCase, steerCase, parseCaseNotes, parseCaseReply, scopeOf, sweepCases, type CaseIncident, type CaseRecord,
 } from "./cases.js";
 
 const inc = (name: string, ns = "payments", kind = "unhealthyPod", reason = "CrashLoopBackOff"): CaseIncident => ({
@@ -161,6 +161,25 @@ describe("applying a turn", () => {
     const answered = noteCase(waiting, "they said restart it; I did", false, T0);
     expect(answered).toMatchObject({ status: "watching", ask: undefined, notes: ["they said restart it; I did"], turns: MAX_CASE_TURNS - 1 });
     expect(noteCase(waiting, "leave it", true, T0).status).toBe("parked");
+  });
+});
+
+describe("steering from the app", () => {
+  const stuck = open1({ status: "stuck", turns: MAX_CASE_TURNS, sessionId: "s1", nextCheckAt: undefined, lastError: "timeout" });
+  test("a word from the operator restarts a stuck case at once, and the turn is told", () => {
+    const s = steerCase(stuck, "roll it back", false, T0);
+    expect(s).toMatchObject({ status: "working", turns: 0, nextCheckAt: T0, notes: ["roll it back"] });
+    expect(sweep([s], s.fingerprints, T0).dispatch).toHaveLength(1);
+    expect(casePrompt({ ...s, turns: 1 }, { incidents: [inc("api-1")] })).toMatch(/just told you what to do/);
+    expect(applyCaseReply(s, parseCaseReply("Rolled back."), "s1", 0, T0).steeredAt).toBeUndefined();
+    expect(steerCase(stuck, "leave", true, T0).status).toBe("parked");
+  });
+  test("steering during a turn outlives that turn", () => {
+    const started = open1({ sessionId: "s1" });
+    const done = applyCaseReply(started, parseCaseReply("Restarted it."), "s1", 0, T0 + 5);
+    expect(keepSteer(started, started, done, T0 + 5)).toBe(done);
+    expect(keepSteer(started, steerCase(started, "scale it down", false, T0), done, T0 + 5)).toMatchObject({ status: "working", nextCheckAt: T0 + 5, report: "Restarted it." });
+    expect(keepSteer(started, steerCase(started, "", true, T0), done, T0 + 5).status).toBe("parked");
   });
 });
 

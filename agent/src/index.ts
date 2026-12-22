@@ -44,7 +44,7 @@ import { pendingVerification, verifyFix } from "./verify.js";
 import { composeUpdate } from "./summarize.js";
 import { kubectl, kubectlApply } from "./kubectl.js";
 import { helmJson } from "./helm.js";
-import { createApiServer, ensureApiToken } from "./api.js";
+import { createApiServer, ensureApiToken, type SteerResult } from "./api.js";
 import { CNPG_CLUSTER_RESOURCE, isRepoFixAction, resourceKeyFor, type SuggestedAction } from "./action.js";
 import { conjugateDone, couldntPhrase } from "./notifyVoice.js";
 import type { RepoFixDeps } from "./repoFixDispatch.js";
@@ -55,7 +55,7 @@ import { pendingFixesContext, sameAction } from "./chatQueue.js";
 import { approveQueuedFix, consumeFixApprovals, type ApproveFixContext, type ApproveFixDeps } from "./approveQueuedFix.js";
 import { runModel } from "./runModel.js";
 import {
-  applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, caseSystemPrompt, casesContext, noteCase,
+  applyCaseFailure, applyCaseReply, assignIncidents, isOpen, keepSteer, steerCase, casePrompt, caseSystemPrompt, casesContext, noteCase,
   parseCaseNotes, parseCaseReply, sweepCases, type CaseIncident, type CaseRecord,
 } from "./cases.js";
 import { hookSettings, memoryDir, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
@@ -69,6 +69,7 @@ import { runSelfCheck, formatSelfCheck } from "./selfCheck.js";
 import {
   appendAudit,
   autoSilence,
+  pruneAutoSilenced,
   countFixPrBudget,
   dispositionFromAudit,
   fixBudgetHold,
@@ -296,6 +297,23 @@ async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): 
   return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned, checked };
 }
 
+/** Whether the object an incident names is certainly gone: its kind was listed
+ *  this tick and it isn't there. Kinds that aren't listed here never are. */
+function objectGone(d: { pods: Record<string, unknown>[]; deps: Record<string, unknown>[]; nodes: Record<string, unknown>[]; podsOk: boolean; depsOk: boolean; nodesOk: boolean }): (kind: string, namespace: string, name: string) => boolean {
+  const names = (list: Record<string, unknown>[]): Set<string> => new Set(list.map((o) => {
+    const meta = (o.metadata ?? {}) as { namespace?: string; name?: string };
+    return `${meta.namespace ?? ""}/${meta.name ?? ""}`;
+  }));
+  const pods = names(d.pods), deps = names(d.deps), nodes = names(d.nodes);
+  return (kind, namespace, name) => {
+    const key = `${namespace}/${name}`;
+    if (kind === "unhealthyPod" || kind === "stuckPod" || kind === "loggedError") return d.podsOk && !pods.has(key);
+    if (kind === "degradedDeployment") return d.depsOk && !deps.has(key);
+    if (kind === "nodeNotReady" || kind === "nodePressure" || kind === "cordonedNode") return d.nodesOk && !nodes.has(key);
+    return false;
+  };
+}
+
 export interface LoopState {
   streaks: Map<string, number>;
   handled: Set<string>;
@@ -374,6 +392,13 @@ export async function tick(
   const scoped = nsAllow.length > 0
     ? detection.incidents.filter((i) => i.namespace === "" || nsAllow.includes(i.namespace))
     : detection.incidents;
+  // Forget silenced issues that are over, so the list only holds live ones.
+  const silencedBefore = state.autoSilenced?.length ?? 0;
+  state = pruneAutoSilenced(state, new Set(scoped.map(fingerprint)), objectGone(detection), now);
+  if ((state.autoSilenced?.length ?? 0) !== silencedBefore) {
+    log(`forgot ${silencedBefore - (state.autoSilenced?.length ?? 0)} silenced issue(s) that are over`);
+    state = { ...state, report: withAutoSilenceLine(state.report, state.autoSilenced ?? []) };
+  }
   const autoSilenced = new Set(state.autoSilenced ?? []);
   const incidents = scoped.filter((i) => {
     const fp = fingerprint(i);
@@ -1236,7 +1261,7 @@ async function runCase(
       });
       if (message) state = await sendText(rc, state, message, ts);
     }
-    state = { ...state, cases: (state.cases ?? []).map((x) => (x.id === c.id ? { ...updated, changes: x.changes } : x)) };
+    state = { ...state, cases: (state.cases ?? []).map((x) => (x.id === c.id ? { ...keepSteer(c, cur, updated, now), changes: x.changes } : x)) };
     await writeState(cfg.stateConfigMap, cfg.stateNamespace, state);
   });
 }
@@ -1341,6 +1366,26 @@ export async function appChat(
   });
 }
 
+/** The operator pressed a button (or wrote a reply) on a case in the app. The
+ *  next tick starts the turn. */
+export async function steer(cfg: Config, loop: LoopState, id: string, note: string, leave: boolean): Promise<SteerResult> {
+  const rc = await chatRuntimeConfig(cfg, loop);
+  if (!rc.enabled && !leave) return "paused";
+  return loop.stateLock.run(async () => {
+    const state = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+    const target = (state.cases ?? []).find((c) => c.id === id && isOpen(c));
+    if (!target) return "gone";
+    await writeState(cfg.stateConfigMap, cfg.stateNamespace, {
+      ...state,
+      cases: (state.cases ?? []).map((c) => (c.id === id ? steerCase(c, note, leave, Date.now()) : c)),
+      // Their answer settles whatever this case had waiting on them.
+      queue: state.queue.filter((q) => q.caseId !== id),
+    });
+    log(`case ${id} ${leave ? "left alone" : "steered"} by the operator`);
+    return "ok";
+  });
+}
+
 /** What the app shows: the cases, what is waiting on the operator, and status. */
 async function overview(cfg: Config): Promise<unknown> {
   const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
@@ -1360,6 +1405,7 @@ async function startApi(cfg: Config, cb: CircuitBreaker, loop: LoopState): Promi
     token: () => token,
     overview: () => overview(cfg),
     chat: (thread, message, onProgress) => appChat(cfg, cb, loop, thread, message, onProgress),
+    steer: (id, note, leave) => steer(cfg, loop, id, note, leave),
     alerts: (payload) => ingestAlertmanager(loop.alerts, payload),
     memoryDir,
     log,

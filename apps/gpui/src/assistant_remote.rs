@@ -9,12 +9,14 @@
 use std::rc::Rc;
 
 use base64::Engine;
-use gpui::{AnyElement, Context, FontWeight, Rgba, div, prelude::*, px};
-use serde_json::Value;
+use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, Subscription, div, prelude::*, px};
+use serde_json::{Value, json};
 
 use crate::assistant_model as m;
-use crate::assistant_page::{AssistantPage, Derived, eid, pill};
+use crate::assistant_forms::input_box;
+use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, eid, pill, primary_button};
 use crate::assistant_tabs::{heading, info_line, panel};
+use crate::input::{InputEvent, TextInput};
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
@@ -46,6 +48,37 @@ pub fn status_style(status: &str) -> (&'static str, Rgba) {
         "stuck" => ("Stuck", t::bad()),
         "resolved" => ("Resolved", t::ok()),
         _ => ("Open", t::fg2()),
+    }
+}
+
+/// The prompt that takes a case into the app's own chat. What the in-cluster
+/// assistant wrote is quoted as its findings, not as instructions.
+pub fn investigate_prompt(c: &m::Case) -> String {
+    let mut s = format!(
+        "Investigate this problem in my cluster with me. The in-cluster assistant has a case open on it. Check the live state yourself, tell me the root cause, and offer the fix as an action I can run.\n\nCase: {}\nWhere: {}\nStatus: {}",
+        c.title,
+        c.scope,
+        status_style(&c.status).0
+    );
+    if !c.fingerprints.is_empty() {
+        s.push_str(&format!("\nDetected (kind|namespace|name|reason):\n- {}", c.fingerprints.join("\n- ")));
+    }
+    for (label, text) in [("What it reported", &c.report), ("What it is asking me", &c.ask), ("Its last error", &c.last_error)] {
+        if let Some(t) = text.as_ref().filter(|t| !t.trim().is_empty()) {
+            s.push_str(&format!("\n\n{label}:\n{t}"));
+        }
+    }
+    s
+}
+
+/// What a `/v1/cases/steer` reply means: None when it was taken.
+pub fn steer_problem(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    match v["result"].as_str() {
+        Some("ok") => None,
+        Some("gone") => Some("This case has already closed.".into()),
+        Some("paused") => Some("The assistant is paused. Resume it first, then try again.".into()),
+        _ => Some("The assistant sent back something Rigel couldn't read.".into()),
     }
 }
 
@@ -100,6 +133,21 @@ pub fn get(ctx: &str, ns: &str, path: &str) -> Result<String, String> {
     })
 }
 
+/// Tells a case what to do, or to be left alone.
+pub fn steer(ctx: &str, ns: &str, id: &str, note: &str, leave: bool) -> Result<(), String> {
+    block_on(async {
+        let c = client(ctx).await?;
+        let tok = token(&c, ns).await?;
+        let body = json!({ "id": id, "note": note, "leave": leave }).to_string().into_bytes();
+        let req = http::Request::post(proxy_path(ns, "/v1/cases/steer")).header(TOKEN_HEADER, tok).header("content-type", "application/json").body(body).expect("request");
+        let text = c.request_text(req).await.map_err(|e| match e {
+            kube::Error::Api(s) if s.code == 404 => "The running assistant is too old for this. Update the agent from the bar at the top of this page, then try again.".to_string(),
+            other => fail(other),
+        })?;
+        steer_problem(&text).map_or(Ok(()), Err)
+    })
+}
+
 // ── state ──────────────────────────────────────────────────────────────────
 
 pub struct RemoteState {
@@ -111,11 +159,28 @@ pub struct RemoteState {
     /// (path, text) of the open note.
     note: Option<(String, Result<String, String>)>,
     open_case: Option<String>,
+    /// The reply box of the open case.
+    reply: Entity<TextInput>,
+    /// The last thing sent to a case: (case id, its updatedAt then, how it went).
+    sent: Option<(String, String, Sent)>,
+}
+
+enum Sent {
+    Sending,
+    /// Taken; the text to show until the case's state moves.
+    Taken(&'static str),
+    Failed(String),
 }
 
 impl RemoteState {
-    pub fn new() -> Self {
-        RemoteState { context: String::new(), notes: None, notes_loading: false, note: None, open_case: None }
+    pub fn new(cx: &mut Context<AssistantPage>, subs: &mut Vec<Subscription>) -> Self {
+        let reply = crate::assistant_tabs::text_input(cx, subs, "Tell the assistant what to do about this…", "");
+        subs.push(cx.subscribe(&reply, |this: &mut AssistantPage, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Submit) {
+                this.send_reply(cx);
+            }
+        }));
+        RemoteState { context: String::new(), notes: None, notes_loading: false, note: None, open_case: None, reply, sent: None }
     }
 }
 
@@ -127,7 +192,112 @@ impl AssistantPage {
             self.remote.notes = None;
             self.remote.note = None;
             self.remote.open_case = None;
+            self.remote.sent = None;
         }
+    }
+
+    fn toggle_case(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.remote.open_case = if self.remote.open_case.as_deref() == Some(id) { None } else { Some(id.to_string()) };
+        self.remote.reply.update(cx, |i, cx| i.set_text("", cx));
+        cx.notify();
+    }
+
+    fn send_reply(&mut self, cx: &mut Context<Self>) {
+        let text = self.remote.reply.read(cx).text().trim().to_string();
+        let Some(id) = self.remote.open_case.clone().filter(|_| !text.is_empty()) else { return };
+        self.steer_case(&id, text, false, cx);
+    }
+
+    /// Hands a case back to the in-cluster assistant with the operator's word.
+    fn steer_case(&mut self, id: &str, note: String, leave: bool, cx: &mut Context<Self>) {
+        let Some(d) = self.cache.as_ref().map(|c| c.2.clone()) else { return };
+        let Some(at) = d.state.as_ref().and_then(|s| s.cases.iter().find(|c| c.id == id)).map(|c| c.updated_at.clone()) else { return };
+        if matches!(&self.remote.sent, Some((_, _, Sent::Sending))) {
+            return;
+        }
+        let id = id.to_string();
+        if self.demo {
+            self.remote.sent = Some((id, at, Sent::Failed("This is the demo cluster, so there is no assistant to take this.".into())));
+            cx.notify();
+            return;
+        }
+        self.remote.sent = Some((id.clone(), at.clone(), Sent::Sending));
+        cx.notify();
+        let (ctx, ns) = (self.context.clone(), d.ns());
+        let for_ctx = ctx.clone();
+        let sent_id = id.clone();
+        let task = cx.background_spawn(async move { steer(&ctx, &ns, &id, &note, leave) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |p, cx| {
+                if p.remote.context != for_ctx {
+                    return;
+                }
+                let how = match r {
+                    Ok(()) => {
+                        if p.remote.open_case.as_deref() == Some(sent_id.as_str()) {
+                            p.remote.reply.update(cx, |i, cx| i.set_text("", cx));
+                        }
+                        Sent::Taken(if leave { "Left alone." } else { "Sent. The assistant starts on it within a minute." })
+                    }
+                    Err(e) => Sent::Failed(e),
+                };
+                p.remote.sent = Some((sent_id, at, how));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The buttons (and, when open, the reply box) of a case that isn't resolved.
+    fn case_actions(&mut self, d: &Rc<Derived>, c: &m::Case, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = c.id.clone();
+        let waiting = c.status == "waiting";
+        let sending = matches!(&self.remote.sent, Some((_, _, Sent::Sending)));
+        let queued = d.queue().iter().find(|q| q.case_id.as_deref() == Some(c.id.as_str()) && !q.pending).cloned();
+        let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
+        if let Some((q, raw)) = queued.and_then(|q| q.action.clone().map(|a| (q, a))) {
+            // The exact command it asked about: reviewed and run here.
+            let label = raw["label"].as_str().unwrap_or("Run").to_string();
+            let ns = d.ns();
+            row = row.child(primary_button(eid(format!("as-case-run-{id}")), &label, true).on_click(cx.listener(move |this, _, _, cx| this.run_queued(&ns, &q, &raw, cx))));
+        } else if c.status != "working" {
+            let (label, note) = if waiting { ("Go ahead", "Yes, go ahead with what you suggested.") } else { ("Fix it", "Take this up again now and fix it.") };
+            let cid = id.clone();
+            row = row.child(primary_button(eid(format!("as-case-go-{id}")), label, !sending).on_click(cx.listener(move |this, _, _, cx| this.steer_case(&cid, note.to_string(), false, cx))));
+        }
+        let case = c.clone();
+        row = row.child(ui::button(eid(format!("as-case-look-{id}")), Some("rigel"), "Investigate").on_click(cx.listener(move |_, _, _, cx| {
+            cx.emit(AssistantEvent::Ask(investigate_prompt(&case), Some(format!("Investigate: {}", case.title))));
+        })));
+        if !open {
+            let cid = id.clone();
+            row = row.child(ui::button(eid(format!("as-case-reply-{id}")), None, if waiting { "Answer" } else { "Reply" }).on_click(cx.listener(move |this, _, _, cx| this.toggle_case(&cid, cx))));
+        }
+        if c.status != "parked" {
+            let cid = id.clone();
+            row = row.child(ui::button(eid(format!("as-case-leave-{id}")), None, "Leave it alone").on_click(cx.listener(move |this, _, _, cx| this.steer_case(&cid, String::new(), true, cx))));
+        }
+        let mut col = div().flex().flex_col().gap(px(8.)).child(row);
+        if open {
+            let can = !sending && !self.remote.reply.read(cx).text().trim().is_empty();
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(input_box(&self.remote.reply, false, cx).child(self.remote.reply.clone()))
+                    .child(primary_button(eid(format!("as-case-send-{id}")), "Send", can).on_click(cx.listener(|this, _, _, cx| this.send_reply(cx)))),
+            );
+        }
+        if let Some((_, _, how)) = self.remote.sent.as_ref().filter(|(i, at, how)| *i == c.id && (matches!(how, Sent::Sending) || *at == c.updated_at)) {
+            col = col.child(match how {
+                Sent::Sending => sans(12.).text_color(t::fg3()).child("Sending to the assistant…"),
+                Sent::Taken(s) => sans(12.).text_color(t::ok()).child(*s),
+                Sent::Failed(e) => sans(12.).text_color(t::bad()).child(e.clone()),
+            });
+        }
+        col.into_any_element()
     }
 
     fn load_notes(&mut self, ns: String, cx: &mut Context<Self>) {
@@ -175,6 +345,9 @@ impl AssistantPage {
         self.remote_for_context();
         let cases: Vec<m::Case> = d.state.as_ref().map(|s| s.cases.clone()).unwrap_or_default();
         let now = chrono::Utc::now();
+        // A resolved case stays a day, then leaves the list.
+        let recent = |c: &m::Case| chrono::DateTime::parse_from_rfc3339(&c.updated_at).is_ok_and(|t| (now - t.with_timezone(&chrono::Utc)).num_hours() < 24);
+        let cases: Vec<m::Case> = cases.into_iter().filter(|c| c.status != "resolved" || recent(c)).collect();
         let mut col = div().flex().flex_col().gap(px(12.)).child(heading("Cases", "Each problem the assistant is working, from first sign to resolved. It keeps one line of investigation per case."));
         if cases.is_empty() {
             return col
@@ -200,8 +373,7 @@ impl AssistantPage {
                     .child(mono(10.).flex_none().text_color(t::fg3()).child(format!("{} · {} change{} · {when} ago", c.scope, c.changes, if c.changes == 1 { "" } else { "s" })))
                     .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3()))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.remote.open_case = if this.remote.open_case.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
-                        cx.notify();
+                        this.toggle_case(&id, cx);
                     })),
             );
             if let Some(ask) = c.ask.as_ref().filter(|_| c.status == "waiting") {
@@ -221,9 +393,12 @@ impl AssistantPage {
                     card = card.child(mono(10.).text_color(t::fg3()).child(fp.clone()));
                 }
             }
+            if c.status != "resolved" {
+                card = card.child(self.case_actions(d, &c, open, cx));
+            }
             col = col.child(card);
         }
-        col.child(info_line("Answer a question, or steer a case, by replying to the assistant on your chat channel.")).into_any_element()
+        col.child(info_line("Investigate opens the case in Rigel's chat. The other buttons go to the assistant in the cluster, the same as replying to it on your chat channel.")).into_any_element()
     }
 
     // ── memory ──────────────────────────────────────────────────────────
@@ -298,6 +473,18 @@ mod tests {
         assert_eq!(files, vec![("cluster.md".to_string(), 12, "2026-01-01T00:00:00.000Z".to_string())]);
         assert!(parse_memory("nope").is_empty());
         assert_eq!(proxy_path("ops", "/v1/memory"), "/api/v1/namespaces/ops/services/rigel-assistant:8080/proxy/v1/memory");
+    }
+
+    #[test]
+    fn steer_replies_and_the_investigate_prompt() {
+        assert_eq!(steer_problem(r#"{"result":"ok"}"#), None);
+        assert!(steer_problem(r#"{"result":"gone"}"#).unwrap().contains("closed"));
+        assert!(steer_problem(r#"{"result":"paused"}"#).unwrap().contains("paused"));
+        assert!(steer_problem("nope").is_some());
+        let c = m::Case { title: "api is down".into(), scope: "ns:web".into(), status: "waiting".into(), ask: Some("Roll back?".into()), fingerprints: vec!["unhealthyPod|web|api|CrashLoopBackOff".into()], ..Default::default() };
+        let p = investigate_prompt(&c);
+        assert!(p.contains("api is down") && p.contains("Roll back?") && p.contains("unhealthyPod|web|api"));
+        assert!(!p.contains("What it reported"));
     }
 
     #[test]

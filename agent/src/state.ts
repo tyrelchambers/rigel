@@ -203,6 +203,9 @@ export interface AssistantState {
    *  line behind the normalized signature), for display. Kept in lockstep with
    *  `autoSilenced` (same cap/prune). Absent until the first log-error silence. */
   autoSilencedReasons?: Record<string, string>;
+  /** When each auto-silenced fingerprint was last detected, so one that has
+   *  cleared can be dropped (see pruneAutoSilenced). */
+  autoSilencedSeen?: Record<string, string>;
   /** Fix PRs the agent opened (or tried to), recorded by the reconcile once each
    *  one-shot fix-runner Job finishes. Capped, newest-first. Absent until the
    *  first fix is reconciled. */
@@ -355,6 +358,38 @@ export function autoSilence(
     if (r) autoSilencedReasons[fp] = r;
   }
   return { ...state, autoSilenced, autoSilencedReasons };
+}
+
+/** How long an auto-silenced issue may go undetected before it is forgotten.
+ *  Long enough that something harmless that happens nightly stays silenced. */
+export const AUTO_SILENCE_KEEP_MS = 48 * 3_600_000;
+
+/** Drop auto-silenced issues that are over: the object is gone, or the issue
+ *  has not been detected for AUTO_SILENCE_KEEP_MS. `present` is every
+ *  fingerprint detected this tick, silenced ones included. */
+export function pruneAutoSilenced(
+  state: AssistantState,
+  present: ReadonlySet<string>,
+  isGone: (kind: string, namespace: string, name: string) => boolean,
+  now: number,
+): AssistantState {
+  const all = state.autoSilenced ?? [];
+  if (all.length === 0) return state;
+  const autoSilenced: string[] = [];
+  const autoSilencedSeen: Record<string, string> = {};
+  const autoSilencedReasons: Record<string, string> = {};
+  for (const fp of all) {
+    const [kind = "", namespace = "", name = ""] = fp.split("|");
+    const live = present.has(fp);
+    if (!live && isGone(kind, namespace, name)) continue;
+    const seen = live ? now : Date.parse(state.autoSilencedSeen?.[fp] ?? "") || now;
+    if (now - seen > AUTO_SILENCE_KEEP_MS) continue;
+    autoSilenced.push(fp);
+    autoSilencedSeen[fp] = new Date(seen).toISOString();
+    const reason = state.autoSilencedReasons?.[fp];
+    if (reason) autoSilencedReasons[fp] = reason;
+  }
+  return { ...state, autoSilenced, autoSilencedSeen, autoSilencedReasons };
 }
 
 /** Cap on the recorded fix-PR history, so it can't grow without bound. */

@@ -755,6 +755,8 @@ pub struct Queued {
     pub fingerprint: Option<String>,
     pub action: Option<Value>,
     pub pending: bool,
+    /// The case that asked for it.
+    pub case_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -765,6 +767,8 @@ pub struct ClusterState {
     pub report: String,
     pub auto_silenced: Vec<String>,
     pub auto_silenced_reasons: HashMap<String, String>,
+    /// When each was last detected (absent from older assistants).
+    pub auto_silenced_seen: HashMap<String, String>,
     /// Fix PRs the agent opened (only the count is shown here).
     pub pull_requests: usize,
     /// Per-rule last-fired timestamps (`alertState.lastFiredAt`).
@@ -844,11 +848,13 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
                 fingerprint: opt_str(q, "fingerprint"),
                 action: q.get("action").filter(|a| a.is_object()).cloned(),
                 pending: q["pending"].as_bool() == Some(true),
+                case_id: opt_str(q, "caseId"),
             })
             .collect(),
         report: v["report"].as_str().unwrap_or("").to_string(),
         auto_silenced: arr("autoSilenced").iter().filter_map(|x| x.as_str().map(String::from)).collect(),
         auto_silenced_reasons: str_map(&v["autoSilencedReasons"]),
+        auto_silenced_seen: str_map(&v["autoSilencedSeen"]),
         pull_requests: arr("pullRequests").len(),
         alert_last_fired_at: str_map(&v["alertState"]["lastFiredAt"]),
         digest_state: v["digestState"].is_object().then(|| {
@@ -882,6 +888,20 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
             cases
         },
     })
+}
+
+impl ClusterState {
+    /// Drops reviewed issues that are over: no longer detected as of the
+    /// assistant's last check, or naming an object that's gone.
+    pub fn drop_cleared(&mut self, gone: impl Fn(&Fingerprint) -> bool) {
+        let time = |s: &str| chrono::DateTime::parse_from_rfc3339(s).ok();
+        let checked = self.updated_at.as_deref().and_then(time);
+        let seen = &self.auto_silenced_seen;
+        self.auto_silenced.retain(|fp| {
+            let quiet = matches!((checked, seen.get(fp).and_then(|s| time(s))), (Some(c), Some(s)) if (c - s).num_minutes() >= 15);
+            !quiet && !parse_fingerprint(fp).is_some_and(|p| gone(&p))
+        });
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1233,6 +1253,14 @@ mod tests {
         let s = decode_state(Some(r#"{"cases":[{"id":"a","title":"Old","scope":"cluster","status":"resolved","updatedAt":"2026-01-03","changes":1,"fingerprints":[]},{"id":"b","title":"Api down","scope":"ns:web","status":"waiting","updatedAt":"2026-01-02","ask":"Roll back?","changes":0,"fingerprints":["x"]}]}"#)).unwrap();
         assert_eq!(s.cases.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
         assert_eq!(s.cases[0].ask.as_deref(), Some("Roll back?"));
+    }
+
+    #[test]
+    fn cleared_issues_leave_the_report() {
+        let raw = r#"{"updatedAt":"2026-01-02T00:00:00Z","autoSilenced":["unhealthyPod|web|gone|X","unhealthyPod|web|quiet|X","unhealthyPod|web|live|X","unhealthyPod|web|unknown|X"],"autoSilencedSeen":{"unhealthyPod|web|quiet|X":"2026-01-01T20:00:00Z","unhealthyPod|web|live|X":"2026-01-02T00:00:00Z"}}"#;
+        let mut s = decode_state(Some(raw)).unwrap();
+        s.drop_cleared(|f| f.name == "gone");
+        assert_eq!(s.auto_silenced, ["unhealthyPod|web|live|X", "unhealthyPod|web|unknown|X"]);
     }
 
     #[test]

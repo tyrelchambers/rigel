@@ -150,7 +150,7 @@ impl Derived {
     fn audit(&self) -> &[m::AuditEntry] {
         self.state.as_ref().map_or(&[], |s| &s.audit)
     }
-    fn queue(&self) -> &[m::Queued] {
+    pub fn queue(&self) -> &[m::Queued] {
         self.state.as_ref().map_or(&[], |s| &s.queue)
     }
 }
@@ -175,7 +175,17 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect())
         .unwrap_or_default();
     let state_raw = cm("assistant-state").and_then(|c| c["data"]["state.json"].as_str()).map(String::from);
-    let state = m::decode_state(state_raw.as_deref());
+    let state = m::decode_state(state_raw.as_deref()).map(|mut s| {
+        s.drop_cleared(|f| {
+            let key = (f.namespace.clone(), f.name.clone());
+            match f.kind.as_str() {
+                "unhealthyPod" | "stuckPod" | "loggedError" => !store.pods.is_empty() && !store.pods.contains_key(&key),
+                "degradedDeployment" => !store.deployments.is_empty() && !store.deployments.contains_key(&key),
+                _ => false,
+            }
+        });
+        s
+    });
     let agent_pod = store
         .pods
         .values()
@@ -342,7 +352,7 @@ impl AssistantPage {
         cred_blob.update(cx, |i, _| i.set_multiline(5, 10));
         let limit_inputs = m::LIMIT_FIELDS.iter().map(|_| input(cx, "", "")).collect();
         let tabs = crate::assistant_tabs::TabsState::new(cx, &mut subs);
-        let remote = crate::assistant_remote::RemoteState::new();
+        let remote = crate::assistant_remote::RemoteState::new(cx, &mut subs);
         AssistantPage {
             tab: Tab::Overview,
             error: None,
@@ -701,7 +711,7 @@ impl AssistantPage {
         let ns = d.ns();
         let mut col = div().flex().flex_col().gap(px(20.));
         let st = d.state.as_ref();
-        if let Some(s) = st.filter(|s| !s.report.is_empty()) {
+        if let Some(s) = st.filter(|s| !s.auto_silenced.is_empty() || !report_text(&s.report).is_empty()) {
             col = col.child(self.render_report(s, &ns, cx));
         }
         if d.needs_upgrade {
@@ -792,7 +802,7 @@ impl AssistantPage {
                 Some((p, detail))
             })
             .collect();
-        let other: String = report.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("Auto-silenced ")).collect::<Vec<_>>().join("\n");
+        let other = report_text(&report);
         let copied = self.copied;
         let copy_text = report.clone();
         let clear_ns = ns.to_string();
@@ -820,7 +830,7 @@ impl AssistantPage {
                     this.emit_confirm(a, cx);
                 }
             })));
-        let mut card = div().flex().flex_col().gap(px(16.)).child(section_header("shield-check", "Last report".into(), None, "Issues Rigel reviewed and cleared on its own.".into(), Some(actions.into_any_element())));
+        let mut card = div().flex().flex_col().gap(px(16.)).child(section_header("shield-check", "Last report".into(), None, "Things happening now that the assistant looked into and judged harmless. Each leaves this list when it stops.".into(), Some(actions.into_any_element())));
         if !items.is_empty() {
             card = card.child(
                 div()
@@ -837,7 +847,7 @@ impl AssistantPage {
         let shown = if self.report_all { items.len() } else { items.len().min(4) };
         let mut list = div().flex().flex_col().gap(px(8.));
         for (i, (fp, detail)) in items.iter().take(shown).enumerate() {
-            let (chip, panel_name, panel) = report_target(&fp.kind);
+            let (chip, panel_name, panel, row_kind) = report_target(&fp.kind);
             let open = self.report_open == Some(i);
             let mut row = div()
                 .flex()
@@ -870,7 +880,6 @@ impl AssistantPage {
             if open {
                 let label = format!("{} · {}", if fp.kind == "loggedError" { "LOG".to_string() } else { chip.to_uppercase() }, fp.name);
                 let (tns, tname) = (fp.namespace.clone(), fp.name.clone());
-                let kind = if panel == Panel::Deployments { "deployments" } else { "pods" };
                 row = row.child(
                     div()
                         .flex()
@@ -880,7 +889,7 @@ impl AssistantPage {
                         .when(!detail.is_empty(), |d| d.child(log_block(label, detail)))
                         .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(4.)).rounded(px(4.8)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).child(icon("box", 12., t::fg3())).child(mono(11.).text_color(t::fg2()).child(format!("{} / {}", fp.namespace, fp.name)))))
                         .child(div().flex().child(ui::button(eid(format!("as-rep-open-{i}")), None, format!("Open in {panel_name}")).child(icon("arrow-right", 14., t::fg())).on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(AssistantEvent::OpenIn(panel, Some(tns.clone()), Some((kind, (tns.clone(), tname.clone())))));
+                            cx.emit(AssistantEvent::OpenIn(panel, Some(tns.clone()).filter(|n| !n.is_empty()), row_kind.map(|k| (k, (tns.clone(), tname.clone())))));
                         })))),
                 );
             }
@@ -1184,17 +1193,7 @@ impl AssistantPage {
                     let label = raw["label"].as_str().unwrap_or("Run").to_string();
                     let ns = ns.clone();
                     c = c.child(div().flex().child(primary_button(eid(format!("as-q-{i}")), &label, true).on_click(cx.listener(move |this, _, _, cx| {
-                        if raw["kind"] == "openFixPR" {
-                            this.approve_fix(&ns, &q, &raw, cx);
-                        } else {
-                            match serde_json::from_value::<Action>(raw.clone()) {
-                                Ok(a) => this.emit_confirm(a, cx),
-                                Err(e) => {
-                                    this.error = Some(format!("Rigel couldn't read this action: {e}"));
-                                    cx.notify();
-                                }
-                            }
-                        }
+                        this.run_queued(&ns, &q, &raw, cx);
                     }))));
                 }
                 sec = sec.child(c);
@@ -1202,6 +1201,21 @@ impl AssistantPage {
             col = col.child(sec);
         }
         col.into_any_element()
+    }
+
+    /// Runs what the assistant left for approval: a pull request goes through
+    /// it, anything else through the confirm sheet.
+    pub fn run_queued(&mut self, ns: &str, q: &m::Queued, raw: &Value, cx: &mut Context<Self>) {
+        if raw["kind"] == "openFixPR" {
+            return self.approve_fix(ns, q, raw, cx);
+        }
+        match serde_json::from_value::<Action>(raw.clone()) {
+            Ok(a) => self.emit_confirm(a, cx),
+            Err(e) => {
+                self.error = Some(format!("Rigel couldn't read this action: {e}"));
+                cx.notify();
+            }
+        }
     }
 
     /// `approveQueuedFix`: append a one-shot approval to `approvedFixes`.
@@ -1562,10 +1576,23 @@ fn log_block(label: String, detail: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn report_target(kind: &str) -> (&'static str, &'static str, Panel) {
+/// The report without the assistant's one-line count of silenced issues (they are listed).
+fn report_text(report: &str) -> String {
+    report.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("Auto-silenced ")).collect::<Vec<_>>().join("\n")
+}
+
+/// (chip, page name, page, the row kind to select there).
+fn report_target(kind: &str) -> (&'static str, &'static str, Panel, Option<&'static str>) {
     match kind {
-        "degradedDeployment" => ("Deployment", "Deployments", Panel::Deployments),
-        _ => ("Pod", "Pods", Panel::Pods),
+        "degradedDeployment" => ("Deployment", "Deployments", Panel::Deployments, Some("deployments")),
+        "nodeNotReady" | "nodePressure" | "cordonedNode" => ("Node", "Nodes", Panel::Nodes, None),
+        "certificateNotReady" => ("Certificate", "Certificates", Panel::Certificates, None),
+        "degradedWorkload" => ("Workload", "Workloads", Panel::Workloads, None),
+        "failedJob" => ("Job", "Workloads", Panel::Workloads, None),
+        "databaseNotReady" => ("Database", "Databases", Panel::Databases, None),
+        "helmRelease" => ("Helm release", "Helm", Panel::Helm, None),
+        "alert" => ("Alert", "Issues", Panel::Issues, None),
+        _ => ("Pod", "Pods", Panel::Pods, Some("pods")),
     }
 }
 

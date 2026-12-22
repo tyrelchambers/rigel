@@ -20,8 +20,7 @@ import {
   type AssistantState,
   type AuditEntry,
   type PullRequestRecord,
-  type QueuedSuggestion,
-} from "./state.js";
+  type QueuedSuggestion, pruneAutoSilenced, AUTO_SILENCE_KEEP_MS } from "./state.js";
 
 vi.mock("./kubectl.js", () => ({ kubectl: vi.fn(), kubectlApply: vi.fn() }));
 
@@ -413,5 +412,25 @@ describe("writeState", () => {
   it("THROWS when the apply is rejected, so a failed write is never silent", async () => {
     vi.mocked(kubectl).mockResolvedValue(res({ code: 1, stderr: "metadata.annotations: Too long: may not be more than 262144 bytes" }));
     await expect(writeState("assistant-state", "ns", emptyState())).rejects.toThrow(/Too long/);
+  });
+});
+
+describe("pruneAutoSilenced", () => {
+  const T = Date.parse("2026-01-10T00:00:00Z");
+  const fps = ["unhealthyPod|web|api-1|OOMKilled", "loggedError|web|api-2|boom", "certificateNotReady|web|tls|NotIssued"];
+  const base = { ...emptyState(), autoSilenced: fps, autoSilencedReasons: { [fps[1]!]: "boom at 12" } };
+
+  test("drops what is gone, keeps what is live, and forgets what has not been seen for two days", () => {
+    const gone = (_k: string, _n: string, name: string) => name === "api-1";
+    const first = pruneAutoSilenced(base, new Set([fps[1]!]), gone, T);
+    expect(first.autoSilenced).toEqual([fps[1], fps[2]]);
+    expect(first.autoSilencedReasons).toEqual({ [fps[1]!]: "boom at 12" });
+    const later = pruneAutoSilenced(first, new Set([fps[1]!]), gone, T + AUTO_SILENCE_KEEP_MS + 1);
+    expect(later.autoSilenced).toEqual([fps[1]]);
+    expect(Object.keys(later.autoSilencedSeen!)).toEqual([fps[1]]);
+  });
+
+  test("an unchecked object is never taken as gone", () => {
+    expect(pruneAutoSilenced(base, new Set(), () => false, T).autoSilenced).toEqual(fps);
   });
 });
