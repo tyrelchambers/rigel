@@ -44,7 +44,6 @@ import star from "../../assets/star.webp";
   addEventListener("load", async () => {
     await new Promise((r) => setTimeout(r, 1200));
     for (const img of document.querySelectorAll<HTMLImageElement>("[data-lit] img")) {
-      if (img.closest("[hidden]")) continue;
       img.loading = "eager";
       await img.decode().catch(() => {});
     }

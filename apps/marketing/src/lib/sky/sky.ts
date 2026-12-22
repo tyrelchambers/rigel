@@ -289,6 +289,9 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
   still.addEventListener("change", wake);
   new ResizeObserver(measure).observe(document.body);
   new ResizeObserver(measure).observe(canvas);
+  // Switching tabs swaps one screenshot for another without resizing the page.
+  const swaps = new ResizeObserver(measure);
+  shots.forEach((s) => swaps.observe(s));
   measure();
 
   if (import.meta.env.DEV) {
