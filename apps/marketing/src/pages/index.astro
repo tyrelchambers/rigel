@@ -1,170 +1,803 @@
 ---
-import { Icon } from "astro-icon/components";
+import catalog from "../../../../packages/catalog/catalog.json";
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
-import Hero from "../components/Hero.astro";
-import CrewManifest from "../components/CrewManifest.astro";
-import FeaturePillar from "../components/FeaturePillar.astro";
-import ShowcasePillar from "../components/ShowcasePillar.astro";
-import CapabilitySection from "../components/CapabilitySection.astro";
-import FinalCta from "../components/FinalCta.astro";
 import Footer from "../components/Footer.astro";
-import ChatWindow from "../components/mocks/ChatWindow.astro";
-import WatchPanel from "../components/mocks/WatchPanel.astro";
-import LookoutMock from "../components/mocks/LookoutMock.astro";
-import HarborMock from "../components/mocks/HarborMock.astro";
+import DownloadCta from "../components/DownloadCta.astro";
+import Sky from "../components/home/Sky.astro";
+import Shot from "../components/home/Shot.astro";
+import Tabs from "../components/home/Tabs.astro";
+import Watches from "../components/home/Watches.astro";
+import Asks from "../components/home/Asks.astro";
+import FixSteps from "../components/home/FixSteps.astro";
+import InstallCards from "../components/home/InstallCards.astro";
+import { Icon } from "astro-icon/components";
+import { COMPARE, FAQ, NIGHT, RENT, TOOLS, WHY } from "../lib/homeCopy";
+import { WORKLOAD_TABS } from "../lib/workloadTabs";
+import "../styles/page.css";
 
-const navigatorPoints = [
-    {
-        icon: "lucide:search",
-        text: "Automatic investigation across logs, events & dependencies",
-    },
-    {
-        icon: "lucide:mouse-pointer-click",
-        text: "Custom action buttons to increase your efficiency",
-    },
-];
-
-const nightWatchPoints = [
-    {
-        icon: "lucide:shield-check",
-        text: "Your supervisor and worker team up to keep your apps running",
-    },
-    {
-        icon: "lucide:moon",
-        text: "Non-critical issus are handled by the assistant. Critical issues are escalated to you.",
-    },
-];
-
-const lookoutNegatives = ["no config", "no Prometheus", "no YAML"];
-
-const harborFeatures = [
-    "Quick deploy from a 58-app catalog",
-    "No manifests to hand-write",
-    "Runs on your hardware, so your data stays yours",
-];
-
-const consoleItems = [
-    {
-        icon: "lucide:git-branch",
-        title: "Every cluster, one window",
-        desc: "Switch between all your clusters from a rail down the side. Connect EKS, GKE, AKS, or DigitalOcean, import a kubeconfig, or spin up a local one.",
-    },
-    {
-        icon: "lucide:layout-grid",
-        title: "25+ live panels",
-        desc: "Deployments, pods, services, ingresses, config, storage, nodes, events, and more, streaming live. No refresh button.",
-    },
-    {
-        icon: "lucide:ship",
-        title: "Deploy how you like",
-        desc: "Helm charts, one-click add-ons, GitOps from a repo, raw YAML, or an old Compose file. Every apply is one click from undo.",
-    },
-    {
-        icon: "lucide:key-round",
-        title: "RBAC & audits",
-        desc: "Trace who can do what, catch grants that are too broad, and run reliability, security, and performance sweeps that hand back fixes.",
-    },
-    {
-        icon: "lucide:mouse-pointer-click",
-        title: "The everyday operations",
-        desc: "Port-forward, tail logs, scale, restart, edit env and images, cordon a node. The buttons you'd otherwise type out as kubectl.",
-    },
-    {
-        icon: "lucide:shield-check",
-        title: "Guarded by default",
-        desc: "Every change shows you the exact command and waits for your click. Nothing touches the cluster on its own.",
-    },
-];
+import overview from "../assets/shots/overview.webp";
+import cases from "../assets/shots/cases.webp";
+import autofix from "../assets/shots/autofix.webp";
+import chat from "../assets/shots/chat.webp";
+import confirm from "../assets/shots/confirm.webp";
+import timeline from "../assets/shots/timeline.webp";
+import checks from "../assets/shots/checks.webp";
+import apps from "../assets/shots/apps.webp";
+import helm from "../assets/shots/helm.webp";
 ---
 
 <Base>
-    <Nav />
-    <main id="main">
-        <Hero />
-        <CrewManifest />
+  <Sky />
+  <Nav clear />
+  <main id="main" class="home page">
+    <section id="top" class="hero" data-sky-hero>
+      <div class="wrap hero-copy">
+        <h1>Self-host your stack on Kubernetes</h1>
+        <p class="lede">
+          Rigel is a desktop app for managing Kubernetes clusters, with an AI
+          assistant that finds and fixes problems. It's built for solo developers
+          and small teams.
+        </p>
+        <DownloadCta align="start" showMeta={false} showChips={false} secondaryHref="#assistant" secondaryLabel="See what it does" />
+        <p class="small">Free while in beta. macOS, Windows and Linux.</p>
+      </div>
+      <div class="wrap hero-shot">
+        <Shot src={overview} alt="Rigel's Overview page: cluster health, nodes and what needs attention" lean="back" eager />
+      </div>
+    </section>
 
-        <FeaturePillar
-            id="features"
-            variant="primary"
-            eyebrow="AI CHAT"
-            heading="Your next Kubernetes assistant."
-            copy="Connect an AI agent to track cluster health, diagnose issues, set up your self-hosted apps, and ensure smooth operation of your Kubernetes cluster."
-            points={navigatorPoints}
-        >
-            <ChatWindow />
-        </FeaturePillar>
+    <section class="part wrap">
+      <div class="head">
+        <h2>Replace your SaaS subscriptions with apps you host</h2>
+      </div>
+      <div class="trio why">
+        {WHY.map((w) => (
+          <div class="card">
+            <Icon name={w.icon} class="glyph" aria-hidden="true" />
+            <h3>{w.title}</h3>
+            <p>{w.text}</p>
+          </div>
+        ))}
+      </div>
+      <div class="lit" data-shot>
+        <div class="panel rent" data-lit>
+          <div class="rent-intro">
+            <h3>{catalog.length} apps in the catalog</h3>
+            <p>
+              Here are some common subscriptions and the catalog app that covers
+              each one. You pay for the servers they run on.
+            </p>
+            <a href="/catalog">Browse the catalog</a>
+          </div>
+          <dl>
+            {RENT.map(([need, app]) => (
+              <div>
+                <dt>{need}</dt>
+                <dd>{app}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </div>
+    </section>
 
-        <FeaturePillar
-            variant="sunken"
-            reverse
-            eyebrow="AUTONOMOUS AGENT"
-            heading="It watches while you're away."
-            copy="An in-cluster agent runs around the clock, catching drift and remediating within the guardrails you set. It helps address issues during the night to keep your apps running."
-            points={nightWatchPoints}
-        >
-            <WatchPanel />
-        </FeaturePillar>
+    <section id="assistant" class="part wrap">
+      <div class="head">
+        <h2>An assistant that runs in your cluster</h2>
+        <p>
+          It checks the cluster around the clock. When something fails, it opens
+          a case, looks for the cause and applies a fix. If it isn't sure, it
+          asks you first.
+        </p>
+      </div>
+      <Shot src={cases} alt="The Assistant page: two cases waiting for an answer and two being worked on" lean="right" />
+      <div class="after"><Watches /></div>
+      <div class="duo">
+        <div class="card">
+          <h3>What needs your approval</h3>
+          <p>
+            The assistant never deletes these without asking. The rule is built
+            in and can't be turned off.
+          </p>
+          <ul class="locks">
+            {["Volumes", "Databases", "Namespaces", "Nodes"].map((l) => (
+              <li><Icon name="lucide:lock" aria-hidden="true" />{l}</li>
+            ))}
+          </ul>
+          <p>
+            It saves the current manifest before every other change, so you can
+            put things back.
+          </p>
+        </div>
+        <div class="card">
+          <h3>Message it on Matrix or Signal</h3>
+          <p>Ask a question, approve a fix, or tell it to leave something alone.</p>
+          <div class="talk">
+            <p>The old Postgres volume in staging isn't used by anything. Delete it?</p>
+            <p class="me">What's on it?</p>
+            <p>A copy of the staging database from before you moved it. The last write was 41 days ago.</p>
+            <p class="me">OK, delete it</p>
+          </div>
+        </div>
+      </div>
+    </section>
 
-        <ShowcasePillar
-            id="lookout"
-            variant="primary"
-            eyebrow="SMART ALERTS"
-            heading="Tell it what to worry about."
-            copy={"Describe what matters: “text me if the postgres database goes down.” Rigel keeps watch and pings you the moment it happens."}
-        >
-            <div slot="extras" class="flex flex-wrap gap-2.5">
-                {
-                    lookoutNegatives.map((c) => (
-                        <span class="flex items-center gap-1.5 rounded-full border border-line-strong bg-surface-elevated px-3 py-1.5 font-mono text-[11.5px] text-fg-secondary">
-                            <Icon
-                                name="lucide:ban"
-                                class="size-3 text-fg-tertiary"
-                            />
-                            {c}
-                        </span>
-                    ))
-                }
-            </div>
-            <LookoutMock />
-        </ShowcasePillar>
+    <section class="part wrap">
+      <div class="lit" data-shot>
+        <div class="panel night" data-lit>
+          <div>
+            <h2>Example: a worker runs out of memory</h2>
+            <p>
+              A job queue worker starts crashing in production overnight. This is
+              what the assistant does about it, step by step.
+            </p>
+          </div>
+          <ol>
+            {NIGHT.map(({ time, what, more, code }) => (
+              <li>
+                <time>{time}</time>
+                <div>
+                  <h3>{what}</h3>
+                  <p>{more}</p>
+                  {code && <pre class="well"><code>{code}</code></pre>}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+    </section>
 
-        <ShowcasePillar
-            id="harbor"
-            variant="sunken"
-            reverse
-            eyebrowIcon="lucide:anchor"
-            eyebrow="APP CATALOG"
-            heading="Your own private cloud."
-            copy={"The catalog turns “I want to self-host X” into a running app in one click, with sensible defaults and no manifests to hand-write. Host on your hardware."}
-        >
-            <div slot="extras" class="flex flex-col gap-3.5">
-                {
-                    harborFeatures.map((t) => (
-                        <div class="flex items-center gap-2.5">
-                            <span class="grid size-5 shrink-0 place-items-center rounded bg-running/15 text-running">
-                                <Icon name="lucide:check" class="size-3" />
-                            </span>
-                            <span class="text-[14.5px] text-fg-secondary">
-                                {t}
-                            </span>
-                        </div>
-                    ))
-                }
-            </div>
-            <HarborMock />
-        </ShowcasePillar>
+    <section class="part wrap pair">
+      <div class="copy">
+        <h2>Ask questions about your cluster</h2>
+        <p>
+          Type a question and Rigel reads the logs, events and rollout history to
+          answer it. If there's a fix, you get a button that shows the exact
+          command. It runs after you confirm.
+        </p>
+        <Asks />
+      </div>
+      <div class="stack">
+        <Shot src={chat} alt="A chat explaining why api-gateway is crash-looping, with two buttons that fix it" lean="right" />
+        <div class="over">
+          <Shot src={confirm} alt="The confirmation for a rollback, showing the kubectl command it will run" />
+        </div>
+      </div>
+    </section>
 
-        <CapabilitySection
-            id="console"
-            variant="primary"
-            eyebrow="THE FULL CONSOLE"
-            heading="Not just a chat box."
-            copy="The AI is the headline, but underneath it Rigel is a complete Kubernetes console: every cluster, every resource, and the everyday work, all in one window."
-            items={consoleItems}
-        />
+    <section class="part wrap">
+      <div class="head">
+        <h2>Get pull requests for bugs in your code</h2>
+        <p>
+          Tell Rigel which GitHub repository each app is built from. When an app
+          keeps throwing the same error, the assistant looks for the bug in the
+          source and opens a pull request. If it isn't confident in a fix, it
+          sends you what it found.
+        </p>
+      </div>
+      <div class="fix">
+        <Shot src={autofix} alt="Auto-fix settings listing apps and the repository each one is built from" lean="back" />
+        <FixSteps />
+      </div>
+    </section>
 
-        <FinalCta />
-    </main>
-    <Footer />
+    <section class="part wrap">
+      <div class="head">
+        <h2>Install apps and Helm charts from a form</h2>
+        <p>
+          Pick an app, answer a few questions, and Rigel writes the manifests. For
+          anything outside the catalog, add a Helm repository and fill in the
+          chart's values the same way.
+        </p>
+      </div>
+      <div class="cascade">
+        <Shot src={apps} alt="The app catalog" lean="left" />
+        <Shot src={helm} alt="Installing a Helm chart with a guided form" lean="right" />
+      </div>
+      <InstallCards />
+    </section>
+
+    <section class="part wrap">
+      <div class="head">
+        <h2>See what changed and when</h2>
+        <p>
+          The timeline shows deployments, pod restarts, config changes and
+          warnings on one time axis. When something breaks, look at what happened
+          just before it.
+        </p>
+      </div>
+      <Shot src={timeline} alt="The Timeline page: deployments, pods and config changes on a shared time axis" lean="back" />
+    </section>
+
+    <section class="part wrap">
+      <div class="head">
+        <h2>Tools for running a cluster</h2>
+      </div>
+      <div class="bento">
+        <div class="panel big">
+          <div>
+            <h3>Check an upgrade before you run it</h3>
+            <p>
+              Kubernetes releases remove old APIs. Choose the version you're moving
+              to and Rigel lists the workloads that still use one, with the change
+              each needs.
+            </p>
+          </div>
+          <Shot src={checks} alt="The Checks tab listing what an upgrade to the next Kubernetes version would break" />
+        </div>
+        {TOOLS.map((t) => (
+          <div class="card">
+            <Icon name={t.icon} class="glyph" aria-hidden="true" />
+            <h3>{t.title}</h3>
+            <p>{t.text}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+
+    <section class="part wrap">
+      <h2 class="solo">Pods, logs, files and nodes</h2>
+      <Tabs label="More of the app" tabs={WORKLOAD_TABS} />
+    </section>
+
+    <section class="part wrap">
+      <div class="lit" data-shot>
+        <figure class="panel note" data-lit>
+          <blockquote>
+            <p>
+              Running my own cluster saves me a bunch of money every month, and
+              it's been pretty stable. I couldn't have done it without AI, so I
+              built it into Rigel.
+            </p>
+          </blockquote>
+          <figcaption>The developer behind Rigel</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="part wrap">
+      <div class="head">
+        <h2>How it compares</h2>
+      </div>
+      <div class="panel table">
+        <table>
+          <thead>
+            <tr><td></td><th scope="col">kubectl and YAML</th><th scope="col">Hosted SaaS</th><th scope="col">Rigel</th></tr>
+          </thead>
+          <tbody>
+            {COMPARE.map((c) => (
+              <tr>
+                <th scope="row">{c.row}</th>
+                <td data-col="kubectl and YAML">{c.hand}</td>
+                <td data-col="Hosted SaaS">{c.rented}</td>
+                <td data-col="Rigel">{c.rigel}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="part wrap">
+      <div class="head">
+        <h2>Frequently asked questions</h2>
+      </div>
+      <div class="panel faq">
+        {FAQ.map(([q, a], i) => (
+          <details open={i === 0}>
+            <summary>{q}</summary>
+            <p>{a}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+
+    <section id="cta" class="home-end" data-sky-end>
+      <div class="wrap">
+        <div class="try-box" data-shot>
+          <div class="panel try" data-lit>
+            <h2>Try Rigel on your own cluster</h2>
+            <p class="lede">
+              Connect with the kubeconfig you already have, or let Rigel create a
+              local cluster to test on. It's free while in beta and there's no
+              account to create.
+            </p>
+            <DownloadCta align="start" showMeta={false} showChips={false} secondaryHref="/docs" secondaryLabel="Read the docs" />
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <Footer />
 </Base>
+
+<style>
+  .home {
+    position: relative;
+    z-index: 1;
+    overflow-x: clip;
+  }
+  .wrap {
+    width: min(100% - 48px, 1240px);
+    margin-inline: auto;
+  }
+  /* Screenshots and the copy about them share a narrower column. */
+  .hero-shot,
+  .part .wrap,
+  .part.wrap {
+    width: min(100% - 48px, 1080px);
+  }
+  h1 {
+    font-size: clamp(2.7rem, 5.5vw, 5.3rem);
+  }
+  h2 {
+    font-size: clamp(2rem, 3.7vw, 3.4rem);
+  }
+  .lede {
+    font-size: clamp(18px, 1.45vw, 21px);
+  }
+  .small {
+    font-size: 14px;
+  }
+
+  .hero-copy {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 28px;
+    min-height: max(600px, 88svh);
+    padding-top: 72px;
+  }
+  .hero-copy > :global(*) {
+    max-width: 500px;
+  }
+  .hero-copy h1 {
+    max-width: 11ch;
+  }
+  .hero-copy .small {
+    margin-top: -8px;
+  }
+
+  .part {
+    padding-top: clamp(110px, 14vw, 200px);
+  }
+  .head {
+    display: grid;
+    gap: 22px;
+    margin-bottom: clamp(40px, 5vw, 72px);
+  }
+  .head h2 {
+    max-width: 19ch;
+  }
+  .head p {
+    max-width: 34em;
+  }
+
+  .pair {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(40px, 6vw, 96px);
+    align-items: center;
+  }
+  .copy {
+    display: grid;
+    gap: 22px;
+  }
+  .copy h2 {
+    font-size: clamp(2rem, 3.1vw, 2.9rem);
+  }
+
+  .stack {
+    position: relative;
+    width: min(100%, 400px);
+    margin-inline: auto 0;
+  }
+  .over {
+    position: absolute;
+    left: -34%;
+    bottom: 7%;
+    width: 92%;
+  }
+
+  .cascade {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+  .cascade > :global(:first-child) {
+    grid-area: 1 / 1 / 2 / 10;
+  }
+  .cascade > :global(:last-child) {
+    grid-area: 1 / 4 / 2 / 13;
+    margin-top: 24%;
+  }
+
+  .rent {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+    gap: 40px clamp(32px, 5vw, 72px);
+  }
+  .rent-intro h3 {
+    font-family: var(--font-display);
+    font-stretch: 118%;
+    font-size: clamp(1.5rem, 2.2vw, 2rem);
+    font-weight: 560;
+    letter-spacing: -0.02em;
+    line-height: 1.12;
+  }
+  .rent-intro p {
+    margin: 18px 0 22px;
+    font-size: 17px;
+  }
+  .rent-intro a {
+    font-weight: 600;
+    color: var(--color-accent);
+    text-underline-offset: 4px;
+  }
+  .rent dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 40px;
+    margin: 0;
+  }
+  .rent dl div {
+    padding-block: 11px;
+    border-top: 1px solid rgb(202 216 255 / 0.12);
+  }
+  .rent dt {
+    font-size: 14.5px;
+    color: #9aa0b4;
+  }
+  .rent dd {
+    margin: 1px 0 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--color-fg);
+  }
+
+  .trio,
+  .duo {
+    display: grid;
+    gap: 16px;
+  }
+  .trio,
+  .bento {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .duo {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 16px;
+  }
+  .after {
+    margin-top: 56px;
+  }
+  .why {
+    margin-bottom: 16px;
+  }
+  .card > h3:not(:first-child) {
+    margin-top: 20px;
+  }
+  .why .card {
+    border-color: rgb(202 216 255 / 0.2);
+    background:
+      radial-gradient(circle 300px at 0 0, rgb(142 166 255 / 0.13), transparent),
+      #131418;
+  }
+
+  .locks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 20px 0;
+    padding: 0;
+    list-style: none;
+  }
+  .locks li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 1px solid var(--color-line-subtle);
+    border-radius: 9px;
+    padding: 12px;
+    background: #0a0b0f;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-fg);
+  }
+  .locks :global(svg) {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: #f59e0b;
+  }
+  .talk {
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+    margin-top: 20px;
+  }
+  .card .talk p {
+    max-width: 82%;
+    margin: 0;
+    border-radius: 14px 14px 14px 4px;
+    padding: 9px 14px;
+    background: #24262e;
+    font-size: 15px;
+    line-height: 1.45;
+    color: #e3e6f0;
+  }
+  .card .talk .me {
+    justify-self: end;
+    border-radius: 14px 14px 4px 14px;
+    background: var(--color-accent);
+    color: #0b0c0e;
+  }
+
+  .night {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: 40px clamp(32px, 6vw, 88px);
+  }
+  .night h2 {
+    margin-bottom: 22px;
+    font-size: clamp(2rem, 3.1vw, 2.9rem);
+  }
+  .night ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .night li {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr);
+    padding-block: 18px;
+    border-top: 1px solid rgb(202 216 255 / 0.12);
+  }
+  .night li:first-child {
+    border-top: 0;
+    padding-top: 4px;
+  }
+  .night time {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-accent);
+  }
+  .night li p {
+    margin-top: 4px;
+    font-size: 16px;
+  }
+
+  .night pre {
+    margin: 12px 0 0;
+    padding: 10px 13px;
+    white-space: pre-wrap;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-variant-ligatures: none;
+    line-height: 1.6;
+    color: #c9cddb;
+  }
+
+  .fix {
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+  .fix > :global(.shot) {
+    align-self: center;
+  }
+  .bento {
+    display: grid;
+    gap: 16px;
+  }
+  .big {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+    gap: 32px clamp(28px, 4vw, 56px);
+    align-items: center;
+  }
+  .big h3 {
+    font-size: 26px;
+    line-height: 1.2;
+  }
+  .big p {
+    margin-top: 14px;
+    font-size: 17px;
+  }
+
+  .note {
+    margin: 0;
+    padding-block: clamp(36px, 6vw, 80px);
+  }
+  .note blockquote {
+    display: grid;
+    gap: 22px;
+    margin: 0;
+    max-width: 800px;
+  }
+  .note blockquote p {
+    font-size: clamp(20px, 2.1vw, 28px);
+    line-height: 1.45;
+    letter-spacing: -0.01em;
+    color: var(--color-fg);
+  }
+  .note figcaption {
+    margin-top: 28px;
+    color: #9aa0b4;
+  }
+
+  .table {
+    padding-block: 12px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+  }
+  .table th,
+  .table td {
+    width: 25%;
+    padding: 20px 24px 20px 0;
+    vertical-align: top;
+    font-size: 16px;
+    line-height: 1.5;
+    color: #b9bdcc;
+  }
+  .table tbody tr {
+    border-top: 1px solid rgb(202 216 255 / 0.12);
+  }
+  .table th {
+    font-weight: 700;
+    color: var(--color-fg);
+  }
+  .table td:last-child,
+  .table thead th:last-child {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+
+  .faq {
+    padding-block: 12px;
+  }
+  .faq details + details {
+    border-top: 1px solid rgb(202 216 255 / 0.12);
+  }
+  .faq summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    padding-block: 22px;
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--color-fg);
+    cursor: pointer;
+    list-style: none;
+  }
+  .faq summary::-webkit-details-marker {
+    display: none;
+  }
+  .faq summary::after {
+    content: "";
+    flex: none;
+    width: 9px;
+    height: 9px;
+    margin: 6px 4px 0;
+    border: solid var(--color-accent);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    transition: transform 0.2s;
+  }
+  .faq details[open] summary::after {
+    transform: translateY(5px) rotate(225deg);
+  }
+  .faq details p {
+    max-width: 44em;
+    padding-bottom: 26px;
+    font-size: 17px;
+  }
+
+  .solo {
+    max-width: 17ch;
+    margin-bottom: 40px;
+  }
+
+  .home-end {
+    display: flex;
+    align-items: center;
+    min-height: 100svh;
+    margin-top: clamp(110px, 14vw, 200px);
+    padding-block: 84px 48px;
+  }
+  .home-end .wrap {
+    width: min(100% - 48px, 1080px);
+  }
+  /* It keeps to the left half, so Orion has open sky beside it. */
+  .try-box {
+    width: min(54%, 580px);
+  }
+  .try {
+    display: grid;
+    gap: 26px;
+    border-color: rgb(202 216 255 / 0.3);
+    background: #0d0e13;
+    backdrop-filter: none;
+  }
+  .try h2 {
+    font-size: clamp(2.1rem, 3.6vw, 3.2rem);
+  }
+
+  @media (max-width: 899px) {
+    .hero-copy {
+      justify-content: flex-end;
+      min-height: 92svh;
+      padding-bottom: 48px;
+      gap: 22px;
+    }
+    .pair,
+    .rent,
+    .trio,
+    .duo,
+    .night,
+    .fix,
+    .bento,
+    .big {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .night li {
+      grid-template-columns: 62px minmax(0, 1fr);
+    }
+    .table thead {
+      display: none;
+    }
+    .table tr {
+      display: block;
+      padding-block: 18px;
+    }
+    .table tbody tr:first-child {
+      border-top: 0;
+    }
+    .table th,
+    .table td {
+      display: block;
+      width: auto;
+      padding: 0 0 8px;
+    }
+    .table td::before {
+      content: attr(data-col) ": ";
+      color: #9aa0b4;
+      font-weight: 400;
+    }
+    .pair .copy {
+      order: -1;
+    }
+    .stack {
+      margin-inline: 0;
+    }
+    .over {
+      position: relative;
+      left: 0;
+      width: 100%;
+      margin-top: -20%;
+    }
+    .cascade > :global(:first-child),
+    .cascade > :global(:last-child) {
+      grid-column: 1 / -1;
+    }
+    .cascade > :global(:last-child) {
+      grid-row: 2;
+      margin-top: 24px;
+    }
+    .home-end {
+      padding-top: 50svh;
+    }
+    .try-box {
+      width: 100%;
+    }
+  }
+</style>

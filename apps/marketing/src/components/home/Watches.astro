@@ -1,0 +1,113 @@
+---
+import { Icon } from "astro-icon/components";
+import { WATCHES } from "../../lib/homeCopy";
+
+// Each check gets a strip of past results. They're drawn, not real data: mostly
+// fine, with the odd one that needed fixing.
+const BARS = 26;
+const blips = [[7], [18, 19], [], [12], [4], [21], [9, 15], [16]];
+---
+
+<div class="panel watches">
+  <h3>What it monitors</h3>
+  <ul>
+    {
+      WATCHES.map((w, i) => (
+        <li style={`--i:${i}`}>
+          <Icon name={w.icon} class="glyph" aria-hidden="true" />
+          <div>
+            <h4>{w.name}</h4>
+            <p>{w.checks}</p>
+          </div>
+          <div class="strip" aria-hidden="true">
+            {Array.from({ length: BARS }, (_, b) => (
+              <i class:list={[blips[i].includes(b) && "blip", b === BARS - 1 && "now"]} />
+            ))}
+          </div>
+        </li>
+      ))
+    }
+  </ul>
+</div>
+
+<style>
+  .watches {
+    padding-block: 34px 18px;
+  }
+  ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 56px;
+    margin: 14px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    gap: 16px;
+    align-items: center;
+    padding-block: 17px;
+    border-top: 1px solid rgb(202 216 255 / 0.1);
+  }
+  li:nth-child(-n + 2) {
+    border-top: 0;
+  }
+  h4 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--color-fg);
+  }
+  li p {
+    font-size: 14.5px;
+    line-height: 1.45;
+  }
+  .strip {
+    display: flex;
+    gap: 2px;
+  }
+  .strip i {
+    width: 3px;
+    height: 24px;
+    border-radius: 1px;
+    background: #8ea6ff;
+    opacity: 0.38;
+  }
+  .strip .blip {
+    background: #f59e0b;
+    opacity: 0.95;
+  }
+  .strip .now {
+    background: #fff;
+    box-shadow: 0 0 9px 1px #8ea6ff;
+    animation: check 3.2s calc(var(--i) * 0.4s) infinite;
+  }
+  @keyframes check {
+    0%,
+    18%,
+    100% {
+      opacity: 0.35;
+    }
+    6% {
+      opacity: 1;
+    }
+  }
+  @media (max-width: 899px) {
+    ul {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    li:nth-child(2) {
+      border-top: 1px solid rgb(202 216 255 / 0.1);
+    }
+    .strip i:nth-child(-n + 13) {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .strip .now {
+      animation: none;
+      opacity: 1;
+    }
+  }
+</style>

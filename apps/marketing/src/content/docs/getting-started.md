@@ -1,21 +1,29 @@
 ---
-title: "Getting Started"
-description: "Rigel is a desktop app for macOS, Windows, and Linux that connects to your clusters. Download it and get started in minutes."
+title: "Getting started"
+description: "Install Rigel and connect it to your cluster."
 category: "Get started"
 order: 1
 icon: "lucide:rocket"
 ---
 
-Rigel is a desktop app that connects to your Kubernetes clusters, reads them like a senior SRE, and hands you fixes you approve. It runs on your machine and talks to your clusters directly, so there's nothing to deploy or expose.
+Rigel is a desktop app. It runs on your computer and connects straight to your cluster, so there's nothing to install on the cluster itself.
 
-> **[Download Rigel](/download)** for macOS, Windows, or Linux to get started. It's free while in beta.
+## What you need
 
-## What you'll need
+* A computer running macOS, Windows or Linux.
+* `kubectl`, and a kubeconfig that can reach your cluster. If `kubectl get nodes` works in your terminal, Rigel will work too.
+* An account with Claude, Codex, Gemini or OpenCode, if you want to use the AI features. Everything else works without one.
 
-* A Mac, Windows, or Linux machine.
-* A Kubernetes cluster and a kubeconfig on your machine, the same one `kubectl` uses.
-* Optional: an AI key for the chat copilot. You bring your own; the read and observe panels work without it.
+If you don't have a cluster yet, Rigel can [create a local one](/docs/clusters#create-a-local-cluster) for you.
 
-## What it does
+## Set it up
 
-The rest of these docs cover what Rigel does once it's running, from the AI chat and the autonomous agent to the app catalog and every resource panel. Have a look around.
+1. [Download Rigel](/download) and open it.
+2. Rigel reads the clusters in your kubeconfig. Pick one from the cluster switcher at the top of the sidebar.
+3. Open **Overview** to see what's running and whether anything needs attention.
+
+## Where to go next
+
+* [Ask the chat](/docs/ai-chat) about something in your cluster.
+* [Install the assistant](/docs/autonomous-agent), which keeps watching when the app is closed.
+* [Install an app](/docs/app-catalog) from the catalog.

@@ -1,0 +1,79 @@
+---
+import type { ImageMetadata } from "astro";
+
+// An app screenshot in a window frame that catches Rigel's light. Shots are
+// captured at 2x from the native app on its demo cluster.
+interface Props {
+  src: ImageMetadata;
+  alt: string;
+  /** Which way the window leans as it enters: it straightens as you scroll. */
+  lean?: "left" | "right" | "back" | "none";
+  eager?: boolean;
+  /** Which side to keep when a phone crops it. */
+  keep?: "left" | "right";
+  class?: string;
+}
+const { src, alt, lean = "none", eager = false, keep = "left", class: className } = Astro.props;
+---
+
+<div class:list={["shot", src.width > 2000 && "crop", keep === "right" && "right", className]} data-shot>
+  <div class="frame" data-lit data-lean={lean}>
+    <img
+      src={src.src}
+      width={src.width / 2}
+      height={src.height / 2}
+      alt={alt}
+      loading={eager ? "eager" : "lazy"}
+      decoding="async"
+    />
+  </div>
+</div>
+
+<style>
+  .shot {
+    perspective: 1800px;
+    min-width: 0;
+  }
+  .frame {
+    --star-x: 80%;
+    --star-y: -20%;
+    position: relative;
+    border-radius: 13px;
+    padding: 1px;
+    transform-origin: 50% 60%;
+    /* The rim: brightest on the side that faces the star. */
+    background:
+      radial-gradient(circle 1100px at var(--star-x) var(--star-y), #e4ebff 0, rgb(202 216 255 / 0.75) 22%, rgb(142 166 255 / 0.3) 55%, rgb(142 166 255 / 0.13) 100%),
+      #1a1b1e;
+    box-shadow:
+      0 0 0 6px rgb(142 166 255 / 0.07),
+      0 0 110px -10px rgb(110 135 240 / 0.3);
+  }
+  /* Light spilling over the glass. */
+  .frame::after {
+    content: "";
+    position: absolute;
+    inset: 1px;
+    border-radius: 12px;
+    pointer-events: none;
+    background: radial-gradient(circle 720px at var(--star-x) var(--star-y), rgb(202 216 255 / 0.17), transparent 75%);
+    mix-blend-mode: screen;
+  }
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 12px;
+  }
+  /* A whole window is unreadable on a phone, so show its top left corner. */
+  @media (max-width: 899px) {
+    .crop img {
+      aspect-ratio: 1;
+      object-fit: cover;
+      object-position: 0 0;
+    }
+    .right img {
+      object-position: 100% 0;
+    }
+  }
+</style>

@@ -1,52 +1,26 @@
 ---
-title: "Terminal: interactive cluster shell"
-description: "An interactive shell into your cluster, right inside Rigel."
+title: "Terminal"
+description: "Run kubectl, Helm and other commands without leaving Rigel."
 category: "Guides"
 order: 4
 icon: "lucide:square-terminal"
 ---
 
-A Rancher-style **interactive shell**, docked as a drawer at the bottom of the screen, for running one-off `kubectl` / `helm` / shell commands without leaving whatever panel you're on. It's a real terminal (colors, line editing, interactive programs like `kubectl edit`), wired to the same cluster the rest of Rigel uses.
+The terminal opens at the bottom of the window. It's your computer's own shell, so `kubectl` and `helm` use the same kubeconfig as Rigel.
 
----
+**Where:** press **Ctrl + `** or click **Terminal** in the status bar.
 
-## Open / close it
+## Using it
 
-The terminal is a **drawer**, not a page, so it overlays the bottom of the content area and you can keep it open while you navigate.
+* Drag its top edge to resize it.
+* Open more tabs for more shells.
+* Hiding the terminal doesn't end the session. Your command keeps running, and the output is there when you open it again.
+* If a shell exits, click **Restart shell**.
 
-* **⌃\`** (Control + backtick) toggles it from anywhere, **or**
-* click the **Terminal** chip in the bottom **status bar**.
+## Pod and node shells
 
-> It deliberately isn't in the sidebar or the ⌘K command palette; it's an always-a-keystroke-away tool, not a destination.
+Shells you open in a pod or on a node appear as tabs here too. If a pod's image has no shell, Rigel offers a debug container instead.
 
-**Resize** by dragging the drawer's top edge (the height is remembered).
+## Commands run directly
 
----
-
-## It stays alive
-
-The drawer is **kept mounted**, so hiding it or navigating to another panel **doesn't kill your shell**; the session and scrollback persist until you close the tab. Re-open with ⌃\` and you're right back where you were.
-
-If the shell process exits (e.g. you type `exit`), the drawer shows a **Restart shell** button.
-
----
-
-## What you can run
-
-A full `bash` with the cluster tooling baked in: `**kubectl**`, `**helm**`, `**jq**`, plus the `kubectl cnpg` and `kubectl cert-manager` plugins. It inherits the server's environment, so it talks to the **same cluster / kubeconfig / context** as the app, with no extra auth or `--context` juggling.
-
-```sh
-kubectl get pods -A
-kubectl get deploy api -n personal -o json | jq '.spec.template.spec.containers[].resources'
-helm list -A
-```
-
-> ⚠️ This is a **full shell with the app's cluster access** (Rigel is a cluster-admin tool). Anyone who can log in can run anything here, so protect Rigel with auth and network controls as usual.
-
----
-
-## Notes & limitations
-
-* **Single shell (v1)**: one terminal session per connection. Multiple tabs/sessions are a planned extension.
-* Runs **in the Rigel server container** under the app's context (not an isolated per-user sandbox).
-* Behind the same session auth as the rest of the app; the terminal streams over the authenticated `/ws` WebSocket.
+There's no confirmation step in the terminal. Whatever you type runs with your own kubeconfig's permissions.

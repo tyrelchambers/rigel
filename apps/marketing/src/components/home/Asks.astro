@@ -1,0 +1,145 @@
+---
+import { Icon } from "astro-icon/components";
+import { ASKS } from "../../lib/homeCopy";
+---
+
+<div class="card asks" data-asks>
+  <h3>Try asking</h3>
+  <ul>
+    {
+      ASKS.map((a, i) => (
+        <li class:list={[i === 0 && "is-on"]}>
+          <Icon name={a.icon} aria-hidden="true" />
+          <span>{a.text}</span>
+        </li>
+      ))
+    }
+  </ul>
+  <div class="well box" aria-hidden="true">
+    <Icon name="lucide:message-circle" class="mark" />
+    <span data-typed>{ASKS[0].text}</span><b></b>
+    <Icon name="lucide:arrow-up" class="send" />
+  </div>
+</div>
+
+<script>
+  // Types each question into the box in turn while the card is on screen.
+  for (const root of document.querySelectorAll<HTMLElement>("[data-asks]")) {
+    const rows = [...root.querySelectorAll("li")];
+    const typed = root.querySelector<HTMLElement>("[data-typed]")!;
+    let timer = 0;
+    let row = 0;
+    let n = 0;
+    const step = () => {
+      const text = rows[row].textContent!.trim();
+      typed.textContent = text.slice(0, n);
+      rows.forEach((r, i) => r.classList.toggle("is-on", i === row));
+      let wait = 34;
+      if (n++ >= text.length) {
+        n = 0;
+        row = (row + 1) % rows.length;
+        wait = 2200;
+      }
+      timer = window.setTimeout(step, wait);
+    };
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      new IntersectionObserver(([e]) => {
+        clearTimeout(timer);
+        if (e.isIntersecting) step();
+      }).observe(root);
+    }
+  }
+</script>
+
+<style>
+  .asks {
+    margin-top: 10px;
+    padding: 24px;
+  }
+  ul {
+    display: grid;
+    gap: 6px;
+    margin: 14px 0 18px;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-size: 16px;
+    line-height: 1.4;
+    color: #b9bdcc;
+    transition: background-color 0.3s, border-color 0.3s, color 0.3s;
+  }
+  li :global(svg) {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    color: #7f86a0;
+    transition: color 0.3s;
+  }
+  li.is-on {
+    border-color: rgb(202 216 255 / 0.22);
+    background: rgb(202 216 255 / 0.08);
+    color: var(--color-fg);
+  }
+  li.is-on :global(svg) {
+    color: var(--color-accent);
+  }
+  .box {
+    display: flex;
+    align-items: center;
+    min-height: 50px;
+    padding: 8px 9px 8px 14px;
+    font-size: 15px;
+    line-height: 1.35;
+    color: var(--color-fg);
+  }
+  .mark {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-right: 11px;
+    color: var(--color-accent);
+  }
+  .box b {
+    flex: none;
+    width: 2px;
+    height: 18px;
+    margin-left: 2px;
+    background: var(--color-accent);
+    animation: caret 1s steps(2, jump-none) infinite;
+  }
+  .send {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    margin-left: auto;
+    border-radius: 7px;
+    padding: 7px;
+    background: var(--color-accent);
+    color: #0b0c0e;
+  }
+  @keyframes caret {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  @media (max-width: 899px) {
+    .box {
+      min-height: 60px; /* room for two lines, so typing never moves the page */
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .box b {
+      animation: none;
+    }
+  }
+</style>

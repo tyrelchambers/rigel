@@ -3,150 +3,118 @@ import { Icon } from "astro-icon/components";
 import { CATALOG } from "@rigel/catalog";
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
-import PageHeader from "../components/PageHeader.astro";
-import AppCard from "../components/AppCard.astro";
+import PageSky from "../components/PageSky.astro";
+import PageTop from "../components/PageTop.astro";
+import SideIndex from "../components/SideIndex.astro";
+import Facts from "../components/Facts.astro";
+import Shot from "../components/home/Shot.astro";
 import FinalCta from "../components/FinalCta.astro";
 import Footer from "../components/Footer.astro";
 import { CATEGORY_META, iconForApp } from "../lib/catalog-icons";
+import { FEATURES } from "../lib/featuresCopy";
+import appsShot from "../assets/shots/apps.webp";
+import "../styles/page.css";
 
-const apps = CATALOG;
-const total = apps.length;
-
-const categories = Object.keys(CATEGORY_META)
-  .sort((a, b) => CATEGORY_META[a].order - CATEGORY_META[b].order)
-  .map((key) => ({
-    key,
-    ...CATEGORY_META[key],
-    apps: apps
-      .filter((a) => a.category === key)
-      .sort((a, b) => a.name.localeCompare(b.name)),
+const categories = Object.entries(CATEGORY_META)
+  .sort(([, a], [, b]) => a.order - b.order)
+  .map(([id, meta]) => ({
+    id,
+    name: meta.label,
+    apps: CATALOG.filter((a) => a.category === id).sort((a, b) => a.name.localeCompare(b.name)),
   }))
   .filter((c) => c.apps.length > 0);
-
-const linkFor = (a: (typeof apps)[number]) =>
-  a.homepageURL || a.repoURL || a.docsURL || null;
-
-const benefits = [
-  {
-    icon: "lucide:wand-sparkles",
-    title: "Skip the YAML",
-    desc: "Pick an app, fill in a few guided fields, and Rigel installs it. No hand-written manifests or charts to wrangle.",
-  },
-  {
-    icon: "lucide:sliders-horizontal",
-    title: "Guided, not guesswork",
-    desc: "Rigel walks you through namespace, hostname and storage, with sensible defaults from each app's recommended settings.",
-  },
-  {
-    icon: "lucide:refresh-cw",
-    title: "Tells you when to update",
-    desc: "Rigel watches upstream and flags a new version the moment one ships, so apps don't quietly rot.",
-  },
-  {
-    icon: "lucide:trash-2",
-    title: "Removes every trace",
-    desc: "Uninstall finds all of an app's resources and purges them, with no orphaned leftovers.",
-  },
-];
+const linkFor = (a: (typeof CATALOG)[number]) => a.homepageURL || a.repoURL || a.docsURL;
+const install = FEATURES.find((f) => f.id === "apps")!;
 ---
 
 <Base
-  title="App catalog for Rigel"
-  description={`Self-host ${total} curated apps on your own cluster in one click. Rigel installs each app with sensible defaults and tracks updates, with Heroku ergonomics on your own hardware.`}
+  title="Rigel app catalog"
+  description={`${CATALOG.length} self-hosted apps you can install on your own Kubernetes cluster from a form, with updates and clean uninstalls.`}
 >
-  <Nav />
-  <main id="main">
-    <PageHeader
-      eyebrowIcon="lucide:anchor"
-      eyebrow="APP CATALOG"
-      title={`Self-host ${total} apps in one click.`}
-      subtitle="Pick an app, answer a few guided questions, and Rigel installs it on your cluster with sensible defaults. Your hardware, your data, none of the cloud bill."
-    />
+  <PageSky />
+  <Nav clear />
+  <main id="main" class="page">
+    <PageTop title="App catalog">
+      {CATALOG.length} self-hosted apps you can install on your cluster from a
+      form. Rigel writes the manifests and tells you when there's an update.
+    </PageTop>
 
-    <section class="border-t border-line-subtle bg-surface">
-      <div class="mx-auto max-w-[1200px] px-6 py-12 sm:px-8 lg:px-12">
-        <div
-          class="grid gap-px overflow-hidden rounded-xl border border-line-subtle bg-line-subtle sm:grid-cols-2 lg:grid-cols-4"
-        >
-          {
-            benefits.map((b) => (
-              <div class="flex flex-col gap-3 bg-surface p-5">
-                <span class="grid size-9 place-items-center rounded-lg bg-accent/10 text-accent">
-                  <Icon name={b.icon} class="size-[18px]" />
-                </span>
-                <span class="text-[14px] font-semibold tracking-tight text-fg">
-                  {b.title}
-                </span>
-                <p class="text-[12.5px] leading-snug text-fg-secondary">
-                  {b.desc}
-                </p>
-              </div>
-            ))
-          }
+    <SideIndex items={[{ id: "install", name: "Installing an app" }, ...categories]}>
+      <section id="install">
+        <h2>Installing an app</h2>
+        <p class="intro">
+          Pick an app and answer a few questions about where it should run. You
+          don't need to write YAML or find a chart.
+        </p>
+        <div class="media">
+          <Shot src={appsShot} alt="The app catalog in Rigel, with apps grouped by category" />
         </div>
-
-        <nav class="mt-9 flex flex-wrap gap-2.5" aria-label="Jump to a category">
-          {
-            categories.map((c) => (
-              <a
-                href={`#${c.key}`}
-                class="group inline-flex items-center gap-2 rounded-full border border-line-strong bg-surface-elevated px-3.5 py-2 text-[13px] text-fg-secondary transition-colors hover:border-accent/50 hover:text-fg"
-              >
-                <Icon
-                  name={c.icon}
-                  class="size-[14px] text-fg-tertiary transition-colors group-hover:text-accent"
-                />
-                {c.label}
-                <span class="font-mono text-[11px] text-fg-tertiary">
-                  {c.apps.length}
-                </span>
-              </a>
-            ))
-          }
-        </nav>
-      </div>
-    </section>
-
-    {
-      categories.map((c, ci) => (
-        <section
-          id={c.key}
-          class:list={[
-            "scroll-mt-20 border-t border-line-subtle",
-            ci % 2 === 0 ? "bg-surface-sunken" : "bg-surface",
-          ]}
-        >
-          <div class="mx-auto max-w-[1200px] px-6 py-16 sm:px-8 lg:px-12 lg:py-20">
-            <div data-reveal class="flex items-center gap-3">
-              <span class="grid size-9 place-items-center rounded-lg bg-accent/15 text-accent">
-                <Icon name={c.icon} class="size-[18px]" />
-              </span>
-              <h2 class="text-[clamp(1.4rem,2.6vw,1.85rem)] font-bold tracking-[-0.02em] text-fg">
-                {c.label}
-              </h2>
-              <span class="font-mono text-[12px] text-fg-tertiary">
-                {c.apps.length} apps
-              </span>
-            </div>
-
-            <div class="mt-8 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-              {c.apps.map((a, i) => (
-                <div data-reveal style={`--reveal-delay:${(i % 3) * 60}ms`}>
-                  <AppCard
-                    name={a.name}
-                    tagline={a.tagline}
-                    icon={iconForApp(a)}
-                    href={linkFor(a)}
-                  />
-                </div>
+        <Facts items={install.facts} />
+      </section>
+      {
+        categories.map((c) => (
+          <section id={c.id}>
+            <h2>{c.name}</h2>
+            <ul class="apps">
+              {c.apps.map((a) => (
+                <li>
+                  <a href={linkFor(a)} target="_blank" rel="noopener noreferrer">
+                    <Icon name={iconForApp(a)} aria-hidden="true" />
+                    <h3>{a.name}</h3>
+                    <p>{a.tagline.replace(" — ", ": ")}</p>
+                  </a>
+                </li>
               ))}
-            </div>
-          </div>
-        </section>
-      ))
-    }
-
+            </ul>
+          </section>
+        ))
+      }
+    </SideIndex>
     <FinalCta />
   </main>
   <Footer />
 </Base>
+
+<style>
+  .media {
+    margin-top: 36px;
+  }
+  .apps {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+    margin: 32px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .apps a {
+    position: relative;
+    display: block;
+    height: 100%;
+    padding: 18px 20px 20px 54px;
+    border: 1px solid var(--color-line-subtle);
+    border-radius: 11px;
+    background: linear-gradient(180deg, #17181d, #121317);
+    transition: border-color 0.15s;
+  }
+  .apps a:hover {
+    border-color: rgb(202 216 255 / 0.4);
+  }
+  .apps :global(svg) {
+    position: absolute;
+    top: 20px;
+    left: 20px;
+    width: 20px;
+    height: 20px;
+    stroke-width: 1.7;
+    color: var(--color-accent);
+  }
+  .apps h3 {
+    font-size: 17px;
+  }
+  .apps p {
+    margin-top: 3px;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+</style>

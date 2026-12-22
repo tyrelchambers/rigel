@@ -1,9 +1,10 @@
 ---
 import { getCollection } from "astro:content";
-import { Icon } from "astro-icon/components";
 import Base from "./Base.astro";
 import Nav from "../components/Nav.astro";
+import PageSky from "../components/PageSky.astro";
 import Footer from "../components/Footer.astro";
+import "../styles/page.css";
 
 interface Props {
   title: string;
@@ -11,89 +12,116 @@ interface Props {
 }
 const { title, description } = Astro.props;
 
-const categoryOrder = ["Get started", "Guides"] as const;
-const entries = (await getCollection("docs")).sort(
-  (a, b) => a.data.order - b.data.order,
-);
-const groups = categoryOrder.map((category) => ({
-  category,
-  items: entries.filter((e) => e.data.category === category),
-}));
-
+const entries = (await getCollection("docs")).sort((a, b) => a.data.order - b.data.order);
 const current = Astro.url.pathname.replace(/\/$/, "");
 ---
 
-<Base title={`${title} · Rigel Docs`} description={description}>
-  <Nav />
-  <main id="main" class="bg-surface-sunken">
-    <div
-      class="mx-auto grid max-w-[1200px] gap-10 px-6 py-12 sm:px-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-14 lg:px-12 lg:py-16"
-    >
-      <aside class="lg:sticky lg:top-24 lg:h-fit lg:self-start">
-        <nav aria-label="Docs" class="flex flex-col gap-7">
-          {
-            groups.map((group) => (
-              <div class="flex flex-col gap-2.5">
-                <span class="font-mono text-[11px] tracking-[0.14em] text-fg-tertiary">
-                  {group.category.toUpperCase()}
-                </span>
-                <ul class="flex flex-col gap-0.5">
-                  {group.items.map((item) => {
-                    const href = `/docs/${item.id}`;
-                    const active = current === href;
-                    return (
-                      <li>
-                        <a
-                          href={href}
-                          aria-current={active ? "page" : undefined}
-                          class:list={[
-                            "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13.5px] transition-colors",
-                            active
-                              ? "bg-accent/12 text-fg"
-                              : "text-fg-secondary hover:bg-white/5 hover:text-fg",
-                          ]}
-                        >
-                          <Icon
-                            name={item.data.icon}
-                            class:list={[
-                              "size-4 shrink-0",
-                              active ? "text-accent" : "text-fg-tertiary",
-                            ]}
-                          />
-                          <span>{item.data.title}</span>
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))
-          }
-        </nav>
-      </aside>
+<Base title={`${title} | Rigel docs`} description={description}>
+  <PageSky />
+  <Nav clear />
+  <main id="main" class="page wrap">
+    <nav aria-label="Docs">
+      <ul>
+        {
+          entries.map((e) => (
+            <li>
+              <a href={`/docs/${e.id}`} aria-current={current === `/docs/${e.id}` ? "page" : undefined}>
+                {e.data.title}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
 
-      <article class="min-w-0">
-        <header class="mb-8 border-b border-line-subtle pb-7">
-          <h1
-            class="text-[2rem] font-bold leading-tight tracking-[-0.02em] text-fg"
-          >
-            {title}
-          </h1>
-          {
-            description && (
-              <p class="mt-3 text-[15.5px] leading-relaxed text-fg-secondary">
-                {description}
-              </p>
-            )
-          }
-        </header>
-        <div
-          class="prose prose-invert prose-docs max-w-none prose-headings:scroll-mt-24 prose-headings:tracking-[-0.02em] prose-a:font-medium prose-pre:text-[13px]"
-        >
-          <slot />
-        </div>
-      </article>
-    </div>
+    <article>
+      <h1>{title}</h1>
+      {description && <p class="intro">{description}</p>}
+      <div class="prose prose-invert prose-docs">
+        <slot />
+      </div>
+    </article>
   </main>
   <Footer />
 </Base>
+
+<style>
+  main {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 720px);
+    gap: clamp(40px, 6vw, 96px);
+    align-items: start;
+    padding-block: clamp(150px, 19vh, 220px) clamp(96px, 11vw, 150px);
+  }
+  nav {
+    position: sticky;
+    top: 104px;
+  }
+  ul {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  nav a {
+    display: block;
+    padding-block: 6px;
+    font-size: 15px;
+    line-height: 1.4;
+    color: #9aa0b4;
+    transition: color 0.15s;
+  }
+  nav a:hover {
+    color: var(--color-fg);
+  }
+  nav a[aria-current] {
+    font-weight: 700;
+    color: var(--color-accent);
+  }
+  h1 {
+    font-size: clamp(2.2rem, 3.8vw, 3.2rem);
+  }
+  .intro {
+    margin-top: 18px;
+  }
+  .prose {
+    max-width: none;
+    margin-top: 44px;
+    padding-top: 8px;
+    border-top: 1px solid rgb(202 216 255 / 0.13);
+  }
+  .prose :global(:is(h2, h3)) {
+    scroll-margin-top: 104px;
+  }
+  .prose :global(h2) {
+    margin-block: 2em 0.6em;
+    font-size: 26px;
+  }
+  .prose :global(h3) {
+    margin-block: 1.8em 0.5em;
+  }
+  .prose :global(:is(p, li, td, th)) {
+    font-size: 16.5px;
+    line-height: 1.65;
+  }
+  .prose :global(p) {
+    margin-block: 1.1em;
+  }
+  .prose :global(hr) {
+    display: none;
+  }
+  @media (max-width: 899px) {
+    main {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 56px;
+    }
+    /* The page itself comes first on a phone, the other guides after it. */
+    nav {
+      position: static;
+      order: 1;
+      padding-top: 28px;
+      border-top: 1px solid rgb(202 216 255 / 0.13);
+    }
+  }
+</style>

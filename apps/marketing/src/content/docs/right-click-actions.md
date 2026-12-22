@@ -1,64 +1,31 @@
 ---
-title: "Right-click actions (context menus)"
-description: "Right-click any resource for context-menu actions and quick Ask-the-Rigel handoff."
+title: "Right-click menus"
+description: "Restart, edit, compare or ask about a resource from its row."
 category: "Guides"
 order: 8
 icon: "lucide:mouse-pointer-click"
 ---
 
-Right-click any row in a list panel for a quick **context menu** of actions on that resource, the same actions available in the row's expanded "Manage" area, one click away. This mirrors the Swift app's right-click menus.
+Right-click a row in any list to see what you can do with that resource. Actions that change the cluster show the command and ask you to confirm.
 
-The menu **overrides the browser's native menu** and is styled to match the app (hover-highlighted items, keyboard navigable).
+## Common actions
 
----
+* **Ask Rigel** sends the resource to the chat.
+* **View YAML…** and **Edit YAML…** open its manifest.
+* **Compare with…** shows a diff against another resource.
+* **View logs** opens the Logs page for a pod or workload.
 
-## Where it works
+## By type
 
-Every list panel: **Deployments, Pods, Workloads** (StatefulSets/DaemonSets/Jobs/CronJobs), **Services, Ingresses, Namespaces, Storage** (PVCs/PVs/StorageClasses), **Databases, ConfigMaps, Secrets, RBAC** (SA/Role/RoleBinding/ClusterRole/ClusterRoleBinding), **Certificates, Events, Right-sizing**, plus **Nodes** and **Logs**.
+* **Deployments:** restart, scale, roll back, pause a rollout, edit the config, or move to another namespace.
+* **CronJobs:** run now, suspend or resume.
+* **Nodes:** cordon, drain, or open a shell.
+* **Namespaces:** show only this one across the app.
 
----
+Deleting and draining are marked in red.
 
-## What's in the menu
+## Move a deployment to another namespace
 
-Each panel's menu is built from that panel's own actions, so it's contextual. Common shape:
+Kubernetes can't move a resource between namespaces, so it has to be recreated. Rigel hands this to the chat, which copies the deployment and what it depends on, checks that the new one is healthy, and then offers to delete the original. You confirm each step.
 
-* **Ask Claude: Errors / Logs / Explain**: hands the resource to the chat copilot for that question (where the panel supports it).
-* **The panel's mutations**: e.g. Deployments: Restart / Scale / Rollback / Pause·Resume; Pods: Delete; Workloads: Restart/Scale/Delete + CronJob Suspend/Trigger; Nodes: Cordon/Uncordon, Drain; ConfigMaps/Secrets: Edit; Databases: the CNPG actions (back up, switchover, hibernate, …). Mutations still run through the normal **confirm sheet**.
-* **View YAML…**: see [below](#view-yaml).
-* **Move to namespace…**: deployments only, see [below](#move-to-namespace).
-* **Manage… / Details…**: expands the row's detail panel.
-
-Destructive items (Delete, Drain) are shown in red.
-
-> **Nodes** wrap each node card; **Logs** put the menu on each log line (right-click a line → *Ask Claude about this line* / *Copy line*).
-
----
-
-## View YAML
-
-**Right-click → View YAML…** opens a read-only dialog with the resource's full manifest, fetched fresh via `kubectl get <kind> <name> -o yaml`, so it's the canonical server representation (not a cached copy). There's a **Copy** button. Works for namespaced and cluster-scoped kinds alike.
-
-Backed by `GET /api/resource?kind=&name=&namespace=` (read-only).
-
----
-
-## Move to namespace
-
-Kubernetes has **no native "move"**, because a resource's namespace is immutable. So **Deployments → right-click → Move to namespace…** picks a target namespace and hands a **clone-then-delete plan to the chat copilot**, which:
-
-1. Creates the target namespace if needed.
-2. Discovers related resources (Services, ConfigMaps, Secrets, Ingresses, PVCs).
-3. Recreates each in the target namespace (stripping server-assigned fields), **gated through the confirm flow** at each step.
-4. Verifies the new pods are healthy.
-5. Only then deletes the originals.
-
-> ⚠️ **PVC data does not follow.** A recreated PVC binds to a new, empty volume, so the copilot stops and asks before touching storage. Review each step; nothing is bulk-deleted before the new namespace is confirmed working.
-
----
-
-## Notes & limitations
-
-* **Logs**: the menu is per log line (Ask Claude about this line / Copy line), not the panel's actions.
-* **Move to namespace** is currently **Deployments only** (the rich, related-resource-aware flow). Other kinds can be moved by asking the copilot directly.
-* **Connectivity** rows are read-only (navigation only).
-* Built on one shared primitive (`components/ui/context-menu.tsx`, Base UI) wired through the shared `ListRow`, so every panel stays consistent.
+Data in volumes doesn't move with it. A new volume claim starts empty, so copy the data first.

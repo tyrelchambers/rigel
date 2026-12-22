@@ -1,0 +1,97 @@
+/* Shared by every page in the new style. Put class="page" on <main>. */
+:where(.page) {
+  position: relative;
+  z-index: 1; /* above the sky */
+}
+:where(.page) :is(h1, h2) {
+  margin: 0;
+  font-family: var(--font-display);
+  font-stretch: 118%;
+  font-weight: 560;
+  letter-spacing: -0.028em;
+  line-height: 1.04;
+  text-wrap: balance;
+  color: var(--color-fg);
+}
+:where(.page) h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  color: var(--color-fg);
+}
+:where(.page) p {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.6;
+  color: #b9bdcc;
+  text-wrap: pretty;
+}
+
+/* Panels are frosted, so the sky and the flare blur past behind them. Cards
+   are solid. */
+.panel {
+  --star-x: 80%;
+  --star-y: -20%;
+  position: relative;
+  border: 1px solid rgb(202 216 255 / 0.13);
+  border-radius: 13px;
+  background:
+    radial-gradient(circle 760px at var(--star-x) var(--star-y), rgb(142 166 255 / 0.12), transparent 75%),
+    rgb(17 18 23 / 0.74);
+  backdrop-filter: blur(22px) saturate(1.5);
+  padding: clamp(24px, 4vw, 52px);
+}
+.card {
+  border: 1px solid var(--color-line-subtle);
+  border-radius: 13px;
+  background: linear-gradient(180deg, #17181d, #121317);
+  box-shadow: inset 0 1px 0 rgb(202 216 255 / 0.07);
+  padding: 28px;
+}
+:where(.page) .card p {
+  font-size: 16px;
+}
+:where(.page) .card :is(h3 + p, p + p) {
+  margin-top: 10px;
+}
+.page .glyph {
+  width: 26px;
+  height: 26px;
+  color: var(--color-accent);
+  stroke-width: 1.6;
+}
+/* A small recessed picture inside a card. */
+.well {
+  border: 1px solid var(--color-line-subtle);
+  border-radius: 9px;
+  background: #0a0b0f;
+}
+
+/* The inner pages' column and section headings. */
+.wrap {
+  width: min(100% - 48px, 1180px);
+  margin-inline: auto;
+}
+
+/* A page's sections, stacked. */
+.sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(88px, 10vw, 136px);
+}
+.sections > section {
+  scroll-margin-top: 104px;
+}
+.sections h2 {
+  font-size: clamp(1.75rem, 2.7vw, 2.35rem);
+}
+.sections .intro {
+  max-width: 36em;
+  margin-top: 16px;
+}
+.wrap.sections {
+  grid-template-columns: minmax(0, 940px);
+}

@@ -2,134 +2,195 @@
 import { Icon } from "astro-icon/components";
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
-import Footer from "../components/Footer.astro";
+import PageSky from "../components/PageSky.astro";
+import PageTop from "../components/PageTop.astro";
 import DownloadCta from "../components/DownloadCta.astro";
-import {
-  getLatestRelease,
-  RELEASES_URL,
-} from "../lib/releases";
+import Footer from "../components/Footer.astro";
+import { getLatestRelease, RELEASES_URL } from "../lib/releases";
+import "../styles/page.css";
 
-// Resolved at build time. With zero releases this returns a safe fallback
-// (version null, empty assets) so every link below points at the releases page
-// and the page still renders. A published release rebuilds the site (see
-// marketing-build.yml) and bakes the real asset URLs in.
+// Resolved at build time. A published release rebuilds the site (see
+// marketing-build.yml) and bakes the real asset URLs in. With no release, every
+// platform links to the releases page instead.
 const { assets } = await getLatestRelease();
-
-// Each platform variant is an <a download href={asset ?? RELEASES_URL}> — when
-// an asset is missing the link gracefully falls back to the releases page.
 const platforms = [
   {
-    // Real brand marks from simple-icons (monochrome, tint to currentColor).
-    // Note: lucide:apple is a fruit, not the Apple logo — don't use it here.
     name: "macOS",
     icon: "simple-icons:apple",
-    variants: [
-      { label: "Apple Silicon (.dmg)", href: assets.macArm },
-      { label: "Intel (.dmg)", href: assets.macIntel },
+    builds: [
+      ["Apple Silicon (.dmg)", assets.macArm],
+      ["Intel (.dmg)", assets.macIntel],
     ],
+    note: "Open the disk image and drag Rigel to Applications.",
   },
   {
     name: "Windows",
     icon: "simple-icons:windows",
-    variants: [{ label: "Installer (.exe) · x64", href: assets.win }],
+    builds: [["64-bit", assets.win]],
+    note: "The Windows build isn't signed yet. If SmartScreen stops it, choose More info, then Run anyway.",
   },
   {
     name: "Linux",
     icon: "simple-icons:linux",
-    variants: [
-      { label: "AppImage", href: assets.linuxAppImage },
-      { label: "Debian (.deb)", href: assets.linuxDeb },
+    builds: [
+      ["AppImage", assets.linuxAppImage],
+      ["Debian (.deb)", assets.linuxDeb],
     ],
+    note: "Make the AppImage executable before you open it.",
   },
+].map((p) => ({ ...p, builds: p.builds.filter(([, href]) => href) as [string, string][] }));
+
+const needs = [
+  ["A Kubernetes cluster", "Any cluster your kubeconfig can reach. If you don't have one, Rigel can create a local k3d or kind cluster."],
+  ["kubectl", "Rigel uses the copy on your computer, along with Helm if you install charts."],
+  ["An AI account, if you want the assistant", "Claude, Codex, Gemini or OpenCode. Everything else works without one."],
 ];
 ---
 
 <Base
-  title="Download Rigel Desktop"
-  description="Download the Rigel desktop app for macOS, Windows, and Linux. Connect to your clusters, diagnose issues, and apply the fixes you approve."
+  title="Download Rigel"
+  description="Download the Rigel desktop app for macOS, Windows and Linux. Free while it's in beta."
 >
-  <Nav />
-  <main id="main">
-    <section class="chart-grid relative overflow-hidden bg-surface-sunken">
-      <div
-        class="relative mx-auto flex max-w-[820px] flex-col items-center px-6 pb-12 pt-20 text-center sm:px-8 lg:pt-28"
-      >
-        <h1
-          class="rise ink-gradient max-w-[16ch] text-[clamp(2.6rem,8vw,3.875rem)] font-bold leading-[1.03] tracking-[-0.03em]"
-          style="animation-delay:0.05s"
-        >
-          Download Rigel Desktop
-        </h1>
+  <PageSky />
+  <Nav clear />
+  <main id="main" class="page">
+    <PageTop title="Download Rigel">
+      For macOS, Windows and Linux. It's free while it's in beta, and there's
+      no account to create.
+    </PageTop>
 
-        <p
-          class="rise mt-6 max-w-[620px] text-[17px] leading-relaxed text-fg-secondary"
-          style="animation-delay:0.15s"
-        >
-          Connect to your clusters, diagnose issues, and apply the fixes you
-          approve.
-        </p>
+    <div class="wrap">
+      <DownloadCta showChips={false} align="start" />
 
-        <div class="rise mt-8" style="animation-delay:0.22s">
-          <DownloadCta showChips={false} />
-        </div>
+      <div class="platforms">
+        {
+          platforms.map((p) => (
+            <section class="card">
+              <h2>
+                <Icon name={p.icon} aria-hidden="true" />
+                {p.name}
+              </h2>
+              <ul>
+                {(p.builds.length ? p.builds : [["See all releases", RELEASES_URL]]).map(([label, href]) => (
+                  <li>
+                    <a href={href}>
+                      {label}
+                      <Icon name="lucide:download" aria-hidden="true" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+              <p>{p.note}</p>
+            </section>
+          ))
+        }
       </div>
-    </section>
 
-    <section
-      class="mx-auto flex max-w-[1200px] flex-wrap justify-center gap-5 px-6 py-8 sm:px-8 lg:px-12"
-    >
-      {
-        platforms.map((p) => (
-          <div
-            data-reveal
-            class="flex w-full max-w-[360px] flex-col gap-4 rounded-2xl border border-line-subtle bg-surface p-6"
-          >
-            <div class="flex items-center gap-2.5">
-              <Icon name={p.icon} class="size-5 text-fg-secondary" />
-              <span class="text-[18px] font-semibold text-fg">{p.name}</span>
-            </div>
-            <div class="flex flex-col gap-2">
-              {p.variants.map((v) => (
-                <a
-                  href={v.href ?? RELEASES_URL}
-                  download
-                  class="group flex items-center justify-between gap-3 rounded-lg border border-line-subtle bg-surface-elevated px-3.5 py-2.5 text-sm text-fg-secondary transition-colors hover:border-line-strong hover:text-fg"
-                >
-                  <span>{v.label}</span>
-                  <Icon
-                    name="lucide:download"
-                    class="size-[15px] text-fg-tertiary transition-colors group-hover:text-accent"
-                  />
-                </a>
-              ))}
-            </div>
-          </div>
-        ))
-      }
-    </section>
-
-    <section
-      class="mx-auto max-w-[1200px] px-6 pb-20 pt-6 sm:px-8 lg:px-12"
-    >
-      <div
-        class="flex flex-col items-center gap-4 border-t border-line-subtle pt-8 text-center sm:flex-row sm:justify-between sm:text-left"
-      >
-        <p class="max-w-[680px] text-[13px] leading-relaxed text-fg-tertiary">
-          Builds are currently unsigned. macOS: right-click → Open on first
-          launch. Windows: More info → Run anyway.
+      <section class="needs">
+        <h2>What you need</h2>
+        <ul>
+          {needs.map(([name, text]) => (
+            <li>
+              <h3>{name}</h3>
+              <p>{text}</p>
+            </li>
+          ))}
+        </ul>
+        <p class="more">
+          <a href="/docs/getting-started">Read the setup guide</a> or
+          <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">see older releases</a>.
         </p>
-        <div class="flex items-center gap-5">
-          <a
-            href={RELEASES_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="whitespace-nowrap text-[13px] font-medium text-accent transition-colors hover:text-accent-hover"
-          >
-            All releases ↗
-          </a>
-        </div>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
   <Footer />
 </Base>
+
+<style>
+  .platforms {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 56px;
+  }
+  .platforms h2 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 22px;
+  }
+  .platforms h2 :global(svg) {
+    width: 20px;
+    height: 20px;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .platforms ul {
+    display: grid;
+    gap: 8px;
+    margin-top: 20px;
+  }
+  .platforms a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 9px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--color-fg);
+    transition: border-color 0.15s;
+  }
+  .platforms a:hover {
+    border-color: var(--color-accent);
+  }
+  .platforms a :global(svg) {
+    width: 17px;
+    height: 17px;
+    color: var(--color-accent);
+  }
+  .platforms p {
+    margin-top: 18px;
+    font-size: 15px;
+  }
+
+  .needs {
+    max-width: 760px;
+    margin-block: clamp(80px, 9vw, 120px) clamp(96px, 11vw, 150px);
+  }
+  .needs h2 {
+    font-size: clamp(1.75rem, 2.7vw, 2.35rem);
+  }
+  .needs ul {
+    margin-top: 32px;
+  }
+  .needs li {
+    padding-block: 20px;
+    border-top: 1px solid rgb(202 216 255 / 0.13);
+  }
+  .needs h3 {
+    font-size: 17px;
+  }
+  .needs li p,
+  .more {
+    margin-top: 5px;
+    font-size: 16px;
+  }
+  .more {
+    margin-top: 20px;
+  }
+  .more a {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  @media (max-width: 899px) {
+    .platforms {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

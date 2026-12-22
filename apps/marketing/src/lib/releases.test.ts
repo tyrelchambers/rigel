@@ -115,6 +115,12 @@ describe("bodyToNotes", () => {
     ]);
   });
 
+  it("drops what GitHub's generated notes add", () => {
+    const body =
+      "## What's Changed\n* Native: change timeline by @someone in https://github.com/a/b/pull/1\n\n**Full Changelog**: https://github.com/a/b/compare/v1...v2";
+    expect(bodyToNotes(body)).toEqual(["Change timeline"]);
+  });
+
   it("returns an empty array for an empty or missing body", () => {
     expect(bodyToNotes(undefined)).toEqual([]);
     expect(bodyToNotes("")).toEqual([]);
@@ -141,6 +147,10 @@ describe("mapReleases", () => {
         notes: ["Added digests", "Fixed alerts"],
       },
     ]);
+  });
+
+  it("shows a native release by its number", () => {
+    expect(mapReleases([{ name: "Rigel native native-v1.3.0" }])[0]!.version).toBe("1.3.0");
   });
 
   it("skips drafts and falls back for missing fields", () => {

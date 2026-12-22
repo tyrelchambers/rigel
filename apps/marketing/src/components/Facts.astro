@@ -1,0 +1,64 @@
+---
+import { Icon } from "astro-icon/components";
+import { FACT_ICONS } from "../lib/factIcons";
+
+// Short named facts in two columns, divided by hairlines.
+interface Props {
+  items: [name: string, text: string][];
+}
+const { items } = Astro.props;
+---
+
+<dl>
+  {
+    items.map(([name, text]) => (
+      <div>
+        <dt>
+          {FACT_ICONS[name] && <Icon name={`lucide:${FACT_ICONS[name]}`} aria-hidden="true" />}
+          {name}
+        </dt>
+        <dd>{text}</dd>
+      </div>
+    ))
+  }
+</dl>
+
+<style>
+  dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 48px;
+    margin: 32px 0 0;
+  }
+  div {
+    padding: 20px 0 20px 36px;
+    border-top: 1px solid rgb(202 216 255 / 0.13);
+  }
+  dt {
+    position: relative;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--color-fg);
+  }
+  dt :global(svg) {
+    position: absolute;
+    top: 3px;
+    left: -36px;
+    width: 20px;
+    height: 20px;
+    stroke-width: 1.7;
+    color: var(--color-accent);
+  }
+  dd {
+    margin: 5px 0 0;
+    font-size: 16px;
+    line-height: 1.55;
+    color: #b9bdcc;
+    text-wrap: pretty;
+  }
+  @media (max-width: 899px) {
+    dl {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
