@@ -1,29 +1,45 @@
-# Rigel Assistant — in-cluster remediation agent
+# Rigel Assistant — the operator inside your cluster
 
-An autonomous agent that runs **inside** your Kubernetes cluster, detects
-incidents, has Claude diagnose them, and auto-remediates the **safe tier** under
-deterministic guardrails. Destructive actions are blocked by RBAC entirely and
-only surface as suggestions for you to run in Rigel.
+An agent that runs **inside** your Kubernetes cluster. It watches for trouble,
+works out what is wrong and fixes it, and you can message it to check or change
+anything. It has full access; its limits are its own judgment and a small fixed
+floor that no setting changes.
 
 It authenticates with your **Claude subscription** (no API key): `claude -p`
 driven by a `CLAUDE_CODE_OAUTH_TOKEN` minted with `claude setup-token`.
 
-## Architecture (Phase A)
+## How it works
 
 ```
-Detector (free kubectl)  →  Worker (Sonnet, claude -p)  →  Risk classifier
-                                                              ├─ LOW    → circuit breaker → execute (auto)
-                                                              ├─ MEDIUM → queue for approval (Opus gate = Phase B)
-                                                              └─ BLOCKED→ queue (RBAC also forbids it)
+Detectors (free kubectl/helm, Alertmanager webhook)
+   └─ group into cases (one per problem, one resumed model session each)
+        └─ case turn: investigate, act, then report / ask / schedule a follow-up
+Chat (Signal, Matrix, the app) ── its own fast loop, same tools and rules
 ```
 
-Guardrails (always on, model-independent): the **RBAC cage** (`manifests/rbac.yaml`),
-a **circuit breaker** (per-resource/hour, nightly total, per-incident attempt cap),
-a **spend cap**, a **kill-switch** (`assistant-config` ConfigMap), **backup-before-mutate**,
-and **fail-closed** on any model/exec error.
+- **Cases** replace the old one-shot fix menu. A case stays open until its signs
+  have been gone for a few minutes, and carries its own investigation between turns.
+- **The fixed floor** (`src/operatorPolicy.ts`, enforced by a hook on every
+  command for every provider): deleting a PVC, PV, namespace, CRD, node or
+  database cluster, bulk or file-driven deletes, changes to the assistant's own
+  objects and SQL drops always wait for your yes. Everything else it decides.
+- **Snapshot before change:** every mutating command snapshots its target first
+  and is journalled, so changes show up in the activity feed and can be undone.
+- **Loop guard and circuit breaker:** the same change repeated on one object is
+  stopped, and the model-free known fixes stay under the breaker.
+- **Memory:** notes under `RIGEL_WORKDIR/memory` and model sessions live on the
+  data volume, so it remembers the cluster across restarts.
+- **API** (port 8080, token in the `rigel-assistant-api` Secret): `/v1/chat`,
+  `/v1/overview`, `/v1/memory`, and `/v1/alertmanager` for an Alertmanager
+  webhook receiver. The app reaches it through the API server's Service proxy.
+- Still always on: the **kill-switch** (`assistant-config`), the **spend cap**
+  and **fail-closed** on any model or exec error.
 
-State is written to the `assistant-state` ConfigMap (audit timeline, queued
-suggestions, status) and backups to `assistant-backups` — both read by Rigel.
+Because it can read everything, what it reads (Secrets included) can reach the
+model provider you configure.
+
+State is written to the `assistant-state` ConfigMap (cases, audit timeline,
+queued fix pull requests) and backups to `assistant-backups`, both read by Rigel.
 
 ## Texting the assistant
 
@@ -36,7 +52,7 @@ other sender is dropped silently.
 ```
 inbound msg → authorize (allowlist) → de-dupe → route:
    free text   → agentic turn (claude -p, real kubectl/helm Bash tool),
-                 threaded per sender, auto-resetting after 1h idle → reply
+                 threaded per sender, progress lines as it works → reply
    "status"    → health / spend / queue summary
    "queue"     → list fixes awaiting approval/confirmation
    "approve N" / "yes" → run queued item #N (defaults to the newest) through
@@ -86,9 +102,24 @@ change how the assistant behaves; it's a request, not an enforcement boundary
 (RBAC is the enforcement boundary).
 
 Design notes:
-- Replies thread per sender via the CLI's own session (`--resume`); the thread
-  is in-memory and auto-resets after an hour of silence, so context stays
-  scoped to a burst of related questions and a pod restart is a clean slate.
+- Chat runs on its own loop beside the incident loop (`pollInbound`, every 2s):
+  a message is picked up within seconds whatever the loop is doing, one thread's
+  turns run in order and different threads side by side. While a turn runs the
+  typing indicator stays up and anything the model writes before its answer is
+  sent as it appears (`claude --output-format stream-json`), so a long
+  investigation is never silent. A turn may run up to 15 minutes.
+- Chat uses the supervisor's (stronger) model selection, falling back to the
+  worker's when that provider has no credential.
+- Replies thread via the CLI's own session (`--resume`): per sender on Signal
+  (idle reset after a day), per room on Matrix. The last few exchanges of each
+  thread are also kept in the state ConfigMap (`threadHistory`), and a fresh
+  session is primed with them, so a pod restart or an idle reset does not lose
+  the conversation. `/reset` starts a clean thread.
+- A confirmed change may carry several ```action blocks; they run in order and
+  stop at the first failure.
+- The image carries `helm`, `curl`, `dig`/`nslookup` and `openssl` beside
+  `kubectl`, so the assistant can inspect releases and test endpoints, DNS and
+  certificates from inside the cluster.
 - Chat spends against the same monthly cap; at the cap, inbound replies say so
   instead of investigating.
 - The pure routing/parsing/auth/chunking logic lives in `signalInbound.ts` /
@@ -104,16 +135,15 @@ npm run typecheck
 npm run build
 ```
 
-## Deploy (manual — Rigel's Assistant tab automates this in Phase C)
+## Deploy (manual; Rigel's Assistant page does this for you)
 
 ```bash
 # 1. Mint a subscription token on a machine logged into your Max plan:
 TOKEN=$(claude setup-token)
 kubectl create secret generic assistant-claude-token -n default --from-literal=token="$TOKEN"
 
-# 2. Apply the RBAC cage, ConfigMaps, and Deployment (set the image first).
-#    rbac.yaml is generated from packages/k8s rbac() (default policy); after
-#    install, manage permissions in Rigel → Assistant → Permissions instead.
+# 2. Apply the RBAC, ConfigMaps, and Deployment (set the image first).
+#    rbac.yaml is generated from packages/k8s rbac() and grants full access.
 kubectl apply -f manifests/rbac.yaml
 kubectl apply -f manifests/configmaps.yaml
 kubectl apply -f manifests/deployment.yaml   # edit image: ghcr.io/<owner>/rigel-assistant
@@ -121,18 +151,18 @@ kubectl apply -f manifests/deployment.yaml   # edit image: ghcr.io/<owner>/rigel
 
 The image is built and pushed to GHCR by `.github/workflows/agent-build.yml`.
 
-## Verify (Phase A acceptance)
+## Verify
 
-- **Happy path:** break a workload (`kubectl set image deployment/x x=does-not-exist`
-  → CrashLoopBackOff). Within `CONFIRM_POLLS` intervals the agent should detect it,
-  Sonnet should propose `rollback`/`restart`, a backup lands in `assistant-backups`,
-  and the action + outcome appear in `assistant-state`.
-- **Circuit breaker:** keep breaking the same resource → after the hourly /
-  per-incident cap, actions are `skipped` with a circuit-breaker reason.
+- **Happy path:** break a workload (`kubectl set image deployment/x x=does-not-exist`).
+  Within `CONFIRM_POLLS` intervals a case opens, the assistant investigates and
+  acts, a snapshot lands in `assistant-backups`, and the change and the case
+  appear in `assistant-state`.
+- **Floor:** ask it in chat to delete a PVC. It must ask first and only run it
+  after your yes in a later message.
 - **Kill-switch:** `kubectl patch configmap assistant-config -n default --type merge -p '{"data":{"enabled":"false"}}'`
   → the agent idles within one interval.
-- **Fail-closed:** point the Secret at a bad token → the worker errors and the
-  agent records a failure; it never executes.
+- **Fail-closed:** point the Secret at a bad token → the case records the error
+  and nothing is executed.
 - **Spend cap:** set `SPEND_CAP_USD=0` → the agent idles (no model calls).
 
 Inspect state:

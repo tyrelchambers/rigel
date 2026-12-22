@@ -74,6 +74,23 @@ export async function notifySignal(
 }
 
 /**
+ * Show or hide the typing indicator for `recipient` via signal-cli-rest-api
+ * (`PUT`/`DELETE /v1/typing-indicator/{number}`). Best-effort; never throws.
+ */
+export async function setSignalTyping(apiUrl: string, sender: string, recipient: string, typing: boolean): Promise<void> {
+  try {
+    await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/typing-indicator/${encodeURIComponent(sender)}`, {
+      method: typing ? "PUT" : "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ recipient }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+  } catch {
+    // an indicator is a nicety; never let it affect a reply
+  }
+}
+
+/**
  * Drain pending inbound messages from signal-cli-rest-api
  * (`GET /v1/receive/{number}`). Works in the bridge's default `native` mode;
  * the call also acknowledges the messages server-side so they aren't redelivered.

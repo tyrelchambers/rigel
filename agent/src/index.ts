@@ -1,20 +1,20 @@
 import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
-import { getHours, getMinutes } from "date-fns";
-import { levelFor } from "./classifier.js";
-import { isActionKind } from "@rigel/k8s/src/actionLevels.js";
 import { evaluateAlertRules, emptyAlertState } from "./alerts.js";
 import { collectMetricSnapshot } from "./metrics.js";
 import { loadConfig, resolveFixRunnerImage, type Config } from "./config.js";
-import { readRuntimeConfig, decideAutonomy, type RuntimeConfig, type AutofixConfig } from "./runtimeConfig.js";
+import { readRuntimeConfig, type RuntimeConfig, type AutofixConfig } from "./runtimeConfig.js";
 import { selectLogScanPods } from "./autofixScope.js";
 import { resolveWorkloadRepo } from "./repoResolve.js";
 import { resolveAutofixEligibility, type AutofixEligibility } from "./autofixEligibility.js";
+import type { ResolvedRepo } from "./repoResolve.js";
 import { dispatchRepoFix } from "./repoFixDispatch.js";
 import { reconcileFixJobs, type FixReconcileDeps } from "./reconcileFixJobs.js";
 import { FIX_LABEL, FIX_LABEL_VALUE } from "./fixJob.js";
-import { notifySignal, receiveSignal, notifyMatrix, receiveMatrix, markMatrixRead, setMatrixTyping, joinMatrixRoom, deliver } from "./notify.js";
+import { notifySignal, setSignalTyping, receiveSignal, notifyMatrix, receiveMatrix, markMatrixRead, setMatrixTyping, joinMatrixRoom, deliver } from "./notify.js";
 import { SessionStore, ONE_HOUR_MS } from "./sessionStore.js";
+import { Mutex, ThreadQueue } from "./threadQueue.js";
+import { ThreadHistory } from "./threadHistory.js";
 import {
   handleInbound,
   SeenTimestamps,
@@ -35,12 +35,17 @@ import {
   fingerprint,
   type Incident,
 } from "./detector.js";
+import {
+  detectCertificates, detectDegradedWorkloads, detectFailedJobs, detectHelmReleases, detectNodeTrouble, detectStuckPods,
+  firingAlerts, ingestAlertmanager, type PushedAlert,
+} from "./wideDetectors.js";
 import { planDatabaseRepair, type DatabaseRepairPlan } from "./databaseRepair.js";
-import { outageAround, outageOf } from "./outage.js";
 import { pendingVerification, verifyFix } from "./verify.js";
 import { composeUpdate } from "./summarize.js";
 import { kubectl, kubectlApply } from "./kubectl.js";
-import { CNPG_CLUSTER_RESOURCE, isRepoFixAction, resourceKeyFor, toKubectlInvocations, type SuggestedAction } from "./action.js";
+import { helmJson } from "./helm.js";
+import { createApiServer, ensureApiToken } from "./api.js";
+import { CNPG_CLUSTER_RESOURCE, isRepoFixAction, resourceKeyFor, type SuggestedAction } from "./action.js";
 import { conjugateDone, couldntPhrase } from "./notifyVoice.js";
 import type { RepoFixDeps } from "./repoFixDispatch.js";
 import { runThreadedDiagnosis } from "./threadedDiagnosis.js";
@@ -48,9 +53,14 @@ import { runChatTurn } from "./chatTurn.js";
 import { routeChatReply } from "./chatHandler.js";
 import { pendingFixesContext, sameAction } from "./chatQueue.js";
 import { approveQueuedFix, consumeFixApprovals, type ApproveFixContext, type ApproveFixDeps } from "./approveQueuedFix.js";
-import { runWorker } from "./worker.js";
-import { diagnoseConfirmed } from "./diagnosePool.js";
-import { runSupervisor, type SupervisorOutput } from "./supervisor.js";
+import { runModel } from "./runModel.js";
+import {
+  applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, caseSystemPrompt, casesContext, noteCase,
+  parseCaseNotes, parseCaseReply, sweepCases, type CaseIncident, type CaseRecord,
+} from "./cases.js";
+import { hookSettings, memoryDir, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
+import { drainJournal, floorAsks, spoolDir } from "./journal.js";
+import { floorReason, mutationKey } from "./operatorPolicy.js";
 import { executeAction } from "./executor.js";
 import { CORDONED_BY_ANNOTATION, detectSelfCordonedNodes, selfUncordonAction } from "./selfCordon.js";
 import { executeActionGuarded } from "./executeActionGuarded.js";
@@ -136,7 +146,7 @@ function approveFixDeps(cfg: Config, rc: RuntimeConfig): ApproveFixDeps {
 
 function approveFixContext(cfg: Config, rc: RuntimeConfig, actor: ApproveFixContext["actor"], nowMs: number): ApproveFixContext {
   return {
-    at: new Date(nowMs).toISOString(), nowMs, actor, tier: levelFor("openFixPR", rc.actionLevels),
+    at: new Date(nowMs).toISOString(), nowMs, actor, tier: "ask",
     maxPerDay: rc.autofix.maxPerDay, auditMaxEntries: cfg.auditMaxEntries,
     namespace: cfg.stateNamespace, image: cfg.fixRunnerImage,
   };
@@ -194,12 +204,21 @@ function itemsOf(raw: unknown): Record<string, unknown>[] {
   return Array.isArray(list?.items) ? (list.items as Record<string, unknown>[]) : [];
 }
 
-async function detectAll(cfg: Config, autofix: AutofixConfig): Promise<{ incidents: Incident[]; pods: Record<string, unknown>[]; deps: Record<string, unknown>[]; nodes: Record<string, unknown>[]; clusters: Record<string, unknown>[]; podsOk: boolean; depsOk: boolean; nodesOk: boolean; clustersOk: boolean; staleCordonMarkers: string[]; logScanned: boolean }> {
-  const [podsRes, depsRes, nodesRes, clustersRes] = await Promise.all([
+/** Helm releases are listed this often, not every tick: the listing is heavy. */
+const HELM_CHECK_MS = 5 * 60_000;
+
+async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): Promise<{ incidents: Incident[]; pods: Record<string, unknown>[]; deps: Record<string, unknown>[]; nodes: Record<string, unknown>[]; clusters: Record<string, unknown>[]; podsOk: boolean; depsOk: boolean; nodesOk: boolean; clustersOk: boolean; staleCordonMarkers: string[]; logScanned: boolean; checked: string[] }> {
+  const quiet = (args: string[]) => kubectl(args).catch(() => ({ stdout: "", stderr: "", code: -1 }));
+  const [podsRes, depsRes, nodesRes, clustersRes, stsRes, dsRes, jobsRes, certsRes] = await Promise.all([
     kubectl(["get", "pods", ...nsArgs(cfg), "-o", "json"]),
     kubectl(["get", "deployments", ...nsArgs(cfg), "-o", "json"]),
     kubectl(["get", "nodes", "-o", "json"]),
     kubectl(["get", CNPG_CLUSTER_RESOURCE, ...nsArgs(cfg), "-o", "json"]),
+    quiet(["get", "statefulsets", ...nsArgs(cfg), "-o", "json"]),
+    quiet(["get", "daemonsets", ...nsArgs(cfg), "-o", "json"]),
+    quiet(["get", "jobs.batch", ...nsArgs(cfg), "-o", "json"]),
+    // Absent CRD → non-zero exit → simply not checked.
+    quiet(["get", "certificates.cert-manager.io", ...nsArgs(cfg), "-o", "json"]),
   ]);
   const parsedPods = podsRes.code === 0 ? safeParse(podsRes.stdout) : { items: [] };
   const parsedDeps = depsRes.code === 0 ? safeParse(depsRes.stdout) : { items: [] };
@@ -214,6 +233,43 @@ async function detectAll(cfg: Config, autofix: AutofixConfig): Promise<{ inciden
   const nodes = nodesRes.code === 0 ? itemsOf(safeParse(nodesRes.stdout)) : [];
   const selfCordon = detectSelfCordonedNodes(nodes, Date.now());
   if (nodesRes.code === 0) incidents.push(...selfCordon.incidents);
+
+  // The wider senses. Each is only "checked" (so its absence can clear things)
+  // when its list actually came back.
+  const now = Date.now();
+  const checked: string[] = [];
+  const ok = (r: { code: number } | undefined): boolean => r?.code === 0;
+  if (podsRes.code === 0) {
+    incidents.push(...detectStuckPods(parsedPods, now));
+    checked.push("stuckPod");
+  }
+  if (nodesRes.code === 0) {
+    incidents.push(...detectNodeTrouble({ items: nodes }));
+    checked.push("nodeNotReady", "nodePressure");
+  }
+  if (ok(stsRes) && ok(dsRes)) {
+    incidents.push(...detectDegradedWorkloads(safeParse(stsRes.stdout), safeParse(dsRes.stdout)));
+    checked.push("degradedWorkload");
+  }
+  if (ok(jobsRes)) {
+    incidents.push(...detectFailedJobs(safeParse(jobsRes.stdout), now));
+    checked.push("failedJob");
+  }
+  if (ok(certsRes)) {
+    incidents.push(...detectCertificates(safeParse(certsRes.stdout), now));
+    checked.push("certificateNotReady");
+  }
+  if (!loop.helm || now - loop.helm.at >= HELM_CHECK_MS) {
+    const releases = await helmJson(["list", "-A", "--failed", "--pending", "-o", "json"]);
+    loop.helm = { at: now, ok: releases !== null, incidents: releases === null ? [] : detectHelmReleases(releases, now) };
+  }
+  if (loop.helm.ok) {
+    incidents.push(...loop.helm.incidents);
+    checked.push("helmRelease");
+  }
+  // Alerts pushed in by Alertmanager.
+  incidents.push(...firingAlerts(loop.alerts, now));
+  checked.push("alert");
 
   // Slice-1 bounded log scan: running pods the status checks didn't already flag
   // may be logging errors WITHOUT crashing. Gated to the autofix opt-in — OFF
@@ -237,7 +293,7 @@ async function detectAll(cfg: Config, autofix: AutofixConfig): Promise<{ inciden
       (podsRes.code !== 0 ? ` | pods stderr: ${podsRes.stderr.slice(0, 200)}` : ""),
   );
   // (namespace filtering moved to tick() so it uses the LIVE rc.limits.namespaces)
-  return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned };
+  return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned, checked };
 }
 
 export interface LoopState {
@@ -251,11 +307,36 @@ export interface LoopState {
   seenMatrix: SeenEventIds;
   /** Persisted /sync cursor — undefined until the first Matrix inbound poll. */
   matrixSince?: string;
-  /** Per-sender claude diagnosis threads (1-hour idle reset, in-memory). */
+  /** Per-sender Signal claude threads (a day's idle reset, in-memory). */
   sessions: SessionStore;
+  /** Threads opened from the desktop app through the in-cluster API. */
+  appSessions: SessionStore;
   /** Per-room Matrix claude threads (durable: no idle reset, persisted to the
    *  state ConfigMap and hydrated on the first inbound poll). */
   roomSessions: SessionStore;
+  /** The last few exchanges per chat thread, persisted so a thread survives its
+   *  CLI session being lost to a pod restart or an idle reset. */
+  history: ThreadHistory;
+  /** Whether `history`, `roomSessions` and the Matrix cursor were read back. */
+  chatHydrated: boolean;
+  /** Chat turns in flight: one thread's turns in order, threads side by side. */
+  threads: ThreadQueue;
+  /** Serializes read-modify-write of the state ConfigMap between the incident
+   *  tick and the chat path, which run concurrently. */
+  stateLock: Mutex;
+  /** The runtime config the chat path last read, and when. */
+  chatConfig?: { rc: RuntimeConfig; at: number };
+  /** Alerts Alertmanager has pushed in and not yet resolved. */
+  alerts: Map<string, PushedAlert>;
+  /** The last Helm release check (it runs every few minutes, not every tick). */
+  helm?: { at: number; ok: boolean; incidents: Incident[] };
+  /** Case turns in flight, by case id. They run beside the tick, not inside it. */
+  caseRuns: Map<string, Promise<void>>;
+  /** When each chat thread's current and previous turns began. A floor command
+   *  runs only if the operator was asked about it during the previous turn. */
+  turnStarts: Map<string, { current: number; previous: number }>;
+  /** Floor commands a chat reply tried to run before the operator was asked. */
+  floorProposals: Map<string, number>;
 }
 
 export async function tick(
@@ -274,9 +355,6 @@ export async function tick(
   cb.updateLimits(rc.limits);
 
   const notifications: string[] = [];
-  // Count of incidents NEWLY auto-silenced this tick — drives an edge-triggered
-  // refresh of the operator report's auto-silence line (see end of tick).
-  let newlySilenced = 0;
   state = {
     ...state,
     updatedAt: ts,
@@ -290,7 +368,7 @@ export async function tick(
   // — no detection, no action on those fingerprints. The agent's own auto-silence set
   // (benign incidents the worker judged "acceptable") is unioned in so they don't
   // re-fire.
-  const detection = await detectAll(cfg, rc.autofix);
+  const detection = await detectAll(cfg, rc.autofix, loop);
   // Live namespace scope from rc.limits (was deploy-time cfg.namespaces in detectAll).
   const nsAllow = rc.limits.namespaces;
   const scoped = nsAllow.length > 0
@@ -342,6 +420,7 @@ export async function tick(
   // Fix-Job GC list is produced by the remediate phase but consumed after the
   // durable write below, so it lives in the tick scope (not the remediate block).
   let fixGc: string[] = [];
+  let casesToRun: CaseRecord[] = [];
   if (rc.enabled) {
     // Re-validate the approval queue against live detection: auto-clear queued
     // suggestions whose incident has cleared (or whose resource is gone), so the
@@ -357,6 +436,7 @@ export async function tick(
       if (detection.depsOk) checkedKinds.add("degradedDeployment");
       if (detection.nodesOk) checkedKinds.add("cordonedNode");
       if (detection.clustersOk) checkedKinds.add("databaseNotReady");
+      for (const kind of detection.checked) checkedKinds.add(kind);
       const recon = reconcileQueue(state.queue, presentNow, checkedKinds, now, cfg.queueTtlMs);
       if (recon.cleared.length > 0) {
         state = { ...state, queue: recon.kept };
@@ -403,458 +483,54 @@ export async function tick(
     }
     if (confirmed.length > 0) log(`handling ${confirmed.length} confirmed incident(s)`);
 
-    // Resolve autofix eligibility ONCE per confirmed incident: the owning-Deployment
-    // walk (pod→ReplicaSet→Deployment for pod incidents) + the scope check + the
-    // GitOps-source lookup. Used twice: Stage A tells the worker it MAY open a fix PR
-    // (only when a source actually resolved), and Stage B reuses it to route an
-    // openFixPR proposal without re-resolving — and without the 2b bug of treating a
-    // pod name as a Deployment name. Short-circuits to no cluster IO when autofix is
-    // off / out of scope / openFixPR is Off, so this is cheap when autofix isn't in play.
-    const eligibility = new Map<string, AutofixEligibility>(
-      await Promise.all(
-        confirmed.map(async (incident) => {
-          let e: AutofixEligibility = { inScope: false, repo: null };
-          if (rc.actionLevels.openFixPR === "off") return [fingerprint(incident), e] as const;
-          try {
-            e = await resolveAutofixEligibility(rc.autofix, incident, detection.pods, {
-              resolveRepo: (ns, dep) => resolveWorkloadRepo({ kubectl }, ns, dep, cfg.stateNamespace),
-            });
-          } catch (err) {
-            // Conservative bias: a resolve failure (e.g. a kubectl spawn error that
-            // REJECTS, not just a non-zero exit) ⇒ not eligible ⇒ no PR. Never let it
-            // abort the tick — the rest of remediation (the verdict-independent
-            // kubectl path for every confirmed incident) must still run.
-            log(`eligibility resolve failed for ${fingerprint(incident)} — treating as not eligible: ${String(err)}`);
-            e = { inScope: false, repo: null };
-          }
-          return [fingerprint(incident), e] as const;
-        }),
-      ),
-    );
+    // Changes the assistant made since the last tick (in chat or on a case) come
+    // out of the hook's journal into the audit log, each with its snapshot.
+    state = await drainChanges(cfg, state);
 
-    // Stage A: investigate every confirmed incident concurrently (bounded). The
-    // Worker model call is the slow, side-effect-free part, so overlapping the
-    // calls cuts wall-clock when several incidents land in one tick. The
-    // deterministic guardrails stay in Stage B below.
-    const packets = await diagnoseConfirmed(
-      {
-        diagnose: (incident) => {
-          const plan = repairPlans.get(fingerprint(incident));
-          if (incident.incidentKind === "cordonedNode") {
-            return Promise.resolve({ verdict: "actionable", verdictReason: "node is Ready again", actions: [selfUncordonAction(incident.name)], analysis: describe(incident), costUsd: 0, failed: false });
-          }
-          if (plan?.kind === "repair") {
-            return Promise.resolve({ verdict: "actionable", verdictReason: "failover is stalled behind the streaming readiness probe", actions: [plan.action], analysis: describe(incident), costUsd: 0, failed: false });
-          }
-          return runWorker(rc, [incident], eligibility.get(fingerprint(incident))?.repo ?? null, triedFixes(state, incident, now));
-        },
-        limit: cfg.maxConcurrentDiagnoses,
-      },
-      confirmed,
-    );
-
-    // Per-day fix-PR budget baseline, computed ONCE per tick before any dispatch:
-    // real opened PRs still inside the rolling 24h window PLUS the fix Jobs currently
-    // in flight (dispatched a prior tick, not yet reconciled into pullRequests). New
-    // dispatches this tick are added via fixPrsDispatchedThisTick below, so the cap
-    // holds even before the reconcile records them. The Jobs are listed ONCE (not
-    // re-listed per dispatch) to dodge read-after-write races; the in-tick counter
-    // covers same-tick dispatches. An additional cap on top of the circuit breaker
-    // (that caps per-resource-per-hour actions; this caps PR creation per day).
-    let fixBudgetBaseline = 0;
-    let fixPrsDispatchedThisTick = 0;
-    // Fail CLOSED: if the in-flight Job list can't be read this tick we can't verify
-    // how many fixes are already pending, so we DEFER all fix-PR dispatch rather than
-    // assume zero in-flight (which could open up to ~2x the cap). A non-zero exit
-    // (RBAC / 429 / timeout) or a spawn throw both surface as `null` from listFixJobs
-    // — a failed list is a DISTINCT call+verb from the dedup `get job` + `apply`, so it
-    // does NOT imply create would fail; assuming so was the I1 over-open hole.
-    let fixListUnreadable = false;
-    if (rc.autofix.enabled && confirmed.length > 0) {
-      let inFlight: unknown[] | null;
-      try {
-        inFlight = await fixReconcileDeps(cfg).listFixJobs();
-      } catch {
-        inFlight = null;
-      }
-      if (inFlight === null) {
-        fixListUnreadable = true;
-      } else {
-        fixBudgetBaseline = countFixPrBudget(state.pullRequests, inFlight.length, now);
-      }
-    }
-
-    const autonomyQueueWhy = decideAutonomy(rc.mode, rc.window, minOfDay(now)) === "queue"
-      ? rc.mode === "advisory" ? "advisory mode — suggestion only" : "outside quiet-hours window — queued for approval"
-      : null;
-
-    // Stage B: decide + execute one incident at a time, in confirmed order, so the
-    // circuit breaker and audit log stay deterministic regardless of which
-    // diagnosis finished first.
-    for (const packet of packets) {
-      const incident = packet.incident;
+    // Two problems have a fix that needs no model and no judgment, and keep it:
+    // undoing the assistant's own cordon once the node is healthy, and unsticking
+    // a database failover. Everything else becomes a case.
+    const forCases: Incident[] = [];
+    for (const incident of confirmed) {
       const fp = fingerprint(incident);
-
-      // Diagnosed — mark handled so we don't re-dispatch next tick.
       loop.handled.add(fp);
-
-      if (packet.error) {
-        // Fail closed: a worker THROW never results in an action.
-        const msg = packet.error;
-        notifyUndiagnosedOutage(loop, notifications, incident, detection.deps, fp);
-        state = workerAuthReport(state, msg);
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), tier: "low",
-          outcome: "failure", detail: `worker failed (fail-closed): ${msg}`,
-        });
+      const plan = repairPlans.get(fp);
+      const known = incident.incidentKind === "cordonedNode" ? selfUncordonAction(incident.name) : plan?.kind === "repair" ? plan.action : null;
+      const verdict = known ? cb.canAct(fp, resourceKeyFor(known), now) : null;
+      if (!known || !verdict?.allowed) {
+        forCases.push(incident);
         continue;
       }
-
-      const analysis = packet.analysis;
-      const actions = packet.actions;
-
-      if (packet.failed) {
-        // The worker model call FAILED (provider/credential error) — NOT a triage.
-        // Record low-noise (skipped) and never act; surface an auth lapse loudly.
-        notifyUndiagnosedOutage(loop, notifications, incident, detection.deps, fp);
-        state = workerAuthReport(state, packet.verdictReason || analysis);
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), tier: "low",
-          outcome: "skipped", detail: `worker unavailable (fail-closed): ${truncate(packet.verdictReason || analysis)}`,
-        });
-        continue;
-      }
-
-      // Verdict-based SUPPRESSION (auto-silence / queue-note) applies ONLY to
-      // `loggedError` incidents — the log-scan signals where a benign or uncertain
-      // triage is the whole point of asking the worker. A STATUS incident
-      // (unhealthyPod / degradedDeployment) is NEVER silenced or queued because of
-      // the verdict: its kubectl remediation runs verdict-independently below, exactly
-      // as it did before triage existed. (The verdict still further gates an
-      // `openFixPR` for any kind — handled per-action.)
-      if (incident.incidentKind === "loggedError") {
-        const outage = outageAround(incident, detection.incidents, detection.pods, detection.deps);
-        if (packet.verdict === "acceptable" && outage) {
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), tier: "low",
-            outcome: "skipped", detail: `not silenced, ${outage}: ${truncate(packet.verdictReason || analysis)}`,
-            analysis: truncate(analysis),
-          });
-          continue;
-        }
-        if (packet.verdict === "acceptable") {
-          // Benign/expected — auto-silence the fingerprint so it doesn't re-fire.
-          if (!(state.autoSilenced ?? []).includes(fp)) newlySilenced++;
-          state = autoSilence(state, fp, { reason: incident.detail });
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), tier: "low",
-            outcome: "skipped", detail: `acceptable — auto-silenced: ${truncate(packet.verdictReason || analysis)}`,
-            analysis: truncate(analysis),
-          });
-          log(`acceptable → silenced ${fp}`);
-          continue;
-        }
-        if (packet.verdict === "uncertain") {
-          // Not confident enough to act — queue a low-noise note for a human, no
-          // notification, no autonomous action (even if an action was proposed).
-          const note = packet.verdictReason.trim() || "uncertain — needs a human look";
-          state = queue(state, cfg, ts, fp, describe(incident), note, "uncertain — flagged for review");
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: note, tier: "low",
-            outcome: "queued", detail: `uncertain: ${truncate(packet.verdictReason || analysis)}`, analysis: truncate(analysis),
-          });
-          continue;
-        }
-      }
-
-      // Remediation. A kubectl action executes regardless of the verdict (its action
-      // level / supervisor / circuit breaker below are the real safety net); an
-      // `openFixPR` additionally requires an "actionable" verdict (gated in its own
-      // branch). No proposed action ⇒ nothing to do (skipped, low-noise).
-      if (!actions || actions.length === 0) {
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), tier: "low",
-          outcome: "skipped", detail: truncate(analysis),
-        });
-        const outage = outageOf(incident, detection.deps);
-        if (outage) notifications.push(`▸ ${capitalize(outage)} and I don't have a safe fix, so it needs you. What I found: ${truncate(packet.verdictReason || analysis, 300)}`);
-        continue;
-      }
-
-      const action = actions[0]!;
-      const level = levelFor(action.kind, rc.actionLevels);
-      if (!isActionKind(action.kind)) {
-        const reason = "not an action the agent can take; run it yourself in Rigel";
-        state = queue(state, cfg, ts, fp, describe(incident), action.label, reason);
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-          tier: "ask", outcome: "queued", detail: reason, analysis: truncate(analysis),
-        });
-        notifications.push(`▸ You'll need to do this one yourself in Rigel: ${action.label}`);
-        continue;
-      }
-      if (level === "off") {
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-          tier: level, outcome: "skipped", detail: "turned off in Action levels", analysis: truncate(analysis),
-        });
-        continue;
-      }
-
-      // Repo-fix proposals (openFixPR) never mutate the cluster — they open a PR
-      // against the workload's GitOps source. They are routed entirely off the
-      // kubectl/preview path (previewCommand / executeAction THROW for openFixPR), so
-      // an openFixPR can NEVER reach the kubectl executor. Gating, in order:
-      //   1. the verdict must be "actionable" — a non-actionable verdict means no PR;
-      //   2. the proposal must be DISPATCHABLE (in scope + a resolved GitOps source) —
-      //      otherwise dispatchRepoFix records the precise skip and no review is spent;
-      //   3. its action level: Ask me ⇒ queue for a human; Review ⇒ the adversarial
-      //      fix-quality supervisor (buildFixPrompt) must APPROVE the proposed file
-      //      change (reject ⇒ skip, escalate / supervisor-error ⇒ queue for a human);
-      //      Auto ⇒ dispatch;
-      //   4. then autonomy and the circuit breaker, like every action (a veto queues it).
-      // Eligibility is reused from Stage A (the owning-Deployment walk), not
-      // re-derived from the action (which mistook a pod name for a Deployment — 2b).
-      if (isRepoFixAction(action.kind)) {
-        if (packet.verdict !== "actionable") {
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label, tier: level,
-            outcome: "skipped",
-            detail: `openFixPR proposed, but the worker verdict was "${packet.verdict}" (not actionable) — no PR`,
-            analysis: truncate(analysis),
-          });
-          continue;
-        }
-        const e = eligibility.get(fp) ?? { inScope: false, repo: null };
-        if (!e.inScope || !e.repo) {
-          // Not dispatchable (autofix off / out of scope / not GitOps-tracked): let
-          // dispatchRepoFix record the exact skip — an adversarial review of a fix
-          // that can never open a PR would be wasted. The early-return skip guards
-          // run BEFORE any Job/ConfigMap creation, so this path never creates a Job.
-          const outcome = await dispatchRepoFix(repoFixDeps(), state, {
-            at: ts, fingerprint: fp, incident: describe(incident), action, analysis,
-            repo: e.repo, inScope: e.inScope, auditMaxEntries: cfg.auditMaxEntries,
-            namespace: cfg.stateNamespace, image: cfg.fixRunnerImage, tier: level,
-          });
-          state = outcome.state;
-          if (outcome.notification) notifications.push(outcome.notification);
-          continue;
-        }
-        // Per-day fix-PR budget cap: at most rc.autofix.maxPerDay opened PRs in a
-        // rolling 24h. Checked BEFORE the fix-quality supervisor so an exhausted
-        // budget never spends an Opus review, and BEFORE any Job is created, so we
-        // can never open more than the cap. An unreadable in-flight list defers ALL
-        // dispatch this tick (fail closed). Skipped fixes are recorded for the audit.
-        const budgetHold = fixBudgetHold(fixListUnreadable ? null : fixBudgetBaseline + fixPrsDispatchedThisTick, rc.autofix.maxPerDay);
-        if (budgetHold) {
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-            tier: level, outcome: "skipped", detail: budgetHold, analysis: truncate(analysis),
-          });
-          log(`${budgetHold}; skipping ${action.label}`);
-          continue;
-        }
-        if (level === "ask") {
-          state = queue(state, cfg, ts, fp, describe(incident), action.label, "fix PR, set to Ask me in Action levels", action);
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-            tier: level, outcome: "queued", detail: "set to Ask me in Action levels", analysis: truncate(analysis),
-          });
-          notifications.push(`▸ Waiting on your OK: ${action.label} (set to Ask me in Action levels)`);
-          continue;
-        }
-        if (level === "review") {
-          // Dispatchable: the fix-quality supervisor judges the PROPOSED FILE CHANGE
-          // (root-cause / minimal / safe-to-merge), NOT a kubectl command — pass an
-          // empty command so previewCommand (which THROWS for openFixPR) is never run.
-          let sup: SupervisorOutput;
-          try {
-            sup = await runSupervisor(rc, incident, action, analysis, "");
-          } catch (err) {
-            // Fail closed: supervisor unreachable / malformed verdict → never open a PR.
-            state = queue(state, cfg, ts, fp, describe(incident), action.label, "fix PR, set to Review: supervisor error (fail-closed)", action);
-            state = record(state, cfg, {
-              at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-              tier: level, verdict: "escalated", outcome: "queued",
-              detail: `fix-quality supervisor failed (fail-closed): ${String(err)}`,
-            });
-            continue;
-          }
-          if (sup.verdict.decision === "reject") {
-            state = record(state, cfg, {
-              at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-              tier: level, verdict: "rejected", outcome: "skipped",
-              detail: `Opus rejected the fix (conf ${sup.verdict.confidence.toFixed(2)}): ${sup.verdict.reason}`, analysis: truncate(analysis),
-            });
-            continue;
-          }
-          if (sup.verdict.decision === "escalate") {
-            state = queue(state, cfg, ts, fp, describe(incident), action.label, `fix PR, set to Review: Opus escalated: ${sup.verdict.reason}`, action);
-            state = record(state, cfg, {
-              at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-              tier: level, verdict: "escalated", outcome: "queued",
-              detail: `Opus escalated the fix (conf ${sup.verdict.confidence.toFixed(2)}): ${sup.verdict.reason}`, analysis: truncate(analysis),
-            });
-            notifications.push(`▸ I'd like your OK to open a fix PR: ${action.label}`);
-            continue;
-          }
-          log(`Opus approved fix PR (conf ${sup.verdict.confidence.toFixed(2)}): ${action.label}`);
-        }
-        if (autonomyQueueWhy) {
-          state = queue(state, cfg, ts, fp, describe(incident), action.label, autonomyQueueWhy, action);
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-            tier: level, outcome: "queued", detail: autonomyQueueWhy, analysis: truncate(analysis),
-          });
-          notifications.push(`▸ Waiting on your OK: ${action.label} (${autonomyQueueWhy})`);
-          continue;
-        }
-        const fixKey = resourceKeyFor(action);
-        const fixVerdict = cb.canAct(fp, fixKey, now);
-        if (!fixVerdict.allowed) {
-          const held = holdForBreaker(state, cfg, ts, fp, incident, action, level, fixVerdict.reason, analysis);
-          state = held.state;
-          notifications.push(held.notification);
-          continue;
-        }
-        cb.record(fp, fixKey, now);
-        // Approved or Auto → create the fix ConfigMap + Job via the seam (dispatchRepoFix
-        // queues it pending the fix-runner, which opens the actual PR).
-        const outcome = await dispatchRepoFix(repoFixDeps(), state, {
-          at: ts, fingerprint: fp, incident: describe(incident), action, analysis,
-          repo: e.repo, inScope: e.inScope, auditMaxEntries: cfg.auditMaxEntries,
-          namespace: cfg.stateNamespace, image: cfg.fixRunnerImage, tier: level,
-        });
-        state = outcome.state;
-        if (outcome.notification) {
-          notifications.push(outcome.notification);
-          // A fix is now in flight (Job created, or already existed) — charge it to
-          // the rolling budget so further dispatches THIS tick respect the cap.
-          fixPrsDispatchedThisTick++;
-        }
-        continue;
-      }
-
-      let command: string;
-      try {
-        command = previewCommand(action);
-      } catch (e) {
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-          tier: level, outcome: "skipped", detail: `malformed proposal: ${e instanceof Error ? e.message : String(e)}`, analysis: truncate(analysis),
-        });
-        continue;
-      }
-      if (level === "ask") {
-        state = queue(state, cfg, ts, fp, describe(incident), action.label, "set to Ask me in Action levels", action);
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-          command, tier: level, outcome: "queued", detail: "set to Ask me in Action levels", analysis: truncate(analysis),
-        });
-        notifications.push(`▸ Waiting on your OK: ${action.label} (set to Ask me in Action levels)`);
-        continue;
-      }
-
-      // Review actions must clear the adversarial Opus supervisor first. Auto
-      // actions execute on the deterministic guardrails alone.
-      let execVerdict: "auto" | "approved" = "auto";
-      if (level === "review") {
-        let sup: SupervisorOutput;
-        try {
-          sup = await runSupervisor(rc, incident, action, analysis, command);
-        } catch (e) {
-          // Fail closed: supervisor unreachable / malformed verdict → never act.
-          state = queue(state, cfg, ts, fp, describe(incident), action.label, "set to Review: supervisor error (fail-closed)", action);
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-            tier: level, verdict: "escalated", outcome: "queued", detail: `supervisor failed (fail-closed): ${String(e)}`,
-          });
-          continue;
-        }
-        if (sup.verdict.decision === "reject") {
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-            tier: level, verdict: "rejected", outcome: "skipped",
-            detail: `Opus rejected (conf ${sup.verdict.confidence.toFixed(2)}): ${sup.verdict.reason}`,
-          });
-          continue;
-        }
-        if (sup.verdict.decision === "escalate") {
-          state = queue(state, cfg, ts, fp, describe(incident), action.label, `set to Review: Opus escalated: ${sup.verdict.reason}`, action);
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-            tier: level, verdict: "escalated", outcome: "queued",
-            detail: `Opus escalated (conf ${sup.verdict.confidence.toFixed(2)}): ${sup.verdict.reason}`, analysis: truncate(analysis),
-          });
-          notifications.push(`▸ I'd like your OK on this one: ${action.label}`);
-          continue;
-        }
-        execVerdict = "approved";
-        log(`Opus approved (conf ${sup.verdict.confidence.toFixed(2)}): ${action.label}`);
-      }
-
-      // Autonomy gate: advisory mode (or being outside the quiet-hours window)
-      // queues the action for approval instead of auto-executing — even Auto and
-      // Opus-approved Review.
-      if (autonomyQueueWhy) {
-        state = queue(state, cfg, ts, fp, describe(incident), action.label, autonomyQueueWhy, action);
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-          command, tier: level, outcome: "queued", detail: autonomyQueueWhy, analysis: truncate(analysis),
-        });
-        notifications.push(`▸ Waiting on your OK: ${action.label} (${autonomyQueueWhy})`);
-        continue;
-      }
-
-      // Auto or Review (Opus-approved) — execute under the circuit breaker.
-      const resourceKey = resourceKeyFor(action);
-      const cbVerdict = cb.canAct(fp, resourceKey, now);
-      if (!cbVerdict.allowed) {
-        const held = holdForBreaker(state, cfg, ts, fp, incident, action, level, cbVerdict.reason, analysis, command);
-        state = held.state;
-        notifications.push(held.notification);
-        continue;
-      }
-
-      cb.record(fp, resourceKey, now);
-      try {
-        const result = await executeAction(action);
-        if (result.blocked) {
-          state = record(state, cfg, {
-            at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-            tier: level, verdict: execVerdict, outcome: "skipped", detail: `blocked: ${result.blocked}`, analysis: truncate(analysis),
-          });
-          log(`blocked ${action.label}: ${result.blocked}`);
-          continue;
-        }
-        let backupRef: string | undefined;
-        if (result.backupYaml) {
-          const key = `${ts}_${fp}`.replace(/[^A-Za-z0-9_.-]/g, "_");
-          backupRef = await storeBackup(cfg.backupsConfigMap, cfg.stateNamespace, key, result.backupYaml, cfg.maxBackups);
-        }
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-          command: result.commands.join(" && "), tier: level, verdict: execVerdict,
-          outcome: result.success ? "success" : "failure", detail: truncate(result.output), backupRef, analysis: truncate(analysis),
-        });
-        log(`${result.success ? "✓" : "✗"} ${action.label} — ${result.commands.join(" && ")}`);
-        notifications.push(result.success ? `✓ ${conjugateDone(action.kind, action.label)}` : `✗ ${couldntPhrase(action.label)}`);
-        if (result.success) {
-          state = {
-            ...state,
-            verifications: [
-              ...(state.verifications ?? []),
-              pendingVerification(action, { atMs: now, fingerprint: fp, incident: describe(incident), incidents: detection.incidents, pods: detection.pods }),
-            ],
-          };
-        }
-      } catch (e) {
-        state = record(state, cfg, {
-          at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-          tier: level, verdict: execVerdict, outcome: "failure", detail: String(e), analysis: truncate(analysis),
-        });
-      }
+      cb.record(fp, resourceKeyFor(known), now);
+      state = await runKnownFix(cfg, state, notifications, incident, known, detection, now, ts);
     }
+
+    // ---- CASES ----
+    // Confirmed trouble joins or opens a case; each open case is then checked
+    // against what detection sees now. Turns are started after this tick's state
+    // write and run beside the loop, so a long investigation never stalls
+    // detection, digests or the heartbeat.
+    const assigned = assignIncidents(state.cases ?? [], forCases.map(toCaseIncident), now);
+    const swept = sweepCases(assigned.cases, present, new Set(loop.caseRuns.keys()), now, {
+      reliable: detection.podsOk && detection.depsOk,
+      slots: Math.max(0, cfg.maxConcurrentDiagnoses - loop.caseRuns.size),
+    });
+    state = { ...state, cases: swept.cases };
+    for (const c of swept.resolved) {
+      log(`case ${c.id} resolved: ${c.title}`);
+      state = { ...state, queue: state.queue.filter((q) => q.caseId !== c.id) };
+      // Only worth a message when the operator was told about it in the first place.
+      if (c.report) notifications.push(`✓ Resolved and holding steady: ${c.title}`);
+    }
+    for (const c of swept.stuck) {
+      log(`case ${c.id} stuck after ${c.turns} turns: ${c.title}`);
+      notifications.push(
+        c.lastError
+          ? `▸ I couldn't work on this and it is still failing: ${c.title}. My last attempt didn't run (${c.lastError}).`
+          : `▸ I'm stuck on this after ${c.turns} attempts and it is still failing: ${c.title}. It needs you.${c.report ? ` Where I got to: ${c.report}` : ""}`,
+      );
+    }
+    casesToRun = swept.dispatch;
 
     // Fix PRs the operator approved from the desktop since the last tick.
     if (rc.approvedFixes.length > 0) {
@@ -869,23 +545,13 @@ export async function tick(
     // re-processes a still-present Job (dedup-safe) instead of losing an opened PR.
     try {
       const recon = await reconcileFixJobs(fixReconcileDeps(cfg), state, {
-        at: ts, auditMaxEntries: cfg.auditMaxEntries, tier: levelFor("openFixPR", rc.actionLevels),
+        at: ts, auditMaxEntries: cfg.auditMaxEntries, tier: "auto",
       });
       state = recon.state;
       notifications.push(...recon.notifications);
       fixGc = recon.gc;
     } catch (e) {
       log(`fix reconcile error: ${String(e)}`);
-    }
-
-    // Surface auto-silence in the operator report so suppressed-but-benign issues
-    // aren't invisible (the raw audit was the only signal before). Edge-triggered —
-    // only when something was NEWLY silenced this tick — so a manual "Clear" isn't
-    // instantly undone by the persistent auto-silence set. The line is refreshed in
-    // place (prior one stripped) and everything else (e.g. a sticky worker-credential
-    // warning) is preserved.
-    if (newlySilenced > 0) {
-      state = { ...state, report: withAutoSilenceLine(state.report, state.autoSilenced ?? []) };
     }
   } else {
     log("kill-switch is off — observing only (digests still run)");
@@ -901,27 +567,72 @@ export async function tick(
   if (rc.enabled) {
     // GC reconciled fix resources AFTER the durable state write (idempotent deletes).
     for (const name of fixGc) await gcFixResources(cfg, name);
+    for (const c of casesToRun) startCase(cfg, loop, rc, c, detection);
+  }
+}
 
-    // Signal: answer any inbound diagnosis questions / approval commands whenever
-    // the channel is configured — no separate opt-in. Never throws — failures stay
-    // out of the loop.
-    if (rc.signalApiUrl && rc.signalNumber) {
-      try {
-        await handleSignalInbound(cfg, rc, cb, loop);
-      } catch (e) {
-        log(`signal inbound error: ${String(e)}`);
-      }
+// Chat polls every couple of seconds, so a standing misconfiguration is logged once.
+let warnedNoSignalSenders = false;
+let warnedNoMatrixSenders = false;
+
+/** How often inbound chat is polled, and how long the chat path trusts a
+ *  runtime-config read before fetching it again. */
+export const INBOUND_POLL_MS = 2_000;
+const CHAT_CONFIG_TTL_MS = 15_000;
+
+/**
+ * One inbound chat poll, independent of the incident tick so a message is picked
+ * up within a couple of seconds whatever the loop is busy with. Each message is
+ * handed to its thread's queue and this returns without waiting for the reply.
+ * The kill-switch pauses chat too. Never throws.
+ */
+export async function pollInbound(cfg: Config, cb: CircuitBreaker, loop: LoopState): Promise<void> {
+  const now = Date.now();
+  try {
+    if (!loop.chatConfig || now - loop.chatConfig.at >= CHAT_CONFIG_TTL_MS) {
+      loop.chatConfig = { rc: await readRuntimeConfig(cfg), at: now };
     }
+  } catch (e) {
+    log(`inbound: config read failed: ${String(e)}`);
+    return;
+  }
+  const rc = loop.chatConfig.rc;
+  if (!rc.enabled) return;
+  const signalOn = !!(rc.signalApiUrl && rc.signalNumber);
+  const matrixOn = !!(rc.matrix.homeserverUrl && rc.matrix.accessToken);
+  if (!signalOn && !matrixOn) return;
 
-    // Matrix: independent of Signal — runs whenever configured, never blocks it.
-    if (rc.matrix.homeserverUrl && rc.matrix.accessToken) {
-      try {
-        await handleMatrixInboundIO(cfg, rc, cb, loop);
-      } catch (e) {
-        log(`matrix inbound error: ${String(e)}`);
-      }
+  if (!loop.chatHydrated) {
+    try {
+      const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+      loop.matrixSince = s.matrixSince;
+      loop.roomSessions.load(s.threadSessions, now);
+      loop.history.load(s.threadHistory);
+      loop.chatHydrated = true;
+    } catch (e) {
+      log(`inbound: state read failed: ${String(e)}`);
+      return;
     }
   }
+
+  // Signal and Matrix are independent: neither blocks nor fails the other.
+  await Promise.all([
+    signalOn ? handleSignalInbound(cfg, rc, cb, loop).catch((e) => log(`signal inbound error: ${String(e)}`)) : undefined,
+    matrixOn ? handleMatrixInboundIO(cfg, rc, cb, loop).catch((e) => log(`matrix inbound error: ${String(e)}`)) : undefined,
+  ]);
+}
+
+/** Save the chat threads (session pointers, transcripts, Matrix cursor) to the
+ *  state ConfigMap. Queued behind the tick's own write; never awaited by a poll. */
+function persistChat(cfg: Config, loop: LoopState): void {
+  void loop.stateLock
+    .run(async () => {
+      const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+      await writeState(cfg.stateConfigMap, cfg.stateNamespace, {
+        ...s, matrixSince: loop.matrixSince, threadSessions: loop.roomSessions.snapshot(), threadHistory: loop.history.snapshot(),
+      });
+    })
+    .catch((e) => log(`chat state write failed: ${String(e)}`));
 }
 
 /** The transport-agnostic command handlers (help/status/queue/approve/diagnose),
@@ -933,70 +644,140 @@ function buildMessageHandler(
   cb: CircuitBreaker,
   loop: LoopState,
   sessions: SessionStore,
+  historyKey: (thread: string) => string,
 ): MessageHandler {
   return {
-    respond: async (message, source, timestamp, threadKey) => {
-      // Show the agent the fixes the autonomous loop has queued for approval, so
-      // "yes, do the flagged fix" can run a loop-surfaced item — not just what
-      // the agent proposes itself. Empty when nothing is queued.
+    spawn: (key, task) => loop.threads.run(historyKey(key), task),
+    respond: async (message, source, timestamp, threadKey, onProgress) => {
+      // Show the assistant what is waiting on the operator and which cases it is
+      // working in the background, so "yes, do it" and "leave that one" land.
       const state = await readState(cfg.stateConfigMap, cfg.stateNamespace);
-      const ctx = pendingFixesContext(state.queue);
+      const hKey = historyKey(threadKey ?? source);
+      const startedAt = Date.now();
+      loop.turnStarts.set(hKey, { current: startedAt, previous: loop.turnStarts.get(hKey)?.current ?? 0 });
+      const ctx = [pendingFixesContext(state.queue), casesContext(state.cases ?? [], startedAt)].filter(Boolean).join("\n\n");
       const framed = ctx ? `${ctx}\n\n${message}` : message;
+      // A fresh session (first message, pod restart, idle reset, failed resume)
+      // starts with the thread's last few exchanges so nothing has to be repeated.
+      const primed = (q: string): string => {
+        const earlier = loop.history.preamble(hKey, Date.now());
+        return earlier ? `${earlier}\n\n${q}` : q;
+      };
       const reply = await runThreadedDiagnosis(
         {
           sessions,
-          diagnose: (q, resumeId) => runChatTurn(rc, q, resumeId),
+          diagnose: (q, resumeId) => runChatTurn(rc, resumeId ? q : primed(q), resumeId, onProgress, `chat:${hKey}`),
           log,
         },
         threadKey ?? source,
         timestamp,
         framed,
       );
-      return routeChatReply(reply, (action) => executeChatAction(cfg, rc, cb, source, action));
+      const out = await routeChatReply(reply, (action) => executeChatAction(cfg, rc, cb, loop, source, action, hKey));
+      await settleChatTurn(cfg, loop, reply);
+      loop.history.add(hKey, message, out, Date.now());
+      persistChat(cfg, loop);
+      return out;
     },
     log,
   };
 }
 
-/** Run an action the operator confirmed over chat. The human is the approver, so
- * — like the queue-approve path — a Review-level fix runs without the unattended
- * Opus supervisor, but every other guardrail still applies: unknown-kind/repo-fix
- * items are refused, the circuit breaker can veto, and a backup is snapshotted
- * before mutating. When the action matches a fix the loop had queued (correlated
- * by its kubectl invocation), it inherits that item's fingerprint, level and
- * breaker key, skips the breaker check (the approval is the decision), and is
- * dropped from the queue on run so the desktop UI stops showing it as pending.
- * A queued fix PR the operator approves is opened via approveQueuedFix; a fix PR
- * that matches nothing queued is refused. */
+/** After a chat turn: move the changes it made into the audit log and fold any
+ *  ```case notes into their cases. */
+async function settleChatTurn(cfg: Config, loop: LoopState, reply: string): Promise<void> {
+  await loop.stateLock.run(async () => {
+    const before = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+    let state = await drainChanges(cfg, before);
+    const now = Date.now();
+    for (const n of parseCaseNotes(reply)) {
+      const target = (state.cases ?? []).find((c) => c.id === n.id && c.status !== "resolved");
+      if (!target) continue;
+      state = {
+        ...state,
+        cases: (state.cases ?? []).map((c) => (c.id === n.id ? noteCase(c, n.note, n.leave, now) : c)),
+        // Their answer settles whatever that case had waiting on them.
+        queue: state.queue.filter((q) => q.caseId !== n.id),
+      };
+    }
+    if (state !== before) await writeState(cfg.stateConfigMap, cfg.stateNamespace, state);
+  }).catch((e) => log(`chat settle error: ${String(e)}`));
+}
+
+/** Has the operator already been asked about this floor command? True when a
+ *  case put it in front of them before this turn began, or when this thread's
+ *  PREVIOUS turn tried it (and was refused) or proposed it. A floor command
+ *  therefore never runs in the same turn it first comes up. */
+function floorCleared(loop: LoopState, hKey: string, command: string, queuedAt: string | undefined): boolean {
+  const turn = loop.turnStarts.get(hKey) ?? { current: Date.now(), previous: 0 };
+  if (queuedAt && Date.parse(queuedAt) < turn.current) return true;
+  const key = `${hKey}|${mutationKey(command)}`;
+  const inPreviousTurn = (at: number): boolean => turn.previous > 0 && at >= turn.previous && at < turn.current;
+  const proposed = loop.floorProposals.get(key);
+  let asked = false;
+  try {
+    asked = floorAsks(spoolDir(), Date.now()).some((a) => a.origin === `chat:${hKey}` && a.key === mutationKey(command) && inPreviousTurn(a.at));
+  } catch {
+    asked = false;
+  }
+  if (asked || (proposed !== undefined && inPreviousTurn(proposed))) {
+    loop.floorProposals.delete(key);
+    return true;
+  }
+  loop.floorProposals.set(key, turn.current);
+  return false;
+}
+
+/** Run an action block from a chat reply. The operator asked for it, so it runs
+ * with a snapshot and an audit entry and without the unattended-action breaker.
+ * The exception is the fixed floor: such a command runs only when the operator
+ * was asked about it before this turn (see floorCleared); otherwise it is held
+ * and they are asked now. When the action matches something waiting on the
+ * operator it inherits that item's incident and clears it. A queued fix PR the
+ * operator approves is opened via approveQueuedFix. */
 async function executeChatAction(
   cfg: Config,
   rc: RuntimeConfig,
   cb: CircuitBreaker,
+  loop: LoopState,
   source: string,
   action: SuggestedAction,
+  hKey: string,
 ): Promise<string> {
   const pre = await readState(cfg.stateConfigMap, cfg.stateNamespace);
   const matched = pre.queue.filter(isApprovable).find((q) => sameAction(q.action, action));
   if (matched && isRepoFixAction(matched.action.kind)) {
-    const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, pre, matched, approveFixContext(cfg, rc, "chat", Date.now()));
-    if (out.state !== pre) await writeState(cfg.stateConfigMap, cfg.stateNamespace, out.state);
-    return out.reply;
+    // Chat runs beside the tick, so every state read-modify-write takes the lock.
+    return loop.stateLock.run(async () => {
+      const fresh = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+      const item = fresh.queue.filter(isApprovable).find((q) => sameAction(q.action, action));
+      if (!item) return `"${matched.suggestion}" is no longer waiting for approval.`;
+      const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, fresh, item, approveFixContext(cfg, rc, "chat", Date.now()));
+      if (out.state !== fresh) await writeState(cfg.stateConfigMap, cfg.stateNamespace, out.state);
+      return out.reply;
+    });
   }
   const target = matched?.action ?? action;
-  const level = levelFor(target.kind, rc.actionLevels);
+  if (action.kind === "command" && Array.isArray(action.args)) {
+    const command = `kubectl ${action.args.join(" ")}`;
+    const floor = floorReason(command);
+    if (floor && !floorCleared(loop, hKey, command, matched?.at)) {
+      return `Can't run that yet: ${floor}, so it needs your yes first.\n${command}\nReply yes and I'll run it.`;
+    }
+  }
   const resourceKey = resourceKeyFor(target);
   const fp = matched?.fingerprint || matched?.incident || `chat|${source}`;
   const incident = matched?.incident || "chat request";
 
-  return executeActionGuarded(cb, { action, fingerprint: fp, resourceKey, approved: !!matched }, {
+  return executeActionGuarded(cb, { action, fingerprint: fp, resourceKey, approved: true }, {
     now: () => Date.now(),
     execute: (a) => executeAction(a),
     storeBackup: async (key, yaml) => storeBackup(cfg.backupsConfigMap, cfg.stateNamespace, key, yaml, cfg.maxBackups),
-    audit: async ({ command, success, output, backupRef }) => {
+    audit: ({ command, success, output, backupRef }) => loop.stateLock.run(async () => {
       let s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
       s = appendAudit(s, {
         at: new Date().toISOString(), fingerprint: fp, incident, proposal: action.label,
-        command, tier: level,
+        command, tier: "ask",
         verdict: "approved", outcome: success ? "success" : "failure",
         detail: truncate(`${matched ? "flagged fix approved" : "confirmed"} via chat — ${output}`), backupRef,
         actor: "chat",
@@ -1006,7 +787,7 @@ async function executeChatAction(
       // value since `matched` came from an earlier read.
       if (matched) s = { ...s, queue: s.queue.filter((q) => !(q.action && sameAction(q.action, action))) };
       await writeState(cfg.stateConfigMap, cfg.stateNamespace, s);
-    },
+    }),
     log,
   });
 }
@@ -1023,14 +804,21 @@ async function handleSignalInbound(
   // Allowlist: explicit recipients, else fall back to the linked number itself.
   const allow = rc.signalRecipients.length > 0 ? rc.signalRecipients : rc.signalNumber ? [rc.signalNumber] : [];
   if (allow.length === 0) {
-    log("signal inbound: no authorized numbers configured — skipping");
+    if (!warnedNoSignalSenders) log("signal inbound: no authorized numbers configured — skipping");
+    warnedNoSignalSenders = true;
     return;
   }
 
   const handlers: InboundHandlers = {
     receive: (apiUrl, number) => receiveSignal(apiUrl, number),
     reply: async (to, text) => { await notifySignal(rc.signalApiUrl!, rc.signalNumber!, [to], text); },
-    ...buildMessageHandler(cfg, rc, cb, loop, loop.sessions),
+    setTyping: (to, typing) => setSignalTyping(rc.signalApiUrl!, rc.signalNumber!, to, typing),
+    resetThread: async (source) => {
+      loop.sessions.clear(source);
+      loop.history.clear(signalThreadKey(source));
+      persistChat(cfg, loop);
+    },
+    ...buildMessageHandler(cfg, rc, cb, loop, loop.sessions, signalThreadKey),
   };
 
   await handleInbound({ enabled: true, apiUrl: rc.signalApiUrl, number: rc.signalNumber, allow }, handlers, loop.seen);
@@ -1048,13 +836,9 @@ async function handleMatrixInboundIO(
   const m = rc.matrix;
   const allow = m.allowedSenders;
   if (allow.length === 0) {
-    log("matrix inbound: no authorized senders configured — skipping");
+    if (!warnedNoMatrixSenders) log("matrix inbound: no authorized senders configured — skipping");
+    warnedNoMatrixSenders = true;
     return;
-  }
-  if (loop.matrixSince === undefined) {
-    const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
-    loop.matrixSince = s.matrixSince;
-    loop.roomSessions.load(s.threadSessions, Date.now());
   }
   const handlers: MatrixInboundHandlers = {
     sync: (since) => receiveMatrix(m.homeserverUrl!, m.accessToken!, since),
@@ -1062,8 +846,11 @@ async function handleMatrixInboundIO(
     markRead: (roomId, eventId) => markMatrixRead(m.homeserverUrl!, m.accessToken!, roomId, eventId),
     setTyping: (roomId, typing) => setMatrixTyping(m.homeserverUrl!, m.accessToken!, roomId, m.userId ?? "", typing),
     join: (roomId) => joinMatrixRoom(m.homeserverUrl!, m.accessToken!, roomId),
-    resetThread: async (roomId) => { loop.roomSessions.clear(roomId); },
-    ...buildMessageHandler(cfg, rc, cb, loop, loop.roomSessions),
+    resetThread: async (roomId) => {
+      loop.roomSessions.clear(roomId);
+      loop.history.clear(matrixThreadKey(roomId));
+    },
+    ...buildMessageHandler(cfg, rc, cb, loop, loop.roomSessions, matrixThreadKey),
   };
   const next = await handleMatrixInbound(
     { enabled: true, homeserverUrl: m.homeserverUrl, accessToken: m.accessToken, allow, botUserId: m.userId, since: loop.matrixSince },
@@ -1072,17 +859,16 @@ async function handleMatrixInboundIO(
   );
   if (next !== loop.matrixSince) {
     loop.matrixSince = next;
-    const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
-    await writeState(cfg.stateConfigMap, cfg.stateNamespace, { ...s, matrixSince: next, threadSessions: loop.roomSessions.snapshot() });
+    persistChat(cfg, loop);
   }
 }
 
-/** Local minutes-of-day (respects the container TZ env) for the quiet-hours window. */
-function minOfDay(now: number): number {
-  const d = new Date(now);
-  return getHours(d) * 60 + getMinutes(d);
-}
+/** Thread keys, namespaced per transport so a phone number and a room id can
+ *  never collide in the queue or the stored transcripts. */
+const signalThreadKey = (source: string): string => `signal:${normalizeNumber(source)}`;
+const matrixThreadKey = (roomId: string): string => `matrix:${roomId}`;
 
+/** Local minutes-of-day (respects the container TZ env) for the quiet-hours window. */
 function record(state: AssistantState, cfg: Config, entry: AuditEntry): AssistantState {
   let next = appendAudit(state, { ...entry, actor: entry.actor ?? "autonomous" }, cfg.auditMaxEntries);
   // Mirror the disposition into the rolling incident history so a digest can
@@ -1096,30 +882,6 @@ function record(state: AssistantState, cfg: Config, entry: AuditEntry): Assistan
     note: entry.proposal,
   });
   return next;
-}
-
-/** A circuit-breaker veto queues the action for the operator's approval (the
- *  breaker caps unattended actions only) and says why. */
-function holdForBreaker(
-  state: AssistantState,
-  cfg: Config,
-  ts: string,
-  fp: string,
-  incident: Incident,
-  action: SuggestedAction,
-  level: Tier,
-  breakerReason: string | undefined,
-  analysis: string,
-  command?: string,
-): { state: AssistantState; notification: string } {
-  const reason = breakerReason ?? "blocked by circuit breaker";
-  const why = `hit the action limit: ${reason.replace(/^circuit-breaker: /, "")}`;
-  let next = queue(state, cfg, ts, fp, describe(incident), action.label, why, action);
-  next = record(next, cfg, {
-    at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label,
-    command, tier: level, outcome: "queued", detail: reason, analysis: truncate(analysis),
-  });
-  return { state: next, notification: `▸ Waiting on your OK: ${action.label} (${why})` };
 }
 
 /** Surface a loud report when the worker provider's credential is failing (an
@@ -1149,6 +911,7 @@ export function queue(
   suggestion: string,
   reason: string,
   action?: SuggestedAction,
+  caseId?: string,
 ): AssistantState {
   const exists = state.queue.some((q) =>
     q.incident === incident &&
@@ -1156,7 +919,8 @@ export function queue(
     JSON.stringify(q.action?.args ?? null) === JSON.stringify(action?.args ?? null),
   );
   if (exists) return state;
-  return { ...state, queue: [{ at, fingerprint, incident, suggestion, reason, action }, ...state.queue].slice(0, cfg.auditMaxEntries) };
+  const item = { at, fingerprint, incident, suggestion, reason, action, ...(caseId ? { caseId } : {}) };
+  return { ...state, queue: [item, ...state.queue].slice(0, cfg.auditMaxEntries) };
 }
 
 function describe(i: Incident): string {
@@ -1189,12 +953,6 @@ function withAutoSilenceLine(report: string | undefined, silenced: string[]): st
   return kept.join("\n");
 }
 
-function previewCommand(action: SuggestedAction): string {
-  return toKubectlInvocations(action)
-    .map((args) => "kubectl " + args.join(" "))
-    .join(" && ");
-}
-
 function truncate(s: string, max = 2000): string {
   return s.length > max ? s.slice(0, max) + "…" : s;
 }
@@ -1203,9 +961,15 @@ const DELIVERY_PREFIX = "⚠️ I can't reach you";
 const MAX_MISSED = 5;
 
 async function sendUpdates(rc: RuntimeConfig, state: AssistantState, notifications: string[], ts: string): Promise<AssistantState> {
+  if (notifications.length === 0 && !state.delivery) return state;
+  return sendText(rc, state, notifications.length > 0 ? await composeUpdate(rc, notifications) : null, ts);
+}
+
+/** Send one message to the operator on every channel, holding it (and saying so
+ *  in the app) when none gets through, and flushing what was held when one does. */
+async function sendText(rc: RuntimeConfig, state: AssistantState, fresh: string | null, ts: string): Promise<AssistantState> {
   const outage = state.delivery;
-  if (notifications.length === 0 && !outage) return state;
-  const fresh = notifications.length > 0 ? await composeUpdate(rc, notifications) : null;
+  if (!fresh && !outage) return state;
   const missed = outage?.missed ?? [];
   const text = [fresh, ...(missed.length > 0 ? [`Earlier, while I couldn't reach you:\n${missed.join("\n\n")}`] : [])].filter(Boolean).join("\n\n");
   const result = await deliver(rc, text);
@@ -1254,31 +1018,269 @@ function checkFixes(
     next = record(next, cfg, { at: ts, fingerprint: p.fingerprint, incident: p.incident, proposal: p.label, tier: "low", outcome: "failure", detail: `didn't work: ${r.why}` });
     next = { ...next, failedFixes: [{ atMs: now, namespace: p.action.namespace ?? "default", label: p.label, why: r.why }, ...(next.failedFixes ?? [])].slice(0, 20) };
     loop.handled.delete(p.fingerprint);
-    notifications.push(`✗ That didn't fix it (${r.why}): ${p.label}. I'm trying something else.`);
+    notifications.push(`✗ That didn't fix it (${r.why}): ${p.label}. I'm looking into it.`);
   }
   return { ...next, verifications: keep };
 }
 
-const TRIED_WINDOW_MS = 6 * 3_600_000;
+// ---- known fixes, the change journal and cases ----
 
-function triedFixes(state: AssistantState, incident: Incident, now: number): string[] {
-  return (state.failedFixes ?? [])
-    .filter((f) => now - f.atMs < TRIED_WINDOW_MS && f.namespace === (incident.namespace || "default"))
-    .map((f) => `${f.label} (didn't work: ${f.why})`);
+function toCaseIncident(i: Incident): CaseIncident {
+  return { fingerprint: fingerprint(i), incidentKind: i.incidentKind, namespace: i.namespace, name: i.name, text: describe(i) };
 }
 
-function notifyUndiagnosedOutage(loop: LoopState, notifications: string[], incident: Incident, deps: Record<string, unknown>[], fp: string): void {
-  const outage = outageOf(incident, deps);
-  if (!outage) return;
-  loop.handled.delete(fp);
-  if (loop.outageNotified.has(fp)) return;
-  loop.outageNotified.add(fp);
-  notifications.push(`▸ ${capitalize(outage)}. I couldn't work out the cause yet, so I'm retrying every few minutes.`);
+/** Run one of the two model-free fixes, with its snapshot, audit entry, message
+ *  and a pending check that it worked. */
+async function runKnownFix(
+  cfg: Config,
+  state: AssistantState,
+  notifications: string[],
+  incident: Incident,
+  action: SuggestedAction,
+  detection: { incidents: Incident[]; pods: Record<string, unknown>[] },
+  now: number,
+  ts: string,
+): Promise<AssistantState> {
+  const fp = fingerprint(incident);
+  const entry = { at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label, tier: "auto" as Tier, verdict: "auto" as const };
+  try {
+    const result = await executeAction(action);
+    if (result.blocked) {
+      log(`blocked ${action.label}: ${result.blocked}`);
+      return record(state, cfg, { ...entry, outcome: "skipped", detail: `blocked: ${result.blocked}` });
+    }
+    let backupRef: string | undefined;
+    if (result.backupYaml) {
+      const key = `${ts}_${fp}`.replace(/[^A-Za-z0-9_.-]/g, "_");
+      backupRef = await storeBackup(cfg.backupsConfigMap, cfg.stateNamespace, key, result.backupYaml, cfg.maxBackups);
+    }
+    let next = record(state, cfg, {
+      ...entry, command: result.commands.join(" && "), outcome: result.success ? "success" : "failure", detail: truncate(result.output), backupRef,
+    });
+    log(`${result.success ? "✓" : "✗"} ${action.label} — ${result.commands.join(" && ")}`);
+    notifications.push(result.success ? `✓ ${conjugateDone(action.kind, action.label)}` : `✗ ${couldntPhrase(action.label)}`);
+    if (result.success) {
+      next = {
+        ...next,
+        verifications: [
+          ...(next.verifications ?? []),
+          pendingVerification(action, { atMs: now, fingerprint: fp, incident: describe(incident), incidents: detection.incidents, pods: detection.pods }),
+        ],
+      };
+    }
+    return next;
+  } catch (e) {
+    return record(state, cfg, { ...entry, outcome: "failure", detail: String(e) });
+  }
 }
 
-function capitalize(s: string): string {
-  return s.length === 0 ? s : s[0]!.toUpperCase() + s.slice(1);
+/** Move the hook's journal into the audit log: one entry per change the
+ *  assistant made, with the snapshot taken just before it as the entry's backup.
+ *  A change that touched several resources gets one entry per extra snapshot, so
+ *  each can be reverted on its own. */
+async function drainChanges(cfg: Config, state: AssistantState): Promise<AssistantState> {
+  let entries: ReturnType<typeof drainJournal>;
+  try {
+    entries = drainJournal(spoolDir());
+  } catch (e) {
+    log(`change journal unreadable: ${String(e)}`);
+    return state;
+  }
+  if (entries.length === 0) return state;
+  let next = state;
+  const perCase = new Map<string, number>();
+  for (const e of entries) {
+    const at = new Date(e.at).toISOString();
+    const ownCase = (next.cases ?? []).find((c) => c.id === e.origin);
+    const chat = e.origin.startsWith("chat");
+    if (ownCase) perCase.set(ownCase.id, (perCase.get(ownCase.id) ?? 0) + 1);
+    const base = {
+      at, fingerprint: ownCase?.fingerprints[0] ?? "", incident: ownCase ? ownCase.title : "chat request",
+      tier: "auto" as Tier, verdict: "auto" as const, outcome: "success" as const, actor: (chat ? "chat" : "autonomous") as AuditEntry["actor"],
+    };
+    const refs: { ref: string; what: string }[] = [];
+    for (const [i, snap] of e.snapshots.entries()) {
+      const yaml = e.yaml[snap.file];
+      if (!yaml) continue;
+      try {
+        const key = `${at}_${snap.kind}_${snap.namespace ?? "cluster"}_${snap.name}_${i}`.replace(/[^A-Za-z0-9_.-]/g, "_");
+        refs.push({ ref: await storeBackup(cfg.backupsConfigMap, cfg.stateNamespace, key, yaml, cfg.maxBackups), what: `${snap.kind}/${snap.name}` });
+      } catch (err) {
+        log(`snapshot of ${snap.kind}/${snap.name} could not be stored: ${String(err)}`);
+      }
+    }
+    next = appendAudit(next, {
+      ...base, proposal: truncate(e.command, 120), command: e.command, backupRef: refs[0]?.ref,
+      detail: refs.length > 0 ? `changed by the assistant; snapshot of ${refs[0]!.what} taken first` : "changed by the assistant",
+    }, cfg.auditMaxEntries);
+    for (const extra of refs.slice(1)) {
+      next = appendAudit(next, { ...base, proposal: `Snapshot of ${extra.what}`, backupRef: extra.ref, detail: `taken before: ${truncate(e.command, 200)}` }, cfg.auditMaxEntries);
+    }
+  }
+  if (perCase.size > 0) {
+    next = { ...next, cases: (next.cases ?? []).map((c) => (perCase.has(c.id) ? { ...c, changes: c.changes + perCase.get(c.id)! } : c)) };
+  }
+  return next;
 }
+
+/** How long one case turn may run. */
+export const CASE_TURN_TIMEOUT_MS = 15 * 60_000;
+
+/** Start a case turn beside the loop. One turn per case at a time. */
+function startCase(
+  cfg: Config,
+  loop: LoopState,
+  rc: RuntimeConfig,
+  c: CaseRecord,
+  view: { incidents: Incident[]; pods: Record<string, unknown>[] },
+): void {
+  if (loop.caseRuns.has(c.id)) return;
+  const run = runCase(cfg, loop, rc, c, view)
+    .catch((e) => log(`case ${c.id} turn error: ${String(e)}`))
+    .finally(() => loop.caseRuns.delete(c.id));
+  loop.caseRuns.set(c.id, run);
+}
+
+/** Wait for every case turn in flight. For tests and shutdown. */
+export async function casesIdle(loop: LoopState): Promise<void> {
+  while (loop.caseRuns.size > 0) await Promise.all([...loop.caseRuns.values()]);
+}
+
+async function runCase(
+  cfg: Config,
+  loop: LoopState,
+  rc: RuntimeConfig,
+  c: CaseRecord,
+  view: { incidents: Incident[]; pods: Record<string, unknown>[] },
+): Promise<void> {
+  const live = view.incidents.filter((i) => c.fingerprints.includes(fingerprint(i)));
+  // A fix that belongs in the workload's source can go there as a pull request,
+  // when a repository is connected for it.
+  let fix: { incident: Incident; eligibility: AutofixEligibility } | null = null;
+  for (const incident of rc.autofix.enabled ? live : []) {
+    try {
+      const eligibility = await resolveAutofixEligibility(rc.autofix, incident, view.pods, {
+        resolveRepo: (ns, dep) => resolveWorkloadRepo({ kubectl }, ns, dep, cfg.stateNamespace),
+      });
+      if (eligibility.inScope && eligibility.repo) {
+        fix = { incident, eligibility };
+        break;
+      }
+    } catch (e) {
+      log(`case ${c.id}: repo lookup failed for ${fingerprint(incident)}: ${String(e)}`);
+    }
+  }
+  const hints = live.flatMap((i) => (i.incidentKind === "cordonedNode" ? [`${i.name} was cordoned by you earlier and is Ready again; uncordoning it has already been tried several times this hour.`] : []));
+  const turn = (resume: string | undefined) =>
+    runModel({
+      role: "chat",
+      config: rc,
+      prompt: casePrompt(resume ? c : { ...c, sessionId: undefined }, { incidents: live.map(toCaseIncident), hints, fixRepo: fix?.eligibility.repo as ResolvedRepo | null | undefined }),
+      systemPrompt: caseSystemPrompt(operatingPrinciples()),
+      allowedReads: OPERATOR_TOOLS,
+      settingsJson: hookSettings(),
+      resumeSessionId: resume,
+      timeoutMs: CASE_TURN_TIMEOUT_MS,
+      cwd: workDir(),
+      env: { RIGEL_ORIGIN: c.id },
+    });
+  log(`case ${c.id} turn ${c.turns + 1}: ${c.title}`);
+  let result = await turn(c.sessionId);
+  // A session lost to a restart can't be resumed: start a fresh one, which is
+  // primed with what the case last reported.
+  if (result.isError && c.sessionId) result = await turn(undefined);
+
+  await loop.stateLock.run(async () => {
+    const now = Date.now();
+    const ts = new Date(now).toISOString();
+    let state = await drainChanges(cfg, await readState(cfg.stateConfigMap, cfg.stateNamespace));
+    const cur = (state.cases ?? []).find((x) => x.id === c.id);
+    if (!cur) {
+      await writeState(cfg.stateConfigMap, cfg.stateNamespace, state);
+      return;
+    }
+    const fp = cur.fingerprints[0] ?? "";
+    const audit = { at: ts, fingerprint: fp, incident: cur.title, tier: "auto" as Tier };
+    let updated: CaseRecord;
+    if (result.isError) {
+      const msg = result.errorMessage ?? "the model call failed";
+      log(`case ${c.id} turn failed: ${msg}`);
+      updated = applyCaseFailure(cur, msg, now);
+      state = workerAuthReport(state, msg);
+      state = record(state, cfg, { ...audit, outcome: "skipped", detail: `couldn't work the case: ${truncate(msg)}` });
+    } else {
+      const reply = parseCaseReply(result.text);
+      updated = applyCaseReply(cur, reply, result.sessionId, 0, now);
+      let message = reply.message;
+      if (reply.silence) {
+        const before = state.autoSilenced?.length ?? 0;
+        for (const f of cur.fingerprints) state = autoSilence(state, f, { reason: reply.silence.reason });
+        if ((state.autoSilenced?.length ?? 0) !== before) state = { ...state, report: withAutoSilenceLine(state.report, state.autoSilenced ?? []) };
+      }
+      if (reply.ask) {
+        const label = reply.ask.label || truncate(reply.ask.question, 120);
+        const action: SuggestedAction | undefined = reply.ask.command ? { kind: "command", args: reply.ask.command, label } : undefined;
+        state = queue(state, cfg, ts, fp, cur.title, label, truncate(reply.ask.question, 400), action, cur.id);
+      }
+      if (reply.fixPr) {
+        const opened = await openCaseFixPr(cfg, rc, state, cur, reply.fixPr, fix, reply.message, now, ts);
+        state = opened.state;
+        if (opened.line) message = message ? `${message}\n\n${opened.line}` : opened.line;
+      }
+      state = record(state, cfg, {
+        ...audit,
+        proposal: reply.ask ? reply.ask.label || "Asked the operator" : reply.silence ? "Silenced as harmless" : undefined,
+        outcome: reply.ask ? "queued" : reply.silence && !reply.message ? "skipped" : "success",
+        detail: truncate(reply.message || reply.silence?.reason || "no report"),
+        analysis: truncate(result.text),
+      });
+      if (message) state = await sendText(rc, state, message, ts);
+    }
+    state = { ...state, cases: (state.cases ?? []).map((x) => (x.id === c.id ? { ...updated, changes: x.changes } : x)) };
+    await writeState(cfg.stateConfigMap, cfg.stateNamespace, state);
+  });
+}
+
+/** Open the pull request a case asked for, inside the daily budget. Returns the
+ *  line to add to the case's message. */
+async function openCaseFixPr(
+  cfg: Config,
+  rc: RuntimeConfig,
+  state: AssistantState,
+  c: CaseRecord,
+  action: SuggestedAction,
+  fix: { incident: Incident; eligibility: AutofixEligibility } | null,
+  analysis: string,
+  now: number,
+  ts: string,
+): Promise<{ state: AssistantState; line?: string }> {
+  const fp = fix ? fingerprint(fix.incident) : c.fingerprints[0] ?? "";
+  const incident = fix ? describe(fix.incident) : c.title;
+  if (!fix) {
+    const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: "no source repository is connected for this workload" });
+    return { state: next, line: "I couldn't open a pull request for that: no source repository is connected for this workload." };
+  }
+  let inFlight: unknown[] | null;
+  try {
+    inFlight = await fixReconcileDeps(cfg).listFixJobs();
+  } catch {
+    inFlight = null;
+  }
+  // Fail closed: an unreadable job list must never read as "none in flight".
+  const hold = fixBudgetHold(inFlight === null ? null : countFixPrBudget(state.pullRequests, inFlight.length, now), rc.autofix.maxPerDay);
+  if (hold) {
+    log(`${hold}; skipping ${action.label}`);
+    const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: hold, analysis: truncate(analysis) });
+    return { state: next, line: `I held back the pull request (${hold}).` };
+  }
+  const outcome = await dispatchRepoFix(repoFixDeps(), state, {
+    at: ts, fingerprint: fp, incident, action, analysis,
+    repo: fix.eligibility.repo, inScope: fix.eligibility.inScope, auditMaxEntries: cfg.auditMaxEntries,
+    namespace: cfg.stateNamespace, image: cfg.fixRunnerImage, tier: "auto",
+  });
+  return { state: outcome.state, line: outcome.notification };
+}
+
 
 /** Fresh in-memory loop state for a run. Exported so tests can drive `tick`. */
 export function createLoopState(): LoopState {
@@ -1289,9 +1291,81 @@ export function createLoopState(): LoopState {
     outageNotified: new Set(),
     seen: new SeenTimestamps(),
     seenMatrix: new SeenEventIds(),
-    sessions: new SessionStore(ONE_HOUR_MS, normalizeNumber),
+    sessions: new SessionStore(24 * ONE_HOUR_MS, normalizeNumber),
     roomSessions: new SessionStore(Number.POSITIVE_INFINITY),
+    appSessions: new SessionStore(7 * 24 * ONE_HOUR_MS),
+    history: new ThreadHistory(),
+    chatHydrated: false,
+    threads: new ThreadQueue(),
+    stateLock: new Mutex(),
+    alerts: new Map(),
+    caseRuns: new Map(),
+    turnStarts: new Map(),
+    floorProposals: new Map(),
   };
+}
+
+/** The runtime config for a chat turn, re-read at most every few seconds. */
+async function chatRuntimeConfig(cfg: Config, loop: LoopState): Promise<RuntimeConfig> {
+  const now = Date.now();
+  if (!loop.chatConfig || now - loop.chatConfig.at >= CHAT_CONFIG_TTL_MS) {
+    loop.chatConfig = { rc: await readRuntimeConfig(cfg), at: now };
+  }
+  return loop.chatConfig.rc;
+}
+
+/** One chat turn from the desktop app. Same assistant, same cases and memory as
+ *  the messaging channels; the thread is keyed by the name the app gives it. */
+export async function appChat(
+  cfg: Config,
+  cb: CircuitBreaker,
+  loop: LoopState,
+  thread: string,
+  message: string,
+  onProgress: (text: string) => void,
+): Promise<string> {
+  const rc = await chatRuntimeConfig(cfg, loop);
+  if (!rc.enabled) return "I'm paused. Turn me back on in Rigel and I'll pick this up.";
+  if (!loop.chatHydrated) {
+    const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+    loop.matrixSince = s.matrixSince;
+    loop.roomSessions.load(s.threadSessions, Date.now());
+    loop.history.load(s.threadHistory);
+    loop.chatHydrated = true;
+  }
+  const key = `app:${thread}`;
+  const handler = buildMessageHandler(cfg, rc, cb, loop, loop.appSessions, () => key);
+  // Queued behind any turn already running on this thread.
+  return new Promise<string>((resolve, reject) => {
+    loop.threads.run(key, () => handler.respond(message, "app", Date.now(), thread, onProgress).then(resolve, reject));
+  });
+}
+
+/** What the app shows: the cases, what is waiting on the operator, and status. */
+async function overview(cfg: Config): Promise<unknown> {
+  const s = await readState(cfg.stateConfigMap, cfg.stateNamespace);
+  return {
+    version: VERSION, status: s.status, report: s.report,
+    cases: s.cases ?? [], queue: s.queue, memory: !!memoryDir(),
+  };
+}
+
+/** Start the in-cluster API. Off when RIGEL_API_PORT is 0 or no token can be set up. */
+async function startApi(cfg: Config, cb: CircuitBreaker, loop: LoopState): Promise<void> {
+  const port = Number(process.env.RIGEL_API_PORT ?? "8080");
+  if (!Number.isFinite(port) || port <= 0) return;
+  const token = await ensureApiToken(cfg.stateNamespace, { kubectl, env: process.env.RIGEL_API_TOKEN });
+  if (!token) log("api: no token could be read or created; every request will be refused");
+  const server = createApiServer({
+    token: () => token,
+    overview: () => overview(cfg),
+    chat: (thread, message, onProgress) => appChat(cfg, cb, loop, thread, message, onProgress),
+    alerts: (payload) => ingestAlertmanager(loop.alerts, payload),
+    memoryDir,
+    log,
+  });
+  server.on("error", (e) => log(`api: ${String(e)}`));
+  server.listen(port, () => log(`api: listening on :${port}`));
 }
 
 async function main(): Promise<void> {
@@ -1313,11 +1387,22 @@ async function main(): Promise<void> {
     windowMs: cfg.windowMs,
   });
   const loop = createLoopState();
+  void startApi(cfg, cb, loop).catch((e) => log(`api: failed to start: ${String(e)}`));
+
+  // Chat runs on its own fast loop beside the incident loop, so a message is
+  // answered while a diagnosis is still in flight.
+  void (async () => {
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      await pollInbound(cfg, cb, loop);
+      await new Promise((r) => setTimeout(r, INBOUND_POLL_MS));
+    }
+  })();
 
   // eslint-disable-next-line no-constant-condition
   while (true) {
     try {
-      await tick(cfg, cb, loop);
+      await loop.stateLock.run(() => tick(cfg, cb, loop));
     } catch (e) {
       log(`tick error: ${String(e)}`);
     }

@@ -1,36 +1,35 @@
 #!/usr/bin/env node
 // Portable "guarded kubectl/helm" shim for the agent's non-Claude provider
-// bridges. Claude enforces read-only with --allowedTools; the other CLIs have no
-// such hook, so we enforce the SAME policy by placing wrapper scripts named
-// `kubectl`/`helm` FIRST on the provider subprocess's PATH (see provisionGuardBin).
-// Every kubectl/helm the model — or any child like `sh -c …` — execs resolves to
-// this shim, which classifies via commandPolicy.classifyTier: reads + reversible
-// mutations run against the real binary, DESTRUCTIVE ones are denied. Ported
-// from apps/server (which is 2-tier: all mutations deny).
+// bridges. Claude enforces the operator policy with a PreToolUse hook; the other
+// CLIs have no such hook, so the SAME policy is enforced by placing wrapper
+// scripts named `kubectl`/`helm` FIRST on the provider subprocess's PATH (see
+// provisionGuardBin). Every kubectl/helm the model, or any child like `sh -c …`,
+// execs resolves to this shim, which decides exactly as the hook does: the
+// command runs (a change is snapshotted and journaled first) unless it is on the
+// fixed floor, can't run headless, or trips the loop guard.
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyTier } from "@rigel/k8s/src/commandPolicy.js";
+import { decide, realDeps, type HookDeps } from "./permissionHook.js";
 
 export interface CommandVerdict {
   decision: "allow" | "deny";
   reason: string;
 }
 
-/** Pure decision core: reconstruct `[logicalName, ...userArgs]` and defer to
- *  policy. Reads + reversible mutations run; destructive/blocked deny. */
-export function guardVerdict(logicalName: string, userArgs: string[]): CommandVerdict {
-  const { tier, reason } = classifyTier([logicalName, ...userArgs].join(" "));
-  if (tier === "read" || tier === "reversible") return { decision: "allow", reason };
-  return { decision: "deny", reason };
+/** Decision core: reconstruct `[logicalName, ...userArgs]` and apply the
+ *  operator policy, the same one the Claude hook applies. */
+export function guardVerdict(logicalName: string, userArgs: string[], deps: HookDeps = realDeps()): CommandVerdict {
+  const d = decide([logicalName, ...userArgs].join(" "), deps);
+  return { decision: d.permissionDecision, reason: d.permissionDecisionReason };
 }
 
 /**
  * Shim entry. argv layout = `[logicalName, realBinaryPath, ...userArgs]`.
- * Allowed reads exec the real binary (stdio inherited, exit code forwarded);
- * denied mutations write the reason to stderr and exit 1 WITHOUT running anything.
+ * Allowed commands exec the real binary (stdio inherited, exit code forwarded);
+ * denied ones write the reason to stderr and exit 1 WITHOUT running anything.
  */
 export function runGuard(argv: string[]): Promise<number> {
   const [logicalName, realBinaryPath, ...userArgs] = argv;
@@ -38,6 +37,8 @@ export function runGuard(argv: string[]): Promise<number> {
     process.stderr.write("guarded-kubectl: usage: <logicalName> <realBinaryPath> [args…]\n");
     return Promise.resolve(2);
   }
+  // Snapshots go straight to the real kubectl, not back through this shim.
+  if (logicalName === "kubectl") process.env.RIGEL_REAL_KUBECTL = realBinaryPath;
   const verdict = guardVerdict(logicalName, userArgs);
   if (verdict.decision === "deny") {
     process.stderr.write(verdict.reason + "\n");

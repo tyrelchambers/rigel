@@ -1,5 +1,5 @@
 // agent/src/matrixInbound.ts
-import { respondSafely, chunkText, type MessageHandler } from "./signalInbound.js";
+import { respondSafely, chunkText, progressSender, withTyping, type MessageHandler } from "./signalInbound.js";
 /**
  * Inbound Matrix: the operator runs the cluster by texting the bot over Matrix
  * rooms. This is the pure, testable core — parsing the client-server `/sync`
@@ -204,13 +204,19 @@ export async function handleMatrixInbound(
       await h.reply(ev.roomId, "Started a fresh thread in this room.");
       continue;
     }
-    await h.setTyping(ev.roomId, true);
     h.log?.(`matrix: message from ${ev.sender} in ${ev.roomId}`);
-    const reply = await respondSafely(h, ev.body, ev.sender, ev.timestamp, ev.roomId);
-    for (const chunk of chunkText(reply)) {
-      await h.reply(ev.roomId, chunk);
-    }
-    await h.setTyping(ev.roomId, false);
+    const work = async (): Promise<void> => {
+      await withTyping((on) => h.setTyping(ev.roomId, on), async () => {
+        const progress = progressSender((chunk) => h.reply(ev.roomId, chunk));
+        const reply = await respondSafely(h, ev.body, ev.sender, ev.timestamp, ev.roomId, progress.sink);
+        await progress.drain();
+        for (const chunk of chunkText(reply)) {
+          await h.reply(ev.roomId, chunk);
+        }
+      });
+    };
+    if (h.spawn) h.spawn(ev.roomId, work);
+    else await work();
   }
   return nextBatch || ctx.since;
 }

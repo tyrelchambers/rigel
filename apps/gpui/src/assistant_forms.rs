@@ -484,9 +484,9 @@ impl AssistantPage {
         .detach();
     }
 
-    fn install_config(&self, d: &Derived, cx: &gpui::App) -> m::InstallConfig {
+    fn install_config(&self, _d: &Derived, cx: &gpui::App) -> m::InstallConfig {
         let ns = self.install_ns.read(cx).text().trim().to_string();
-        let mut c = m::InstallConfig {
+        let c = m::InstallConfig {
             image: self.install_image.read(cx).text().trim().to_string(),
             install_namespace: ns,
             namespaces: self.monitored.join(","),
@@ -496,10 +496,6 @@ impl AssistantPage {
             supervisor: Some(self.install_supervisor.clone()),
             ..Default::default()
         };
-        // Reinstall keeps the operator's stored RBAC policy.
-        if let Some(p) = d.config.get("rbacPolicy") {
-            c.rbac_policy = Some(crate::rbac_policy::parse_policy(Some(p)));
-        }
         c
     }
 
@@ -558,7 +554,7 @@ impl AssistantPage {
         let muted = |s: String| sans(13.).text_color(t::fg3()).child(s);
 
         let intro = card().child(title("Install the in-cluster assistant")).child(muted(
-            "A pod that watches the cluster and auto-fixes safe issues while you're away. It is caged by RBAC: it can read everything except secrets, and only restart/scale/rollback workloads, delete crashlooping pods, and cordon nodes. It can never delete namespaces, PVCs, secrets, or change RBAC — those only ever appear here as suggestions for you to run.".into(),
+            "Your assistant inside the cluster. It watches for trouble, works out what is wrong and fixes it, and you can ask it to check or change anything. It has full access. It keeps a copy before every change, and it always asks you first before anything that can't be undone, such as deleting a volume, a namespace or a database.".into(),
         ).mt(px(4.)));
 
         let mut token = card().flex().flex_col().child(title("1. Subscription token"));

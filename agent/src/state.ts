@@ -1,8 +1,10 @@
 import type { PendingVerification } from "./verify.js";
+import type { CaseRecord } from "./cases.js";
 import type { ActionLevel } from "@rigel/k8s/src/actionLevels.js";
 import { kubectl, type KubectlResult } from "./kubectl.js";
 import type { SuggestedAction } from "./action.js";
 import { emptyAlertState, type AlertState } from "./alerts.js";
+import type { ThreadTurn } from "./threadHistory.js";
 
 /**
  * The agent's externally-visible state, persisted to the `assistant-state`
@@ -53,6 +55,8 @@ export interface QueuedSuggestion {
    * button → confirm sheet. Absent for notes and for proposals that aren't one of
    * the action kinds. */
   action?: SuggestedAction;
+  /** The case that asked, when a case put this in front of the operator. */
+  caseId?: string;
   /** Already dispatched (a fix PR the fix-runner is opening): shown, not approvable. */
   pending?: true;
 }
@@ -187,6 +191,9 @@ export interface AssistantState {
    *  alongside `matrixSince` on every inbound poll that advances the cursor.
    *  Absent until the first Matrix conversation. */
   threadSessions?: Record<string, string>;
+  /** The last few exchanges of each chat thread, so a thread whose CLI session
+   *  was lost (pod restart, idle expiry) picks up where it left off. */
+  threadHistory?: Record<string, ThreadTurn[]>;
   /** Fingerprints the agent auto-silenced after an "acceptable" triage, so the
    *  same benign incident doesn't re-fire. Agent-owned and persisted here (the
    *  human `silenced` set lives separately in assistant-config); the loop unions
@@ -200,6 +207,9 @@ export interface AssistantState {
    *  one-shot fix-runner Job finishes. Capped, newest-first. Absent until the
    *  first fix is reconciled. */
   pullRequests?: PullRequestRecord[];
+  /** The assistant's cases: every piece of trouble it is working or recently
+   *  closed, newest first. */
+  cases?: CaseRecord[];
   /** Rolling incident history for digests. Capped, newest-first. */
   incidents?: IncidentRecord[];
   /** Scheduled-digest send-state. */

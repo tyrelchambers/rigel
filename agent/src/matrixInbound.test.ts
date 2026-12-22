@@ -122,7 +122,7 @@ describe("handleMatrixInbound", () => {
     ]);
     const h = fakeHandlers({ sync: vi.fn(async () => raw) });
     const next = await handleMatrixInbound(CTX, h, new SeenEventIds());
-    expect(h.respond).toHaveBeenCalledWith("why down?", "@me:hs", 5, "!alpha:hs");
+    expect(h.respond).toHaveBeenCalledWith("why down?", "@me:hs", 5, "!alpha:hs", expect.any(Function));
     expect(h.replies).toEqual([["!alpha:hs", "HANDLED: why down?"]]);
     expect(next).toBe("s2");
   });

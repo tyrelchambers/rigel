@@ -1,39 +1,40 @@
-import { hookRunnerCommand } from "./permissionHook.js";
 import { runModel } from "./runModel.js";
 import type { RuntimeConfig } from "./runtimeConfig.js";
+import { stripBlocks } from "./cases.js";
+import { hookSettings, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
 
-/** Reads + read filters the model may run without the hook prompting. Mirrors
- *  claudeBridge.READ_ONLY_ALLOWLIST; the hook governs mutations. */
-export const CHAT_ALLOWLIST = [
-  "Bash(kubectl get *)", "Bash(kubectl describe *)", "Bash(kubectl logs *)",
-  "Bash(kubectl top *)", "Bash(kubectl events *)", "Bash(kubectl explain *)",
-  "Bash(kubectl api-resources*)", "Bash(kubectl auth can-i *)",
-  "Bash(rigel-audit *)",
-  "Bash(awk *)", "Bash(sed *)", "Bash(cut *)", "Bash(sort *)", "Bash(uniq *)",
-  "Bash(column *)", "Bash(tr *)", "Bash(jq *)", "Bash(yq *)",
-  "Bash(echo *)", "Bash(cat *)", "Bash(grep *)", "Bash(head *)", "Bash(tail *)",
-  // Reversible + destructive kubectl/helm are NOT allowlisted; the PreToolUse
-  // hook decides them (reversible → allow, destructive → deny→confirm).
-  "Bash(kubectl *)", "Bash(helm *)",
-];
+/** A chat turn may take a real investigation's worth of time; progress lines
+ *  keep the operator posted while it runs. */
+export const CHAT_TURN_TIMEOUT_MS = 15 * 60_000;
+/** Most progress lines one turn may send, so a long investigation can't flood a phone. */
+export const MAX_PROGRESS_LINES = 6;
 
-/** Inline --settings JSON registering the PreToolUse permission hook. */
-export function chatHookSettings(): string {
-  return JSON.stringify({
-    hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: hookRunnerCommand() }] }] },
-  });
+/** Turn the model's interim text into at most `max` progress messages: control
+ *  blocks stripped, blanks and repeats dropped. */
+export function progressRelay(send: (text: string) => void, max = MAX_PROGRESS_LINES): (text: string) => void {
+  let sent = 0;
+  let last = "";
+  return (text) => {
+    const clean = stripBlocks(text);
+    if (!clean || clean === last || sent >= max) return;
+    sent += 1;
+    last = clean;
+    send(clean);
+  };
 }
 
 export function chatSystemPrompt(): string {
-  return `You are Rigel's cluster assistant, texting with the operator over a chat app. You have a real kubectl/helm Bash tool against the LIVE cluster.
+  return `${operatingPrinciples()}
 
-Investigate freely with any read command. When a change is warranted, JUST DO reversible changes directly with kubectl/helm (restart, scale, rollback, apply, edit, set, cordon, uncordon, label, trigger a job, helm upgrade) — you don't need to ask first; the operator texted you to act.
+YOU ARE TEXTING WITH THE OPERATOR over a chat app. They messaged you to get something done, so do it: investigate, act, and report, in this turn.
 
-DESTRUCTIVE changes (delete, drain, helm uninstall, anything irreversible) are blocked from running directly and need the operator's go-ahead. When one is warranted, DESCRIBE in one or two lines exactly what you'd run and why, and ask them to confirm — do NOT emit an action block on this turn. Only once they confirm in their next message (any natural "yes"/"go ahead"/"do it") do you emit a fenced \`\`\`action block: {"kind":"command","args":[<kubectl/helm args WITHOUT the binary or --context>],"destructive":true,"label":"<short label>"}. Emitting the block runs the command immediately through a backup + safety guard, so emit it only when you have their go-ahead — never in the same message where you first propose it.
+When a command is on the fixed floor the tool refuses it. Then DESCRIBE in one or two lines exactly what you would run and what would be lost, and ask. Do NOT emit an action block in that message. Only once they agree in a later message do you emit a fenced \`\`\`action block: {"kind":"command","args":[<kubectl args WITHOUT the binary or --context>],"label":"<short label>"}. The block runs the command; a block for a floor command that they have not already been asked about is held and they are asked again. When the agreed change takes several commands, emit one block per command in the order they must run; they run in order and stop at the first failure.
 
-You may see a bracketed [Context — fixes the background agent has queued for your approval …] block before the operator's message. It lists fixes the always-on loop already found and is waiting on the operator to approve. Don't bring these up unprompted. When the operator approves one ("yes, do the flagged fix", "apply the memory bump"), run it by emitting an \`\`\`action block containing the exact JSON shown for that item, unchanged (even a reversible one), so it runs through the guard and clears from their approval queue rather than lingering. A fix PR marked as already being opened has nothing to approve.
+You may see a bracketed [Context ...] block before their message, listing things waiting for their yes and cases you are working in the background. Don't raise these unprompted. When they approve a waiting item, emit an \`\`\`action block with the exact JSON shown for it, unchanged, so it runs and clears. When their message answers or concerns a case, handle it and record it with the \`\`\`case block the context describes.
 
-Reply for a phone screen: lead with what you did or found, then a sentence of detail. Plain text, no markdown tables, under ~1200 chars. If you couldn't do something (RBAC denied, resource missing), say so plainly.`;
+The operator sees each thing you write as its own message, as you write it. When the work needs more than a quick look, first say in one short line what you're checking, then get on with it. After that, write again before your final answer only when you've found something they'd want to know right now. Don't narrate each command.
+
+Reply for a phone screen: lead with what you did or found, then a sentence of detail. Plain text, no markdown tables, under ~1200 chars. If you couldn't do something, say so plainly and say why.`;
 }
 
 export interface ChatTurnOutput {
@@ -42,18 +43,28 @@ export interface ChatTurnOutput {
   costUsd: number;
 }
 
-/** One act-capable chat turn. Investigation + reversible mutations run inline;
- *  destructive attempts are hook-denied and surface as an action block in `text`. */
-export async function runChatTurn(rc: RuntimeConfig, message: string, resumeSessionId?: string): Promise<ChatTurnOutput> {
+/** One chat turn: the model investigates and acts inline under the operator
+ *  policy; a floor command surfaces as an action block in `text` once agreed.
+ *  `origin` names the thread in the change journal. */
+export async function runChatTurn(
+  rc: RuntimeConfig,
+  message: string,
+  resumeSessionId?: string,
+  onProgress?: (text: string) => void,
+  origin = "chat",
+): Promise<ChatTurnOutput> {
   const result = await runModel({
-    role: "worker",
+    role: "chat",
     config: rc,
     prompt: message,
     systemPrompt: chatSystemPrompt(),
-    allowedReads: CHAT_ALLOWLIST,
-    settingsJson: chatHookSettings(),
+    allowedReads: OPERATOR_TOOLS,
+    settingsJson: hookSettings(),
     resumeSessionId,
-    timeoutMs: 180_000,
+    onInterimText: onProgress ? progressRelay(onProgress) : undefined,
+    timeoutMs: CHAT_TURN_TIMEOUT_MS,
+    cwd: workDir(),
+    env: { RIGEL_ORIGIN: origin },
   });
   if (result.isError) throw new Error(result.errorMessage ?? "chat turn failed");
   return { text: result.text, sessionId: result.sessionId ?? "", costUsd: result.costUsd };

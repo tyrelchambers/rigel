@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { test, expect, describe } from "vitest";
 import { spawn } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -5,13 +6,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { guardVerdict, runGuard, provisionGuardBin, wrapperScript, isShimEntry } from "./guardedKubectl.js";
 
+const SPOOL = join(tmpdir(), `rigel-guard-test-${process.pid}`);
 const GUARD_ENTRY = fileURLToPath(new URL("./guardedKubectl.ts", import.meta.url));
 
 function runEntry(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn("node", ["--import", "tsx", GUARD_ENTRY, ...args], {
       stdio: ["ignore", "pipe", "pipe"],
-      env: process.env,
+      env: { ...process.env, RIGEL_SPOOL: SPOOL },
     });
     let stdout = "";
     let stderr = "";
@@ -21,15 +23,20 @@ function runEntry(args: string[]): Promise<{ code: number; stdout: string; stder
   });
 }
 
-describe("guardVerdict — pure policy decisions", () => {
-  test("plain reads are allowed", () => {
-    expect(guardVerdict("kubectl", ["get", "pods"]).decision).toBe("allow");
+const quiet = { now: () => 0, recentCount: () => 0, snapshot: () => null, writeSnapshot: () => "", journal: () => {}, origin: "test" };
+
+describe("guardVerdict — the operator policy, same as the Claude hook", () => {
+  test("reads and ordinary changes run", () => {
+    expect(guardVerdict("kubectl", ["get", "pods"], quiet).decision).toBe("allow");
+    expect(guardVerdict("kubectl", ["delete", "pod", "x"], quiet).decision).toBe("allow");
+    expect(guardVerdict("helm", ["uninstall", "x"], quiet).decision).toBe("allow");
   });
-  test("cluster mutations are denied", () => {
-    expect(guardVerdict("kubectl", ["delete", "pod", "x"]).decision).toBe("deny");
+  test("the fixed floor waits for a yes", () => {
+    expect(guardVerdict("kubectl", ["delete", "pvc", "data", "-n", "db"], quiet).decision).toBe("deny");
+    expect(guardVerdict("kubectl", ["delete", "namespace", "x"], quiet).decision).toBe("deny");
   });
-  test("destructive helm mutations are denied", () => {
-    expect(guardVerdict("helm", ["uninstall", "x"]).decision).toBe("deny");
+  test("the loop guard applies", () => {
+    expect(guardVerdict("kubectl", ["rollout", "restart", "deploy/api"], { ...quiet, recentCount: () => 3 }).decision).toBe("deny");
   });
 });
 
@@ -39,10 +46,10 @@ describe("runGuard — dispatch (fake real binary = /bin/echo, never a cluster)"
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("get pods");
   });
-  test("denied mutation does NOT exec the real binary; stderr carries the reason", async () => {
-    const r = await runEntry(["kubectl", "/bin/echo", "delete", "pod", "x"]);
+  test("a floor command does NOT exec the real binary; stderr carries the reason", async () => {
+    const r = await runEntry(["kubectl", "/bin/echo", "delete", "pvc", "x"]);
     expect(r.code).not.toBe(0);
-    expect(r.stderr).toMatch(/action block|cluster/i);
+    expect(r.stderr).toMatch(/operator's yes/i);
     expect(r.stdout).not.toContain("delete");
   });
   test("runGuard rejects malformed argv", async () => {
@@ -91,9 +98,4 @@ describe("isShimEntry (bundling-safe self-exec detection)", () => {
     expect(isShimEntry("/node_modules/.bin/vitest")).toBe(false);
     expect(isShimEntry("/app/dist/guardedKubectlHelper.js")).toBe(false);
   });
-});
-
-test("shim allows reversible mutations, denies destructive", () => {
-  expect(guardVerdict("kubectl", ["rollout", "restart", "deploy/api"]).decision).toBe("allow");
-  expect(guardVerdict("kubectl", ["delete", "pod", "foo"]).decision).toBe("deny");
 });

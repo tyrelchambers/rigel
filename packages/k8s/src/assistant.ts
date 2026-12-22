@@ -15,7 +15,7 @@ import { differenceInMilliseconds } from "date-fns";
 import { millisecondsInSecond, secondsInDay } from "date-fns/constants";
 
 import type { SuggestedAction } from "./actionBlocks";
-import { policyToClusterRoleRules, subtractBaseline, serializePolicy, DEFAULT_POLICY, type PolicyRule, type RbacPolicy } from "./rbacPolicy";
+import { serializePolicy, DEFAULT_POLICY, type PolicyRule, type RbacPolicy } from "./rbacPolicy";
 
 // ---------------------------------------------------------------------------
 // Install configuration (mirrors Swift AssistantInstallConfig)
@@ -445,33 +445,25 @@ type: Opaque
 ${stringData}`;
 }
 
-/** Non-editable baseline reads: diagnosis/audits/alerts need these regardless of
- *  the policy, so they always ship ahead of the policy-rendered rules. Structured
- *  (not a YAML string) so both the manifest and the drift compare render from one
- *  source and no read is duplicated. */
-const BASELINE_RULES: PolicyRule[] = [
-  { apiGroups: [""], resources: ["pods", "pods/log", "pods/status", "nodes", "events", "namespaces", "services", "endpoints", "persistentvolumeclaims", "persistentvolumes", "replicationcontrollers", "configmaps", "serviceaccounts", "resourcequotas", "limitranges"], verbs: ["get", "list", "watch"] },
-  { apiGroups: [""], resources: ["services/proxy"], verbs: ["get"] },
-  { apiGroups: ["apps"], resources: ["deployments", "replicasets", "statefulsets", "daemonsets", "deployments/scale", "statefulsets/scale"], verbs: ["get", "list", "watch"] },
-  { apiGroups: ["batch"], resources: ["jobs", "cronjobs"], verbs: ["get", "list", "watch"] },
-  { apiGroups: ["policy"], resources: ["poddisruptionbudgets"], verbs: ["get", "list", "watch"] },
-  { apiGroups: ["autoscaling"], resources: ["horizontalpodautoscalers"], verbs: ["get", "list", "watch"] },
-  { apiGroups: ["networking.k8s.io"], resources: ["ingresses", "networkpolicies"], verbs: ["get", "list", "watch"] },
-  { apiGroups: ["events.k8s.io"], resources: ["events"], verbs: ["get", "list", "watch"] },
-  { apiGroups: ["metrics.k8s.io"], resources: ["pods", "nodes"], verbs: ["get", "list"] },
-  { apiGroups: ["postgresql.cnpg.io"], resources: ["clusters"], verbs: ["get", "list", "watch"] },
-];
+/** YAML reads a bare `*` as an alias marker, so it has to be quoted. */
+const q = (v: string): string => (v === "*" ? '"*"' : v);
 
 function rulesToYaml(rules: PolicyRule[]): string {
   return rules
-    .map((r) => `  - apiGroups: [${r.apiGroups.map((g) => `"${g}"`).join(", ")}]\n    resources: [${r.resources.join(", ")}]\n    verbs: [${r.verbs.join(", ")}]`)
+    .map((r) => `  - apiGroups: [${r.apiGroups.map((g) => `"${g}"`).join(", ")}]\n    resources: [${r.resources.map(q).join(", ")}]\n    verbs: [${r.verbs.map(q).join(", ")}]`)
     .join("\n");
 }
 
-/** The full ClusterRole rule set: the non-editable baseline plus the policy's
- *  own rules with any baseline-covered read removed (structural de-dup). */
-export function clusterRoleRules(policy: RbacPolicy = DEFAULT_POLICY): PolicyRule[] {
-  return [...BASELINE_RULES, ...policyToClusterRoleRules(subtractBaseline(policy))];
+/** The assistant has full access to the cluster. This is not a setting: the
+ *  role is the same on every install, and what the assistant may do with it is
+ *  governed by its own judgment plus the short fixed floor in the agent
+ *  (agent/src/operatorPolicy.ts), not by what RBAC withholds. */
+export const FULL_ACCESS_RULES: PolicyRule[] = [{ apiGroups: ["*"], resources: ["*"], verbs: ["*"] }];
+
+/** The ClusterRole's resource rules. The stored policy is no longer consulted;
+ *  the parameter is kept so older callers still compile. */
+export function clusterRoleRules(_policy?: RbacPolicy): PolicyRule[] {
+  return FULL_ACCESS_RULES;
 }
 
 /** Expand rule objects into a set of `${apiGroup}|${resource}|${verb}` tuples,
@@ -488,24 +480,23 @@ function ruleTuples(rules: unknown[]): Set<string> {
   return set;
 }
 
-/** True when the live ClusterRole rules grant exactly what the stored policy
- *  renders (baseline + policy). Order/grouping independent. The caller only
- *  calls this with a non-null live rules array — a failed live read is never
- *  reported as drift. */
-export function liveMatchesPolicy(appliedRules: unknown[], policy: RbacPolicy): boolean {
+/** True when the live ClusterRole grants full access, i.e. what a current
+ *  install renders. False for a role left over from an older, scoped install,
+ *  which a reinstall brings up to date. */
+export function liveMatchesPolicy(appliedRules: unknown[], _policy?: RbacPolicy): boolean {
   const live = ruleTuples(appliedRules);
-  const expected = ruleTuples(clusterRoleRules(policy));
+  const expected = ruleTuples(clusterRoleRules());
   if (live.size !== expected.size) return false;
   for (const t of expected) if (!live.has(t)) return false;
   return true;
 }
 
 /** ServiceAccount + ClusterRole + ClusterRoleBinding + namespaced Role/RoleBinding.
- *  The ClusterRole's rules are the non-editable BASELINE_RULES plus whatever
- *  `policy` grants. agent/manifests/rbac.yaml is a generated snapshot of this
- *  with DEFAULT_POLICY (see rbacManifest() + its guard test) — not hand-edited. */
-export function rbac(ns: string, policy: RbacPolicy = DEFAULT_POLICY): string {
-  const ruleYaml = rulesToYaml(clusterRoleRules(policy));
+ *  The ClusterRole grants full access (see FULL_ACCESS_RULES).
+ *  agent/manifests/rbac.yaml is a generated snapshot of this (see rbacManifest()
+ *  + its guard test) — not hand-edited. */
+export function rbac(ns: string, _policy?: RbacPolicy): string {
+  const ruleYaml = `${rulesToYaml(clusterRoleRules())}\n  - nonResourceURLs: ["*"]\n    verbs: ["*"]`;
   return `apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -586,13 +577,12 @@ automountServiceAccountToken: false`;
 
 /** The bootstrap RBAC manifest committed at agent/manifests/rbac.yaml: the
  *  default ClusterRole set rbac() renders, under a generated-file banner. It is a
- *  convenience snapshot for a manual `kubectl apply`; the live ceiling is always
- *  what rbac() renders from BASELINE_RULES + the operator's stored policy, so the
- *  file is generated (never hand-edited) and a guard test keeps it in sync. */
+ *  convenience snapshot for a manual `kubectl apply`, generated (never
+ *  hand-edited) with a guard test keeping it in sync. */
 export function rbacManifest(ns = "default"): string {
   return `# GENERATED from packages/k8s rbac() — do not edit by hand.
 # Regenerate: UPDATE_RBAC=1 pnpm -C packages/k8s exec vitest run rbacManifest
-# The live ClusterRole is rendered from code + the operator's stored RBAC policy.
+# The assistant has full access; its limits are its judgment and the fixed floor in the agent.
 ${rbac(ns)}
 `;
 }
@@ -777,8 +767,8 @@ spec:
         fsGroup: 1000
         # Unconfined is required: Claude Code's Bun runtime crashes during
         # GC under RuntimeDefault on kernel 6.17 (it needs thread-suspension
-        # syscalls the default profile filters). The agent is still caged by
-        # non-root + dropped caps + tightly-scoped RBAC.
+        # syscalls the default profile filters). The container still runs
+        # non-root with every capability dropped.
         seccompProfile:
           type: Unconfined
       containers:
@@ -789,6 +779,14 @@ spec:
 ${credentialEnvYAML(sources)}
             - name: HOME
               value: /home/agent
+            # On the data volume, so the assistant's notes, its model sessions
+            # and the journal of changes it made all survive a restart.
+            - name: RIGEL_WORKDIR
+              value: /home/agent/workspace
+            - name: RIGEL_SPOOL
+              value: /home/agent/spool
+            - name: RIGEL_API_PORT
+              value: "8080"
             - name: WORKER_MODEL
               value: "${c.workerModel}"
             - name: SUPERVISOR_MODEL
@@ -829,6 +827,9 @@ ${credentialEnvYAML(sources)}
                   name: ${CREDENTIALS_SECRET_NAME}
                   key: ${AGENT_TOKEN_SECRET_KEY}
                   optional: true
+          ports:
+            - name: api
+              containerPort: 8080
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -839,14 +840,36 @@ ${credentialEnvYAML(sources)}
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 256Mi
+            # Several investigations can run at once, each a model CLI process.
             limits:
-              cpu: "1"
-              memory: 512Mi
+              cpu: "2"
+              memory: 2Gi
       volumes:
         - name: agent-home
           persistentVolumeClaim:
             claimName: rigel-assistant-data`;
+}
+
+/** The assistant's API, reached by the desktop app through the API server's
+ *  Service proxy and by Alertmanager in-cluster. Every route needs the token in
+ *  the `rigel-assistant-api` Secret, which the assistant creates on first start. */
+export function service(c: AssistantInstallConfig): string {
+  return `apiVersion: v1
+kind: Service
+metadata:
+  name: rigel-assistant
+  namespace: ${c.installNamespace}
+  labels:
+    app.kubernetes.io/name: rigel-assistant
+    app.kubernetes.io/managed-by: rigel-assistant
+spec:
+  selector:
+    app.kubernetes.io/name: rigel-assistant
+  ports:
+    - name: api
+      port: 8080
+      targetPort: api`;
 }
 
 /** The durable transcript volume: a 1Gi RWO claim mounted at the agent's HOME so
@@ -870,11 +893,10 @@ spec:
       storage: 1Gi`;
 }
 
-/** The previewable manifest: RBAC + ConfigMaps + Deployment (NO Secret). The
- *  ClusterRole renders from `c.rbacPolicy` (the cluster's stored policy on a
- *  reinstall) or DEFAULT_POLICY on a first install. */
+/** The previewable manifest: RBAC + ConfigMaps + volume + Deployment + Service
+ *  (NO Secret). */
 export function manifestYAML(c: AssistantInstallConfig): string {
-  return [rbac(c.installNamespace, c.rbacPolicy ?? DEFAULT_POLICY), configMaps(c), pvc(c), deployment(c)].join("\n---\n");
+  return [rbac(c.installNamespace), configMaps(c), pvc(c), deployment(c), service(c)].join("\n---\n");
 }
 
 /**
