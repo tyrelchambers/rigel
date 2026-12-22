@@ -39,6 +39,17 @@ import star from "../../assets/star.webp";
   }, { rootMargin: "200px" });
   document.querySelectorAll<HTMLElement>("[data-lit]").forEach((el) => io.observe(el));
 
+  // Once the page has settled, decode the screenshots ahead of the reader, one
+  // at a time, so none of them stalls a frame as it scrolls in.
+  addEventListener("load", async () => {
+    await new Promise((r) => setTimeout(r, 1200));
+    for (const img of document.querySelectorAll<HTMLImageElement>("[data-lit] img")) {
+      if (img.closest("[hidden]")) continue;
+      img.loading = "eager";
+      await img.decode().catch(() => {});
+    }
+  });
+
   try {
     startSky({
       canvas,

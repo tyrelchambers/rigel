@@ -52,6 +52,20 @@ export function startFlare(gl: WebGL2RenderingContext, shots: HTMLElement[]) {
   const burn = rgl && program(rgl, QUAD_VS, RIM_FS);
   if (rgl) rgl.bindVertexArray(rgl.createVertexArray());
 
+  // GPUs finish compiling a shader on its first draw. Do that now, on nothing,
+  // so the first ignition doesn't drop frames.
+  for (const [g, s] of [[gl, flare], [rgl, burn]] as const) {
+    if (!g || !s) continue;
+    g.useProgram(s.p);
+    if (g === gl) {
+      g.bindVertexArray(none);
+      g.enable(g.BLEND);
+      g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
+    }
+    g.uniform4f(s.u("uRect"), 0, 0, 0, 0);
+    g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+  }
+
   let stops: Stop[] = [];
   let limb: V2 = [0, 0];
   let start = 0;
