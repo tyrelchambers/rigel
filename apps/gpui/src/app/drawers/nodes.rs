@@ -72,35 +72,25 @@ pub(in crate::app) fn usage_cell(label: &'static str, fraction: Option<f64>, det
         .into_any_element()
 }
 
-/// Used as a solid fill, what's reserved as a dashed outline, and what's free
-/// as the plain track after it. The outline stays visible when more is used
-/// than reserved. The track stops short by what the system keeps.
+/// Used as a solid fill, stripes for what's reserved beyond that, and the plain
+/// track for what's free. The track stops short by what the system keeps.
 fn capacity_bar(used: Option<f64>, reserved: Option<nd::Reserved>, w: Option<f32>, h: f32) -> gpui::Div {
-    const OUTLINE: f32 = 3.;
-    let seg = |f: f64| div().absolute().left_0().w(gpui::relative(f.clamp(0., 1.) as f32));
+    let seg = |f: f64| div().absolute().top_0().left_0().h_full().w(gpui::relative(f.clamp(0., 1.) as f32)).rounded(px(2.));
     let (res, sys) = reserved.map_or((0., 0.), |r| r.segments());
-    let track = div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .top(px(OUTLINE))
-        .bottom(px(OUTLINE))
-        .child(seg(1. - sys).h_full().rounded(px(2.)).bg(free_color()))
-        .when(res > 0., |d| d.child(seg(res).h_full().bg(t::sunken())))
-        .children(used.map(|u| seg(u).h_full().rounded(px(2.)).bg(lp::meter_color(u))));
     div()
         .relative()
         .map(|d| match w {
             Some(w) => d.w(px(w)).flex_none(),
             None => d.w_full(),
         })
-        .h(px(h + 2. * OUTLINE))
-        .child(track)
-        .when(res > 0., |d| d.child(seg(res).top_0().h_full().rounded(px(3.)).border_1().border_dashed().border_color(t::fg())))
+        .h(px(h + 2.))
+        .child(seg(1. - sys).bg(t::border()))
+        .when(res > 0., |d| d.child(seg(res).bg(reserved_stripes())))
+        .children(used.map(|u| seg(u).bg(lp::meter_color(u))))
 }
 
-fn free_color() -> Rgba {
-    t::border_strong()
+fn reserved_stripes() -> gpui::Background {
+    gpui::pattern_slash(t::accent_a(0xb0), 1.5, 3.)
 }
 
 /// A node's CPU or memory in its row: the bar and percent used, over
@@ -164,8 +154,8 @@ fn capacity_row(label: &'static str, used: Option<f64>, used_amount: Option<f64>
     ));
     if let Some(r) = reserved {
         parts = parts
-            .child(part(swatch().border_1().border_dashed().border_color(t::fg()), "Reserved by pods", format!("{} ({}%)", format(r.amount), r.percent())))
-            .child(part(swatch().bg(free_color()), "Free for new pods", format(r.free())));
+            .child(part(swatch().bg(reserved_stripes()), "Reserved by pods", format!("{} ({}%)", format(r.amount), r.percent())))
+            .child(part(swatch().bg(t::border()), "Free for new pods", format(r.free())));
         if r.system() > 0. {
             parts = parts.child(part(swatch(), "Kept for the system", format(r.system())));
         }
