@@ -11,7 +11,7 @@ use crate::nodes as nd;
 
 const SHOWN_PODS: usize = 5;
 
-/// A hover card: a bold title over a muted line (the Electron Tooltip).
+/// A hover card: a bold title over muted lines (the Electron Tooltip).
 struct Tip {
     title: SharedString,
     body: SharedString,
@@ -49,13 +49,8 @@ fn bar(fraction: f64, w: Option<f32>, h: f32) -> gpui::Div {
         .child(div().h_full().w(gpui::relative(f)).rounded(px(h)).bg(lp::meter_color(fraction)))
 }
 
-/// NodeRow's Meter: "MEM", a short bar and the percent, or "No data".
+/// NodeRow's Meter for disk: a short bar and the percent, or "No data".
 pub(in crate::app) fn usage_cell(label: &'static str, fraction: Option<f64>, detail: SharedString, missing: &'static str) -> AnyElement {
-    let short = match label {
-        "Memory" => "MEM",
-        "CPU" => "CPU",
-        _ => "DISK",
-    };
     let pct = fraction.map(|f| (f * 100.).round() as i64);
     let tip_body: SharedString = match pct {
         Some(p) => format!("{detail} used ({p}%)").into(),
@@ -68,13 +63,127 @@ pub(in crate::app) fn usage_cell(label: &'static str, fraction: Option<f64>, det
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(sans(10.).w(px(28.)).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(short))
+        .child(sans(10.).w(px(28.)).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child("DISK"))
         .map(|d| match (fraction, pct) {
             (Some(f), Some(p)) => d.child(bar(f, Some(48.), 6.)).child(mono(11.).text_color(t::fg2()).child(format!("{p}%"))),
             _ => d.child(sans(11.).text_color(t::fg2()).child("No data")),
         })
         .tooltip(move |_, cx| cx.new(|_| Tip { title: label.into(), body: tip_body.clone() }).into())
         .into_any_element()
+}
+
+fn reserved_color() -> Rgba {
+    t::accent_a(0x59)
+}
+
+/// Used over reserved from the left, and what the system keeps at the right
+/// end, so the empty part of the track is what new pods can reserve.
+fn capacity_bar(used: Option<f64>, reserved: Option<nd::Reserved>, w: Option<f32>, h: f32) -> gpui::Div {
+    let seg = |f: f64| div().absolute().top_0().h_full().w(gpui::relative(f.clamp(0., 1.) as f32));
+    let (res, sys) = reserved.map_or((0., 0.), |r| r.segments());
+    div()
+        .relative()
+        .map(|d| match w {
+            Some(w) => d.w(px(w)).flex_none(),
+            None => d.w_full(),
+        })
+        .h(px(h))
+        .rounded(px(h))
+        .bg(t::border())
+        .overflow_hidden()
+        .when(sys > 0., |d| d.child(seg(sys).right_0().bg(t::sunken()).when(w.is_none(), |d| d.border_1().border_color(t::border_strong()))))
+        .when(res > 0., |d| d.child(seg(res).left_0().rounded(px(h)).bg(reserved_color())))
+        .children(used.map(|u| seg(u).left_0().rounded(px(h)).bg(lp::meter_color(u))))
+}
+
+/// A node's CPU or memory in its row: the bar and percent used, over
+/// "74% reserved, 4.10 cores free".
+pub(in crate::app) fn capacity_cell(label: &'static str, used: Option<f64>, used_text: SharedString, reserved: Option<nd::Reserved>, format: fn(f64) -> String) -> AnyElement {
+    let mut tip = vec![match used {
+        Some(u) => format!("Used: {used_text} ({:.0}%)", u * 100.),
+        None => format!("{used_text}, no usage data from metrics-server"),
+    }];
+    if let Some(r) = reserved {
+        tip.push(format!("Reserved by pod requests: {} of {} ({}%)", format(r.amount), format(r.allocatable), r.percent()));
+        tip.push(format!("Free for new pods: {}", format(r.free())));
+        if r.system() > 0. {
+            tip.push(format!("Kept for the system: {}", format(r.system())));
+        }
+    }
+    let body: SharedString = tip.join("\n").into();
+    div()
+        .id(SharedString::from(format!("node-cap-{label}")))
+        .w(px(176.))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(sans(10.).w(px(28.)).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg3()).child(if label == "Memory" { "MEM" } else { label }))
+                .child(capacity_bar(used, reserved, Some(64.), 6.))
+                .child(match used {
+                    Some(u) => mono(11.).text_color(t::fg2()).child(format!("{:.0}% used", u * 100.)),
+                    None => sans(11.).text_color(t::fg2()).child("No usage data"),
+                }),
+        )
+        .children(reserved.map(|r| sans(11.).whitespace_nowrap().text_color(t::fg2()).child(r.text(format))))
+        .tooltip(move |_, cx| cx.new(|_| Tip { title: label.into(), body: body.clone() }).into())
+        .into_any_element()
+}
+
+/// The drawer's CPU or memory: the bar, then what each part of it is.
+fn capacity_row(label: &'static str, used: Option<f64>, used_amount: Option<f64>, total: f64, reserved: Option<nd::Reserved>, format: fn(f64) -> String) -> gpui::Div {
+    let part = |c: Rgba, l: &'static str, value: String| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().w(px(14.)).h(px(6.)).flex_none().rounded_full().bg(c).when(c == t::sunken(), |d| d.border_1().border_color(t::border_strong())))
+            .child(sans(11.).flex_1().min_w(px(0.)).text_color(t::fg2()).child(l))
+            .child(mono(11.).flex_none().text_color(t::fg()).child(value))
+    };
+    let mut parts = div().flex().flex_col().gap(px(4.)).pt(px(2.)).child(part(
+        lp::meter_color(used.unwrap_or(0.)),
+        "Used now",
+        match (used, used_amount) {
+            (Some(f), Some(u)) => format!("{} ({:.0}%)", format(u), f * 100.),
+            _ => "No usage data".into(),
+        },
+    ));
+    if let Some(r) = reserved {
+        parts = parts
+            .child(part(reserved_color(), "Reserved by pods", format!("{} ({}%)", format(r.amount), r.percent())))
+            .child(part(t::border(), "Free for new pods", format(r.free())));
+        if r.system() > 0. {
+            parts = parts.child(part(t::sunken(), "Kept for the system", format(r.system())));
+        }
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child(label))
+                .child(mono(11.).text_color(t::fg2()).child(format!("{} total", format(total)))),
+        )
+        .child(capacity_bar(used, reserved, None, 8.))
+        .child(parts)
+}
+
+/// "3 pods don't reserve memory, 1 doesn't reserve CPU": pods the reserved figures can't include.
+fn unreserved_note(l: &nd::Load) -> Option<String> {
+    let says = |n: usize, what: &str| (n > 0).then(|| format!("{n} {} reserve {what}", if n == 1 { "pod doesn't" } else { "pods don't" }));
+    let parts: Vec<String> = [says(l.no_mem, "memory"), says(l.no_cpu, "CPU")].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| format!("{}, so the reserved figures leave them out.", parts.join(" and ")))
 }
 
 /// MeterRow: label and value over a full-width bar; an empty track without data.
@@ -113,7 +222,8 @@ impl RigelApp {
         let cordoned = nd::is_cordoned(v);
         let pods: Vec<&crate::model::Pod> = s.pods.values().filter(|p| p.node == name).collect();
         let disk = nd::disk(&s.context).get(&name).copied();
-        let u = nd::usage(s, n, disk, pods.len());
+        let load = nd::load(s, &name);
+        let u = nd::usage(s, n, disk, load);
 
         let mut subtitle = vec![nd::internal_ip(v)];
         subtitle.extend(n.created.map(|c| format!("joined {}", lp::fuzzy_rel(c, now))));
@@ -134,20 +244,15 @@ impl RigelApp {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(meter_row("Memory", match u.mem_used {
-                Some(_) => u.memory_text(),
-                None => format!("{}, no usage data", u.memory_text()),
-            }, u.memory()))
-            .child(meter_row("CPU", match u.cpu_used {
-                Some(_) => u.cpu_text(),
-                None => format!("{}, no usage data", u.cpu_text()),
-            }, u.cpu()))
+            .child(capacity_row("Memory", u.memory(), u.mem_used, u.mem_total, u.mem_reserved, nd::format_bytes))
+            .child(capacity_row("CPU", u.cpu(), u.cpu_used, u.cpu_total, u.cpu_reserved, nd::cpu_amount))
+            .children(unreserved_note(&load).map(|n| sans(11.).text_color(t::fg2()).child(n)))
             .child(meter_row("Disk", match u.disk_used {
                 Some(_) => u.disk_text(),
                 None => format!("{}, no usage data", u.disk_text()),
             }, u.disk()))
             .child(meter_row("Pods", format!("{} of {}", u.pods, u.max_pods), u.pods_fraction()));
-        body.push(section("Usage", usage).into_any_element());
+        body.push(section("Capacity", usage).into_any_element());
 
         if !pods.is_empty() {
             let mem = |p: &crate::model::Pod| (s.has_metrics && p.mem_mi > 0.).then(|| p.mem_mi as f64 * 1024. * 1024.);
@@ -180,6 +285,51 @@ impl RigelApp {
                 );
             }
             body.push(section_aside(title, Some(format!("{} on this node", pods.len())), list).into_any_element());
+        }
+
+        // Who holds the reserved part: finished pods no longer do.
+        let held = |p: &crate::model::Pod| (p.requests.0 as f64 / 1000., p.requests.1 as f64 * 1024. * 1024.);
+        let share = |p: &crate::model::Pod| {
+            let of = |x: f64, r: Option<nd::Reserved>| r.filter(|r| r.allocatable > 0.).map_or(0., |r| x / r.allocatable);
+            let (c, m) = held(p);
+            of(c, u.cpu_reserved).max(of(m, u.mem_reserved))
+        };
+        let mut holders: Vec<(&crate::model::Pod, f64)> = pods
+            .iter()
+            .filter(|p| !matches!(p.phase, crate::model::PodState::Succeeded | crate::model::PodState::Failed))
+            .map(|p| (*p, share(p)))
+            .filter(|(_, s)| *s > 0.)
+            .collect();
+        if !holders.is_empty() {
+            holders.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.name.cmp(&b.0.name)));
+            holders.truncate(SHOWN_PODS);
+            let mut list = div().flex().flex_col().mx(px(-8.));
+            for (i, (p, _)) in holders.into_iter().enumerate() {
+                let target: RowId = ("pods", (p.namespace.clone(), p.name.clone()));
+                let (c, m) = held(p);
+                let amount = |w: f32, v: String| mono(11.).w(px(w)).flex_none().text_right().text_color(t::fg2()).child(v);
+                list = list.child(
+                    div()
+                        .id(("node-holder", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t::white_a(0x0f)))
+                        .child(mono(11.).flex_1().min_w(px(0.)).font_weight(FontWeight::MEDIUM).child(p.name.clone()))
+                        .child(amount(64., if m > 0. { nd::format_bytes(m) } else { "—".into() }))
+                        .child(amount(76., if c > 0. { nd::cpu_amount(c) } else { "—".into() }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.navigate(Panel::Pods);
+                            this.select(Some(target.clone()));
+                            cx.notify();
+                        })),
+                );
+            }
+            body.push(section_aside("Biggest reservations", Some("memory and CPU".into()), list).into_any_element());
         }
 
         let conds = nd::condition_rows(v);

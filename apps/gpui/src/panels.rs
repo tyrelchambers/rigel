@@ -320,6 +320,8 @@ pub enum Cell {
     /// A labelled usage meter (NodeRow's Meter): "MEM", a bar and its percent,
     /// or "No data"; hovering says what's used out of what's there.
     Usage { label: &'static str, fraction: Option<f64>, detail: SharedString, missing: &'static str },
+    /// A node's CPU or memory: used over reserved in one bar, with what's reserved and free under it.
+    Capacity { label: &'static str, used: Option<f64>, used_text: SharedString, reserved: Option<crate::nodes::Reserved>, format: fn(f64) -> String },
     /// Right-aligned mono text that stays when the drawer narrows the list.
     Right(SharedString, f32),
     /// A fill meter and its caption ("4.2 of 20 GiB"); no meter when `fraction` is None.
@@ -349,6 +351,7 @@ impl Cell {
             Cell::Ready(_) => 56.,
             Cell::Restarts(..) => 36.,
             Cell::Usage { .. } => 144.,
+            Cell::Capacity { .. } => 176.,
             Cell::Metric { .. } => 96.,
             Cell::Keep(inner) => inner.width(),
         }
@@ -562,10 +565,10 @@ pub fn build(panel: Panel, store: &Store, f: &Filter) -> Vec<(usize, RowId)> {
             }
         }
         Panel::Nodes => {
-            let (now, pods, disk) = (Utc::now(), crate::nodes::pods_per_node(store), crate::nodes::disk(&store.context));
+            let (now, pods, disk) = (Utc::now(), crate::nodes::loads(store), crate::nodes::disk(&store.context));
             for (k, n) in &store.nodes {
                 if crate::nodes::matches(&n.raw, &n.name, f.query) {
-                    let u = crate::nodes::usage(store, n, disk.get(&n.name).copied(), pods.get(n.name.as_str()).copied().unwrap_or(0));
+                    let u = crate::nodes::usage(store, n, disk.get(&n.name).copied(), pods.get(n.name.as_str()).copied().unwrap_or_default());
                     push(crate::nodes::summarize(&n.raw, now).group, ("nodes", k.clone()), n.created, crate::nodes::metric(&u, f.sort));
                 }
             }
@@ -921,17 +924,17 @@ pub fn row(store: &Store, id: &RowId) -> Option<RowView> {
         "nodes" => {
             let n = store.nodes.get(key)?;
             let sm = crate::nodes::summarize(&n.raw, Utc::now());
-            let pods = store.pods.values().filter(|p| p.node == n.name).count();
+            let load = crate::nodes::load(store, &n.name);
             let disk = crate::nodes::disk(&store.context).get(&n.name).copied();
-            let u = crate::nodes::usage(store, n, disk, pods);
-            const NO_METRICS: &str = "no usage data from metrics-server";
+            let u = crate::nodes::usage(store, n, disk, load);
+            // Capacity first: a narrow list drops cells from the right.
             summary_row(&n.name, &sm, vec![
-                Cell::text(crate::nodes::role_label(&n.raw), 96.),
-                Cell::Usage { label: "Memory", fraction: u.memory(), detail: u.memory_text().into(), missing: NO_METRICS },
-                Cell::Usage { label: "CPU", fraction: u.cpu(), detail: u.cpu_text().into(), missing: NO_METRICS },
+                Cell::Capacity { label: "Memory", used: u.memory(), used_text: u.memory_text().into(), reserved: u.mem_reserved, format: crate::nodes::format_bytes },
+                Cell::Capacity { label: "CPU", used: u.cpu(), used_text: u.cpu_text().into(), reserved: u.cpu_reserved, format: crate::nodes::cpu_amount },
                 Cell::Usage { label: "Disk", fraction: u.disk(), detail: u.disk_text().into(), missing: "the kubelet isn't reporting disk use" },
                 Cell::text(u.pods_text(), 112.),
-                Cell::Right(if n.version.is_empty() { "—".into() } else { n.version.clone().into() }, 64.),
+                Cell::text(crate::nodes::role_label(&n.raw), 96.),
+                Cell::mono(if n.version.is_empty() { "—".to_string() } else { n.version.clone() }, 64.),
             ])
         }
         "events" => crate::events::row(store, key)?,

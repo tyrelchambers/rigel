@@ -2458,6 +2458,7 @@ fn render_cell(cell: Cell) -> AnyElement {
             .into_any_element(),
         Cell::Keep(inner) => render_cell(*inner),
         Cell::Usage { label, fraction, detail, missing } => drawers::nodes::usage_cell(label, fraction, detail, missing),
+        Cell::Capacity { label, used, used_text, reserved, format } => drawers::nodes::capacity_cell(label, used, used_text, reserved, format),
         Cell::Right(text, w) => mono(11.).w(px(w)).flex_none().flex().justify_end().text_color(t::fg2()).child(text).into_any_element(),
         Cell::Metric { values, text, color } => div()
             .w(px(96.))

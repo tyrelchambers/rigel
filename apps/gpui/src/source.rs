@@ -654,6 +654,8 @@ mod demo {
         if d.lax {
             return json!({"containers": [{"name": d.name, "image": d.image, "env": env, "ports": [{"containerPort": 8080, "name": "http"}]}]});
         }
+        // Requests differ from app to app, so nodes have something to rank.
+        let (cpu, mem) = [("20m", "64Mi"), ("50m", "128Mi"), ("80m", "256Mi")][d.name.len() % 3];
         json!({
             "automountServiceAccountToken": false,
             "securityContext": {"runAsNonRoot": true, "runAsUser": 10001},
@@ -662,7 +664,7 @@ mod demo {
                             "securityContext": {"allowPrivilegeEscalation": false},
                             "readinessProbe": {"httpGet": {"path": "/healthz", "port": "http"}},
                             "livenessProbe": {"httpGet": {"path": "/healthz", "port": "http"}},
-                            "resources": {"requests": {"cpu": "50m", "memory": "64Mi"}, "limits": {"memory": "256Mi"}}}]
+                            "resources": {"requests": {"cpu": cpu, "memory": mem}, "limits": {"memory": "256Mi"}}}]
         })
     }
 
@@ -692,11 +694,12 @@ mod demo {
             Some(r) => json!({"waiting": {"reason": r}}),
             None => json!({"running": {"startedAt": ts(age)}}),
         };
+        let resources = &template(d)["containers"][0]["resources"];
         json!({
             "metadata": {"namespace": d.ns, "name": format!("{}-{}-{:05x}", d.name, d.hash, i * 7919 % 0xfffff),
                          "creationTimestamp": ts(age), "labels": {"app": d.name},
                          "ownerReferences": [{"kind": "ReplicaSet", "name": format!("{}-{}", d.name, d.hash)}]},
-            "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image, "env": d.env}]},
+            "spec": {"nodeName": node, "containers": [{"name": d.name, "image": d.image, "env": d.env, "resources": resources}]},
             "status": {"phase": if broken.is_some() {"Pending"} else {"Running"}, "podIP": format!("10.42.{}.{}", i / 250 % 250, i % 250),
                        "containerStatuses": [{"name": d.name, "ready": broken.is_none(), "restartCount": restarts,
                                               "state": state,
@@ -741,13 +744,13 @@ mod demo {
                     json!(""),
                 );
                 labels.insert("topology.kubernetes.io/zone".into(), json!(["zone-a", "zone-b", "zone-c"][i % 3]));
-                let (cpu, mem) = if i < 3 { ("4", "16Gi") } else { ("16", "64Gi") };
+                let (cpu, mem, alloc_cpu, alloc_mem) = if i < 3 { ("4", "16Gi", "3800m", "14Gi") } else { ("16", "64Gi", "15500m", "60Gi") };
                 let taints = if i == 17 { json!([{"key": "node.kubernetes.io/unschedulable", "effect": "NoSchedule", "timeAdded": ts(3 * 86400)}]) }
                     else if i < 3 { json!([{"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}]) } else { json!([]) };
                 Obj::Node(Node::from_json(&json!({
                     "metadata": {"name": n, "creationTimestamp": ts(86400 * (40 - i as i64 % 30)), "labels": labels},
                     "spec": {"unschedulable": i == 17, "podCIDR": format!("10.244.{i}.0/24"), "taints": taints},
-                    "status": {"allocatable": {"cpu": cpu, "memory": mem},
+                    "status": {"allocatable": {"cpu": alloc_cpu, "memory": alloc_mem},
                                "capacity": {"cpu": cpu, "memory": mem, "pods": if i < 3 { "110" } else { "250" }, "ephemeral-storage": "100Gi"},
                                "nodeInfo": {"kubeletVersion": if i >= 22 { "v1.27.12" } else { SERVER_VERSION }, "osImage": "Talos (v1.11.0)", "kernelVersion": "6.12.45-talos",
                                             "containerRuntimeVersion": "containerd://2.1.4", "architecture": "amd64"},
