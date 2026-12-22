@@ -13,6 +13,7 @@
 //! `ChatPaneEvent::RunAction` and the app opens its confirm sheet. When that
 //! finishes, the app calls `report_action_result`, which shows the outcome and
 //! hands it back to the same session so the model can verify and continue.
+//! With "Approve all" on for the chat, most actions skip the sheet (`approve.rs`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -38,6 +39,7 @@ use crate::rich_text::RichText;
 use crate::theme::{self as t, MONO, SANS};
 use crate::ui::{icon, icon_button, mono, sans};
 
+mod approve;
 mod watches;
 use watches::load_watches;
 
@@ -46,6 +48,9 @@ pub enum ChatPaneEvent {
     RunAction(SuggestedAction),
     /// "Run selected (N)": open the batch confirm for these (all batchable).
     RunBatch(Vec<SuggestedAction>),
+    /// "Approve all" is on and covers this action: run it without the sheet,
+    /// if `cluster` is still the active one, then call `approved_finished`.
+    RunApproved { run: u64, action: SuggestedAction, cluster: String },
     /// The composer opened an @-mention picker: send `set_mentions` the live resources.
     WantMentions,
     /// "Open Settings" (empty state, `false`) or the header gear (`true`:
@@ -171,6 +176,9 @@ pub struct ChatMessage {
     /// keep watching but started no watch) or "watchEnded".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
+    /// Its actions that "Approve all" already ran, so they can't run twice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ran: Vec<usize>,
 }
 
 /// Which "watching" chip the watch list popover hangs from.
@@ -191,6 +199,9 @@ pub struct ChatHistoryEntry {
     #[serde(default)]
     pub session_by_agent: HashMap<String, String>,
     pub messages: Vec<ChatMessage>,
+    /// The cluster "Approve all" is on for in this chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve_all: Option<String>,
 }
 
 const EMPTY_TURN_NOTICE: &str = "⚠︎ The assistant finished without replying. Try again, or start a new chat if it keeps happening.";
@@ -234,7 +245,7 @@ fn new_id() -> String {
 }
 
 fn make_message(role: &str, text: impl Into<String>) -> ChatMessage {
-    ChatMessage { id: new_id(), role: role.into(), text: text.into(), thinking: None, thinking_seconds: None, tool: None, notice: None }
+    ChatMessage { id: new_id(), role: role.into(), text: text.into(), thinking: None, thinking_seconds: None, tool: None, notice: None, ran: Vec::new() }
 }
 
 fn history_path() -> Option<PathBuf> {
@@ -359,6 +370,9 @@ pub struct ChatPane {
     /// Messages sent while a reply runs that the agent can't take mid-reply
     /// (or that arrived as it ended): sent together once it finishes.
     queued: Vec<String>,
+    /// "Approve all" for this chat, and the actions it is running.
+    approval: approve::Approval,
+    auto: Option<approve::AutoRun>,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
@@ -396,7 +410,7 @@ impl ChatPane {
                 }
                 InputEvent::Cancel => {
                     // Esc closes the typeahead, else interrupts a running turn.
-                    if !this.close_trigger(cx) && this.turn.is_some() {
+                    if !this.close_trigger(cx) && this.busy() {
                         this.stop(cx);
                     }
                 }
@@ -468,6 +482,8 @@ impl ChatPane {
             turn_start: 0,
             watch_nudge: 0,
             queued: Vec::new(),
+            approval: Default::default(),
+            auto: None,
         };
         pane.save_watches();
         // The watch clock: runs due checks, hands ended watches back to the
@@ -598,7 +614,7 @@ impl ChatPane {
     }
 
     pub fn is_running(&self) -> bool {
-        self.turn.is_some()
+        self.busy()
     }
 
     /// The handoff other panels use ("Investigate", "Ask Rigel"): `new_thread`
@@ -612,6 +628,7 @@ impl ChatPane {
             self.reset_conversation(cx);
         }
         self.watch_nudge = 0;
+        self.approval.user_spoke();
         self.messages.push(make_message("user", display.unwrap_or_else(|| prompt.clone())));
         let session = if new_thread || fresh_session { None } else { self.session_by_agent.get(&self.active_agent).cloned() };
         self.run(prompt, session, cx);
@@ -634,6 +651,12 @@ impl ChatPane {
             } else {
                 self.queued.push(text);
             }
+            cx.notify();
+            return;
+        }
+        if self.auto.is_some() && !matches!(text.as_str(), "/clear" | "/help" | "/?") {
+            // Read before the next approved action runs.
+            self.queued.push(text);
             cx.notify();
             return;
         }
@@ -670,7 +693,8 @@ impl ChatPane {
         }
         let feedback = blocks::batch_feedback(&runs, &skipped);
         let session = self.session_by_agent.get(&self.active_agent).cloned();
-        if self.turn.is_none() {
+        self.approval.user_spoke();
+        if !self.busy() {
             self.run(feedback, session, cx);
         } else {
             self.persist();
@@ -682,7 +706,8 @@ impl ChatPane {
         let text = visible_summary(label, code, stdout, stderr);
         self.messages.push(make_message("system", text));
         let feedback = blocks::action_feedback(command, code, stdout, stderr);
-        if self.turn.is_none() {
+        self.approval.user_spoke();
+        if !self.busy() {
             let session = self.session_by_agent.get(&self.active_agent).cloned();
             self.run(feedback, session, cx);
         } else {
@@ -696,6 +721,9 @@ impl ChatPane {
             t.stop();
         }
         self.queued.clear();
+        self.auto = None;
+        self.approval.cluster = None;
+        self.approval.turn_cluster = None;
         self.sync_placeholder(cx);
         self.generation += 1;
         self.conversation_id = new_id();
@@ -712,6 +740,10 @@ impl ChatPane {
         self.conversation_id = e.id;
         self.created_at = e.created_at;
         self.messages = e.messages;
+        self.auto = None;
+        self.approval.cluster = e.approve_all;
+        self.approval.turn_cluster = None;
+        self.approval.user_spoke();
         self.session_by_agent = e.session_by_agent;
         if self.session_by_agent.is_empty() {
             if let Some(s) = e.session_id {
@@ -733,6 +765,7 @@ impl ChatPane {
             session_id: self.session_by_agent.get(&self.active_agent).cloned(),
             session_by_agent: self.session_by_agent.clone(),
             messages: self.messages[start..].to_vec(),
+            approve_all: self.approval.cluster.clone(),
         };
         let mut list: Vec<ChatHistoryEntry> = load_sessions().into_iter().filter(|e| e.id != entry.id).collect();
         list.insert(0, entry);
@@ -742,6 +775,13 @@ impl ChatPane {
 
     fn stop(&mut self, cx: &mut Context<Self>) {
         let mut unsent = Vec::new();
+        if self.stop_auto() {
+            // kubectl can't be called back: the running action finishes and is shown.
+            let queued = std::mem::take(&mut self.queued);
+            self.return_unsent(queued, cx);
+            cx.notify();
+            return;
+        }
         if let Some(t) = self.turn.take() {
             t.stop();
             unsent = t.take_unanswered();
@@ -784,8 +824,11 @@ impl ChatPane {
             }
             self.watch_nudge = 0;
             let session = self.session_by_agent.get(&self.active_agent).cloned();
+            self.approval.user_spoke();
             self.run(queued.join("\n\n"), session, cx);
             return;
+        } else {
+            self.start_auto(cx);
         }
         self.sync_placeholder(cx);
     }
@@ -793,6 +836,7 @@ impl ChatPane {
     /// The composer says what Send does while a reply runs.
     fn sync_placeholder(&self, cx: &mut Context<Self>) {
         let p = match &self.turn {
+            None if self.auto.is_some() => "Queue a message; it's read before the next step…",
             None => "Ask Rigel…  (/ for commands, @ to mention a resource)",
             Some(_) if self.active_agent == "claude" => "Add to this reply… (read between steps)",
             Some(_) => "Queue a message for when this reply ends…",
@@ -815,11 +859,13 @@ impl ChatPane {
             read_contexts,
             ssh_hosts: crate::actions::ssh::enabled_hosts(),
             conversation: Some(self.conversation_id.clone()),
+            approve_all: self.approving(),
         };
         let (tx, mut rx) = unbounded::<AgentEvent>();
         // A new turn: anything still arriving from an earlier one is stale.
         self.generation += 1;
         self.turn_start = self.messages.len();
+        self.approval.turn_cluster = Some(self.cluster());
         self.turn = Some(bridge::start(prompt, opts, tx));
         self.sync_placeholder(cx);
         self.started = Some(Instant::now());
@@ -1077,7 +1123,7 @@ impl ChatPane {
     /// sent and the block locks.
     fn submit_question(&mut self, key: &(String, usize, usize), cx: &mut Context<Self>) {
         let (mid, qi, oi) = key;
-        if self.turn.is_some() || self.q_locked.contains(&(mid.clone(), *qi)) {
+        if self.busy() || self.q_locked.contains(&(mid.clone(), *qi)) {
             return;
         }
         let Some(m) = self.messages.iter().find(|m| &m.id == mid) else { return };
@@ -1223,7 +1269,7 @@ impl Render for ChatPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(window, cx);
         ORDER.with(|o| o.set(0));
-        let running = self.turn.is_some();
+        let running = self.busy();
         let not_configured = self.not_configured();
         // The transcript is a virtualized list: only messages on screen are
         // built each frame. Every message is remeasured (cheap: only visible
@@ -1288,7 +1334,8 @@ impl Render for ChatPane {
             .bg(t::elevated())
             .child(self.render_header(cx))
             .child(transcript)
-            .when(running, |d| d.child(self.render_thinking_pane(cx)))
+            .when(self.turn.is_some(), |d| d.child(self.render_thinking_pane(cx)))
+            .children(self.render_auto())
             .when(!self.queued.is_empty(), |d| d.child(self.render_queued(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
@@ -1305,7 +1352,7 @@ impl ChatPane {
             return row.child(empty_state(cx)).into_any_element();
         }
         let Some(m) = self.messages.get(ix) else { return div().into_any_element() };
-        let running = self.turn.is_some();
+        let running = self.busy();
         let last_assistant = self.messages.iter().rposition(|m| m.role == "assistant");
         let mi = ix;
         let parsed = (m.role == "assistant").then(|| blocks::parse(&m.text));
@@ -1568,12 +1615,17 @@ impl ChatPane {
     /// `SuggestedActionList`: the buttons, plus batch checkboxes and
     /// All / None / Run selected (N) when two or more are batchable.
     fn action_list(&self, mi: usize, msg_id: &str, actions: &[SuggestedAction], streaming: bool, cx: &mut Context<Self>) -> AnyElement {
-        let batchable: Vec<usize> = actions.iter().enumerate().filter(|(_, a)| a.batchable()).map(|(i, _)| i).collect();
+        let ran: &[usize] = self.messages.get(mi).map_or(&[], |m| &m.ran);
+        let batchable: Vec<usize> = actions.iter().enumerate().filter(|(i, a)| a.batchable() && !ran.contains(i)).map(|(i, _)| i).collect();
         let show_batch = batchable.len() >= 2;
         let off = self.deselected.get(msg_id).cloned().unwrap_or_default();
         let selected: Vec<usize> = batchable.iter().copied().filter(|i| !off.contains(i)).collect();
         let mut list = div().flex().flex_col().gap(px(4.)).mt(px(4.));
         for (ai, a) in actions.iter().enumerate() {
+            if ran.contains(&ai) {
+                list = list.child(approve::ran_row(&a.label));
+                continue;
+            }
             let mut row = div().flex().items_center().gap(px(6.));
             if show_batch && a.batchable() {
                 let on = !off.contains(&ai);
@@ -1602,6 +1654,7 @@ impl ChatPane {
                 );
             }
             list = list.child(row.child(div().flex_1().min_w_0().child(self.action_button(mi, ai, a, streaming, cx))));
+            list = list.children(self.waits_note(a));
         }
         if show_batch {
             let mini = |id: &'static str, label: String, disabled: bool| {
@@ -1657,7 +1710,7 @@ impl ChatPane {
                     ),
             );
         }
-        list.into_any_element()
+        list.children(self.approve_offer(mi, cx)).into_any_element()
     }
 
     /// One action button, styled like Electron's SuggestedActionList: per-kind
@@ -1713,7 +1766,7 @@ impl ChatPane {
             let row = question_row(("q-opt", id), "circle", if has_fields && open != Some(oi) { 0.35 } else { 1. }, &o.label, locked);
             let (mid, question, option) = (msg_id.to_string(), q.question.clone(), o.clone());
             col = col.child(row.on_click(cx.listener(move |this, _, _, cx| {
-                if this.turn.is_some() || this.q_locked.contains(&(mid.clone(), qi)) {
+                if this.busy() || this.q_locked.contains(&(mid.clone(), qi)) {
                     return;
                 }
                 if option.fields.is_empty() {
@@ -1960,7 +2013,7 @@ impl ChatPane {
                     ),
             );
         }
-        list.child(sans(11.).text_color(t::fg3()).child("Sends when this reply ends.")).into_any_element()
+        list.child(sans(11.).text_color(t::fg3()).child(if self.auto.is_some() { "Sends before the next step." } else { "Sends when this reply ends." })).into_any_element()
     }
 
     fn render_trigger(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2135,6 +2188,9 @@ impl ChatPane {
                 this.model_open = false;
                 cx.notify();
             })));
+        }
+        if !not_configured {
+            row = row.child(self.approve_pill(pill("chat-approve"), cx));
         }
         row = row
             .child(

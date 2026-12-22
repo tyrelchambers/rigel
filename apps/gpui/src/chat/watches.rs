@@ -157,7 +157,7 @@ impl ChatPane {
             })
             .detach();
         }
-        if self.watch_nudge == 1 && self.turn.is_none() && !self.not_configured() {
+        if self.watch_nudge == 1 && !self.busy() && !self.not_configured() {
             self.watch_nudge = 2;
             self.messages.push(make_message("system", "No watch was started yet, so Rigel asked the assistant to start the one it promised."));
             let session = self.session_by_agent.get(&self.active_agent).cloned();
@@ -165,7 +165,7 @@ impl ChatPane {
         }
         // An ended watch goes back to the assistant once its conversation is
         // open and idle, so it can report in its own words.
-        if self.turn.is_none() && !self.not_configured() {
+        if !self.busy() && !self.not_configured() {
             if let Some(w) = self.watches.iter_mut().find(|w| !w.running() && !w.reported && w.conversation_id == self.conversation_id) {
                 w.reported = true;
                 let prompt = watch::report_prompt(w, &clock);

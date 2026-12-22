@@ -90,6 +90,15 @@ pub struct TurnOpts {
     pub ssh_hosts: Vec<String>,
     /// The chat conversation, so `rigel watch` can hand its watch to it.
     pub conversation: Option<String>,
+    /// "Approve all" is on for this chat, so its action blocks run unasked.
+    pub approve_all: bool,
+}
+
+impl TurnOpts {
+    /// What the turn's system prompt adds for `approve_all`.
+    pub(super) fn approve_text(&self) -> &'static str {
+        if self.approve_all { prompt::APPROVE_ALL_TEXT } else { "" }
+    }
 }
 
 /// A running turn. Dropping it does not stop it; call `stop`.
@@ -399,7 +408,7 @@ pub fn build_args(opts: &TurnOpts) -> Vec<String> {
     let reads = read_contexts(opts);
     let mut argv: Vec<String> = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"].map(String::from).into();
     argv.push("--append-system-prompt".into());
-    argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts));
+    argv.push(prompt::system_prompt(opts.context.as_deref(), &reads, &opts.ssh_hosts) + opts.approve_text());
     argv.extend(["--disallowedTools".into(), "AskUserQuestion".into()]);
     // Claude Code's own schedulers and background waits die with this run or
     // stay invisible to Rigel; long waits go through a ```watch block instead.

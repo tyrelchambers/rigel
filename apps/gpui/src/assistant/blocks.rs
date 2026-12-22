@@ -355,6 +355,37 @@ pub fn batch_feedback(ran: &[BatchRun], skipped: &[String]) -> String {
     lines.join("\n")
 }
 
+/// The hidden message after "Approve all" ran a reply's actions (`chat/approve.rs`).
+/// `not_run` were stopped before they started; `held` need the user's click.
+pub fn approved_feedback(ran: &[BatchRun], not_run: &[String], held: &[String]) -> String {
+    let mut lines = vec!["[Rigel ran the actions you proposed without a click, because the user turned on Approve all for this chat.]".to_string(), String::new()];
+    for r in ran {
+        if r.code == 0 {
+            lines.push(format!("• success: {}\n  output: {}", r.command, clip_body(&r.stdout, "(no output)")));
+        } else {
+            lines.push(format!("• FAILED (exit {}): {}\n  error: {}", r.code, r.command, clip_body(&r.stderr, "(no stderr)")));
+        }
+    }
+    let mut list = |head: &str, items: &[String]| {
+        if !items.is_empty() {
+            lines.push(String::new());
+            lines.push(head.into());
+            lines.extend(items.iter().map(|c| format!("• {c}")));
+        }
+    };
+    list("NOT run, because something came first:", not_run);
+    list("WAITING for the user's click on the buttons you already raised. Don't raise them again and don't work around them; Rigel tells you when they have run:", held);
+    lines.push(String::new());
+    lines.push(if ran.iter().any(|r| r.code != 0) {
+        "Diagnose the failure, then raise a corrected step for the remaining work.".into()
+    } else if !held.is_empty() {
+        "Say in one or two lines what was done and what is waiting for the user, then end your reply.".into()
+    } else {
+        "Check that it worked, then raise the next step the user asked for. If everything they asked for is done, say so briefly and raise nothing more.".into()
+    });
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

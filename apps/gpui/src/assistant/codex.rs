@@ -14,7 +14,7 @@ use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
     // No append-system-prompt flag, so the system prompt is prepended.
-    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts));
+    let full_prompt = format!("{}{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts), opts.approve_text());
     let mut flags: Vec<String> = [
         "--json",
         "-c",

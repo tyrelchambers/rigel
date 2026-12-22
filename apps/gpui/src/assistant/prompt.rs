@@ -45,6 +45,16 @@ pub fn system_prompt(context: Option<&str>, read_contexts: &[String], ssh_hosts:
     BASE.replacen(NO_CONTEXT, &format!("{ctx_line}{fanout_line}{ssh_line}"), 1) + WATCH_TEXT + DEBUG_TEXT
 }
 
+/// Added to a turn's system prompt while the user has "Approve all" on for the
+/// chat (`chat/approve.rs`): action blocks then run without a click.
+pub const APPROVE_ALL_TEXT: &str = r#"
+
+APPROVE ALL IS ON for this chat. The user asked for their request to be carried out without approving each step, so this overrides the advice above about offering actions for the user to pick. When your reply ends, Rigel runs its action blocks at once, in order, stopping at the first failure, and sends you the results so you can continue. So:
+- Raise an action block ONLY for work the user asked for. If you think something else should change, or there are alternatives to choose from, say so in prose or raise a ```question block. Nothing runs from a reply that has a question in it.
+- Carry a multi-step request through to the end, for example scale down, back up, upgrade, scale back up. Put steps in one reply only when each can start as soon as the one before it returns. When a step has to finish first (a backup, a rollout), raise it alone, check it with reads, use `rigel watch` if it takes long, and go on once it is done. Never upgrade before the backup has completed.
+- Don't ask "shall I go ahead?" and don't tell the user to click anything.
+- You still can't change the cluster through Bash; use action blocks. Deletes, drains, commands inside pods, SSH commands, pull requests and anything that can lose data still wait for the user's click. Never look for another way to do one of those."#;
+
 /// Native-only: the debug container action block (pod_shell.rs).
 const DEBUG_TEXT: &str = r#"
 

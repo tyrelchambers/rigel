@@ -313,6 +313,13 @@ impl RigelApp {
                     }
                     Err(e) => this.chat.update(cx, |c, cx| c.report_action_result(&a.label, &a.raw.to_string(), 1, "", &format!("Rigel couldn't read this action: {e}"), cx)),
                 },
+                ChatPaneEvent::RunApproved { run, action, cluster } => {
+                    let run = *run;
+                    let parsed = serde_json::from_value::<Action>(action.raw.clone()).map_err(|e| format!("Rigel couldn't read this action: {e}"));
+                    actions::run_approved(this, parsed, &action.label, cluster, cx, move |app, command, res, cx| {
+                        app.chat.update(cx, |c, cx| c.approved_finished(run, command, res.ok, res.output, cx));
+                    });
+                }
                 ChatPaneEvent::RunBatch(list) => {
                     let parsed: Vec<(String, Action)> =
                         list.iter().filter_map(|a| serde_json::from_value::<Action>(a.raw.clone()).ok().map(|x| (a.label.clone(), x))).collect();

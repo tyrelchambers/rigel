@@ -11,7 +11,7 @@ use super::bridge::{AgentEvent, Turn, TurnOpts, agent_env, clip, js_string, stre
 use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts) -> Vec<String> {
-    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts));
+    let full_prompt = format!("{}{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts), opts.approve_text());
     let mut argv: Vec<String> = vec!["gemini".into(), "-p".into(), full_prompt];
     argv.extend(["-o", "stream-json", "--approval-mode", "yolo"].map(String::from));
     if let Some(m) = opts.model.as_deref().filter(|m| !m.is_empty() && !agents::is_claude_model(m)) {
