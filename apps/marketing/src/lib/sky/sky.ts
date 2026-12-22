@@ -131,8 +131,11 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
     w = canvas.clientWidth;
     h = canvas.clientHeight;
     const dpr = Math.min(devicePixelRatio || 1, 2) * quality;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    // Setting a canvas's size reallocates it, even to the size it already has.
+    const cw = Math.round(w * dpr);
+    const ch = Math.round(h * dpr);
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
     heroH = hero.offsetHeight;
     endTop = end.getBoundingClientRect().top + scrollY + end.offsetHeight - h;
     const star0 = parked(0);

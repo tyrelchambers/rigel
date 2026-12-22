@@ -204,8 +204,11 @@ void main(){
     tail = max(tail, exp(-length(ap - ab * h) / w) * k * k * step(1., dot(ab, ab)));
   }
   if (tail > .004) {
-    float n = fbm(vec3(gl_FragCoord.xy / uPx / 21., uT * .5), 4);
-    c += vec3(.50,.62,1.) * tail * (.25 + 1.9 * smoothstep(.3, .75, n));
+    // Stretched along the tail, so it tears into strands and never into beads.
+    vec2 run = uTail[0] - uTail[11]; run /= max(length(run), 1e-3);
+    vec2 q = gl_FragCoord.xy / uPx;
+    float n = fbm(vec3(dot(q, vec2(-run.y, run.x)) / 9., dot(q, run) / 110., uT * .5), 4);
+    c += vec3(.50,.62,1.) * tail * (.55 + 1.6 * smoothstep(.3, .75, n));
   }
   o = vec4(c * uPower, 0.);
 }`;

@@ -60,6 +60,8 @@ import { Icon } from "astro-icon/components";
 
 <style>
   .steps {
+    position: relative; /* above the flames of the screenshot beside it */
+    z-index: 2;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: space-between;
@@ -87,14 +89,14 @@ import { Icon } from "astro-icon/components";
     width: 22px;
     height: 22px;
     color: #7f86a0;
-    transition: color 0.4s, filter 0.4s;
+    transition: color 0.4s;
   }
   li.is-on > :global(svg),
   li.is-done > :global(svg) {
     color: var(--color-accent);
   }
   li.is-on > :global(svg) {
-    filter: drop-shadow(0 0 7px #8ea6ff);
+    color: #fff;
   }
   /* The line to the next step, filled once this one is done. */
   li:not(:last-child)::before,

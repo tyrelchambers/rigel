@@ -132,6 +132,11 @@ import { ASKS } from "../../lib/homeCopy";
       opacity: 0;
     }
   }
+  @media (max-width: 899px) {
+    .box {
+      min-height: 60px; /* room for two lines, so typing never moves the page */
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
     .box b {
       animation: none;

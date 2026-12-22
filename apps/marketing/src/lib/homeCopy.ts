@@ -53,7 +53,7 @@ export const WATCHES: { icon: string; name: string; checks: string }[] = [
 export const NIGHT: { time: string; what: string; more: string; code?: string }[] = [
   { time: "03:12", what: "billing-worker is OOMKilled", more: "Third restart in ten minutes. The container hits its 512Mi limit every time." },
   { time: "03:13", what: "The assistant opens a case", more: "It reads the logs, the events, the pod's memory use and the last rollout." },
-  { time: "03:15", what: "It raises the memory limit", more: "The current manifest is saved first, so the change can be reverted.", code: "kubectl set resources deploy/billing-worker -n prod --limits=memory=1Gi" },
+  { time: "03:15", what: "It raises the memory limit", more: "The current manifest is saved first, so the change can be reverted.", code: "kubectl set resources deploy/billing-worker \\\n  -n prod --limits=memory=1Gi" },
   { time: "03:19", what: "It closes the case", more: "The pod is ready and hasn't restarted since the change." },
   { time: "03:20", what: "You get a summary", more: "A message on Matrix or Signal with the cause, the change and how to undo it." },
 ];

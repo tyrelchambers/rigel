@@ -141,7 +141,9 @@ export function startFlare(gl: WebGL2RenderingContext, shots: HTMLElement[]) {
     const b = landing(s);
     const y0 = prev ? prev.to : start;
     const u = clamp((y - y0) / (s.from - y0));
-    const tail = Array.from({ length: TAIL }, (_, n) => onScreen(leg(a, b, u - n * 0.034)));
+    // The tail covers a share of the leg, up to about 450px on a long one.
+    const gap = Math.min(0.034, 40 / Math.hypot(b[0] - a[0], b[1] - a[1]));
+    const tail = Array.from({ length: TAIL }, (_, n) => onScreen(leg(a, b, u - n * gap)));
     return {
       tail,
       power: prev ? 1 : smooth(0, 0.25, u),
