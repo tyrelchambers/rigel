@@ -29,7 +29,6 @@ pub type AssistantEvent = crate::app::PageEvent;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     Overview,
-    Chat,
     Cases,
     Needs,
     Alerts,
@@ -42,9 +41,8 @@ pub enum Tab {
     Settings,
 }
 
-const TABS: [(Tab, &str); 12] = [
+const TABS: [(Tab, &str); 11] = [
     (Tab::Overview, "Overview"),
-    (Tab::Chat, "Chat"),
     (Tab::Cases, "Cases"),
     (Tab::Needs, "Needs you"),
     (Tab::Alerts, "Alerts"),
@@ -321,7 +319,7 @@ pub struct AssistantPage {
     activity_page: usize,
     clear_armed: Option<Instant>,
     pub perms: crate::assistant_permissions::PermsState,
-    /// Chat, Cases and Memory: the tabs that talk to the assistant itself.
+    /// Cases and Memory.
     pub remote: crate::assistant_remote::RemoteState,
     /// Alerts / Auto Fix / Reports dialogs and fields.
     pub tabs: crate::assistant_tabs::TabsState,
@@ -344,7 +342,7 @@ impl AssistantPage {
         cred_blob.update(cx, |i, _| i.set_multiline(5, 10));
         let limit_inputs = m::LIMIT_FIELDS.iter().map(|_| input(cx, "", "")).collect();
         let tabs = crate::assistant_tabs::TabsState::new(cx, &mut subs);
-        let remote = crate::assistant_remote::RemoteState::new(cx, &mut subs);
+        let remote = crate::assistant_remote::RemoteState::new();
         AssistantPage {
             tab: Tab::Overview,
             error: None,
@@ -686,7 +684,6 @@ impl AssistantPage {
                     Tab::Activity => self.render_activity(d, cx),
                     Tab::Agents => self.render_agents(d, cx),
                     Tab::Settings => self.render_settings(d, cx),
-                    Tab::Chat => self.render_chat(d, cx),
                     Tab::Cases => self.render_cases(d, cx),
                     Tab::Memory => self.render_memory(d, cx),
                     Tab::Alerts => self.render_alerts(d, cx),
@@ -777,10 +774,10 @@ impl AssistantPage {
                     .flex_col()
                     .min_w(px(0.))
                     .child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("This assistant was installed with the old, limited access"))
-                    .child(sans(12.).text_color(t::fg3()).child("Upgrade it to give it full access, lasting memory and in-app chat. Your settings and credentials stay as they are.")),
+                    .child(sans(12.).text_color(t::fg3()).child("Upgrade it to give it full access and lasting memory. Your settings and credentials stay as they are.")),
             )
             .child(div().flex_1())
-            .child(primary_button("as-upgrade", "Upgrade", true).on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::Batch(m::upgrade_actions(&ns, &container))))))
+            .child(primary_button("as-upgrade", "Upgrade", true).on_click(cx.listener(move |this, _, _, cx| this.emit_confirm(m::upgrade_action(&ns, &container), cx))))
             .into_any_element()
     }
 
