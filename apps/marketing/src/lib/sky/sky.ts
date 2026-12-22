@@ -186,7 +186,7 @@ export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
     const r0 = wide ? Math.min(h * 0.46, w * 0.3) : Math.min(w * 0.46, h * 0.24);
     const r = r0 * Math.exp(Math.log(0.6 / r0) * away);
     const f = (wide ? h * 1.92 : Math.min(w * 1.9, h * 1.05));
-    const from = wide ? [w * 0.755, h * 0.45] : [w * 0.86, h * 0.1];
+    const from = wide ? [w * 0.755 + Math.max(0, 1440 - w) * 0.35, h * 0.45] : [w * 0.86, h * 0.1];
     const mid = wide ? [w * 0.8, h * 0.3] : [w * 0.8, h * 0.2];
     const home = wide ? [w * 0.82, h * 0.8] : [w * 0.72, h * 0.44];
     const k = smooth(0.35, 1, trip);
