@@ -1295,14 +1295,20 @@ impl ConfigEditors {
                         .border_color(t::border())
                         .bg(t::elevated())
                         .child(div().w(px(92.)).child(input_box(&p.path, true, cx)))
-                        .child(ui::select(SharedString::from(format!("ing-pt-{ri}-{pi}")), cl::PATH_TYPES[p.path_type], 160., 32.).on_click(cx.listener(move |this, _, _, cx| {
-                            this.with_form(cx, |_, f, _| {
-                                if let Form::Ingress(e) = f {
-                                    let p = &mut e.rules[ri].paths[pi];
-                                    p.path_type = (p.path_type + 1) % cl::PATH_TYPES.len();
-                                }
-                            })
-                        })))
+                        .child(ui::dropdown(
+                            format!("ing-pt-{ri}-{pi}"),
+                            cl::PATH_TYPES[p.path_type],
+                            (160., 32.),
+                            cl::PATH_TYPES.iter().copied(),
+                            Some(p.path_type),
+                            cx.listener(move |this, i: &usize, _, cx| {
+                                this.with_form(cx, |_, f, _| {
+                                    if let Form::Ingress(e) = f {
+                                        e.rules[ri].paths[pi].path_type = *i;
+                                    }
+                                })
+                            }),
+                        ))
                         .child(mono(13.).text_color(t::fg3()).child("→"))
                         .child(div().flex().flex_1().min_w(px(120.)).items_center().gap(px(6.)).child(icon("server", 13., t::fg3())).child(div().flex_1().min_w(px(0.)).child(input_box(&p.service, true, cx))))
                         .child(mono(13.).text_color(t::fg3()).child(":"))

@@ -45,6 +45,16 @@ impl Target {
         Target::ALL.into_iter().find(|t| t.id() == s).unwrap_or(Target::Next)
     }
 
+    /// The choices worth offering for a cluster on `server`: "Latest known"
+    /// only when it is further ahead than the others.
+    pub fn options(server: Option<Release>) -> Vec<Target> {
+        let mut out = Target::ALL.to_vec();
+        if server.is_some_and(|s| Target::Latest.release(s) <= Target::TwoAhead.release(s)) {
+            out.retain(|t| *t != Target::Latest);
+        }
+        out
+    }
+
     /// The release this choice means for a cluster on `server`.
     pub fn release(self, server: Release) -> Release {
         match self {
@@ -405,6 +415,9 @@ mod tests {
         assert_eq!(Target::TwoAhead.release((1, 25)), (1, 27));
         assert_eq!(Target::Latest.release((1, 20)), api_removals::latest_removal());
         assert_eq!(Target::Latest.release((1, 40)), (1, 41));
+        assert_eq!(Target::options(Some((1, 20))), Target::ALL);
+        assert_eq!(Target::options(None), Target::ALL);
+        assert_eq!(Target::options(Some((1, 36))), [Target::Next, Target::TwoAhead]);
         assert_eq!(Target::from_id("two"), Target::TwoAhead);
         assert_eq!(Target::from_id("??"), Target::Next);
     }

@@ -658,10 +658,17 @@ impl GitOps {
             .child(ui::count_pill(count))
             .child(div().flex_1())
             .child(search)
-            .child(ui::select("gitops-sort", if self.sort_synced { "Sort: Recently synced" } else { "Sort: Name" }, 190., 36.).on_click(cx.listener(|this, _, _, cx| {
-                this.sort_synced = !this.sort_synced;
-                cx.notify();
-            })))
+            .child(ui::dropdown(
+                "gitops-sort",
+                if self.sort_synced { "Sort: Recently synced" } else { "Sort: Name" },
+                (190., 36.),
+                ["Name", "Recently synced"],
+                Some(usize::from(self.sort_synced)),
+                cx.listener(|this, i: &usize, _, cx| {
+                    this.sort_synced = *i == 1;
+                    cx.notify();
+                }),
+            ))
             .child(
                 div()
                     .id("gitops-dir")

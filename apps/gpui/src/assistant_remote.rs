@@ -3,16 +3,23 @@
 //! the assistant's own API, which also carries the per-issue conversations
 //! (assistant_talk.rs).
 //!
-//! The API is reached through the API server's Service proxy with the token
-//! the assistant wrote to its own Secret, so nothing is exposed outside the
-//! cluster and no port-forward is needed.
+//! The API is reached through a port-forward to the assistant's pod, held only
+//! for the request, with the token the assistant wrote to its own Secret, so
+//! nothing is exposed outside the cluster. A port-forward ends inside the pod,
+//! so a NetworkPolicy on the namespace doesn't block it the way it blocks the
+//! API server's Service proxy, which is only the fallback.
 
+use std::pin::Pin;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use futures::channel::mpsc::UnboundedSender;
-use futures::{AsyncBufReadExt, StreamExt};
+use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, StreamExt, TryStreamExt};
 use gpui::{AnyElement, Context, FontWeight, Rgba, div, prelude::*, px};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
+use k8s_openapi::api::core::v1::Pod;
 use serde_json::{Value, json};
 
 use crate::assistant_model as m;
@@ -24,11 +31,12 @@ use crate::ui::{self, icon, mono, sans};
 
 pub const API_SECRET: &str = "rigel-assistant-api";
 const TOKEN_HEADER: &str = "x-rigel-token";
+const API_PORT: u16 = 8080;
 
 // ── pure ───────────────────────────────────────────────────────────────────
 
 pub fn proxy_path(ns: &str, path: &str) -> String {
-    format!("/api/v1/namespaces/{ns}/services/{}:8080/proxy{path}", m::DEPLOYMENT_NAME)
+    format!("/api/v1/namespaces/{ns}/services/{}:{API_PORT}/proxy{path}", m::DEPLOYMENT_NAME)
 }
 
 /// One line of the chat stream.
@@ -114,7 +122,7 @@ pub fn steer_problem(body: &str) -> Option<String> {
 fn explain(code: u16, message: &str) -> String {
     match code {
         401 | 403 => "The assistant refused the request. Its API token may have changed; try again in a moment.".into(),
-        404 | 503 => "The assistant isn't answering yet. It may still be starting, or this install is older than this view (see the upgrade notice under Cases).".into(),
+        404 | 502..=504 => "The assistant isn't answering yet. It may still be starting. If this stays, the pod's log says why.".into(),
         _ => format!("Couldn't reach the assistant: {message}"),
     }
 }
@@ -131,33 +139,100 @@ async fn client(ctx: &str) -> Result<kube::Client, String> {
     kube::Client::try_from(config).map_err(|e| e.to_string())
 }
 
-fn fail(e: kube::Error) -> String {
+fn failure(e: kube::Error) -> Failure {
     match e {
-        kube::Error::Api(s) => explain(s.code, &s.message),
-        other => explain(0, &other.to_string()),
+        kube::Error::Api(s) => (s.code, s.message.clone()),
+        other => (0, other.to_string()),
     }
 }
 
+fn words((code, message): Failure) -> String {
+    explain(code, &message)
+}
+
 /// The API token from the assistant's own Secret.
-async fn token(c: &kube::Client, ns: &str) -> Result<String, String> {
+async fn token(c: &kube::Client, ns: &str) -> Result<String, Failure> {
+    let unreadable = |e: String| (0, e);
     let req = http::Request::get(format!("/api/v1/namespaces/{ns}/secrets/{API_SECRET}")).body(Vec::new()).expect("request");
-    let text = c.request_text(req).await.map_err(|e| match e {
-        kube::Error::Api(s) if s.code == 404 => explain(404, ""),
-        other => fail(other),
-    })?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let b = base64::engine::general_purpose::STANDARD.decode(v["data"]["token"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
-    let s = String::from_utf8(b).map_err(|e| e.to_string())?;
-    if s.is_empty() { Err(explain(503, "")) } else { Ok(s) }
+    // No Secret yet: the assistant writes it as it starts.
+    let text = c.request_text(req).await.map_err(failure).map_err(|(code, msg)| (if code == 404 { 503 } else { code }, msg))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| unreadable(e.to_string()))?;
+    let b = base64::engine::general_purpose::STANDARD.decode(v["data"]["token"].as_str().unwrap_or("")).map_err(|e| unreadable(e.to_string()))?;
+    let s = String::from_utf8(b).map_err(|e| unreadable(e.to_string()))?;
+    if s.is_empty() { Err((503, String::new())) } else { Ok(s) }
+}
+
+/// A reply from the assistant's API, read as it arrives.
+type Reply = Pin<Box<dyn AsyncBufRead + Send>>;
+
+/// An HTTP status (0 when there was none) and what came with it.
+type Failure = (u16, String);
+
+/// The pod to forward to: running and ready, not one being replaced.
+fn pick_pod(pods: &[Pod]) -> Option<String> {
+    let ready = |p: &&Pod| {
+        let conds = p.status.as_ref().and_then(|s| s.conditions.as_ref());
+        p.metadata.deletion_timestamp.is_none() && conds.is_some_and(|c| c.iter().any(|c| c.type_ == "Ready" && c.status == "True"))
+    };
+    pods.iter().find(ready).and_then(|p| p.metadata.name.clone())
+}
+
+/// Opens a port-forward to the assistant's pod. None when this user can't
+/// forward to it; a failure when no pod is ready to answer.
+async fn tunnel(c: &kube::Client, ns: &str) -> Result<Option<tokio::io::DuplexStream>, Failure> {
+    let pods: kube::Api<Pod> = kube::Api::namespaced(c.clone(), ns);
+    let list = pods.list(&kube::api::ListParams::default().labels(&format!("{}={}", m::POD_LABEL, m::DEPLOYMENT_NAME))).await;
+    let Ok(list) = list else { return Ok(None) };
+    let Some(pod) = pick_pod(&list.items) else { return Err((503, "no ready pod".into())) };
+    let fw = tokio::time::timeout(Duration::from_secs(10), pods.portforward(&pod, &[API_PORT])).await;
+    Ok(fw.ok().and_then(Result::ok).and_then(|mut fw| fw.take_stream(API_PORT)))
+}
+
+/// One HTTP exchange over an open connection.
+async fn exchange(io: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static, req: http::Request<Vec<u8>>) -> Result<Reply, Failure> {
+    let lost = |e: hyper::Error| (503, e.to_string());
+    let (mut to, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io)).await.map_err(lost)?;
+    tokio::spawn(conn);
+    let res = to.send_request(req.map(|b| Full::new(Bytes::from(b)))).await.map_err(lost)?;
+    let status = res.status();
+    if !status.is_success() {
+        let body = res.into_body().collect().await.map(|b| b.to_bytes()).unwrap_or_default();
+        return Err((status.as_u16(), String::from_utf8_lossy(&body).into_owned()));
+    }
+    Ok(Box::pin(res.into_body().into_data_stream().map_err(std::io::Error::other).into_async_read()))
+}
+
+/// Sends one request to the assistant: a POST when it has a body.
+async fn call(c: &kube::Client, ns: &str, path: &str, body: Option<Value>) -> Result<Reply, Failure> {
+    let tok = token(c, ns).await?;
+    let request = |uri: String| {
+        let req = http::Request::builder().uri(uri).header(TOKEN_HEADER, tok.as_str());
+        match &body {
+            Some(b) => req.method("POST").header("content-type", "application/json").body(b.to_string().into_bytes()),
+            None => req.body(Vec::new()),
+        }
+        .expect("request")
+    };
+    if let Some(io) = tunnel(c, ns).await? {
+        let mut req = request(path.to_string());
+        req.headers_mut().insert("host", http::HeaderValue::from_static(m::DEPLOYMENT_NAME));
+        return exchange(io, req).await;
+    }
+    c.request_stream(request(proxy_path(ns, path))).await.map(|s| Box::pin(s) as Reply).map_err(failure)
+}
+
+async fn read_all(mut r: Reply) -> Result<String, Failure> {
+    let mut s = String::new();
+    r.read_to_string(&mut s).await.map_err(|e| (0, e.to_string()))?;
+    Ok(s)
 }
 
 /// GET a path of the assistant's API.
 pub fn get(ctx: &str, ns: &str, path: &str) -> Result<String, String> {
     block_on(async {
         let c = client(ctx).await?;
-        let tok = token(&c, ns).await?;
-        let req = http::Request::get(proxy_path(ns, path)).header(TOKEN_HEADER, tok).body(Vec::new()).expect("request");
-        c.request_text(req).await.map_err(fail)
+        let read = async { read_all(call(&c, ns, path, None).await?).await };
+        tokio::time::timeout(Duration::from_secs(20), read).await.unwrap_or_else(|_| Err((504, String::new()))).map_err(words)
     })
 }
 
@@ -165,13 +240,12 @@ pub fn get(ctx: &str, ns: &str, path: &str) -> Result<String, String> {
 pub fn steer(ctx: &str, ns: &str, id: &str, note: &str, leave: bool) -> Result<(), String> {
     block_on(async {
         let c = client(ctx).await?;
-        let tok = token(&c, ns).await?;
-        let body = json!({ "id": id, "note": note, "leave": leave }).to_string().into_bytes();
-        let req = http::Request::post(proxy_path(ns, "/v1/cases/steer")).header(TOKEN_HEADER, tok).header("content-type", "application/json").body(body).expect("request");
-        let text = c.request_text(req).await.map_err(|e| match e {
-            kube::Error::Api(s) if s.code == 404 => "The running assistant is too old for this. Update the agent from the bar at the top of this page, then try again.".to_string(),
-            other => fail(other),
+        let body = json!({ "id": id, "note": note, "leave": leave });
+        let reply = call(&c, ns, "/v1/cases/steer", Some(body)).await.map_err(|f| match f.0 {
+            404 => "The running assistant is too old for this. Update the agent from the bar at the top of this page, then try again.".to_string(),
+            _ => words(f),
         })?;
+        let text = read_all(reply).await.map_err(words)?;
         steer_problem(&text).map_or(Ok(()), Err)
     })
 }
@@ -181,11 +255,8 @@ pub fn steer(ctx: &str, ns: &str, id: &str, note: &str, leave: bool) -> Result<(
 pub fn chat(ctx: &str, ns: &str, thread: &str, message: &str, tx: &UnboundedSender<ChatEvent>) {
     let r: Result<bool, String> = block_on(async {
         let c = client(ctx).await?;
-        let tok = token(&c, ns).await?;
-        let body = json!({ "thread": thread, "message": message }).to_string().into_bytes();
-        let req = http::Request::post(proxy_path(ns, "/v1/chat")).header(TOKEN_HEADER, tok).header("content-type", "application/json").body(body).expect("request");
-        let stream = c.request_stream(req).await.map_err(fail)?;
-        let mut lines = Box::pin(stream).lines();
+        let body = json!({ "thread": thread, "message": message });
+        let mut lines = call(&c, ns, "/v1/chat", Some(body)).await.map_err(words)?.lines();
         let mut ended = false;
         while let Some(line) = lines.next().await {
             let line = line.map_err(|e| explain(0, &e.to_string()))?;
@@ -217,6 +288,8 @@ pub struct RemoteState {
     /// The notes list: None until asked, then the result.
     notes: Option<Result<Vec<(String, u64, String)>, String>>,
     notes_loading: bool,
+    /// When the notes were last read, so a failed read is tried again.
+    notes_at: Option<Instant>,
     /// (path, text) of the open note.
     note: Option<(String, Result<String, String>)>,
     open_case: Option<String>,
@@ -339,6 +412,7 @@ impl AssistantPage {
             let r = task.await;
             let _ = this.update(cx, |p, cx| {
                 p.remote.notes_loading = false;
+                p.remote.notes_at = Some(Instant::now());
                 if p.remote.context == for_ctx {
                     p.remote.notes = Some(r);
                 }
@@ -474,7 +548,9 @@ impl AssistantPage {
     pub fn render_memory(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
         self.remote_for_context();
         let ns = d.ns();
-        if self.remote.notes.is_none() {
+        // An assistant that was still starting answers a little later.
+        let retry = matches!(self.remote.notes, Some(Err(_))) && self.remote.notes_at.is_none_or(|at| at.elapsed() > Duration::from_secs(9));
+        if self.remote.notes.is_none() || retry {
             self.load_notes(ns.clone(), cx);
         }
         let refresh_ns = ns.clone();
@@ -486,7 +562,11 @@ impl AssistantPage {
             })),
         );
         let mut col = div().flex().flex_col().gap(px(12.)).child(head);
+        if d.needs_upgrade {
+            col = col.child(self.upgrade_notice(d, cx));
+        }
         match &self.remote.notes {
+            Some(Err(_)) if d.needs_upgrade => {}
             None => col = col.child(sans(12.).text_color(t::fg3()).child("Loading…")),
             Some(Err(e)) => col = col.child(panel().child(sans(12.).text_color(t::bad()).child(e.clone()))),
             Some(Ok(files)) if files.is_empty() => {
@@ -540,6 +620,42 @@ mod tests {
         assert_eq!(parse_line(r#"{"type":"progress","text":"checking"}"#), Some(ChatEvent::Progress("checking".into())));
         assert_eq!(parse_line(r#"{"type":"reply","text":"done"}"#), Some(ChatEvent::Reply("done".into())));
         assert_eq!((parse_line(r#"{"type":"working"}"#), parse_line("")), (None, None));
+    }
+
+    #[test]
+    fn forwards_to_the_ready_pod() {
+        let pod = |name: &str, ready: &str, gone: bool| -> Pod {
+            let mut v = json!({"metadata": {"name": name}, "status": {"conditions": [{"type": "Ready", "status": ready}]}});
+            if gone {
+                v["metadata"]["deletionTimestamp"] = json!("2026-01-01T00:00:00Z");
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        assert_eq!(pick_pod(&[pod("old", "True", true), pod("starting", "False", false), pod("up", "True", false)]).as_deref(), Some("up"));
+        assert_eq!(pick_pod(&[pod("starting", "False", false)]), None);
+    }
+
+    #[test]
+    fn an_exchange_reads_the_reply_and_keeps_the_status() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let talk = |answer: &'static str| {
+            block_on(async move {
+                let (app, mut pod) = tokio::io::duplex(4096);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = pod.read(&mut buf).await;
+                    let _ = pod.write_all(answer.as_bytes()).await;
+                });
+                match exchange(app, http::Request::get("/v1/memory").header("host", "x").body(Vec::new()).unwrap()).await {
+                    Ok(r) => read_all(r).await,
+                    Err(e) => Err(e),
+                }
+            })
+        };
+        assert_eq!(talk("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\nhey\r\n0\r\n\r\n"), Ok("hey".into()));
+        assert_eq!(talk("HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\n\r\nno"), Err((401, "no".into())));
+        // The pod hung up: it isn't answering yet.
+        assert_eq!(talk("").unwrap_err().0, 503);
     }
 
     #[test]

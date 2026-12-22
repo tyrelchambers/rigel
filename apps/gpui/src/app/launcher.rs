@@ -317,8 +317,9 @@ impl RigelApp {
         let menu = div()
             .id("ns-popover")
             .absolute()
-            .top(px(38.))
-            .left(px(172.))
+            .top(px(39.))
+            // Under its button, which starts after the traffic lights' room on macOS.
+            .left(px(if crate::platform::MAC { 243. } else { 181. }))
             .w(px(260.))
             .rounded(px(6.))
             .overflow_hidden()

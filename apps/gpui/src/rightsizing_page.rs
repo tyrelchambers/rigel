@@ -32,6 +32,18 @@ enum Sort {
     Namespace,
 }
 
+impl Sort {
+    const ALL: [Sort; 3] = [Sort::MostToFree, Sort::Name, Sort::Namespace];
+
+    fn label(self) -> &'static str {
+        match self {
+            Sort::MostToFree => "Most to free",
+            Sort::Name => "Name",
+            Sort::Namespace => "Namespace",
+        }
+    }
+}
+
 struct Usage {
     available: bool,
     backend: Option<Backend>,
@@ -479,30 +491,28 @@ impl RightSizing {
                 this.menu_open = !this.menu_open;
                 cx.notify();
             })))
-            .child(ui::select("rs-group", if self.by_namespace { "Group: Namespace" } else { "Group: Fit" }, 160., 36.).on_click(cx.listener(|this, _, _, cx| {
-                this.by_namespace = !this.by_namespace;
-                cx.notify();
-            })))
-            .child(
-                ui::select(
-                    "rs-sort",
-                    match self.sort {
-                        Sort::MostToFree => "Sort: Most to free",
-                        Sort::Name => "Sort: Name",
-                        Sort::Namespace => "Sort: Namespace",
-                    },
-                    170.,
-                    36.,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.sort = match this.sort {
-                        Sort::MostToFree => Sort::Name,
-                        Sort::Name => Sort::Namespace,
-                        Sort::Namespace => Sort::MostToFree,
-                    };
+            .child(ui::dropdown(
+                "rs-group",
+                if self.by_namespace { "Group: Namespace" } else { "Group: Fit" },
+                (160., 36.),
+                ["Group: Fit", "Group: Namespace"],
+                Some(usize::from(self.by_namespace)),
+                cx.listener(|this, i: &usize, _, cx| {
+                    this.by_namespace = *i == 1;
                     cx.notify();
-                })),
-            )
+                }),
+            ))
+            .child(ui::dropdown(
+                "rs-sort",
+                format!("Sort: {}", self.sort.label()),
+                (170., 36.),
+                Sort::ALL.map(Sort::label),
+                Sort::ALL.iter().position(|s| *s == self.sort),
+                cx.listener(|this, i: &usize, _, cx| {
+                    this.sort = Sort::ALL[*i];
+                    cx.notify();
+                }),
+            ))
             .child(
                 div()
                     .id("rs-dir")
@@ -1427,8 +1437,10 @@ impl RightSizing {
         let auto = self.usage.as_ref().and_then(|u| u.backend.clone());
         let mut menu = div()
             .absolute()
-            .top(px(60.))
-            .right(px(330.))
+            // Under the Data source button: the header's group, sort, direction
+            // and refresh controls sit to its right.
+            .top(px(53.))
+            .right(px(462.))
             .w(px(320.))
             .p(px(6.))
             .rounded(px(8.4))
