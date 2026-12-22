@@ -1,0 +1,48 @@
+---
+// The quiet backdrop for every page but the homepage: scattered stars, and the
+// edge of Rigel in the top right corner. Two still images, no script.
+import star from "../assets/star.webp";
+import stars from "../assets/stars.webp";
+---
+
+<div class="stars" aria-hidden="true" style={`background-image: url(${stars.src})`}></div>
+<div class="corner" aria-hidden="true">
+  <div class="rigel" style={`background-image: url(${star.src})`}></div>
+</div>
+
+<style>
+  .stars {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background: var(--color-void);
+    background-size: 1000px;
+  }
+  /* Scrolls away with the header. */
+  .corner {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 0;
+    height: 1000px;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .rigel {
+    position: absolute;
+    top: -330px;
+    right: -560px;
+    width: 1500px;
+    aspect-ratio: 1.6;
+    background-size: cover;
+    opacity: 0.62;
+    mask-image: radial-gradient(closest-side, #000 62%, transparent);
+  }
+  @media (max-width: 899px) {
+    .rigel {
+      top: -190px;
+      right: -310px;
+      width: 760px;
+      opacity: 0.45;
+    }
+  }
+</style>

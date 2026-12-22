@@ -1,382 +1,203 @@
 ---
+import type { ImageMetadata } from "astro";
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
-import FeaturesHero from "../components/FeaturesHero.astro";
-import CapabilitySection from "../components/CapabilitySection.astro";
-import ResourceMatrix from "../components/ResourceMatrix.astro";
-import SecureBand from "../components/SecureBand.astro";
-import DockBand from "../components/DockBand.astro";
+import PageSky from "../components/PageSky.astro";
+import Shot from "../components/home/Shot.astro";
+import Tabs from "../components/home/Tabs.astro";
 import FinalCta from "../components/FinalCta.astro";
 import Footer from "../components/Footer.astro";
+import { FEATURES } from "../lib/featuresCopy";
+import { WORKLOAD_TABS } from "../lib/workloadTabs";
+import "../styles/page.css";
 
-const rigel = [
-    {
-        icon: "lucide:search",
-        title: "It finds the cause",
-        desc: "Ask why something's broken and it traces it through your logs, events, and the resources nearby until it lands on the actual cause.",
-    },
-    {
-        icon: "lucide:mouse-pointer-click",
-        title: "Fixes you approve",
-        desc: "Every fix comes back as a button with the exact command on it. You see what it'll run before it runs.",
-    },
-    {
-        icon: "lucide:at-sign",
-        title: "Pull in any resource",
-        desc: "Type @ to drop a pod, deployment, or service into the chat. Autocomplete finds it for you.",
-    },
-    {
-        icon: "lucide:brain",
-        title: "See how it got there",
-        desc: "A side pane shows how it reasoned through the problem, not just the answer it landed on.",
-    },
-    {
-        icon: "lucide:cpu",
-        title: "Bring your own model",
-        desc: "Claude, Codex, Gemini, or OpenCode, using your own key. A fast one for a quick look, a heavier one for something gnarly.",
-    },
-    {
-        icon: "lucide:history",
-        title: "Keeps your history",
-        desc: "Past chats stick around, and any panel can hand what you're looking at to the chat with the context already loaded.",
-    },
-];
-
-const nightWatch = [
-    {
-        icon: "lucide:shield-check",
-        title: "Limits you set",
-        desc: "A kill switch, the namespaces it's allowed to touch, and caps on how often it can act. It never works outside them.",
-    },
-    {
-        icon: "lucide:siren",
-        title: "Knows what to look for",
-        desc: "Crash loops, OOM kills, pods stuck pending, rollouts going sideways, a node gone NotReady. It catches them without you watching.",
-    },
-    {
-        icon: "lucide:hand",
-        title: "Asks when it's unsure",
-        desc: "Anything it won't decide by itself goes into a Needs You queue for you to weigh in.",
-    },
-    {
-        icon: "lucide:git-pull-request",
-        title: "Opens fix PRs",
-        desc: "When the fix belongs in code, it branches, commits, and opens a pull request on your linked GitHub repo for you to review.",
-    },
-    {
-        icon: "lucide:save",
-        title: "Saves a copy first",
-        desc: "It snapshots the YAML before changing anything, so nothing it does is one-way.",
-    },
-    {
-        icon: "lucide:rotate-ccw",
-        title: "Undo any action",
-        desc: "Every change goes in the log with the snapshot it took right before running, and an undo button next to it.",
-    },
-    {
-        icon: "lucide:scroll-text",
-        title: "A record of everything",
-        desc: "A running log of every move it's made, there whenever you want to check its work.",
-    },
-    {
-        icon: "lucide:newspaper",
-        title: "Sends you a digest",
-        desc: "Schedule a plain-English cluster summary and it arrives on your phone on whatever cadence you set.",
-    },
-];
-
-const clusters = [
-    {
-        icon: "lucide:git-branch",
-        title: "One console, every cluster",
-        desc: "A rail of your clusters down the side. Click one and the whole app re-points at it. Give each a name and an icon.",
-    },
-    {
-        icon: "lucide:cloud",
-        title: "Connect what you've got",
-        desc: "Point it at EKS, GKE, AKS, or DigitalOcean, or just import a kubeconfig. It flags expired auth and tells you what permission it's missing.",
-    },
-    {
-        icon: "lucide:box",
-        title: "Spin up a local one",
-        desc: "Stand up a kind or k3d cluster from the app when you want somewhere to test. It cleans up after itself.",
-    },
-    {
-        icon: "lucide:folder-tree",
-        title: "Scope to a namespace",
-        desc: "Narrow the whole app to one namespace, or open it back up. Your cluster's RBAC still applies underneath.",
-    },
-];
-
-const deploy = [
-    {
-        icon: "lucide:ship",
-        title: "Helm releases",
-        desc: "Browse charts, install them, and manage what's already released, without memorizing Helm's flags.",
-    },
-    {
-        icon: "lucide:puzzle",
-        title: "One-click add-ons",
-        desc: "Metrics Server, Descheduler, cert-manager, and ingress-nginx install from a menu, wired up and ready.",
-    },
-    {
-        icon: "lucide:git-merge",
-        title: "GitOps from a repo",
-        desc: "Connect a GitHub repo, point it at your manifests, and sync. Edit files and deploy without leaving the app.",
-    },
-    {
-        icon: "lucide:file-code-2",
-        title: "Apply raw YAML",
-        desc: "Paste or load a manifest and apply it, with the same confirm step as everything else.",
-    },
-    {
-        icon: "lucide:container",
-        title: "Migrate from Compose",
-        desc: "Hand it a docker-compose.yml and it works out the Kubernetes equivalent for you to review.",
-    },
-    {
-        icon: "lucide:undo-2",
-        title: "Undo a deploy",
-        desc: "Every apply lands in a recent-deploys list with a one-click rollback of the whole batch.",
-    },
-];
-
-const govern = [
-    {
-        icon: "lucide:key-round",
-        title: "See who can do what",
-        desc: "Pick a user or service account and Rigel traces it through its bindings and roles to the exact verbs it holds.",
-    },
-    {
-        icon: "lucide:shield-alert",
-        title: "Spot the risky grants",
-        desc: "It scores roles and bindings so wildcards and cluster-admin-shaped access stand out before they bite you.",
-    },
-    {
-        icon: "lucide:user-plus",
-        title: "Grant it in place",
-        desc: "Create roles and bindings from the panel, each shown as the exact command first, and copy access across clusters.",
-    },
-    {
-        icon: "lucide:clipboard-check",
-        title: "Audit skills on tap",
-        desc: "Run a Reliability, Security, or Performance sweep and get findings back with one-click fixes for each.",
-    },
-];
-
-const lookout = [
-    {
-        icon: "lucide:message-circle",
-        title: "Write it like a text",
-        desc: "“Text me if postgres goes down.” This sets up an alert to notify you when postgres breaks.",
-    },
-    {
-        icon: "lucide:smartphone",
-        title: "Reaches your phone",
-        desc: "Alerts come through Signal, Matrix, Discord, Slack, or a plain webhook when something on your list breaks.",
-    },
-    {
-        icon: "lucide:radar",
-        title: "Runs in the background",
-        desc: "Whatever you describe becomes a live watch that just keeps running.",
-    },
-    {
-        icon: "lucide:ban",
-        title: "Nothing else to run",
-        desc: "No Prometheus, no Alertmanager, no dashboards to keep alive. Rigel does the watching itself.",
-    },
-];
-
-const harbor = [
-    {
-        icon: "lucide:package",
-        title: "56 apps, ready to go",
-        desc: "Dev tools, databases, media, networking, observability, and more, all set up to deploy as they are.",
-    },
-    {
-        icon: "lucide:wand-sparkles",
-        title: "Walks you through it",
-        desc: "It asks for the namespace, hostname, and storage, with reasonable answers already filled in.",
-    },
-    {
-        icon: "lucide:sliders-horizontal",
-        title: "Limits already set",
-        desc: "Each app ships with CPU and memory settings that work, so you're not guessing at numbers you don't know yet.",
-    },
-    {
-        icon: "lucide:refresh-cw",
-        title: "Flags updates",
-        desc: "Rigel watches for new versions and tells you when an app has an upgrade waiting.",
-    },
-    {
-        icon: "lucide:trash-2",
-        title: "Removes everything",
-        desc: "Done with an app? It finds every piece of it, has you type the name to confirm, and clears it all out.",
-    },
-    {
-        icon: "lucide:server",
-        title: "On hardware you own",
-        desc: "It all runs on your own cluster. Your data stays with you, and nothing shows up on a bill.",
-    },
-];
-
-const engineRoom = [
-    {
-        icon: "lucide:cable",
-        title: "Port-forward",
-        desc: "Forward any service or pod to localhost. It notices when the port's already in use.",
-    },
-    {
-        icon: "lucide:scroll-text",
-        title: "Live logs",
-        desc: "Tail pod logs as they happen, streamed straight to you. Set how far back to start.",
-    },
-    {
-        icon: "lucide:move-vertical",
-        title: "Scale and restart",
-        desc: "Scale up or down, restart, pause or resume a rollout. A button for each.",
-    },
-    {
-        icon: "lucide:pencil",
-        title: "Edit env and images",
-        desc: "Change environment variables, swap a container image, or adjust requests and limits in place.",
-    },
-    {
-        icon: "lucide:server-cog",
-        title: "Node operations",
-        desc: "Cordon, uncordon, and drain nodes without digging up the right flags.",
-    },
-    {
-        icon: "lucide:clock",
-        title: "CronJobs",
-        desc: "Suspend or resume a schedule, or trigger a run right now.",
-    },
-];
-
-const charts = [
-    {
-        icon: "lucide:gauge",
-        title: "The dashboard",
-        desc: "Node, pod, and deployment health in one view, with an investigate button on anything that looks off.",
-    },
-    {
-        icon: "lucide:waypoints",
-        title: "Connectivity map",
-        desc: "See how pods and services are talking, and where the traffic isn't healthy.",
-    },
-    {
-        icon: "lucide:database",
-        title: "Database radar",
-        desc: "Finds your Postgres, MySQL, and Supabase instances for you. Copy a connection string, reveal credentials, or forward a port.",
-    },
-    {
-        icon: "lucide:ruler",
-        title: "Right-sizing",
-        desc: "Points out workloads asking for too much or too little, and tells you what to set instead.",
-    },
-];
+const files = import.meta.glob<{ default: ImageMetadata }>("../assets/shots/*.webp", { eager: true });
+// Nodes have a section of their own.
+const tabs = WORKLOAD_TABS.filter((t) => t.id !== "nodes");
+const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
 ---
 
 <Base
-    title="What Rigel does"
-    description="A run through everything Rigel does, from the AI that helps you find and fix cluster problems, to an agent that handles them for you, alerts you set in a sentence, a self-host catalog, and hands-on controls for every resource."
+  title="Rigel features"
+  description="Everything Rigel does: an AI assistant that finds and fixes cluster problems, an app catalog, Helm and GitOps, a change timeline, and pages for every Kubernetes resource."
 >
-    <Nav />
-    <main id="main">
-        <FeaturesHero />
+  <PageSky />
+  <Nav clear />
+  <main id="main" class="page">
+    <header class="wrap top">
+      <h1>Features</h1>
+      <p>
+        Rigel is a desktop app for Kubernetes with an AI assistant that runs in
+        your cluster. This page covers what each part does.
+      </p>
+    </header>
 
-        <CapabilitySection
-            id="rigel"
-            variant="primary"
-            eyebrow="AI CHAT"
-            heading="It does the digging, you make the call."
-            copy="When something breaks, you ask the chat about it. It goes digging through your logs, events, and the resources around them, then comes back with a button to fix what it found."
-            items={rigel}
-        />
+    <div class="wrap body">
+      <nav class="index" aria-label="On this page" data-index>
+        <ul>
+          {FEATURES.map((f) => <li><a href={`#${f.id}`}>{f.nav}</a></li>)}
+        </ul>
+      </nav>
 
-        <CapabilitySection
-            id="watch"
-            variant="sunken"
-            reverse
-            eyebrow="AUTONOMOUS AGENT"
-            heading="Install it, turn it on, and it watches for you."
-            copy="It's opt-in. You deploy it into your cluster as its own service and switch it on. Once it's running, it watches your allowlisted namespaces and fixes what it knows how to handle, inside the limits you set. You decide how much it does on its own, and anything it's unsure about waits in a queue for you."
-            items={nightWatch}
-        />
-
-        <CapabilitySection
-            id="lookout"
-            variant="primary"
-            eyebrow="ALERTS"
-            heading="Tell it what to watch for."
-            copy="Say what you care about in a normal sentence and Rigel turns it into a watch that actually runs. When it trips, your phone buzzes. No PromQL to learn first."
-            items={lookout}
-        />
-
-        <CapabilitySection
-            id="harbor"
-            variant="sunken"
-            reverse
-            eyebrow="APP CATALOG"
-            heading="Self-host the things you'd usually pay for."
-            copy="Pick something from the catalog and it's running on your cluster a few minutes later. The convenience of a hosted service, without the monthly invoice."
-            items={harbor}
-        />
-
-        <CapabilitySection
-            id="clusters"
-            variant="primary"
-            eyebrow="CLUSTERS & CONNECTIONS"
-            heading="Every cluster in one place."
-            copy="Rigel sits in front of all of them at once. Connect the clusters you already run, or stand up a throwaway one locally, and switch between them without juggling contexts on the command line."
-            items={clusters}
-        />
-
-        <CapabilitySection
-            id="deploy"
-            variant="sunken"
-            reverse
-            eyebrow="DEPLOY & GITOPS"
-            heading="Get things onto the cluster."
-            copy="Helm charts, cluster add-ons, a Git repo, a pasted manifest, or an old Compose file. However you like to ship, it's a few clicks, and every apply is one click away from being undone."
-            items={deploy}
-        />
-
-        <ResourceMatrix />
-
-        <CapabilitySection
-            id="engine"
-            variant="sunken"
-            reverse
-            eyebrow="HANDS-ON CONTROLS"
-            heading="For when you'd rather just do it yourself."
-            copy="AI is great until you already know exactly what you want. The everyday operations are all here as buttons, so you're not typing out kubectl or editing YAML by hand for something simple."
-            items={engineRoom}
-        />
-
-        <CapabilitySection
-            id="charts"
-            variant="primary"
-            eyebrow="CLUSTER OVERVIEW"
-            heading="See where everything stands."
-            copy="One place to read how the cluster's doing. Hand anything that looks wrong straight to the chat to dig into."
-            items={charts}
-        />
-
-        <CapabilitySection
-            id="govern"
-            variant="sunken"
-            reverse
-            eyebrow="RBAC & AUDITS"
-            heading="Know who can do what."
-            copy="Trace any account to the permissions it actually holds, catch the grants that are too broad, and run a reliability, security, or performance sweep that hands back fixes instead of a wall of findings."
-            items={govern}
-        />
-
-        <SecureBand />
-        <DockBand />
-
-        <FinalCta />
-    </main>
-    <Footer />
+      <div class="list">
+        {
+          FEATURES.map((f) => (
+            <section id={f.id}>
+              <h2>{f.title}</h2>
+              <p class="intro">{f.intro}</p>
+              {f.shot && (
+                <div class:list={["media", f.shot[0] === "autofix" && "small"]}>
+                  <Shot src={shot(f.shot[0])} alt={f.shot[1]} />
+                </div>
+              )}
+              {f.id === "workloads" && (
+                <div class="media">
+                  <Tabs label="Workload pages" tabs={tabs} />
+                </div>
+              )}
+              <dl>
+                {f.facts.map(([name, text]) => (
+                  <div>
+                    <dt>{name}</dt>
+                    <dd>{text}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))
+        }
+      </div>
+    </div>
+    <FinalCta />
+  </main>
+  <Footer />
 </Base>
+
+<script>
+  // Marks the section being read in the side index.
+  const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-index] a")];
+  const byId = new Map(links.map((a) => [a.hash.slice(1), a]));
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        links.forEach((a) => a.removeAttribute("aria-current"));
+        byId.get(e.target.id)?.setAttribute("aria-current", "true");
+      }
+    },
+    { rootMargin: "-25% 0px -70% 0px" },
+  );
+  byId.forEach((_, id) => io.observe(document.getElementById(id)!));
+</script>
+
+<style>
+  .wrap {
+    width: min(100% - 48px, 1180px);
+    margin-inline: auto;
+  }
+  .top {
+    display: grid;
+    gap: 22px;
+    padding-block: clamp(150px, 19vh, 220px) clamp(72px, 9vw, 120px);
+  }
+  h1 {
+    font-size: clamp(2.6rem, 5vw, 4.4rem);
+  }
+  .top p {
+    max-width: 30em;
+    font-size: clamp(18px, 1.45vw, 21px);
+  }
+
+  .body {
+    display: grid;
+    grid-template-columns: 190px minmax(0, 1fr);
+    gap: clamp(40px, 6vw, 96px);
+    align-items: start;
+  }
+  .index {
+    position: sticky;
+    top: 104px;
+  }
+  .index ul {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .index a {
+    display: block;
+    padding-block: 6px;
+    font-size: 15px;
+    color: #9aa0b4;
+    transition: color 0.15s;
+  }
+  .index a:hover {
+    color: var(--color-fg);
+  }
+  .index a[aria-current] {
+    font-weight: 700;
+    color: var(--color-accent);
+  }
+
+  .list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(88px, 10vw, 136px);
+  }
+  section {
+    scroll-margin-top: 104px;
+  }
+  h2 {
+    font-size: clamp(1.75rem, 2.7vw, 2.35rem);
+  }
+  .intro {
+    max-width: 36em;
+    margin-top: 16px;
+  }
+  .media {
+    margin-top: 36px;
+  }
+  .small {
+    max-width: 620px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 48px;
+    margin: 32px 0 0;
+  }
+  dl div {
+    padding-block: 20px;
+    border-top: 1px solid rgb(202 216 255 / 0.13);
+  }
+  dt {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--color-fg);
+  }
+  dd {
+    margin: 5px 0 0;
+    font-size: 16px;
+    line-height: 1.55;
+    color: #b9bdcc;
+    text-wrap: pretty;
+  }
+
+  @media (max-width: 899px) {
+    .body {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 64px;
+    }
+    .index {
+      position: static;
+    }
+    .index ul {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 24px;
+    }
+    dl {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

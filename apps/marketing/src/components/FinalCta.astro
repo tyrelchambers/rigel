@@ -1,46 +1,33 @@
 ---
 import DownloadCta from "./DownloadCta.astro";
+import "../styles/page.css";
 ---
 
-<section
-    id="cta"
-    class="chart-grid relative overflow-hidden border-t border-line-subtle bg-surface-sunken"
->
-    <div
-        class="relative mx-auto flex max-w-[820px] flex-col items-center px-6 py-28 text-center sm:px-8 lg:py-36"
-    >
-        <h2
-            data-reveal
-            class="ink-gradient text-[clamp(3rem,12vw,6.5rem)] font-bold leading-none tracking-[-0.04em]"
-        >
-            Skip the ops team.
-        </h2>
-
-        <p
-            data-reveal
-            style="--reveal-delay:100ms"
-            class="mt-6 max-w-[620px] text-[16.5px] leading-relaxed text-fg-secondary"
-        >
-            Download Rigel and connect your first cluster in a couple of
-            minutes. Free while in beta.
-        </p>
-
-        <div
-            data-reveal
-            style="--reveal-delay:180ms"
-            class="mt-9 flex w-full flex-col items-center gap-4"
-        >
-            <DownloadCta showChips={false} showMeta={false} />
-            <p class="flex items-center gap-2 text-[13.5px] text-fg-secondary">
-                Windows and Linux
-                <span aria-hidden="true" class="text-fg-tertiary">·</span>
-                <a
-                    href="/download"
-                    class="font-medium text-accent transition-colors hover:text-accent-hover"
-                >
-                    All downloads ↗
-                </a>
-            </p>
-        </div>
-    </div>
+<section id="cta" class="page cta">
+  <div class="panel">
+    <h2>Try Rigel on your own cluster</h2>
+    <p>
+      Connect with the kubeconfig you already have. It's free while in beta and
+      there's no account to create.
+    </p>
+    <DownloadCta align="start" showChips={false} showMeta={false} secondaryHref="/docs" secondaryLabel="Read the docs" />
+  </div>
 </section>
+
+<style>
+  .cta {
+    width: min(100% - 48px, 1180px);
+    margin: clamp(80px, 10vw, 140px) auto;
+  }
+  .panel {
+    display: grid;
+    gap: 22px;
+  }
+  h2 {
+    font-size: clamp(1.8rem, 3vw, 2.6rem);
+  }
+  p {
+    max-width: 34em;
+    margin-bottom: 8px;
+  }
+</style>
