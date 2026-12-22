@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { loadConfig, resolveFixRunnerImage, type Config } from "./config.js";
+import { loadConfig, resolveFixRunnerImage, resolveModelEnv, type Config } from "./config.js";
 import type { KubectlResult } from "./kubectl.js";
 
 const ok = (stdout: string): KubectlResult => ({ stdout, stderr: "", code: 0 });
@@ -77,5 +77,14 @@ describe("resolveFixRunnerImage", () => {
     const image = await resolveFixRunnerImage(cfg(), { kubectl, hostname: "pod", log });
     expect(image).toBe("ghcr.io/me/rigel-assistant:env-default");
     expect(log).toHaveBeenCalledOnce();
+  });
+});
+
+describe("resolveModelEnv", () => {
+  test("keeps only the agent's model credentials, by reference", async () => {
+    const key = { name: "ANTHROPIC_API_KEY", valueFrom: { secretKeyRef: { name: "mine", key: "k" } } };
+    const kubectl = vi.fn(async () => ok(JSON.stringify([key, { name: "RIGEL_AGENT_TOKEN", value: "x" }])));
+    expect(await resolveModelEnv(cfg(), { kubectl, hostname: "pod", log: vi.fn() })).toEqual([key]);
+    expect(await resolveModelEnv(cfg(), { kubectl: async () => fail(), hostname: "pod", log: vi.fn() })).toEqual([]);
   });
 });

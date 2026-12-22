@@ -3,7 +3,7 @@
 //! assistant_reports.rs): the extra store data they read, their dialog
 //! state, and the select / card / switch primitives they share.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, Subscription, div, prelude::*, px};
@@ -12,7 +12,8 @@ use serde_json::Value;
 use crate::assistant_forms::{menu_item, trigger};
 use crate::assistant_page::{AssistantPage, Derived, Menu, eid};
 use crate::assistant_rules as r;
-use crate::gitops::{self, GitSource, RepoLink};
+use crate::gitops::{self, RepoLink};
+use crate::repo_suggest::Found;
 use crate::input::{InputEvent, TextInput};
 use crate::store::Store;
 use crate::theme as t;
@@ -29,8 +30,8 @@ pub struct TabsData {
     pub signal_bridge_ready: bool,
     /// Every Deployment's (namespace, name) with its resolved GitOps link.
     pub deployments: BTreeMap<(String, String), Option<RepoLink>>,
-    /// The GitOps source list; None while ConfigMaps load.
-    pub git_sources: Option<Vec<GitSource>>,
+    /// Their images.
+    pub images: BTreeMap<(String, String), Vec<String>>,
 }
 
 pub fn derive_tabs(store: &Store, ns: &str) -> TabsData {
@@ -52,7 +53,7 @@ pub fn derive_tabs(store: &Store, ns: &str) -> TabsData {
         has_metrics_backend: !crate::rightsizing::backends_from_services(&services).is_empty(),
         signal_bridge_ready: store.deployments.get(&(ns.to_string(), r::SIGNAL_BRIDGE_NAME.to_string())).is_some_and(|d| d.ready >= 1),
         deployments,
-        git_sources,
+        images: store.deployments.values().map(|d| ((d.namespace.clone(), d.name.clone()), d.images.clone())).collect(),
     }
 }
 
@@ -120,13 +121,14 @@ pub struct TabsState {
     pub local_tz: String,
     // auto fix
     pub project_search: Entity<TextInput>,
-    /// The picked deployment whose GitOps sources couldn't be read yet.
-    pub check_error: Option<(String, String)>,
-    /// The project the Link to repo dialog is for.
-    pub link: Option<(String, String)>,
+    /// The context whose repositories were looked up, and what was found (None
+    /// while looking).
+    pub found: Option<(String, Option<Found>)>,
+    /// Suggestions the operator turned down.
+    pub skipped: BTreeSet<String>,
+    /// The app the repository dialog is for.
+    pub link: Option<String>,
     pub link_url: Entity<TextInput>,
-    pub link_branch: Entity<TextInput>,
-    pub link_path: Entity<TextInput>,
     pub link_error: Option<String>,
 }
 
@@ -159,11 +161,10 @@ impl TabsState {
             zones: r::timezones(),
             local_tz: r::local_timezone(),
             project_search: i("Search deployments…", ""),
-            check_error: None,
+            found: None,
+            skipped: BTreeSet::new(),
             link: None,
             link_url: i("https://github.com/owner/repo", ""),
-            link_branch: i("main", "main"),
-            link_path: i("k8s/", ""),
             link_error: None,
         }
     }

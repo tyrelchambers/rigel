@@ -144,6 +144,10 @@ pub fn sentence(s: &str) -> String {
 /// date-fns formatDistanceStrict: "5 minutes", "3 days".
 pub fn strict(a: DateTime<Utc>, b: DateTime<Utc>) -> String {
     let s = (a - b).num_seconds().abs();
+    // Only a time up to now moves; how long a finished job took doesn't.
+    if (Utc::now() - a.max(b)).num_seconds().abs() < 2 {
+        crate::model::counts_seconds(s);
+    }
     let (n, unit) = match s {
         0..60 => (s, "second"),
         60..3600 => ((s as f64 / 60.).round() as i64, "minute"),

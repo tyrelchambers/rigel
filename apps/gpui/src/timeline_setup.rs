@@ -291,6 +291,7 @@ impl TimelinePage {
                 None if stuck => ("circle-alert", t::bad(), p.waiting.clone()),
                 None if current == Some(n) => {
                     let secs = i.began.elapsed().saturating_sub(i.step_began).as_secs();
+                    crate::model::counts_seconds(0);
                     let what = if n == 2 { p.waiting.clone() } else { None };
                     ("loader", t::fg(), Some(what.map_or(format!("{secs}s"), |w| format!("{w} · {secs}s"))))
                 }

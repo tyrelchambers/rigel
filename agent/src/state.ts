@@ -133,9 +133,11 @@ export interface PullRequestRecord {
   title: string;
   /** A short result line — the runner's note, or the failure message. */
   summary: string;
-  status: "open" | "failed";
-  /** The fix class. Today only config-file PRs exist (`openFixPR`). */
-  kind: "config";
+  status: "open" | "failed" | "merged" | "closed";
+  /** `config` on records from before fixes were written in a checkout. */
+  kind: "config" | "code";
+  /** The fix Job's uid, so the same problem fixed again later is a new record. */
+  job?: string;
 }
 
 /** A compact, persisted record of a confirmed incident the agent observed in the
@@ -396,7 +398,7 @@ export function pruneAutoSilenced(
 const MAX_PULL_REQUESTS = 100;
 
 /**
- * Record a fix PR (newest-first, capped), deduped by `fingerprint` + `filePath` so
+ * Record a fix PR (newest-first, capped), deduped by `fingerprint` + `filePath` + `job` so
  * a Job reconciled more than once before its GC isn't double-recorded. Returns the
  * new state and whether it was actually `added` — the reconcile gates the audit
  * update + the operator notification on `added` so they fire exactly once. Pure —
@@ -408,20 +410,26 @@ export function recordPullRequest(
 ): { state: AssistantState; added: boolean } {
   const existing = state.pullRequests ?? [];
   const dup = existing.some(
-    (p) => p.fingerprint === record.fingerprint && p.filePath === record.filePath,
+    (p) => p.fingerprint === record.fingerprint && p.filePath === record.filePath && p.job === record.job,
   );
   if (dup) return { state, added: false };
   return { state: { ...state, pullRequests: [record, ...existing].slice(0, max) }, added: true };
 }
 
-/** How long a fix PR stands in the way of the assistant opening the same one again. */
+/** How long one attempt stands in the way of another at the same problem. */
 export const FIX_PR_REPEAT_MS = 24 * 3_600_000;
 
-/** Whether a PR for this incident and file was opened in the last day, so a
- *  problem that comes back before it is merged doesn't open a second one. */
-export function hasRecentFixPr(pullRequests: PullRequestRecord[] | undefined, fingerprint: string, filePath: string, nowMs: number): boolean {
-  return (pullRequests ?? []).some(
-    (p) => p.status === "open" && p.fingerprint === fingerprint && p.filePath === filePath && nowMs - Date.parse(p.at) <= FIX_PR_REPEAT_MS,
+/** What a fingerprint is about without the pod's name, which changes with every
+ *  rollout: kind, namespace and reason. */
+export function problemKey(fingerprint: string): string {
+  const [kind = "", ns = "", , ...reason] = fingerprint.split("|");
+  return [kind, ns, ...reason].join("|");
+}
+
+/** The last day's attempt at this problem in this app, if there was one. */
+export function recentFix(pullRequests: PullRequestRecord[] | undefined, app: string, fingerprint: string, nowMs: number): PullRequestRecord | undefined {
+  return (pullRequests ?? []).find(
+    (p) => p.app === app && problemKey(p.fingerprint) === problemKey(fingerprint) && nowMs - Date.parse(p.at) <= FIX_PR_REPEAT_MS,
   );
 }
 

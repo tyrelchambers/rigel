@@ -2,12 +2,10 @@ import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
 import { evaluateAlertRules, emptyAlertState } from "./alerts.js";
 import { collectMetricSnapshot } from "./metrics.js";
-import { loadConfig, resolveFixRunnerImage, type Config } from "./config.js";
+import { loadConfig, resolveFixRunnerImage, resolveModelEnv, type Config } from "./config.js";
 import { readRuntimeConfig, type RuntimeConfig, type AutofixConfig } from "./runtimeConfig.js";
-import { selectLogScanPods } from "./autofixScope.js";
-import { resolveWorkloadRepo } from "./repoResolve.js";
-import { resolveAutofixEligibility, type AutofixEligibility } from "./autofixEligibility.js";
-import type { ResolvedRepo } from "./repoResolve.js";
+import { coveredApps, incidentRepo, selectLogScanPods, type CoveredApps, type ResolvedRepo } from "./autofixScope.js";
+import { GIT_SOURCES_CONFIGMAP, GITHUB_SECRET } from "@rigel/k8s/src/gitSources.js";
 import { dispatchRepoFix } from "./repoFixDispatch.js";
 import { reconcileFixJobs, type FixReconcileDeps } from "./reconcileFixJobs.js";
 import { FIX_LABEL, FIX_LABEL_VALUE } from "./fixJob.js";
@@ -54,8 +52,9 @@ import { routeChatReply } from "./chatHandler.js";
 import { pendingFixesContext, sameAction } from "./chatQueue.js";
 import { approveQueuedFix, consumeFixApprovals, type ApproveFixContext, type ApproveFixDeps } from "./approveQueuedFix.js";
 import { runModel } from "./runModel.js";
+import { PR_CHECK_MS, pullRequestOutcome, settlePullRequests, waitingOnPr } from "./pullRequestWatch.js";
 import {
-  applyCaseFailure, applyCaseReply, assignIncidents, isOpen, keepSteer, steerCase, casePrompt, caseSystemPrompt, casesContext, noteCase,
+  applyCaseFailure, applyCaseReply, assignIncidents, handOver, isOpen, keepSteer, steerCase, casePrompt, caseSystemPrompt, casesContext, noteCase,
   parseCaseNotes, parseCaseReply, sweepCases, type CaseIncident, type CaseRecord,
 } from "./cases.js";
 import { hookSettings, memoryDir, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
@@ -71,7 +70,7 @@ import {
   autoSilence,
   pruneAutoSilenced,
   dispositionFromAudit,
-  hasRecentFixPr,
+  recentFix,
   isApprovable,
   readState,
   reconcileQueue,
@@ -121,33 +120,67 @@ function nsArgs(cfg: Config): string[] {
 /** The fix-PR orchestration IO the dispatch seam needs: a dedup-check (does a fix
  *  Job already exist?) + manifest apply. Bundled here so a single tick reuses one
  *  object and tests can drive it through the same mocked kubectl. */
-function repoFixDeps(): RepoFixDeps {
+function repoFixDeps(cfg: Config): RepoFixDeps {
   return {
     jobExists: async (name, namespace) =>
       (await kubectl(["get", "job", name, "-n", namespace, "-o", "name"])).code === 0,
     apply: (manifest) => kubectlApply(manifest),
-  };
-}
-
-/** The IO an operator-approved fix PR needs: the dispatch seam, the in-flight
- *  fix Jobs for the budget, and a fresh eligibility resolve for its workload. */
-function approveFixDeps(cfg: Config, rc: RuntimeConfig): ApproveFixDeps {
-  return {
-    repoFix: repoFixDeps(),
-    eligibility: async (incident) => {
-      const res = await kubectl(["get", "pods", "-n", incident.namespace, "-o", "json"]);
-      return resolveAutofixEligibility(rc.autofix, incident, res.code === 0 ? itemsOf(safeParse(res.stdout)) : [], {
-        resolveRepo: (ns, dep) => resolveWorkloadRepo({ kubectl }, ns, dep, cfg.stateNamespace),
-      });
+    tokenSecret: async (name) => {
+      const found = await findNamed(cfg, "secret", GITHUB_SECRET);
+      const token = (found?.data as Record<string, string> | undefined)?.token;
+      if (!found || !token) return null;
+      if ((found.metadata as { namespace?: string }).namespace === cfg.stateNamespace) return GITHUB_SECRET;
+      // The app keeps it in its own namespace, and a pod can only use Secrets
+      // from the one it runs in: lend the Job a copy that goes when it does.
+      const copy = await kubectlApply(JSON.stringify({
+        apiVersion: "v1", kind: "Secret", type: "Opaque",
+        metadata: { name, namespace: cfg.stateNamespace, labels: { "app.kubernetes.io/managed-by": "rigel-assistant", [FIX_LABEL]: FIX_LABEL_VALUE } },
+        data: { token },
+      }));
+      return copy.code === 0 ? name : null;
     },
   };
 }
 
-function approveFixContext(cfg: Config, actor: ApproveFixContext["actor"], nowMs: number): ApproveFixContext {
+async function githubToken(cfg: Config): Promise<string | null> {
+  const token = ((await findNamed(cfg, "secret", GITHUB_SECRET))?.data as Record<string, string> | undefined)?.token;
+  return token ? Buffer.from(token, "base64").toString("utf8") : null;
+}
+
+/** An object the app may keep in a different namespace than the agent's: the
+ *  agent's own is preferred, then any other. */
+async function findNamed(cfg: Config, kind: "secret" | "configmap", name: string): Promise<Record<string, unknown> | null> {
+  const res = await kubectl(["get", kind, "-A", "--field-selector", `metadata.name=${name}`, "-o", "json"]);
+  const all = res.code === 0 ? itemsOf(safeParse(res.stdout)) : [];
+  return all.find((o) => (o.metadata as { namespace?: string } | undefined)?.namespace === cfg.stateNamespace) ?? all[0] ?? null;
+}
+
+/** The apps auto-fix covers, resolved against the live Deployments. */
+async function loadCoveredApps(cfg: Config, autofix: AutofixConfig, deps: readonly unknown[]): Promise<CoveredApps> {
+  if (!autofix.enabled) return new Map();
+  const sources = await findNamed(cfg, "configmap", GIT_SOURCES_CONFIGMAP);
+  return coveredApps(autofix, deps, (sources?.data as Record<string, string> | undefined)?.["sources.json"]);
+}
+
+/** The IO an operator-approved fix needs: the dispatch seam, and a fresh lookup of
+ *  its app's repository. */
+function approveFixDeps(cfg: Config, rc: RuntimeConfig): ApproveFixDeps {
+  return {
+    repoFix: repoFixDeps(cfg),
+    repoFor: async (incident) => {
+      const [pods, deps] = await Promise.all(["pods", "deployments"].map((k) => kubectl(["get", k, "-n", incident.namespace, "-o", "json"])));
+      const list = (r: { code: number; stdout: string } | undefined) => (r?.code === 0 ? itemsOf(safeParse(r.stdout)) : []);
+      return incidentRepo(await loadCoveredApps(cfg, rc.autofix, list(deps)), incident, list(pods));
+    },
+  };
+}
+
+function approveFixContext(cfg: Config, rc: RuntimeConfig, actor: ApproveFixContext["actor"], nowMs: number): ApproveFixContext {
   return {
     at: new Date(nowMs).toISOString(), nowMs, actor, tier: "ask",
     auditMaxEntries: cfg.auditMaxEntries,
     namespace: cfg.stateNamespace, image: cfg.fixRunnerImage,
+    model: rc.model, legacyModel: rc.legacyModel, modelEnv: cfg.modelEnv,
   };
 }
 
@@ -179,12 +212,13 @@ function fixReconcileDeps(cfg: Config): FixReconcileDeps {
   };
 }
 
-/** Delete a reconciled fix Job + its spec ConfigMap (same `rigel-fix-<id>` name).
+/** Delete a reconciled fix Job + its spec ConfigMap and token copy (same `rigel-fix-<id>` name).
  *  Idempotent (--ignore-not-found) and best-effort — never throws into the loop. */
 async function gcFixResources(cfg: Config, name: string): Promise<void> {
   try {
     await kubectl(["delete", "job", name, "-n", cfg.stateNamespace, "--ignore-not-found"]);
     await kubectl(["delete", "configmap", name, "-n", cfg.stateNamespace, "--ignore-not-found"]);
+    await kubectl(["delete", "secret", name, "-n", cfg.stateNamespace, "--ignore-not-found"]);
   } catch (e) {
     log(`fix GC error for ${name}: ${String(e)}`);
   }
@@ -206,7 +240,7 @@ function itemsOf(raw: unknown): Record<string, unknown>[] {
 /** Helm releases are listed this often, not every tick: the listing is heavy. */
 const HELM_CHECK_MS = 5 * 60_000;
 
-async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): Promise<{ incidents: Incident[]; pods: Record<string, unknown>[]; deps: Record<string, unknown>[]; nodes: Record<string, unknown>[]; clusters: Record<string, unknown>[]; podsOk: boolean; depsOk: boolean; nodesOk: boolean; clustersOk: boolean; staleCordonMarkers: string[]; logScanned: boolean; checked: string[] }> {
+async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): Promise<{ incidents: Incident[]; pods: Record<string, unknown>[]; deps: Record<string, unknown>[]; nodes: Record<string, unknown>[]; clusters: Record<string, unknown>[]; podsOk: boolean; depsOk: boolean; nodesOk: boolean; clustersOk: boolean; staleCordonMarkers: string[]; logScanned: boolean; checked: string[]; covered: CoveredApps }> {
   const quiet = (args: string[]) => kubectl(args).catch(() => ({ stdout: "", stderr: "", code: -1 }));
   const [podsRes, depsRes, nodesRes, clustersRes, stsRes, dsRes, jobsRes, certsRes] = await Promise.all([
     kubectl(["get", "pods", ...nsArgs(cfg), "-o", "json"]),
@@ -271,13 +305,13 @@ async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): 
   checked.push("alert");
 
   // Slice-1 bounded log scan: running pods the status checks didn't already flag
-  // may be logging errors WITHOUT crashing. Gated to the autofix opt-in — OFF
-  // means no log tailing at all (pre-2a behavior); ON tails only in-scope pods, so
-  // the `kubectl logs --tail` calls are bounded to the small opted-in surface.
+  // may be logging errors WITHOUT crashing. Bounded to the apps auto-fix covers;
+  // with it off no logs are read at all.
   // Matched signatures fingerprint/debounce exactly like status signals.
+  const covered = await loadCoveredApps(cfg, autofix, deps);
   let logScanned = false;
   if (podsRes.code === 0) {
-    const scanPods = selectLogScanPods(autofix, pods);
+    const scanPods = selectLogScanPods(covered, pods);
     if (scanPods.length > 0) {
       logScanned = true;
       const flagged = new Set(
@@ -291,7 +325,7 @@ async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): 
       (incidents.length ? `: ${incidents.map((i) => `${i.namespace}/${i.name}:${i.reason}`).join(", ")}` : "") +
       (podsRes.code !== 0 ? ` | pods stderr: ${podsRes.stderr.slice(0, 200)}` : ""),
   );
-  return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned, checked };
+  return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned, checked, covered };
 }
 
 /** Whether the object an incident names is certainly gone: its kind was listed
@@ -345,6 +379,8 @@ export interface LoopState {
   alerts: Map<string, PushedAlert>;
   /** The last Helm release check (it runs every few minutes, not every tick). */
   helm?: { at: number; ok: boolean; incidents: Incident[] };
+  /** When GitHub was last asked about the pull requests cases wait on. */
+  prsCheckedAt?: number;
   /** Case turns in flight, by case id. They run beside the tick, not inside it. */
   caseRuns: Map<string, Promise<void>>;
   /** When each chat thread's current and previous turns began. A floor command
@@ -527,7 +563,13 @@ export async function tick(
     // write and run beside the loop, so a long investigation never stalls
     // detection, digests or the heartbeat.
     const assigned = assignIncidents(state.cases ?? [], forCases.map(toCaseIncident), now);
-    const swept = sweepCases(assigned.cases, present, new Set(loop.caseRuns.keys()), now, {
+    state = { ...state, cases: assigned.cases };
+    if (state.cases!.some(waitingOnPr) && now - (loop.prsCheckedAt ?? 0) >= PR_CHECK_MS) {
+      loop.prsCheckedAt = now;
+      const token = await githubToken(cfg);
+      if (token) state = await settlePullRequests(state, now, (url) => pullRequestOutcome(url, token));
+    }
+    const swept = sweepCases(state.cases!, present, new Set(loop.caseRuns.keys()), now, {
       reliable: detection.podsOk && detection.depsOk,
       slots: Math.max(0, cfg.maxConcurrentDiagnoses - loop.caseRuns.size),
     });
@@ -550,7 +592,7 @@ export async function tick(
 
     // Fix PRs the operator approved from the desktop since the last tick.
     if (rc.approvedFixes.length > 0) {
-      const approved = await consumeFixApprovals(approveFixDeps(cfg, rc), cb, state, rc.approvedFixes, approveFixContext(cfg, "desktop", now));
+      const approved = await consumeFixApprovals(approveFixDeps(cfg, rc), cb, state, rc.approvedFixes, approveFixContext(cfg, rc, "desktop", now));
       state = approved.state;
       notifications.push(...approved.notifications);
     }
@@ -768,7 +810,7 @@ async function executeChatAction(
       const fresh = await readState(cfg.stateConfigMap, cfg.stateNamespace);
       const item = fresh.queue.filter(isApprovable).find((q) => sameAction(q.action, action));
       if (!item) return `"${matched.suggestion}" is no longer waiting for approval.`;
-      const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, fresh, item, approveFixContext(cfg, "chat", Date.now()));
+      const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, fresh, item, approveFixContext(cfg, rc, "chat", Date.now()));
       if (out.state !== fresh) await writeState(cfg.stateConfigMap, cfg.stateNamespace, out.state);
       return out.reply;
     });
@@ -1152,7 +1194,7 @@ function startCase(
   loop: LoopState,
   rc: RuntimeConfig,
   c: CaseRecord,
-  view: { incidents: Incident[]; pods: Record<string, unknown>[] },
+  view: CaseView,
 ): void {
   if (loop.caseRuns.has(c.id)) return;
   const run = runCase(cfg, loop, rc, c, view)
@@ -1171,30 +1213,25 @@ async function runCase(
   loop: LoopState,
   rc: RuntimeConfig,
   c: CaseRecord,
-  view: { incidents: Incident[]; pods: Record<string, unknown>[] },
+  view: CaseView,
 ): Promise<void> {
   const live = view.incidents.filter((i) => c.fingerprints.includes(fingerprint(i)));
-  // A fix that belongs in the workload's source can go there as a pull request,
-  // when a repository is connected for it.
-  let fix: { incident: Incident; eligibility: AutofixEligibility } | null = null;
-  for (const incident of rc.autofix.enabled ? live : []) {
-    try {
-      const eligibility = await resolveAutofixEligibility(rc.autofix, incident, view.pods, {
-        resolveRepo: (ns, dep) => resolveWorkloadRepo({ kubectl }, ns, dep, cfg.stateNamespace),
-      });
-      if (eligibility.inScope && eligibility.repo) {
-        fix = { incident, eligibility };
-        break;
-      }
-    } catch (e) {
-      log(`case ${c.id}: repo lookup failed for ${fingerprint(incident)}: ${String(e)}`);
+  // A fix that belongs in the app's source can go there as a pull request, when
+  // its repository is known.
+  let fix: CaseFix | null = null;
+  for (const incident of live) {
+    const repo = incidentRepo(view.covered, incident, view.pods);
+    if (repo) {
+      fix = { incident, repo };
+      break;
     }
   }
   const hints = live.flatMap((i) => (i.incidentKind === "cordonedNode" ? [`${i.name} was cordoned by you earlier and is Ready again; uncordoning it has already been tried several times this hour.`] : []));
+  const lastFix = fix ? recentFix((await readState(cfg.stateConfigMap, cfg.stateNamespace)).pullRequests, fix.repo.app, fingerprint(fix.incident), Date.now()) : undefined;
   const turn = (resume: string | undefined) =>
     runModel({
       config: rc,
-      prompt: casePrompt(resume ? c : { ...c, sessionId: undefined }, { incidents: live.map(toCaseIncident), hints, fixRepo: fix?.eligibility.repo as ResolvedRepo | null | undefined }),
+      prompt: casePrompt(resume ? c : { ...c, sessionId: undefined }, { incidents: live.map(toCaseIncident), hints, fixRepo: fix?.repo, lastFix }),
       systemPrompt: caseSystemPrompt(operatingPrinciples()),
       allowedReads: OPERATOR_TOOLS,
       settingsJson: hookSettings(),
@@ -1245,6 +1282,7 @@ async function runCase(
       if (reply.fixPr) {
         const opened = await openCaseFixPr(cfg, rc, state, cur, reply.fixPr, fix, reply.message, now, ts);
         state = opened.state;
+        if (opened.started) updated = handOver(updated, now);
         if (opened.line) message = message ? `${message}\n\n${opened.line}` : opened.line;
       }
       state = record(state, cfg, {
@@ -1261,37 +1299,51 @@ async function runCase(
   });
 }
 
-/** Open the pull request a case asked for. Returns the line to add to the
- *  case's message. */
+/** What a case turn sees of the tick that started it. */
+interface CaseView {
+  incidents: Incident[];
+  pods: Record<string, unknown>[];
+  covered: CoveredApps;
+}
+
+interface CaseFix {
+  incident: Incident;
+  repo: ResolvedRepo;
+}
+
+/** Start the fix a case handed over. Returns the line to add to the case's message. */
 async function openCaseFixPr(
   cfg: Config,
   rc: RuntimeConfig,
   state: AssistantState,
   c: CaseRecord,
   action: SuggestedAction,
-  fix: { incident: Incident; eligibility: AutofixEligibility } | null,
+  fix: CaseFix | null,
   analysis: string,
   now: number,
   ts: string,
-): Promise<{ state: AssistantState; line?: string }> {
+): Promise<{ state: AssistantState; line?: string; started?: boolean }> {
   const fp = fix ? fingerprint(fix.incident) : c.fingerprints[0] ?? "";
   const incident = fix ? describe(fix.incident) : c.title;
-  if (!fix) {
-    const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: "no source repository is connected for this workload" });
-    return { state: next, line: "I couldn't open a pull request for that: no source repository is connected for this workload." };
-  }
-  if (hasRecentFixPr(state.pullRequests, fp, action.filePath ?? "", now)) {
-    const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: "a pull request for this is already open", analysis: truncate(analysis) });
-    return { state: next, line: "A pull request for this is already open, so I didn't open another." };
-  }
-  const outcome = await dispatchRepoFix(repoFixDeps(), state, {
-    at: ts, fingerprint: fp, incident, action, analysis,
-    repo: fix.eligibility.repo, inScope: fix.eligibility.inScope, auditMaxEntries: cfg.auditMaxEntries,
-    namespace: cfg.stateNamespace, image: cfg.fixRunnerImage, tier: "auto",
+  const skip = (detail: string, line: string) => ({
+    state: record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail, analysis: truncate(analysis) }),
+    line,
   });
-  return { state: outcome.state, line: outcome.notification };
+  if (!fix) return skip("no source repository is known for this app", "I couldn't open a pull request for that: I don't know which repository this app comes from.");
+  const last = recentFix(state.pullRequests, fix.repo.app, fp, now);
+  if (last?.status === "open") return skip("a pull request for this is already open", `A pull request for this is already open, so I didn't start another: ${last.prUrl ?? ""}`.trim());
+  // A failed attempt isn't repeated on its own; the operator can ask for another.
+  if (last && last.status !== "merged" && !c.steeredAt) return skip("this was already tried in the last day", "I already tried to fix this in the source in the last day, so I didn't start again.");
+  const outcome = await dispatchRepoFix(repoFixDeps(cfg), state, {
+    at: ts, fingerprint: fp, incident, action, analysis,
+    repo: fix.repo, auditMaxEntries: cfg.auditMaxEntries,
+    namespace: cfg.stateNamespace, image: cfg.fixRunnerImage, tier: "auto",
+    model: rc.model, legacyModel: rc.legacyModel, modelEnv: cfg.modelEnv, caseId: c.id,
+  });
+  return outcome.notification
+    ? { state: outcome.state, line: outcome.notification, started: true }
+    : { state: outcome.state, line: `I couldn't start the fix: ${outcome.state.audit[0]?.detail ?? "unknown error"}` };
 }
-
 
 /** Fresh in-memory loop state for a run. Exported so tests can drive `tick`. */
 export function createLoopState(): LoopState {
@@ -1409,7 +1461,8 @@ async function main(): Promise<void> {
   if (fixRunnerImage !== base.fixRunnerImage) {
     log(`fix-runner image resolved to the agent's running image: ${fixRunnerImage}`);
   }
-  const cfg: Config = { ...base, fixRunnerImage };
+  const modelEnv = await resolveModelEnv(base, { kubectl, hostname: process.env.HOSTNAME, log });
+  const cfg: Config = { ...base, fixRunnerImage, modelEnv };
   log(`starting v${VERSION} — poll=${cfg.pollIntervalMs}ms`);
   log(`provider CLI self-check — ${formatSelfCheck(await runSelfCheck())}`);
   const cb = new CircuitBreaker({

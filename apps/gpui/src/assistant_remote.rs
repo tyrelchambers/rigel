@@ -292,7 +292,9 @@ impl AssistantPage {
         let sending = matches!(&self.remote.sent, Some((_, _, Sent::Sending)));
         let queued = d.queue().iter().find(|q| q.case_id.as_deref() == Some(c.id.as_str()) && !q.pending).cloned();
         let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
-        if let Some((q, raw)) = queued.and_then(|q| q.action.clone().map(|a| (q, a))) {
+        if let Some(url) = c.pr_url.clone().filter(|_| waiting) {
+            row = row.child(primary_button(eid(format!("as-case-pr-{id}")), "Review pull request", true).on_click(move |_, _, cx| cx.open_url(&url)));
+        } else if let Some((q, raw)) = queued.and_then(|q| q.action.clone().map(|a| (q, a))) {
             // The exact command it asked about: reviewed and run here.
             let label = raw["label"].as_str().unwrap_or("Run").to_string();
             let ns = d.ns();
@@ -419,7 +421,10 @@ impl AssistantPage {
     }
 
     fn case_card(&mut self, d: &Rc<Derived>, c: &m::Case, now: chrono::DateTime<chrono::Utc>, cx: &mut Context<Self>) -> AnyElement {
-        let (label, color) = status_style(&c.status);
+        let (mut label, color) = status_style(&c.status);
+        if c.status == "waiting" && c.pr_url.is_some() {
+            label = "Ready to review";
+        }
         let open = self.remote.open_case.as_deref() == Some(c.id.as_str());
         let id = c.id.clone();
         let when = m::relative_time(&c.updated_at, now);

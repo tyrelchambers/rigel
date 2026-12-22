@@ -37,6 +37,9 @@ export interface Config {
    *  agent; set by the installer). Empty when unconfigured — dispatch then
    *  records a failure instead of creating a broken Job. */
   fixRunnerImage: string;
+  /** The agent's own model credential env entries, copied onto a fix Job by
+   *  reference so it signs in the same way. */
+  modelEnv: EnvEntry[];
   /** Opaque bearer token identifying this org to the entitlement backend. Empty =
    *  unconfigured → treated as not entitled (free), no fetch attempted. */
   agentToken: string;
@@ -85,6 +88,7 @@ export function loadConfig(): Config {
     maxBackups: num("MAX_BACKUPS", 50),
     queueTtlMs: num("QUEUE_TTL_HOURS", 48) * 3_600_000,
     fixRunnerImage: str("RIGEL_FIX_RUNNER_IMAGE", ""),
+    modelEnv: [],
     agentToken: str("RIGEL_AGENT_TOKEN", ""),
     entitlementEndpoint: str("RIGEL_ENTITLEMENT_ENDPOINT", "https://api.rigel.run"),
     entitlementCheckMs: num("ENTITLEMENT_CHECK_MS", 12 * 60 * 60 * 1000),
@@ -130,6 +134,34 @@ export async function resolveFixRunnerImage(cfg: Config, deps: FixImageDeps): Pr
     return cfg.fixRunnerImage;
   }
   return image;
+}
+
+/** Env vars that sign a model CLI in. */
+export const MODEL_CREDENTIALS = [
+  "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CODEX_API_KEY", "CODEX_AUTH_CONTENT",
+  "GEMINI_API_KEY", "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT",
+];
+
+/** A container env entry, passed through as the API returned it. */
+export interface EnvEntry {
+  name: string;
+  value?: string;
+  valueFrom?: Record<string, unknown>;
+}
+
+/** The agent's own model credential entries, read off its pod so a credential
+ *  kept in a differently named Secret still works. Empty when unreadable. */
+export async function resolveModelEnv(cfg: Config, deps: FixImageDeps): Promise<EnvEntry[]> {
+  const pod = deps.hostname?.trim();
+  if (!pod) return [];
+  try {
+    const res = await deps.kubectl(["get", "pod", pod, "-n", cfg.stateNamespace, "-o", "jsonpath={.spec.containers[0].env}"]);
+    const env: unknown = res.code === 0 ? JSON.parse(res.stdout) : [];
+    return Array.isArray(env) ? (env as EnvEntry[]).filter((e) => MODEL_CREDENTIALS.includes(e?.name)) : [];
+  } catch (e) {
+    deps.log(`fix-runner credentials: self-lookup failed (${String(e)})`);
+    return [];
+  }
 }
 
 /** Read the kill-switch. Fail-closed: if the config ConfigMap is missing or

@@ -373,6 +373,32 @@ pub fn next_page(link: Option<&str>, base: &str) -> Option<String> {
     None
 }
 
+/// The source repository a GHCR image's `org.opencontainers.image.source` label
+/// names. None when it has none or it can't be read anonymously.
+pub fn image_source(image: &str) -> Option<String> {
+    const LABEL: &str = "org.opencontainers.image.source";
+    let r = parse_image_ref(image).filter(|r| registry(&r.registry) == Some(Registry::Ghcr))?;
+    let base = format!("https://ghcr.io/v2/{}", r.repository);
+    let auth = ("Authorization", format!("Bearer {}", token(Registry::Ghcr, &r.repository).ok()?));
+    let get = |reference: &str| get_json(&format!("{base}/manifests/{reference}"), &[auth.clone(), ("Accept", OCI_ACCEPT.to_string())]).ok().map(|(_, v)| v);
+    let reference = image.split_once('@').map_or(r.tag.as_deref().unwrap_or("latest"), |(_, digest)| digest);
+    let mut manifest = get(reference)?;
+    if let Some(list) = manifest["manifests"].as_array() {
+        let one = list.iter().find(|m| m["platform"]["os"] == "linux")?["digest"].as_str()?.to_string();
+        manifest = get(&one)?;
+    }
+    if let Some(s) = manifest["annotations"][LABEL].as_str() {
+        return Some(s.to_string());
+    }
+    // Blobs are served from storage, which refuses the registry's token.
+    let blob = http(&format!("{base}/blobs/{}", manifest["config"]["digest"].as_str()?), std::slice::from_ref(&auth), false).ok()?;
+    let config: Value = match blob.header("Location").filter(|_| (300..400).contains(&blob.status)) {
+        Some(url) if url.starts_with("https://") => get_json(url, &[]).ok()?.1,
+        _ => serde_json::from_str(&blob.body).ok()?,
+    };
+    config["config"]["Labels"][LABEL].as_str().map(str::to_string)
+}
+
 fn list_tags(reg: Registry, repo: &str) -> Result<Vec<String>, String> {
     match reg {
         Registry::DockerHub => {

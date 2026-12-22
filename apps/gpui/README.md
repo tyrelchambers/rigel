@@ -120,4 +120,10 @@ enerator
 src/theme.rs   Rigel's midnight palette tokens
 ```
 
+## Times on screen
+
+Anything that shows an age, an elapsed time or a countdown has to keep moving on its own. Pages only redraw when something changes, or when the mouse moves over them, so a label that nothing redraws looks frozen.
+
+The app has one clock (`app.rs`). It redraws every second while something on screen is counted in seconds, and every ten seconds otherwise. Format times with the shared helpers (`model::age`, `ui::ago`, `ui::ago_words`, `list_parity::strict_rel`), which tell it. If you write a seconds label by hand, call `model::counts_seconds` where you draw it. Don't add a timer per widget. The exception is a `.cached()` view (the chat pane, the terminal): it doesn't redraw with the page, so it needs its own.
+
 `cargo test` covers object parsing, quantity parsing and the health classification.

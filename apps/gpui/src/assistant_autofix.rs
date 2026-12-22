@@ -1,144 +1,254 @@
-//! Assistant page, the auto-fix card in Settings: port of
-//! tabs/AutoFixTab.tsx (opt-in, per-project scope with link status and the "Add project"
-//! search) and components/LinkRepoModal.tsx. Changes are
-//! merge patches of assistant-config; linking a project writes the
-//! rigel-git-sources entry, stamps the Deployment, then opts it in, each
-//! step through its own confirm sheet (the POST /api/git/link writes).
+//! Assistant page, the auto-fix card in Settings: one switch, the apps it
+//! covers (each with its own), the repositories suggested for the rest, and a
+//! dialog to give one by hand. Changes are merge patches of assistant-config.
 
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, Focusable, FontWeight, div, prelude::*, px};
 
 use crate::assistant_forms::input_box;
-use crate::assistant_page::{AssistantPage, Derived, Menu, command, eid, primary_button};
+use crate::assistant_page::{AssistantPage, Derived, Menu, eid, primary_button};
 use crate::assistant_rules as r;
-use crate::assistant_tabs::{close_x, dialog_title, read, set_text};
+use crate::assistant_tabs::{close_x, dialog_title, info_line, read, set_text, switch};
+use crate::repo_suggest::{self, Found};
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
 const SEARCH: Menu = Menu::Pick("autofix-add");
 
-impl AssistantPage {
-    pub fn render_autofix(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        let af = r::parse_autofix(&d.config);
-        let ns = d.ns();
-        let seg = |id: &'static str, label: &'static str, active: bool| {
+/// One covered app and where its repository comes from.
+struct Covered {
+    app: String,
+    repo: String,
+    /// Given here (and so removable here), not through a GitOps source.
+    given: bool,
+}
+
+fn covered(d: &Derived, af: &r::Autofix) -> Vec<Covered> {
+    d.tabs
+        .deployments
+        .iter()
+        .filter_map(|((ns, name), link)| {
+            let app = format!("{ns}/{name}");
+            let given = af.repos.get(&app).cloned();
+            let repo = given.clone().or_else(|| link.as_ref().map(|l| l.repo_url.clone()))?;
+            Some(Covered { app, given: given.is_some(), repo: crate::repo_fix::parse_repo_slug(&repo).map_or(repo, |(o, r)| format!("{o}/{r}")) })
+        })
+        .collect()
+}
+
+fn list() -> gpui::Div {
+    div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border()).bg(t::sunken())
+}
+
+/// An app's name over its namespace, its repository, and what goes at the end.
+fn row(first: bool, app: &str, repo: &str, dim: bool) -> gpui::Div {
+    let (ns, name) = r::split_project(app);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .px(px(12.))
+        .py(px(10.))
+        .when(!first, |d| d.border_t_1().border_color(t::border()))
+        .child(
             div()
-                .id(id)
-                .px(px(14.))
-                .py(px(6.))
-                .rounded(px(4.8))
-                .cursor_pointer()
-                .bg(if active { t::accent_dim() } else { t::transparent() })
-                .child(sans(12.).when(active, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if active { t::accent() } else { t::fg3() }).child(label))
-        };
-        let (ns_off, ns_on) = (ns.clone(), ns.clone());
-        let toggle = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(t::border_strong())
-            .bg(t::sunken())
-            .child(seg("as-af-off", "Off", !af.enabled).on_click(cx.listener(move |this, _, _, cx| {
-                this.patch_config(&ns_off, "Turn auto-fix off", r::autofix_updates(Some(false), None), None, cx);
-            })))
-            .child(seg("as-af-on", "On", af.enabled).on_click(cx.listener(move |this, _, _, cx| {
-                this.patch_config(&ns_on, "Turn auto-fix on", r::autofix_updates(Some(true), None), None, cx);
-            })));
-
-        let mut scope = div().flex().flex_col().rounded(px(8.4)).border_1().border_color(t::border()).bg(t::sunken());
-        if af.projects.is_empty() {
-            scope = scope.child(sans(11.).italic().px(px(12.)).py(px(10.)).text_color(t::fg3()).child("Nothing opted in yet. Add a project below."));
-        }
-        for (i, p) in af.projects.iter().enumerate() {
-            let (pns, dep) = r::split_project(p);
-            let link = d.tabs.deployments.get(&(pns.clone(), dep.clone())).cloned().flatten();
-            let right = match &link {
-                Some(l) => div().flex().items_center().gap(px(6.)).child(icon("git-branch", 13., t::fg3())).child(mono(12.).text_color(t::fg2()).child(l.repo.clone().unwrap_or_else(|| l.repo_url.clone()))).into_any_element(),
-                None => {
-                    let (lns, ldep) = (pns.clone(), dep.clone());
+                .flex()
+                .flex_1()
+                .min_w(px(0.))
+                .items_center()
+                .gap(px(10.))
+                .when(dim, |d| d.opacity(0.5))
+                .child(icon("box", 15., t::fg3()))
+                .child(
                     div()
-                        .id(eid(format!("as-af-link-{p}")))
                         .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(10.))
-                        .py(px(4.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(t::warn())
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t::warn().alpha(0.1)))
-                        .child(icon("link", 12., t::warn()))
-                        .child(mono(11.).text_color(t::warn()).child("Link to repo"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_link(&lns, &ldep, cx)))
-                        .into_any_element()
-                }
-            };
-            let (rm_ns, rm_id) = (ns.clone(), p.clone());
-            scope = scope.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .px(px(12.))
-                    .py(px(10.))
-                    .when(i > 0, |d| d.border_t_1().border_color(t::border()))
-                    .child(
-                        div()
-                            .flex()
-                            .min_w(px(0.))
-                            .items_center()
-                            .gap(px(10.))
-                            .child(icon("box", 15., t::fg3()))
-                            .child(div().flex().flex_col().min_w(px(0.)).gap(px(2.)).child(sans(12.).font_weight(FontWeight::MEDIUM).overflow_hidden().text_ellipsis().whitespace_nowrap().child(dep.clone())).child(sans(11.).text_color(t::fg3()).child(if link.is_some() { "project" } else { "project · not linked" }))),
-                    )
-                    .child(
-                        div().flex().flex_none().items_center().gap(px(10.)).child(right).child(div().id(eid(format!("as-af-rm-{p}"))).cursor_pointer().child(icon("x", 14., t::fg3())).on_click(cx.listener(move |this, _, _, cx| {
-                            let next: Vec<String> = r::parse_autofix(&this.cfg()).projects.into_iter().filter(|x| *x != rm_id).collect();
-                            this.patch_config(&rm_ns, &format!("Remove {} from auto-fix", r::split_project(&rm_id).1), r::autofix_updates(None, Some(&next)), None, cx);
-                        }))),
-                    ),
-            );
-        }
-        scope = scope.child(self.add_project(d, &af.projects, cx));
+                        .flex_col()
+                        .min_w(px(0.))
+                        .gap(px(2.))
+                        .child(sans(12.).font_weight(FontWeight::MEDIUM).overflow_hidden().text_ellipsis().whitespace_nowrap().child(name))
+                        .child(mono(10.).text_color(t::fg3()).child(ns)),
+                )
+                .child(div().flex_1())
+                .child(icon("git-branch", 13., t::fg3()))
+                .child(mono(11.).min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg2()).child(repo.to_string())),
+        )
+}
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .p(px(16.))
-            .rounded(px(8.4))
-            .bg(t::elevated())
-            .border_1()
-            .border_color(t::border())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(div().flex().flex_col().gap(px(2.)).child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Auto-fix")).child(sans(12.).text_color(t::fg2()).child("Open a pull request with the fix. You review and merge.")))
-                    .child(toggle),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child("Applies to"))
-                    .child(scope),
-            )
-            .into_any_element()
+fn dismiss(id: String, tip: &'static str) -> gpui::Stateful<gpui::Div> {
+    div().id(eid(id)).flex_none().cursor_pointer().child(icon("x", 14., t::fg3())).tooltip(ui::tip(tip))
+}
+
+impl AssistantPage {
+    /// Changes the auto-fix settings through the confirm sheet.
+    fn patch_autofix(&mut self, label: &str, change: impl FnOnce(&mut r::Autofix), cx: &mut Context<Self>) {
+        let Some(d) = self.cache.as_ref().map(|(_, _, d)| d.clone()) else { return };
+        let mut af = r::parse_autofix(&d.config);
+        change(&mut af);
+        self.patch_config(&d.ns(), label, r::autofix_updates(&af), None, cx);
     }
 
-    /// The "Add project" row and its deployment search.
-    fn add_project(&mut self, d: &Rc<Derived>, projects: &[String], cx: &mut Context<Self>) -> AnyElement {
+    /// Looks up the repositories of the apps without one, once per context.
+    fn find_repos(&mut self, d: &Rc<Derived>, af: &r::Autofix, cx: &mut Context<Self>) {
+        if self.demo || self.tabs.found.as_ref().is_some_and(|(c, _)| *c == self.context) || d.tabs.deployments.is_empty() {
+            return;
+        }
+        let context = self.context.clone();
+        self.tabs.found = Some((context.clone(), None));
+        self.tabs.skipped.clear();
+        let apps = d
+            .tabs
+            .deployments
+            .iter()
+            .filter(|((ns, name), link)| link.is_none() && !af.repos.contains_key(&format!("{ns}/{name}")))
+            .map(|((ns, name), _)| (format!("{ns}/{name}"), name.clone(), d.tabs.images.get(&(ns.clone(), name.clone())).cloned().unwrap_or_default()))
+            .collect();
+        let ctx = context.clone();
+        let task = cx.background_spawn(async move { repo_suggest::find(&ctx, apps) });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some((_, slot)) = this.tabs.found.as_mut().filter(|(c, _)| *c == context) {
+                    *slot = Some(found);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn render_autofix(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
+        let af = r::parse_autofix(&d.config);
+        let on = af.enabled;
+        let mut card = div().flex().flex_col().gap(px(14.)).p(px(16.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border()).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w(px(0.))
+                        .gap(px(2.))
+                        .child(sans(16.).font_weight(FontWeight::SEMIBOLD).child("Auto-fix"))
+                        .child(sans(12.).text_color(t::fg2()).child("When an app logs an error, the assistant finds the cause in its source, fixes it and opens a pull request. You review and merge.")),
+                )
+                .child(switch("as-af-toggle", on, t::ok()).on_click(cx.listener(move |this, _, _, cx| {
+                    this.patch_autofix(if on { "Turn auto-fix off" } else { "Turn auto-fix on" }, |a| a.enabled = !on, cx);
+                }))),
+        );
+        if !on {
+            return card.into_any_element();
+        }
+        self.find_repos(d, &af, cx);
+
+        let apps = covered(d, &af);
+        let mut rows = list();
+        for (i, a) in apps.iter().enumerate() {
+            let is_on = !af.off.contains(&a.app);
+            let (app, name) = (a.app.clone(), r::split_project(&a.app).1);
+            let mut line = row(i == 0, &a.app, &a.repo, !is_on);
+            if a.given {
+                let (app, name) = (app.clone(), name.clone());
+                line = line.child(dismiss(format!("as-af-rm-{app}"), "Unlink the repository").on_click(cx.listener(move |this, _, _, cx| {
+                    this.patch_autofix(
+                        &format!("Unlink {name} from its repository"),
+                        |a| {
+                            a.repos.remove(&app);
+                            a.off.remove(&app);
+                        },
+                        cx,
+                    );
+                })));
+            }
+            rows = rows.child(line.child(switch(eid(format!("as-af-app-{app}")), is_on, t::ok()).on_click(cx.listener(move |this, _, _, cx| {
+                this.patch_autofix(
+                    &format!("Turn auto-fix {} for {name}", if is_on { "off" } else { "on" }),
+                    |a| {
+                        if !a.off.remove(&app) {
+                            a.off.insert(app.clone());
+                        }
+                    },
+                    cx,
+                );
+            }))));
+        }
+        if apps.is_empty() {
+            rows = rows.child(sans(12.).px(px(12.)).py(px(10.)).text_color(t::fg3()).child("No app has a repository yet."));
+        }
+        let rows = rows.child(self.link_another(d, &apps, cx));
+        let section = |title: &str| div().flex().flex_col().gap(px(8.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(title.to_string()));
+        card = card.children(self.suggestions(d, &apps, cx));
+        card.child(section("Apps").child(rows)).into_any_element()
+    }
+
+    /// The repositories found for apps that have none, to confirm together.
+    fn suggestions(&mut self, d: &Rc<Derived>, apps: &[Covered], cx: &mut Context<Self>) -> Option<AnyElement> {
+        let again = |label: &'static str, cx: &mut Context<Self>| {
+            ui::button("as-af-again", None, label).on_click(cx.listener(|this, _, _, cx| {
+                this.tabs.found = None;
+                cx.notify();
+            }))
+        };
+        let note = |text: String, button: gpui::Stateful<gpui::Div>| div().flex().items_center().gap(px(10.)).child(info_line(text).flex_1().min_w(px(0.))).child(button).into_any_element();
+        let found = match &self.tabs.found.as_ref()?.1 {
+            None => return Some(info_line("Looking for your apps' repositories…").into_any_element()),
+            Some(Found::NoAccount) => return Some(note("Connect GitHub on the GitOps page, so repositories can be suggested and pull requests opened.".into(), again("Check again", cx))),
+            Some(Found::Failed(e)) => return Some(note(format!("Couldn't read your GitHub repositories: {e}"), again("Try again", cx))),
+            Some(Found::Repos(f)) => f,
+        };
+        let open: Vec<(String, String)> = found
+            .iter()
+            .filter(|(app, _)| !self.tabs.skipped.contains(app) && !apps.iter().any(|a| a.app == *app) && d.tabs.deployments.contains_key(&r::split_project(app)))
+            .cloned()
+            .collect();
+        if open.is_empty() {
+            return None;
+        }
+        let mut rows = list();
+        for (i, (app, url)) in open.iter().enumerate() {
+            let skip = app.clone();
+            rows = rows.child(row(i == 0, app, url.trim_start_matches("https://github.com/"), false).child(dismiss(format!("as-af-skip-{app}"), "Not this one").on_click(cx.listener(move |this, _, _, cx| {
+                this.tabs.skipped.insert(skip.clone());
+                cx.notify();
+            }))));
+        }
+        let n = open.len();
+        let label = if n == 1 { "Add it".to_string() } else { format!("Add all {n}") };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w(px(0.))
+                                .gap(px(2.))
+                                .child(sans(12.).font_weight(FontWeight::MEDIUM).child(if n == 1 { "Found a repository for 1 app".to_string() } else { format!("Found repositories for {n} apps") }))
+                                .child(sans(11.).text_color(t::fg3()).child("Remove any that look wrong, then add the rest.")),
+                        )
+                        .child(primary_button("as-af-add-all", &label, true).on_click(cx.listener(move |this, _, _, cx| {
+                            let add = open.clone();
+                            this.patch_autofix(&if n == 1 { "Add 1 app to auto-fix".to_string() } else { format!("Add {n} apps to auto-fix") }, |a| a.repos.extend(add), cx);
+                        }))),
+                )
+                .child(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// The "Link another app" row and its deployment search.
+    fn link_another(&mut self, d: &Rc<Derived>, apps: &[Covered], cx: &mut Context<Self>) -> AnyElement {
         let open = self.menu == Some(SEARCH);
         let mut col = div().flex().flex_col().border_t_1().border_color(t::border()).child(
             div()
@@ -150,8 +260,8 @@ impl AssistantPage {
                 .py(px(10.))
                 .cursor_pointer()
                 .hover(|s| s.bg(t::white_a(0x05)))
-                .child(icon("search", 14., t::accent()))
-                .child(sans(12.).text_color(t::accent()).child("Add project"))
+                .child(icon("plus", 14., t::accent()))
+                .child(sans(12.).text_color(t::accent()).child("Link another app"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_menu(SEARCH, cx);
                     if this.menu == Some(SEARCH) {
@@ -161,28 +271,9 @@ impl AssistantPage {
                     }
                 })),
         );
-        if let Some((cns, cdep)) = self.tabs.check_error.clone() {
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .py(px(10.))
-                    .border_t_1()
-                    .border_color(t::border())
-                    .child(icon("triangle-alert", 14., t::bad()))
-                    .child(sans(11.).flex_1().min_w(px(0.)).text_color(t::bad()).child(format!("Couldn't check {cdep}. The GitOps sources haven't loaded yet.")))
-                    .child(ui::button("as-af-retry", None, "Retry").on_click(cx.listener(move |this, _, _, cx| {
-                        this.tabs.check_error = None;
-                        this.pick_project(&cns, &cdep, cx);
-                    }))),
-            );
-        }
         if open {
             let q = read(&self.tabs.project_search, cx).to_lowercase();
-            let all: Vec<(String, String)> = d.tabs.deployments.keys().cloned().collect();
-            let filtered: Vec<&(String, String)> = all.iter().filter(|(ns, n)| q.is_empty() || format!("{ns}/{n}").to_lowercase().contains(&q)).collect();
+            let left: Vec<String> = d.tabs.deployments.keys().map(|(ns, n)| format!("{ns}/{n}")).filter(|id| !apps.iter().any(|a| a.app == *id)).collect();
             let mut items = vec![
                 div()
                     .flex()
@@ -196,132 +287,68 @@ impl AssistantPage {
                     .child(div().flex_1().min_w(px(0.)).text_size(px(12.)).child(self.tabs.project_search.clone()))
                     .into_any_element(),
             ];
-            for (ns, name) in filtered.iter().map(|(a, b)| (a.clone(), b.clone())) {
-                let id = format!("{ns}/{name}");
-                let added = projects.contains(&id);
+            for app in left.iter().filter(|id| id.to_lowercase().contains(&q)).cloned() {
+                let (ns, name) = r::split_project(&app);
                 items.push(
                     div()
-                        .id(eid(format!("as-af-opt-{id}")))
+                        .id(eid(format!("as-af-opt-{app}")))
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .px(px(12.))
                         .py(px(6.))
-                        .when(!added, |d| d.cursor_pointer().hover(|s| s.bg(t::white_a(0x0a))))
-                        .when(added, |d| d.opacity(0.6))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t::white_a(0x0a)))
                         .child(icon("box", 14., t::fg3()))
-                        .child(div().flex().flex_col().min_w(px(0.)).gap(px(2.)).child(sans(12.).child(name.clone())).child(mono(10.).text_color(t::fg3()).child(ns.clone())))
-                        .child(div().flex_1())
-                        .when(added, |d| d.child(icon("check", 14., t::accent())))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if added {
-                                return;
-                            }
+                        .child(div().flex().flex_col().min_w(px(0.)).gap(px(2.)).child(sans(12.).child(name)).child(mono(10.).text_color(t::fg3()).child(ns)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.menu = None;
-                            this.pick_project(&ns, &name, cx);
+                            this.tabs.link = Some(app.clone());
+                            this.tabs.link_error = None;
+                            let e = this.tabs.link_url.clone();
+                            set_text(&e, "", cx);
+                            window.focus(&e.read(cx).focus_handle(cx), cx);
+                            cx.notify();
                         }))
                         .into_any_element(),
                 );
             }
-            if filtered.is_empty() {
-                items.push(sans(11.).italic().px(px(12.)).py(px(8.)).text_color(t::fg3()).child(if all.is_empty() { "No deployments found" } else { "No matching deployments" }).into_any_element());
+            if items.len() == 1 {
+                items.push(sans(11.).px(px(12.)).py(px(8.)).text_color(t::fg3()).child(if left.is_empty() { "Every deployment is linked" } else { "No matching deployments" }).into_any_element());
             }
             col = col.child(self.menu_list(SEARCH, 420., items, cx));
         }
         col.into_any_element()
     }
 
-    /// A picked deployment: linked → add to the scope; unlinked → Link to repo.
-    fn pick_project(&mut self, ns: &str, name: &str, cx: &mut Context<Self>) {
-        let Some(d) = self.cache.as_ref().map(|(_, _, d)| d.clone()) else { return };
-        if d.tabs.git_sources.is_none() {
-            self.tabs.check_error = Some((ns.into(), name.into()));
-            cx.notify();
-            return;
-        }
-        if d.tabs.deployments.get(&(ns.to_string(), name.to_string())).is_some_and(Option::is_some) {
-            let mut next = r::parse_autofix(&d.config).projects;
-            next.push(format!("{ns}/{name}"));
-            self.patch_config(&d.ns(), &format!("Add {name} to auto-fix"), r::autofix_updates(None, Some(&next)), None, cx);
-        } else {
-            self.open_link(ns, name, cx);
-        }
-    }
-
-    fn open_link(&mut self, ns: &str, name: &str, cx: &mut Context<Self>) {
-        let st = &self.tabs;
-        let (u, b, p) = (st.link_url.clone(), st.link_branch.clone(), st.link_path.clone());
-        set_text(&u, "", cx);
-        set_text(&b, "main", cx);
-        set_text(&p, "", cx);
-        self.tabs.link = Some((ns.into(), name.into()));
-        self.tabs.link_error = None;
-        self.menu = None;
-        cx.notify();
-    }
-
-    pub fn link_dialog(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        let Some((lns, dep)) = self.tabs.link.clone() else { return div().into_any_element() };
+    pub fn link_dialog(&mut self, _: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
+        let Some(app) = self.tabs.link.clone() else { return div().into_any_element() };
         let close = close_x("as-link-x").on_click(cx.listener(|this, _, _, cx| {
             this.close_tab_dialogs();
             cx.notify();
         }));
-        let title = dialog_title("git-branch", "Link to repo".into(), Some(format!("{dep} · creates a GitOps source")), close);
-        let field = |label: &'static str, e: &gpui::Entity<crate::input::TextInput>| div().flex().flex_col().flex_1().gap(px(8.)).child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(label)).child(div().flex().child(input_box(e, true, cx)));
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .pt(px(10.))
-            .child(sans(12.).line_height(px(18.)).text_color(t::fg2()).child("Point Rigel at this project's GitHub repo. It creates a GitOps source (the repo mapping) and stamps the deployment so it can open fix PRs. It won't deploy from the repo unless you set that up separately."))
-            .child(field("Repository URL", &self.tabs.link_url))
-            .child(div().flex().gap(px(12.)).child(field("Branch", &self.tabs.link_branch)).child(field("Manifest path (optional)", &self.tabs.link_path)))
-            .child(div().flex().items_center().gap(px(8.)).px(px(12.)).py(px(10.)).rounded(px(8.4)).bg(t::accent_dim()).child(icon("info", 14., t::accent())).child(sans(11.).text_color(t::fg2()).child("Writes a rigel-git-sources entry and annotates the live deployment. No redeploy.")));
+        let title = dialog_title("git-branch", format!("Link {}", r::split_project(&app).1), Some("The GitHub repository its source is in".into()), close);
+        let mut body = div().flex().flex_col().gap(px(10.)).pt(px(10.)).child(div().flex().child(input_box(&self.tabs.link_url, true, cx)));
         if let Some(e) = &self.tabs.link_error {
-            body = body.child(mono(11.).text_color(t::bad()).child(e.clone()));
+            body = body.child(sans(12.).text_color(t::bad()).child(e.clone()));
         }
         let can = !read(&self.tabs.link_url, cx).trim().is_empty();
-        let ns = d.ns();
         let footer = div()
             .child(ui::button("as-link-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
                 this.close_tab_dialogs();
                 cx.notify();
             })))
-            .child(primary_button("as-link-go", "Create source & link", can).on_click(cx.listener(move |this, _, _, cx| {
-                if can {
-                    this.submit_link(&ns, &lns, &dep, cx);
-                }
+            .child(primary_button("as-link-go", "Link", can).on_click(cx.listener(move |this, _, _, cx| {
+                let url = read(&this.tabs.link_url, cx);
+                let Some(repo) = repo_suggest::normalize(&url) else {
+                    this.tabs.link_error = Some("That isn't a GitHub repository address, such as https://github.com/owner/repo.".into());
+                    cx.notify();
+                    return;
+                };
+                let app = app.clone();
+                this.close_tab_dialogs();
+                this.patch_autofix(&format!("Link {} for auto-fix", r::split_project(&app).1), |a| drop(a.repos.insert(app, repo)), cx);
             })));
-        self.modal("as-link-dialog", 540., title, body, footer, cx)
-    }
-
-    /// `linkRepo` + `onLinked`: save the source, stamp the Deployment, opt it in.
-    fn submit_link(&mut self, agent_ns: &str, ns: &str, dep: &str, cx: &mut Context<Self>) {
-        let Some(d) = self.cache.as_ref().map(|(_, _, d)| d.clone()) else { return };
-        let sources = d.tabs.git_sources.clone().unwrap_or_default();
-        let st = &self.tabs;
-        let (url, branch, path) = (read(&st.link_url, cx), read(&st.link_branch, cx), read(&st.link_path, cx));
-        let plan = match crate::gitops::plan_repo_link(&sources, ns, dep, &url, &branch, &path) {
-            Ok(p) => p,
-            Err(e) => {
-                self.tabs.link_error = Some(e);
-                cx.notify();
-                return;
-            }
-        };
-        let mut projects = r::parse_autofix(&d.config).projects;
-        projects.push(format!("{ns}/{dep}"));
-        let mut opt_in = command(crate::assistant_model::config_patch_args(agent_ns, &r::autofix_updates(None, Some(&projects))));
-        opt_in.label = Some(format!("Add {dep} to auto-fix"));
-        let mut stamp = crate::gitops::link_action(ns, dep, &plan.dep);
-        stamp.then = Some(Box::new(opt_in));
-        let mut save = crate::gitops::save_action(format!("Link {dep} to {}", plan.repo), &plan.sources);
-        save.notice = Some(format!(
-            "Step 1 of 3: saves the {} source in the rigel-git-sources ConfigMap. Next: annotate the live deployment (no redeploy), then add it to auto-fix.",
-            plan.repo
-        ));
-        save.then = Some(Box::new(stamp));
-        self.close_tab_dialogs();
-        self.emit_confirm(save, cx);
+        self.modal("as-link-dialog", 460., title, body, footer, cx)
     }
 }

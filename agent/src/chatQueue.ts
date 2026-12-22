@@ -20,11 +20,12 @@ function invocations(action: SuggestedAction): string[][] | null {
 }
 
 /** Do two actions do the same thing? Kubectl actions match on the exact
- *  command(s) they run; fix PRs match on their GitOps source and file.
+ *  command(s) they run; fix PRs match on their title, or on
+ *  the file they write for ones queued by an older version.
  *  Unrenderable actions never match. Used to link an emitted action to a queued item. */
 export function sameAction(a: SuggestedAction, b: SuggestedAction): boolean {
   if (isRepoFixAction(a.kind) || isRepoFixAction(b.kind)) {
-    return a.kind === b.kind && !!a.filePath && a.filePath === b.filePath && a.source === b.source;
+    return a.kind === b.kind && a.filePath === b.filePath && a.source === b.source && (a.filePath ? true : !!a.title && a.title === b.title);
   }
   const ia = invocations(a);
   const ib = invocations(b);

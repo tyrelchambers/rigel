@@ -4,7 +4,7 @@ import {
   appendAudit,
   autoSilence,
   capBackups,
-  hasRecentFixPr,
+  recentFix,
   dispositionFromAudit,
   emptyState,
   readState,
@@ -139,26 +139,28 @@ describe("recordPullRequest", () => {
   });
 });
 
-describe("hasRecentFixPr", () => {
+describe("recentFix", () => {
   const NOW = Date.parse("2026-06-30T12:00:00Z");
   const DAY = 24 * 3_600_000;
+  const FP = "loggedError|default|memos-abc-1|panic";
   const pr = (over: Partial<PullRequestRecord> = {}): PullRequestRecord => ({
-    at: new Date(NOW - 1000).toISOString(), fingerprint: "fp", filePath: "a.yaml", incident: "i",
-    app: "memos", repo: "https://github.com/me/infra", title: "t", summary: "", status: "open", kind: "config", ...over,
+    at: new Date(NOW - 1000).toISOString(), fingerprint: FP, filePath: "", incident: "i",
+    app: "default/memos", repo: "https://github.com/me/infra", title: "t", summary: "", status: "open", kind: "code", ...over,
   });
-  const has = (p: PullRequestRecord[] | undefined) => hasRecentFixPr(p, "fp", "a.yaml", NOW);
+  const find = (p: PullRequestRecord[] | undefined) => recentFix(p, "default/memos", FP, NOW);
 
-  test("matches an open PR for the same incident and file within a day", () => {
-    expect(has([pr()])).toBe(true);
-    expect(has([pr({ at: new Date(NOW - DAY).toISOString() })])).toBe(true);
+  test("finds an attempt at the same problem within a day, whatever pod or outcome it had", () => {
+    expect(find([pr({ fingerprint: "loggedError|default|memos-def-2|panic" })])).toBeDefined();
+    expect(find([pr({ status: "failed" })])).toBeDefined();
+    expect(find([pr({ at: new Date(NOW - DAY).toISOString() })])).toBeDefined();
   });
 
-  test("ignores other incidents and files, failed or old PRs, and bad dates", () => {
-    expect(has([
-      pr({ fingerprint: "other" }), pr({ filePath: "b.yaml" }), pr({ status: "failed" }),
+  test("ignores other apps and problems, old attempts, and bad dates", () => {
+    expect(find([
+      pr({ fingerprint: "loggedError|default|memos-abc-1|oom" }), pr({ app: "default/other" }),
       pr({ at: new Date(NOW - DAY - 1).toISOString() }), pr({ at: "not-a-date" }),
-    ])).toBe(false);
-    expect(has(undefined)).toBe(false);
+    ])).toBeUndefined();
+    expect(find(undefined)).toBeUndefined();
   });
 });
 

@@ -135,7 +135,7 @@ impl Derived {
     /// What waits for approval without an open case to show it on.
     pub fn loose_queue(&self) -> Vec<m::Queued> {
         let open = |id: &str| self.state.as_ref().is_some_and(|s| s.cases.iter().any(|c| c.id == id && c.status != "resolved"));
-        self.queue().iter().filter(|q| !q.case_id.as_deref().is_some_and(open)).cloned().collect()
+        self.queue().iter().filter(|q| !q.pending && !q.case_id.as_deref().is_some_and(open)).cloned().collect()
     }
     /// The status card's counts: what waits on the operator, what is being
     /// worked on, and what was resolved in the last day.
@@ -814,9 +814,7 @@ impl AssistantPage {
                 div().flex().items_center().gap(px(10.)).child(sans(13.).flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).child(q.suggestion.clone())).child(talk),
             );
             c = c.child(mono(11.).text_color(t::fg3()).child(q.incident.clone())).child(sans(12.).text_color(t::fg2()).child(q.reason.clone()));
-            if q.pending {
-                c = c.child(sans(12.).text_color(t::fg3()).child("Opening the pull request…"));
-            } else if let Some(raw) = q.action.clone() {
+            if let Some(raw) = q.action.clone() {
                 let label = raw["label"].as_str().unwrap_or("Run").to_string();
                 let ns = ns.clone();
                 c = c.child(div().flex().child(primary_button(eid(format!("as-q-{i}")), &label, true).on_click(cx.listener(move |this, _, _, cx| {

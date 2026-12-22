@@ -13,7 +13,7 @@ function rc(over: Partial<RuntimeConfig> = {}): RuntimeConfig {
     signalRecipients: [], matrix: { allowedSenders: [] },
     alertRules: [], model: { provider: "claude", model: "m" },
     legacyModel: { provider: "claude", model: "m" },
-    autofix: { enabled: false, scope: { projects: [] } },
+    autofix: { enabled: false, repos: {}, off: [] },
     digests: [], notifyAllowlist: null,
     ...over,
   } as RuntimeConfig;

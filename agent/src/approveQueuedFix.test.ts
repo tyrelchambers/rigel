@@ -3,10 +3,10 @@ import { approveQueuedFix, consumeFixApprovals, type ApproveFixContext, type App
 import { CircuitBreaker } from "./guardrails.js";
 import { emptyState, type AssistantState, type QueuedSuggestion } from "./state.js";
 import type { KubectlResult } from "./kubectl.js";
-import type { ResolvedRepo } from "./repoResolve.js";
+import type { ResolvedRepo } from "./autofixScope.js";
 
 const FP = "unhealthyPod|default|memos-abc|CrashLoopBackOff";
-const REPO: ResolvedRepo = { source: "memos", repoURL: "https://github.com/me/infra", branch: "main", path: "apps/memos" };
+const REPO: ResolvedRepo = { app: "default/memos", repoURL: "https://github.com/me/infra", branch: "main", path: "apps/memos" };
 const ACTION = {
   label: "Open fix PR", kind: "openFixPR", source: "memos", filePath: "apps/memos/deployment.yaml",
   content: "kind: Deployment\n...", title: "Bump memos image to a healthy tag", body: "The tag CrashLoops.",
@@ -15,40 +15,42 @@ const ITEM = {
   at: "2026-10-11T00:00:00.000Z", fingerprint: FP, incident: "default/memos-abc: CrashLoopBackOff",
   suggestion: ACTION.label, reason: "fix PR, set to Ask me in Action levels", action: ACTION,
 } satisfies QueuedSuggestion;
+const MODEL = { provider: "claude", model: "claude-opus-5-6" } as ApproveFixContext["model"];
 const ok: KubectlResult = { stdout: "", stderr: "", code: 0 };
 
 function deps(over: Partial<ApproveFixDeps> & { jobExists?: boolean } = {}) {
   const apply = vi.fn(async () => ok);
-  const eligibility = vi.fn(async () => ({ inScope: true, repo: REPO }));
+  const repoFor = vi.fn(async (): Promise<ResolvedRepo | null> => REPO);
   const d: ApproveFixDeps = {
-    repoFix: { jobExists: async () => over.jobExists ?? false, apply },
-    eligibility,
+    repoFix: { jobExists: async () => over.jobExists ?? false, apply, tokenSecret: async () => "rigel-github" },
+    repoFor,
     ...over,
   };
-  return { d, apply, eligibility };
+  return { d, apply, repoFor };
 }
 
 const cb = () => new CircuitBreaker({ maxPerResourcePerHour: 3, maxPerNight: 20, maxAttemptsPerIncident: 3, windowMs: 86_400_000 });
 const ctx: ApproveFixContext = {
   at: "2026-10-11T01:00:00.000Z", nowMs: Date.parse("2026-10-11T01:00:00.000Z"), actor: "chat", tier: "ask",
   auditMaxEntries: 200, namespace: "rigel", image: "ghcr.io/me/rigel-assistant:abc",
+  model: MODEL, legacyModel: MODEL, modelEnv: [],
 };
 const seeded = (): AssistantState => ({ ...emptyState(), queue: [ITEM] });
 
 describe("approveQueuedFix", () => {
   test("dispatches the fix PR, swaps the approved item for the pending one, and audits the approval", async () => {
-    const { d, apply, eligibility } = deps();
+    const { d, apply, repoFor } = deps();
     const breaker = cb();
     const record = vi.spyOn(breaker, "record");
     const out = await approveQueuedFix(d, breaker, seeded(), ITEM, ctx);
     expect(apply).toHaveBeenCalledTimes(2);
-    expect(eligibility).toHaveBeenCalledWith(expect.objectContaining({ incidentKind: "unhealthyPod", namespace: "default", name: "memos-abc" }));
+    expect(repoFor).toHaveBeenCalledWith(expect.objectContaining({ incidentKind: "unhealthyPod", namespace: "default", name: "memos-abc" }));
     expect(out.state.queue).toHaveLength(1);
-    expect(out.state.queue[0]).toMatchObject({ reason: "fix PR pending the fix-runner", pending: true });
+    expect(out.state.queue[0]).toMatchObject({ reason: "Working on a fix in the source code", pending: true });
     expect(out.state.audit[0]).toMatchObject({ outcome: "queued", verdict: "approved", actor: "chat", tier: "ask" });
     expect(record).toHaveBeenCalledWith(FP, "default/memos", ctx.nowMs);
-    expect(out.notification).toBe("▸ Fix PR pending: Bump memos image to a healthy tag (default/memos-abc: CrashLoopBackOff)");
-    expect(out.reply).toBe("✓ Fix PR pending: Bump memos image to a healthy tag (default/memos-abc: CrashLoopBackOff)");
+    expect(out.notification).toBe("▸ Working on a fix in default/memos's source: Bump memos image to a healthy tag");
+    expect(out.reply).toBe("✓ Working on a fix in default/memos's source: Bump memos image to a healthy tag");
   });
 
   test("dispatches even when the breaker would veto an unattended fix", async () => {
@@ -65,16 +67,16 @@ describe("approveQueuedFix", () => {
     const out = await approveQueuedFix(d, cb(), state, ITEM, ctx);
     expect(apply).not.toHaveBeenCalled();
     expect(out.state).toBe(state);
-    expect(out.reply).toBe('"Open fix PR" is already being opened.');
+    expect(out.reply).toBe('"Open fix PR" is already being worked on.');
   });
 
   test("a workload no longer eligible is recorded and the item is dropped", async () => {
-    const { d, apply } = deps({ eligibility: async () => ({ inScope: false, repo: null }) });
+    const { d, apply } = deps({ repoFor: async () => null });
     const out = await approveQueuedFix(d, cb(), seeded(), ITEM, ctx);
     expect(apply).not.toHaveBeenCalled();
     expect(out.state.queue).toHaveLength(0);
     expect(out.state.audit[0]).toMatchObject({ outcome: "skipped", verdict: "approved" });
-    expect(out.reply).toMatch(/^✗ Couldn't open the fix PR: openFixPR proposed, but autofix is disabled/);
+    expect(out.reply).toMatch(/^✗ Couldn't start the fix: auto-fix is off for this app/);
   });
 });
 

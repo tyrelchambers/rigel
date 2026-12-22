@@ -62,6 +62,9 @@ export interface RunModelInput {
   onInterimText?: (text: string) => void;
   /** Working directory for the turn (Claude only). */
   cwd?: string;
+  /** A checkout to edit, in a pod with no cluster access: every provider works in
+   *  it, without its own sandbox. */
+  projectDir?: string;
   /** Extra environment for this one turn (Claude only). */
   env?: Record<string, string>;
 }

@@ -69,7 +69,7 @@ export const geminiBridge: ProviderBridge = {
       const run = await collectJsonlRun({
         argv: buildGeminiArgs(fullPrompt, input),
         env,
-        cwd: workspaceDir,
+        cwd: input.projectDir ?? workspaceDir,
         signal: input.signal,
         timeoutMs: input.timeoutMs,
         mapEvent: mapGeminiEvent,

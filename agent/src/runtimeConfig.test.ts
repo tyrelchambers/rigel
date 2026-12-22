@@ -1,5 +1,5 @@
 import { describe, expect, it, test, vi } from "vitest";
-import { readRuntimeConfig, parseAlertRulesFromConfig, parseMatrixConfig, parseAutofixConfig, parseAutofixScope, parseHHMM, parseDigestsFromConfig, parseDigestRunNow } from "./runtimeConfig.js";
+import { readRuntimeConfig, parseAlertRulesFromConfig, parseMatrixConfig, parseAutofixConfig, parseHHMM, parseDigestsFromConfig, parseDigestRunNow } from "./runtimeConfig.js";
 import { kubectl } from "./kubectl.js";
 import type { Config } from "./config.js";
 
@@ -134,43 +134,21 @@ describe("readRuntimeConfig — the model", () => {
   });
 });
 
-describe("parseAutofixScope", () => {
-  test("empty / absent / malformed → empty scope", () => {
-    expect(parseAutofixScope(undefined)).toEqual({ projects: [] });
-    expect(parseAutofixScope("")).toEqual({ projects: [] });
-    expect(parseAutofixScope("not json")).toEqual({ projects: [] });
-  });
-  test("parses projects, trimming and dropping non-strings", () => {
-    const raw = JSON.stringify({ projects: [" prod/api ", "staging/web", 7, ""] });
-    expect(parseAutofixScope(raw)).toEqual({ projects: ["prod/api", "staging/web"] });
-  });
-  test("missing projects key defaults to an empty array", () => {
-    expect(parseAutofixScope(JSON.stringify({}))).toEqual({ projects: [] });
-  });
-  test("tolerates a legacy stored `namespaces` key WITHOUT using it", () => {
-    // Pre-per-project installs may still have a namespaces key persisted; it must
-    // never crash and never widen the scope — only `projects` is honored.
-    const raw = JSON.stringify({ namespaces: ["prod", "staging"], projects: ["prod/api"] });
-    expect(parseAutofixScope(raw)).toEqual({ projects: ["prod/api"] });
-    expect(parseAutofixScope(JSON.stringify({ namespaces: ["prod"] }))).toEqual({ projects: [] });
-  });
-});
-
 describe("parseAutofixConfig", () => {
-  test("defaults disabled + empty scope when keys absent", () => {
-    expect(parseAutofixConfig({})).toEqual({ enabled: false, scope: { projects: [] } });
-  });
-  test("only the literal \"true\" enables autofix", () => {
+  test("off with nothing set, and only the literal \"true\" turns it on", () => {
+    expect(parseAutofixConfig({})).toEqual({ enabled: false, repos: {}, off: [] });
     expect(parseAutofixConfig({ autofixEnabled: "true" }).enabled).toBe(true);
     expect(parseAutofixConfig({ autofixEnabled: "yes" }).enabled).toBe(false);
-    expect(parseAutofixConfig({ autofixEnabled: "1" }).enabled).toBe(false);
   });
-  test("parses the scope alongside the enable flag", () => {
+
+  test("reads the confirmed repositories and the apps switched off, dropping junk", () => {
     const cfg = parseAutofixConfig({
-      autofixEnabled: "true",
-      autofixScope: JSON.stringify({ projects: ["prod/api"] }),
+      autofixRepos: JSON.stringify({ "prod/api": "https://github.com/me/api", "prod/web": 5 }),
+      autofixOff: JSON.stringify(["prod/web", 3]),
     });
-    expect(cfg).toEqual({ enabled: true, scope: { projects: ["prod/api"] } });
+    expect(cfg.repos).toEqual({ "prod/api": "https://github.com/me/api" });
+    expect(cfg.off).toEqual(["prod/web"]);
+    expect(parseAutofixConfig({ autofixRepos: "nope", autofixOff: "{}" })).toMatchObject({ repos: {}, off: [] });
   });
 });
 
@@ -178,16 +156,16 @@ describe("readRuntimeConfig — autofix", () => {
   test("defaults off + empty scope when keys are absent", async () => {
     mockConfigMap({ enabled: "true" });
     const rc = await readRuntimeConfig(CFG);
-    expect(rc.autofix).toEqual({ enabled: false, scope: { projects: [] } });
+    expect(rc.autofix).toEqual({ enabled: false, repos: {}, off: [] });
   });
   test("reads the enable flag + scope from the config map", async () => {
     mockConfigMap({
       enabled: "true",
       autofixEnabled: "true",
-      autofixScope: JSON.stringify({ projects: ["default/memos"] }),
+      autofixOff: JSON.stringify(["default/memos"]),
     });
     const rc = await readRuntimeConfig(CFG);
-    expect(rc.autofix).toEqual({ enabled: true, scope: { projects: ["default/memos"] } });
+    expect(rc.autofix).toEqual({ enabled: true, repos: {}, off: ["default/memos"] });
   });
   test("fail-closed (autofix off) on an unreadable config map", async () => {
     vi.mocked(kubectl).mockResolvedValueOnce({ stdout: "", stderr: "nf", code: 1 });

@@ -1,14 +1,16 @@
-import { describe, expect, test, vi } from "vitest";
-import { parseFixSpec, serializeResult, runFix, type FixRunnerDeps } from "./fixRunner.js";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cloneStage, fixStage, parseFixSpec, parseOutcome, publishStage, serializeResult } from "./fixRunner.js";
 import type { FixSpec } from "./fixJob.js";
-import type { RepoFixInput, RepoFixResult } from "@rigel/k8s/src/repoFix.js";
+import type { ProviderResult } from "./providers/types.js";
 
+const MODEL = { provider: "claude", model: "claude-opus-5-6" } as FixSpec["model"];
 const SPEC: FixSpec = {
-  source: { name: "memos", repoURL: "https://github.com/me/infra", branch: "main", path: "apps/memos" },
-  filePath: "apps/memos/deployment.yaml",
-  content: "kind: Deployment\n...",
-  title: "Bump memos image to a healthy tag",
-  body: "The pinned tag CrashLoops.",
+  app: "default/memos", repoURL: "https://github.com/me/memos", branch: "", path: ".",
+  title: "Null user crashes the feed", brief: "TypeError at feed.js:1", model: MODEL, legacyModel: MODEL,
 };
 
 describe("parseFixSpec", () => {
@@ -16,26 +18,16 @@ describe("parseFixSpec", () => {
     expect(parseFixSpec(JSON.stringify(SPEC))).toEqual(SPEC);
   });
 
-  test("defaults source.path to '.' and tolerates a missing body", () => {
-    const { body, ...noBody } = SPEC;
-    const spec = parseFixSpec(JSON.stringify({ ...noBody, source: { ...noBody.source, path: undefined } }));
-    expect(spec.source.path).toBe(".");
-    expect(spec.body).toBeUndefined();
+  test("no branch or path means the defaults", () => {
+    expect(parseFixSpec(JSON.stringify({ ...SPEC, branch: undefined, path: undefined }))).toEqual(SPEC);
   });
 
   test("throws on invalid JSON", () => {
     expect(() => parseFixSpec("{not json")).toThrow(/not valid JSON/);
   });
 
-  test.each(["source", "filePath", "title"])("throws when %s is missing", (field) => {
-    const obj = JSON.parse(JSON.stringify(SPEC)) as Record<string, unknown>;
-    delete obj[field];
-    expect(() => parseFixSpec(JSON.stringify(obj))).toThrow(new RegExp(field));
-  });
-
-  test("throws when content is not a string (empty content is allowed)", () => {
-    expect(() => parseFixSpec(JSON.stringify({ ...SPEC, content: 5 }))).toThrow(/content/);
-    expect(parseFixSpec(JSON.stringify({ ...SPEC, content: "" })).content).toBe("");
+  test.each(["app", "repoURL", "title", "brief", "model"])("throws when %s is missing", (field) => {
+    expect(() => parseFixSpec(JSON.stringify({ ...SPEC, [field]: undefined }))).toThrow(new RegExp(field));
   });
 });
 
@@ -66,48 +58,117 @@ describe("serializeResult", () => {
   });
 });
 
-describe("runFix", () => {
-  function deps(over: Partial<FixRunnerDeps> = {}): { d: FixRunnerDeps; written: () => string | undefined; propose: ReturnType<typeof vi.fn> } {
-    let written: string | undefined;
-    const propose = vi.fn<(i: RepoFixInput) => Promise<RepoFixResult>>(async () => ({ ok: true, prUrl: "https://x/pull/1", branch: "rigel/fix-x", message: "ok" }));
-    const d: FixRunnerDeps = {
-      readSpec: async () => JSON.stringify(SPEC),
-      getToken: () => "ghp_token",
-      propose,
-      writeResult: async (json) => { written = json; },
-      ...over,
-    };
-    return { d, written: () => written, propose };
-  }
+describe("parseOutcome", () => {
+  test("takes the last result block and rejects anything else", () => {
+    const block = (o: unknown) => "```result\n" + JSON.stringify(o) + "\n```";
+    expect(parseOutcome(`${block({ outcome: "fixed", summary: "a" })}\n${block({ outcome: "declined", summary: "b" })}`))
+      .toEqual({ outcome: "declined", title: "", summary: "b", tests: "" });
+    expect(parseOutcome(block({ outcome: "maybe", summary: "a" }))).toBeNull();
+    expect(parseOutcome(block({ outcome: "fixed" }))).toBeNull();
+    expect(parseOutcome("I fixed it.")).toBeNull();
+  });
+});
 
-  test("opens the PR with the spec + mounted token and writes a success result (exit 0)", async () => {
-    const { d, written, propose } = deps();
-    const code = await runFix(d);
-    expect(code).toBe(0);
-    expect(propose).toHaveBeenCalledWith(expect.objectContaining({
-      source: SPEC.source, token: "ghp_token", filePath: SPEC.filePath, content: SPEC.content, title: SPEC.title,
+describe("the stages, against a real repository", () => {
+  let root: string, work: string, bare: string;
+  const git = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+  const says = (o: unknown): ProviderResult => ({ isError: false, text: "Done.\n```result\n" + JSON.stringify(o) + "\n```" }) as ProviderResult;
+  const FIXED = { outcome: "fixed", title: "Handle a missing user", summary: "The feed read a null user.", tests: "npm test passed" };
+  /** A model that edits the checkout, then answers. */
+  const model = (edit: (dir: string) => void, answer: unknown = FIXED) => vi.fn(async (o: { projectDir?: string }) => { edit(o.projectDir!); return says(answer); }) as never;
+  const edit = (dir: string) => writeFileSync(join(dir, "feed.js"), "module.exports = (u) => u?.name;\n");
+  const pulls = vi.fn();
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "fix-"));
+    work = join(root, "work");
+    mkdirSync(work);
+    bare = join(root, "memos.git");
+    const seed = join(root, "seed");
+    execFileSync("git", ["init", "-q", "-b", "trunk", seed]);
+    writeFileSync(join(seed, "feed.js"), "module.exports = (u) => u.name;\n");
+    git(seed, "add", ".");
+    git(seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init");
+    execFileSync("git", ["clone", "-q", "--bare", seed, bare]);
+    // GitHub, with and without a token in the URL, is the bare repository above.
+    vi.stubEnv("GIT_CONFIG_COUNT", "2");
+    ["https://github.com/me/memos.git", "https://x-access-token:ghp_token@github.com/me/memos.git"].forEach((url, i) => {
+      vi.stubEnv(`GIT_CONFIG_KEY_${i}`, `url.file://${bare}.insteadOf`);
+      vi.stubEnv(`GIT_CONFIG_VALUE_${i}`, url);
+    });
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-secret-value");
+    pulls.mockReset();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
+      if (String(url).endsWith("/pulls")) pulls(JSON.parse(init!.body!));
+      return new Response(JSON.stringify({ number: 7, html_url: "https://github.com/me/memos/pull/7" }), { status: 201 });
     }));
-    expect(JSON.parse(written()!)).toMatchObject({ ok: true, prUrl: "https://x/pull/1" });
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    rmSync(root, { recursive: true, force: true });
   });
 
-  test("a failed PR (ok:false) writes the result and exits non-zero", async () => {
-    const propose = vi.fn(async () => ({ ok: false, message: "GitHub PR creation failed" }) as RepoFixResult);
-    const { d, written } = deps({ propose });
-    expect(await runFix(d)).toBe(1);
-    expect(JSON.parse(written()!)).toMatchObject({ ok: false, message: "GitHub PR creation failed" });
+  test("clones, lets the model edit, and opens the pull request against the default branch", async () => {
+    await cloneStage(SPEC, work, "ghp_token");
+    expect(existsSync(join(work, "failure.txt")) && readFileSync(join(work, "failure.txt"), "utf8")).toBe(false);
+    expect(readFileSync(join(work, "repo/.git/config"), "utf8")).not.toContain("ghp_token");
+    const run = model((dir) => { edit(dir); writeFileSync(join(dir, "feed.test.js"), "// new\n"); });
+    await fixStage(SPEC, work, run);
+    const r = await publishStage(SPEC, work, "ghp_token");
+    expect(r).toMatchObject({ ok: true, prUrl: "https://github.com/me/memos/pull/7", message: FIXED.summary });
+    expect(pulls.mock.calls[0]![0]).toMatchObject({ base: "trunk", title: FIXED.title, head: r.branch, body: expect.stringContaining("npm test passed") });
+    expect(git(bare, "show", `${r.branch}:feed.js`)).toContain("u?.name");
+    expect(git(bare, "show", "--name-only", "--format=", r.branch!).trim().split("\n")).toEqual(["feed.js", "feed.test.js"]);
+    expect(git(bare, "show", "trunk:feed.js")).toContain("u.name");
   });
 
-  test("a malformed spec is reported (never reaches propose) and exits non-zero", async () => {
-    const { d, written, propose } = deps({ readSpec: async () => "{bad" });
-    expect(await runFix(d)).toBe(1);
-    expect(propose).not.toHaveBeenCalled();
-    expect(JSON.parse(written()!)).toMatchObject({ ok: false });
+  test("a fix committed by the model is still picked up", async () => {
+    await cloneStage(SPEC, work, "ghp_token");
+    await fixStage(SPEC, work, model((dir) => { edit(dir); git(dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "x"); }));
+    expect((await publishStage(SPEC, work, "ghp_token")).ok).toBe(true);
   });
 
-  test("a thrown propose is captured into the result (never escapes)", async () => {
-    const propose = vi.fn(async () => { throw new Error("git exploded"); });
-    const { d, written } = deps({ propose: propose as never });
-    expect(await runFix(d)).toBe(1);
-    expect(JSON.parse(written()!)).toMatchObject({ ok: false, message: expect.stringContaining("git exploded") });
+  test("a model that isn't confident opens nothing and says why", async () => {
+    await cloneStage(SPEC, work, "ghp_token");
+    await fixStage(SPEC, work, model(edit, { outcome: "declined", summary: "The bad data comes from another service." }));
+    expect(await publishStage(SPEC, work, "ghp_token")).toEqual({ ok: false, declined: true, message: "The bad data comes from another service." });
+    expect(pulls).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["claiming a fix without a change", () => {}, FIXED, /changed nothing/],
+    ["writing the model credential into the code", (d: string) => writeFileSync(join(d, "x"), "sk-ant-secret-value"), FIXED, /credential/],
+    ["writing the model credential into the text", edit, { ...FIXED, summary: "key sk-ant-secret-value" }, /credential/],
+    ["changing CI", (d: string) => { mkdirSync(join(d, ".github/workflows"), { recursive: true }); writeFileSync(join(d, ".github/workflows/ci.yml"), "on: push\n"); }, FIXED, /CI setup/],
+  ])("%s opens nothing", async (_name, change, answer, why) => {
+    await cloneStage(SPEC, work, "ghp_token");
+    await fixStage(SPEC, work, model(change, answer));
+    const r = await publishStage(SPEC, work, "ghp_token");
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(why);
+    expect(r.message).not.toContain("sk-ant-secret-value");
+    expect(pulls).not.toHaveBeenCalled();
+    expect(git(bare, "branch", "--list").trim()).toBe("* trunk");
+  });
+
+  test("a repository that can't be downloaded is reported and the model never runs", async () => {
+    rmSync(bare, { recursive: true });
+    await cloneStage(SPEC, work, "ghp_token");
+    const run = vi.fn();
+    await fixStage(SPEC, work, run as never);
+    expect(run).not.toHaveBeenCalled();
+    const r = await publishStage(SPEC, work, "ghp_token");
+    expect(r.message).toMatch(/couldn't be downloaded/);
+    expect(JSON.stringify(r)).not.toContain("ghp_token");
+  });
+
+  test("a link left where the result should be is not followed", async () => {
+    symlinkSync("/etc/hostname", join(work, "outcome.json"));
+    await expect(publishStage(SPEC, work, "ghp_token")).rejects.toThrow(/unexpected/);
+  });
+
+  test("a stage that was killed is reported", async () => {
+    expect((await publishStage(SPEC, work, "ghp_token")).message).toMatch(/cut short/);
   });
 });

@@ -1,4 +1,5 @@
 import { readFixMeta } from "./fixJob.js";
+import type { CaseRecord } from "./cases.js";
 import {
   recordPullRequest,
   resolveFixAudit,
@@ -59,6 +60,8 @@ interface RunResult {
   prUrl?: string;
   branch?: string;
   message?: string;
+  /** It read the code and chose not to change anything; `message` says why. */
+  declined?: boolean;
 }
 
 /** Parse the termination message, guarding malformed/empty input as a failure. */
@@ -77,6 +80,7 @@ function parseResult(raw: string | null): RunResult {
     prUrl: typeof o.prUrl === "string" ? o.prUrl : undefined,
     branch: typeof o.branch === "string" ? o.branch : undefined,
     message: typeof o.message === "string" ? o.message : undefined,
+    declined: o.declined === true,
   };
 }
 
@@ -100,6 +104,17 @@ function isComplete(job: Record<string, unknown>): boolean {
   return (status.conditions ?? []).some(
     (c) => (c.type === "Complete" || c.type === "Failed") && c.status === "True",
   );
+}
+
+/** What a finished fix means for the case that asked for it: a PR waits on the
+ *  operator's review, anything else needs them. A case already closed or parked
+ *  keeps its state. */
+function settleCase(c: CaseRecord, prUrl: string | null, message: string, at: string): CaseRecord {
+  if (c.status !== "watching" && c.status !== "working") return c;
+  const base = { ...c, updatedAt: at, nextCheckAt: undefined, checkNote: undefined, fixUntil: undefined };
+  return prUrl
+    ? { ...base, status: "waiting", prUrl, ask: "Review the pull request and merge it if it looks right." }
+    : { ...base, status: "stuck", report: message.slice(0, 1500) || c.report };
 }
 
 export async function reconcileFixJobs(
@@ -141,7 +156,7 @@ export async function reconcileFixJobs(
       const record: PullRequestRecord = {
         at: ctx.at,
         fingerprint: meta.fingerprint,
-        filePath: meta.filePath,
+        filePath: "",
         incident: meta.incident,
         app: meta.source,
         repo: meta.repoURL,
@@ -150,7 +165,8 @@ export async function reconcileFixJobs(
         title,
         summary: result.message ?? "",
         status: opened ? "open" : "failed",
-        kind: "config",
+        kind: "code",
+        job: (job.metadata as { uid?: string }).uid,
       };
 
       const rec = recordPullRequest(state, record, ctx.pullRequestsMax);
@@ -169,7 +185,7 @@ export async function reconcileFixJobs(
         : {
             at: ctx.at, fingerprint: meta.fingerprint, incident: meta.incident, proposal: title,
             tier: ctx.tier, outcome: "failure",
-            detail: `fix PR could not be opened: ${result.message ?? "(no detail reported)"}`,
+            detail: `${result.declined ? "read the code, no fix proposed" : "the fix could not be finished"}: ${result.message ?? "(no detail reported)"}`,
             actor: "pr",
           };
       state = resolveFixAudit(state, meta.fingerprint, title, terminal, ctx.auditMaxEntries);
@@ -185,7 +201,15 @@ export async function reconcileFixJobs(
 
       if (opened) {
         notifications.push(`Rigel opened a PR for ${meta.source || "a workload"}: ${title} (${result.prUrl})`);
+      } else {
+        const why = result.message ?? "no detail was reported";
+        notifications.push(
+          result.declined
+            ? `▸ I read ${meta.source}'s source for "${title}" and didn't open a pull request. ${why}`
+            : `▸ I couldn't finish the fix for ${meta.source} ("${title}"): ${why}`,
+        );
       }
+      state = { ...state, cases: state.cases?.map((c) => (c.fingerprints.includes(meta.fingerprint) ? settleCase(c, opened ? result.prUrl! : null, result.message ?? "", ctx.at) : c)) };
     } catch {
       // A single bad Job must not abort the rest. Skip it (NO GC) so it is retried
       // next tick rather than deleted unrecorded.
