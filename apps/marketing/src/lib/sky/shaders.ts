@@ -174,3 +174,88 @@ void main(){
 export const LINE_FS = /* glsl */ `#version 300 es
 precision mediump float; uniform float uA; out vec4 o;
 void main(){ o = vec4(vec3(.62,.72,1.) * uA, 0.); }`;
+
+/** The flare that leaves Rigel: a hard point, a telescope's cross, wisps, and a tail. */
+export const FLARE_FS = /* glsl */ `#version 300 es
+precision highp float; precision highp int;
+uniform vec2 uTail[12]; uniform float uT, uPx, uPower; out vec4 o;
+${NOISE}
+void main(){
+  vec2 d = (gl_FragCoord.xy - uTail[0]) / uPx; vec2 ad = abs(d);
+  float x = length(d);
+  vec2 dir = d / max(x, 1e-3);
+  float pt = exp(-x * x / 9.) * 2.2 + 1.5 / (1. + x * x * .07) * smoothstep(110., 8., x);
+  float halo = .20 * exp(-x / 38.);
+  float breathe = .9 + .1 * sin(uT * 2.3);
+  float cross = exp(-ad.y * 1.1) * exp(-ad.x / 74.) + exp(-ad.x * 1.1) * exp(-ad.y / 50.);
+  vec2 g = abs(vec2(d.x + d.y, d.x - d.y)) * .7071;
+  cross += .5 * (exp(-g.y * 1.5) * exp(-g.x / 18.) + exp(-g.x * 1.5) * exp(-g.y / 18.));
+  float wisp = pow(fbm(vec3(dir * 3.4, uT * .22 - x * .012), 4), 2.6) * 3.2 * exp(-x / 26.);
+  float ring = exp(-pow((x - 62.) / 5., 2.)) * .045;
+  vec3 c = vec3(.86,.91,1.) * pt + vec3(.55,.66,1.) * (halo + wisp) + vec3(.70,.79,1.) * cross * breathe + vec3(.5,.55,1.) * ring;
+
+  // The tail, torn up by the same noise as the star's surface.
+  float tail = 0.;
+  for (int i = 0; i < 11; i++) {
+    vec2 a = uTail[i], b = uTail[i + 1], ab = b - a, ap = gl_FragCoord.xy - a;
+    float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-3), 0., 1.);
+    float k = 1. - (float(i) + h) / 11.;
+    float w = (1.5 + 9. * k * (1. - k)) * uPx;
+    tail = max(tail, exp(-length(ap - ab * h) / w) * k * k * step(1., dot(ab, ab)));
+  }
+  if (tail > .004) {
+    float n = fbm(vec3(gl_FragCoord.xy / uPx / 21., uT * .5), 4);
+    c += vec3(.50,.62,1.) * tail * (.25 + 1.9 * smoothstep(.3, .75, n));
+  }
+  o = vec4(c * uPower, 0.);
+}`;
+
+/** A screenshot's border catching fire: the star's limb, wrapped around a rounded box. */
+export const RIM_FS = /* glsl */ `#version 300 es
+precision highp float; precision highp int;
+uniform vec2 uHalf, uMid; // the frame, in device pixels
+uniform float uPx, uT, uIn, uOut, uSpread, uKeep, uGain; out vec4 o;
+${NOISE}
+float around(vec2 q, vec2 b){ // distance along the border, clockwise from top left, 0 to 1
+  vec2 e = b - abs(q); float s;
+  if (e.y < e.x) s = q.y > 0. ? q.x + b.x : 2. * b.x + 2. * b.y + (b.x - q.x);
+  else s = q.x > 0. ? 2. * b.x + (b.y - q.y) : 4. * b.x + 2. * b.y + (q.y + b.y);
+  return s / (4. * (b.x + b.y));
+}
+float apart(float a, float b){ float d = abs(a - b); return 2. * min(d, 1. - d); }
+void main(){
+  o = vec4(0.);
+  vec2 p = (gl_FragCoord.xy - uMid) / uPx, b = uHalf / uPx;
+  float rad = 13.;
+  vec2 k = abs(p) - (b - rad);
+  float sd = length(max(k, 0.)) + min(max(k.x, k.y), 0.) - rad;
+  if (sd < -26. || sd > 92.) return;
+
+  vec2 n = max(k, 0.) + 1e-4; n = (max(k.x, k.y) > 0. ? normalize(n) : (k.x > k.y ? vec2(1., 0.) : vec2(0., 1.))) * sign(p);
+  vec2 q = clamp(p, -b, b);
+  float s = around(q, b), dIn = apart(s, uIn), dOut = apart(s, uOut);
+  float lit = smoothstep(uSpread, uSpread - .10, dIn) * smoothstep(uKeep, uKeep - .16, dOut);
+  float front = exp(-pow((dIn - uSpread + .03) / .028, 2.)) * step(uSpread, 1.05) * smoothstep(0., .05, uSpread);
+  float draw_ = exp(-pow((dOut - uKeep + .05) / .04, 2.)) * step(uKeep, 1.05);
+  float heat = max(lit, max(front, draw_ * .7) * 1.1);
+  if (heat < .003) return;
+
+  // Noise is read from the nearest point on the border, so flames stand up from it.
+  vec2 at = (p - n * sd + n * 26.) / 34.;
+  float h = max(sd, 0.);
+  vec3 c;
+  float reach = 7. + 40. * pow(noise(vec3(at * .55, uT * .12 + 7.)), 2.5) * (1. + front);
+  vec3 pq = vec3(at * 1.15, h / 20. - uT * .55);
+  float arc = 1. - abs(2. * fbm(pq + 1.3 * fbm(pq * .6, 2), 4) - 1.);
+  float prom = pow(arc, 6.) * exp(-h / reach) * 1.5;
+  float st = fbm(vec3(at * .8, uT * .14 + h * .012), 3);
+  float corona = pow(st, 2.) * 1.5 * exp(-h / 21.) + .16 * exp(-h / 9.);
+  float gran = .55 + .9 * fbm(vec3(at * 3.2, uT * .4), 3);
+  float rim = exp(-abs(sd) * .75) * 1.35 * gran + exp(-h / 3.) * .35 * step(0., sd);
+  c = vec3(.42,.52,1.) * corona + vec3(.62,.72,1.) * prom + vec3(.86,.91,1.) * rim;
+  if (sd < 0.) c = vec3(.80,.87,1.) * rim + vec3(.42,.52,1.) * (.10 + .30 * st * st) * exp(sd / 8.);
+  c += vec3(.86,.92,1.) * (front + draw_ * .5) * exp(-abs(sd) / 5.) * 1.2;
+  c *= heat * uGain * smoothstep(92., 55., sd) * smoothstep(-26., -14., sd);
+  float a = clamp(max(c.r, max(c.g, c.b)), 0., 1.);
+  o = vec4(min(c, vec3(1.)), a);
+}`;

@@ -5,6 +5,8 @@
 // way. The stars are real (HYG catalogue, see public/sky/README.md) and sit at
 // their real distances, so they drift past and settle into Orion on arrival.
 
+import { startFlare } from "./flare";
+import { clamp, mix, program, smooth } from "./gl";
 import { BACK_FS, FIELD_FS, FIELD_VS, LINE_FS, LINE_VS, NEBULA_FS, QUAD_VS, STAR_FS } from "./shaders";
 
 /** Parsecs from the Sun to Rigel. */
@@ -26,47 +28,14 @@ const FIGURE: [V3, V3, number][] = [
   [MIN, BEL, 0.4], [TAK, BET, 0.4], [BEL, BET, 0.55], [BEL, MEI, 0.6], [BET, MEI, 0.6],
 ];
 
-const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-const smooth = (a: number, b: number, x: number) => {
-  const t = clamp((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
-};
-
-interface Program {
-  p: WebGLProgram;
-  u: (name: string) => WebGLUniformLocation | null;
-}
-
-function program(gl: WebGL2RenderingContext, vs: string, fs: string): Program {
-  const p = gl.createProgram()!;
-  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    gl.attachShader(p, s);
-  }
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    const logs = gl.getAttachedShaders(p)!.map((s) => gl.getShaderInfoLog(s)).join("\n");
-    throw new Error(`sky shader: ${gl.getProgramInfoLog(p)}\n${logs}`);
-  }
-  const cache = new Map<string, WebGLUniformLocation | null>();
-  return {
-    p,
-    u(name) {
-      if (!cache.has(name)) cache.set(name, gl.getUniformLocation(p, name));
-      return cache.get(name)!;
-    },
-  };
-}
-
 export interface SkyFrame {
   /** Rigel's position in CSS pixels. */
   x: number;
   y: number;
   /** 0 to 1: how much of Orion's figure is drawn. */
   figure: number;
+  /** Where the light on the page comes from: the flare, or Rigel itself. */
+  light: { x: number; y: number };
 }
 
 export interface SkyOptions {
@@ -75,11 +44,13 @@ export interface SkyOptions {
   hero: HTMLElement;
   /** The camera reaches Earth as this comes into view. */
   end: HTMLElement;
+  /** Screenshots the flare visits on its way down, in order. */
+  shots: HTMLElement[];
   onFrame?: (f: SkyFrame) => void;
 }
 
 /** Starts the sky. Throws when WebGL2 isn't available, so callers can fall back. */
-export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
+export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: true, powerPreference: "high-performance" });
   if (!gl) throw new Error("WebGL2 unavailable");
 
@@ -89,6 +60,7 @@ export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
   const field = program(gl, FIELD_VS, FIELD_FS);
   const line = program(gl, LINE_VS, LINE_FS);
   const none = gl.createVertexArray();
+  const flare = startFlare(gl, shots);
 
   // Bake the nebula once; every frame after that is a single texture read.
   const TW = 2560;
@@ -151,6 +123,19 @@ export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
   let endTop = 1;
   let quality = 1;
 
+  // Rigel beside the headline (0), or a point further off (1).
+  function parked(away: number) {
+    const wide = w >= 900;
+    const r0 = wide ? Math.min(h * 0.46, w * 0.3) : Math.min(w * 0.46, h * 0.24);
+    const from = wide ? [w * 0.755 + Math.max(0, 1440 - w) * 0.35, h * 0.45] : [w * 0.86, h * 0.1];
+    const mid = wide ? [w * 0.8, h * 0.3] : [w * 0.8, h * 0.2];
+    return {
+      x: mix(from[0], mid[0], away),
+      y: mix(from[1], mid[1], away),
+      r: r0 * Math.exp(Math.log(0.6 / r0) * away),
+    };
+  }
+
   function measure() {
     w = canvas.clientWidth;
     h = canvas.clientHeight;
@@ -159,6 +144,8 @@ export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
     canvas.height = Math.round(h * dpr);
     heroH = hero.offsetHeight;
     endTop = end.getBoundingClientRect().top + scrollY + end.offsetHeight - h;
+    const star0 = parked(0);
+    flare.measure({ w, h, endTop, limb: [star0.x - star0.r * 0.2, star0.y + star0.r * 0.96] });
     wake();
   }
 
@@ -180,22 +167,22 @@ export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
     }
     const travelled = RIGEL_PC * smooth(0, 1, trip) * 0.5 + RIGEL_PC * trip * 0.5;
 
-    const r0 = wide ? Math.min(h * 0.46, w * 0.3) : Math.min(w * 0.46, h * 0.24);
-    const r = r0 * Math.exp(Math.log(0.6 / r0) * away);
     const f = (wide ? h * 1.92 : Math.min(w * 1.9, h * 1.05));
-    const from = wide ? [w * 0.755 + Math.max(0, 1440 - w) * 0.35, h * 0.45] : [w * 0.86, h * 0.1];
-    const mid = wide ? [w * 0.8, h * 0.3] : [w * 0.8, h * 0.2];
     const home = wide ? [w * 0.82, h * 0.8] : [w * 0.72, h * 0.44];
     const k = smooth(0.35, 1, trip);
-    const cx = mix(mix(from[0], mid[0], away), home[0], k) + px * (1 - away * 0.6);
+    const p = parked(away);
+    const r = p.r;
+    const cx = mix(p.x, home[0], k) + px * (1 - away * 0.6);
     // On a phone the last copy sits under Orion, so they scroll away together.
     const past = wide ? 0 : Math.max(0, y - endTop);
-    const cy = mix(mix(from[1], mid[1], away), home[1], k) + py * (1 - away * 0.6) - past;
+    const cy = mix(p.y, home[1], k) + py * (1 - away * 0.6) - past;
     const X = cx * dpr;
     const Y = (h - cy) * dpr;
     const figure = still.matches ? trip : smooth(0.93, 1, trip);
     // Quieter behind the copy in the middle of the page.
     const dim = 1 - 0.25 * smooth(0.6, 1, away) * (1 - smooth(0.82, 0.97, trip));
+
+    const f1 = still.matches ? null : flare.at(y, [cx, cy]);
 
     gl!.viewport(0, 0, canvas.width, canvas.height);
     gl!.disable(gl!.BLEND);
@@ -234,6 +221,8 @@ export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
       gl!.drawArrays(gl!.LINES, 0, FIGURE.length * 2);
     }
 
+    // The flare carries most of Rigel's light until it gets home.
+    const lent = f1 ? 1 - 0.7 * smooth(0.7, 1, away) * (1 - f1.home) : 1;
     // Only the star's own box is shaded, so it costs nothing once it's small.
     const reach = Math.max(r * 3.3, 130) * dpr;
     gl!.useProgram(star.p);
@@ -243,11 +232,14 @@ export function startSky({ canvas, hero, end, onFrame }: SkyOptions) {
     gl!.uniform1f(star.u("uR"), r * dpr);
     gl!.uniform1f(star.u("uT"), t);
     gl!.uniform1f(star.u("uGain"), gain);
-    gl!.uniform1f(star.u("uPoint"), smooth(40, 6, r) * mix(1, 0.8, trip));
+    gl!.uniform1f(star.u("uPoint"), smooth(40, 6, r) * mix(1, 0.8, trip) * lent);
     gl!.uniform1f(star.u("uPx"), dpr);
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
 
-    onFrame?.({ x: cx, y: cy, figure });
+    if (f1) flare.draw(f1, t, canvas.width, canvas.height, dpr, gain);
+    else flare.clear();
+
+    onFrame?.({ x: cx, y: cy, figure, light: f1?.lit ?? { x: cx, y: cy } });
   }
 
   let raf = 0;

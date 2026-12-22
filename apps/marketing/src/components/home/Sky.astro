@@ -16,8 +16,8 @@ import star from "../../assets/star.webp";
   const canvas = document.querySelector<HTMLCanvasElement>("[data-sky]")!;
   const name = document.querySelector<HTMLElement>("[data-sky-name]")!;
 
-  // Window frames catch the star's light: each one on screen is told where
-  // Rigel is relative to it. They also tilt level as they scroll in. That's done
+  // Window frames catch the light: each one on screen is told where the
+  // flare (or Rigel) is relative to it. They also tilt level as they scroll in. That's done
   // here because CSS scroll timelines leave Chrome with holes in the canvas.
   const LEAN: Record<string, [x: number, y: number]> = { left: [5, 16], right: [5, -16], back: [24, 0] };
   const tilts = matchMedia("(prefers-reduced-motion: no-preference) and (min-width: 900px)");
@@ -44,12 +44,13 @@ import star from "../../assets/star.webp";
       canvas,
       hero: document.querySelector<HTMLElement>("[data-sky-hero]")!,
       end: document.querySelector<HTMLElement>("[data-sky-end]")!,
-      onFrame({ x, y, figure }) {
+      shots: [...document.querySelectorAll<HTMLElement>("[data-shot]")],
+      onFrame({ x, y, figure, light }) {
         for (const el of near) {
           tilt(el);
           const r = el.getBoundingClientRect();
-          el.style.setProperty("--star-x", `${Math.round(x - r.left)}px`);
-          el.style.setProperty("--star-y", `${Math.round(y - r.top)}px`);
+          el.style.setProperty("--star-x", `${Math.round(light.x - r.left)}px`);
+          el.style.setProperty("--star-y", `${Math.round(light.y - r.top)}px`);
         }
         name.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
         name.style.opacity = String(figure);

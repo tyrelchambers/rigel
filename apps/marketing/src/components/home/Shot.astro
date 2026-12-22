@@ -15,7 +15,7 @@ interface Props {
 const { src, alt, lean = "none", eager = false, class: className } = Astro.props;
 ---
 
-<div class:list={["shot", className]}>
+<div class:list={["shot", src.width > 2000 && "crop", className]} data-shot>
   <div class="frame" data-lit data-lean={lean}>
     <img
       src={src.src}
@@ -46,8 +46,7 @@ const { src, alt, lean = "none", eager = false, class: className } = Astro.props
       #1a1b1e;
     box-shadow:
       0 0 0 6px rgb(142 166 255 / 0.07),
-      0 0 110px -10px rgb(110 135 240 / 0.3),
-      0 50px 90px -30px rgb(0 0 0 / 0.9);
+      0 0 110px -10px rgb(110 135 240 / 0.3);
   }
   /* Light spilling over the glass. */
   .frame::after {
@@ -64,5 +63,13 @@ const { src, alt, lean = "none", eager = false, class: className } = Astro.props
     width: 100%;
     height: auto;
     border-radius: 12px;
+  }
+  /* A whole window is unreadable on a phone, so show its top left corner. */
+  @media (max-width: 899px) {
+    .crop img {
+      aspect-ratio: 1;
+      object-fit: cover;
+      object-position: 0 0;
+    }
   }
 </style>
