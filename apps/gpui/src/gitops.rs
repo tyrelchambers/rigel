@@ -826,7 +826,7 @@ mod tests {
         let t = target(&src(), &dep("web", "apps/web"));
         let cmds = sync_commands("ctx", &t);
         assert_eq!(cmds[0][..4], ["kubectl", "--context", "ctx", "apply"]);
-        assert!(cmds[0][5].ends_with("rigel-repos/web/apps/web"));
+        assert!(std::path::Path::new(&cmds[0][5]).ends_with("rigel-repos/web/apps/web"));
         assert!(cmds[1].contains(&"rigel.dev/source-path=apps/web".to_string()));
         let a = link_action("prod", "api", &dep("web", "apps/web"));
         assert_eq!(crate::actions::build_args(&a).unwrap(), ["annotate", "deployment/api", "rigel.dev/source-repo=web", "rigel.dev/source-path=apps/web", "-n", "prod", "--overwrite"]);
