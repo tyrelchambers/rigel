@@ -53,7 +53,7 @@ describe("SessionStore (signal: TTL + number normalization)", () => {
 });
 
 describe("SessionStore (matrix: durable, opaque keys)", () => {
-  const ROOM = "!AbCd:matrix.tail8a13da.ts.net";
+  const ROOM = "!AbCd:matrix.example.ts.net";
   const durable = () => new SessionStore(Number.POSITIVE_INFINITY);
 
   test("keeps opaque room-id keys verbatim (no normalization mangling dots/colons)", () => {
@@ -61,7 +61,7 @@ describe("SessionStore (matrix: durable, opaque keys)", () => {
     s.record(ROOM, "sess-room", 0);
     expect(s.resumeIdFor(ROOM, 1)).toBe("sess-room");
     // A key that would collide under number-normalization stays distinct.
-    expect(s.resumeIdFor("!AbCdmatrixtail8a13datsnet", 1)).toBeUndefined();
+    expect(s.resumeIdFor("!AbCdmatrixexampletsnet", 1)).toBeUndefined();
   });
 
   test("never expires with an infinite TTL", () => {

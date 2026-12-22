@@ -46,15 +46,15 @@ const agentPr = () => ({
   kind: "config",
 });
 
-const PR_URL = "https://github.com/o/jobwatch/pull/42";
+const PR_URL = "https://github.com/o/storefront/pull/42";
 
 const pr = (over: Partial<ChatPrRecord> = {}): ChatPrRecord => ({
   id: "p1",
   prUrl: PR_URL,
   number: 42,
-  repoSlug: "o/jobwatch",
-  repoName: "jobwatch",
-  source: "jobwatch-web",
+  repoSlug: "o/storefront",
+  repoName: "storefront",
+  source: "storefront-web",
   title: "Raise memory limit",
   branch: "rigel/fix",
   filePath: "k8s/deploy.yaml",
@@ -65,10 +65,10 @@ const pr = (over: Partial<ChatPrRecord> = {}): ChatPrRecord => ({
 const withSource = () => {
   state.sources = [
     {
-      name: "jobwatch",
-      repoURL: "https://github.com/o/jobwatch",
+      name: "storefront",
+      repoURL: "https://github.com/o/storefront",
       branch: "main",
-      deployments: [{ name: "jobwatch-web", path: "k8s" }],
+      deployments: [{ name: "storefront-web", path: "k8s" }],
     },
   ];
 };
@@ -77,7 +77,7 @@ describe("PendingPrsCard", () => {
   test("renders a row per PR with its repo, number, and title", () => {
     state.prs = [pr()];
     render(<PendingPrsCard />);
-    expect(screen.getByText("o/jobwatch #42")).toBeInTheDocument();
+    expect(screen.getByText("o/storefront #42")).toBeInTheDocument();
     expect(screen.getByText(/Raise memory limit/)).toBeInTheDocument();
   });
 
@@ -110,7 +110,7 @@ describe("PendingPrsCard", () => {
     state.prs = [pr()];
     state.agentPrs = [agentPr()];
     render(<PendingPrsCard />);
-    expect(screen.getByText("o/jobwatch #42")).toBeInTheDocument();
+    expect(screen.getByText("o/storefront #42")).toBeInTheDocument();
     expect(screen.getByText("o/api #12")).toBeInTheDocument();
     expect(screen.getByText("Chat")).toBeInTheDocument();
     expect(screen.getByText("Agent")).toBeInTheDocument();

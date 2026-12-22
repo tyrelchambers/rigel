@@ -45,7 +45,7 @@ fn pod_color(name: &str) -> Rgba {
     rgb(POD_COLORS[(h % 6) as usize])
 }
 
-/// "big-o-6c9f-r929r" → "r929r" (shortPodId).
+/// "web-app-6c9f-r929r" → "r929r" (shortPodId).
 fn short_id(pod: &str) -> &str {
     pod.rsplit_once('-').map_or(pod, |(_, s)| s)
 }
@@ -1723,7 +1723,7 @@ mod tests {
 
     #[test]
     fn helpers() {
-        assert_eq!(short_id("big-o-6c9f-r929r"), "r929r");
+        assert_eq!(short_id("web-app-6c9f-r929r"), "r929r");
         assert_eq!(short_id("solo"), "solo");
         assert_eq!(context_range(100, 50), 45..56);
         assert_eq!(context_range(3, 0), 0..3);

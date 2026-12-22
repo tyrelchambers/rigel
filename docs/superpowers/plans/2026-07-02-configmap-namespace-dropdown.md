@@ -6,7 +6,7 @@
 
 **Approach:** Reuse the same namespace source the shared `NamespaceBar` / `NamespaceMultiSelect` already use — the Zustand cluster store's `resources["namespaces"]` slice (`apps/web/src/store/cluster.ts`), fed by the ref-counted `subscribe("namespaces", "*")` / `unsubscribe` watch in `apps/web/src/lib/ws.ts`. `ConfigMapEditor` owns its own subscribe/unsubscribe pair while the dialog is open (identical filter to the always-mounted `NamespaceBar` watch, so ref-counting keeps it a no-op duplicate, not a clobbering second watch — this is the exact pattern `NamespaceMultiSelect` already uses). Style the `<select>` like the standardized dialog selects (`AlertSelect` in `apps/web/src/panels/assistant/AlertsCard.tsx:63`), adapted to `ConfigMapEditor`'s existing identity-field visual language. Namespace stays fixed (`LockedValue`) on edit; only create mode gets the dropdown, defaulted to the current shared namespace filter.
 
-**Working dir for all commands:** `apps/web` (run `pnpm --filter web <script>` from repo root, or `cd apps/web` first). All file paths below are relative to the repo root `/Users/tyrelchambers/home/claude-k8s`.
+**Working dir for all commands:** `apps/web` (run `pnpm --filter web <script>` from repo root, or `cd apps/web` first). All file paths below are relative to the repo root `~/rigel`.
 
 **Key files:**
 - `apps/web/src/panels/configmaps/ConfigMapEditor.tsx` — the component being changed (namespace field: lines 199–205; seed effect: lines 80–95; imports: lines 1–37).

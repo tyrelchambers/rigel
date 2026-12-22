@@ -8,16 +8,16 @@ const action = (over: Partial<SuggestedAction>): SuggestedAction =>
 
 const sources: GitSource[] = [
   {
-    name: "JobWatch",
-    repoURL: "https://github.com/tyrelchambers/jobwatch-canada.git",
+    name: "Storefront",
+    repoURL: "https://github.com/acme/storefront.git",
     branch: "main",
-    deployments: [{ name: "jobwatch-web", path: "k8s" }],
+    deployments: [{ name: "storefront-web", path: "k8s" }],
   },
 ];
 
 describe("repoSlugFromSource", () => {
   it("resolves a deployment source slug to owner/repo", () => {
-    expect(repoSlugFromSource(sources, "jobwatch-web")).toBe("tyrelchambers/jobwatch-canada");
+    expect(repoSlugFromSource(sources, "storefront-web")).toBe("acme/storefront");
   });
 
   it("returns null when the source is not found", () => {
@@ -39,8 +39,8 @@ describe("repoSlugFromSource", () => {
 describe("repoSlugFromText", () => {
   it("extracts owner/repo from a pull-request URL", () => {
     expect(
-      repoSlugFromText("Opened pull request: https://github.com/tyrelchambers/jobwatch-canada/pull/42"),
-    ).toBe("tyrelchambers/jobwatch-canada");
+      repoSlugFromText("Opened pull request: https://github.com/acme/storefront/pull/42"),
+    ).toBe("acme/storefront");
   });
 
   it("returns null when there is no pull-request URL", () => {
@@ -48,15 +48,15 @@ describe("repoSlugFromText", () => {
   });
 
   it("ignores a non-PR GitHub URL", () => {
-    expect(repoSlugFromText("see https://github.com/tyrelchambers/jobwatch-canada for details")).toBeNull();
+    expect(repoSlugFromText("see https://github.com/acme/storefront for details")).toBeNull();
   });
 });
 
 describe("prUrlFromText", () => {
   it("returns the full pull-request URL", () => {
     expect(
-      prUrlFromText("Opened pull request: https://github.com/tyrelchambers/jobwatch-canada/pull/42"),
-    ).toBe("https://github.com/tyrelchambers/jobwatch-canada/pull/42");
+      prUrlFromText("Opened pull request: https://github.com/acme/storefront/pull/42"),
+    ).toBe("https://github.com/acme/storefront/pull/42");
   });
 
   it("returns null when there is no pull-request URL", () => {
@@ -66,29 +66,29 @@ describe("prUrlFromText", () => {
 
 describe("prNumberFromUrl", () => {
   it("extracts the PR number", () => {
-    expect(prNumberFromUrl("https://github.com/tyrelchambers/jobwatch-canada/pull/42")).toBe(42);
+    expect(prNumberFromUrl("https://github.com/acme/storefront/pull/42")).toBe(42);
   });
 
   it("returns null when there is no PR number", () => {
-    expect(prNumberFromUrl("https://github.com/tyrelchambers/jobwatch-canada")).toBeNull();
+    expect(prNumberFromUrl("https://github.com/acme/storefront")).toBeNull();
   });
 });
 
 describe("collectRepoBadges", () => {
   it("makes an unlinked badge from a proposeRepoFix action", () => {
-    expect(collectRepoBadges([action({ source: "jobwatch-web" })], "I'll update it", sources)).toEqual([
-      { slug: "tyrelchambers/jobwatch-canada" },
+    expect(collectRepoBadges([action({ source: "storefront-web" })], "I'll update it", sources)).toEqual([
+      { slug: "acme/storefront" },
     ]);
   });
 
   it("makes a linked badge from a PR URL in the message text", () => {
     expect(
-      collectRepoBadges([], "Opened pull request: https://github.com/tyrelchambers/jobwatch-canada/pull/42", sources),
-    ).toEqual([{ slug: "tyrelchambers/jobwatch-canada", href: "https://github.com/tyrelchambers/jobwatch-canada/pull/42" }]);
+      collectRepoBadges([], "Opened pull request: https://github.com/acme/storefront/pull/42", sources),
+    ).toEqual([{ slug: "acme/storefront", href: "https://github.com/acme/storefront/pull/42" }]);
   });
 
   it("dedupes multiple actions for the same repo", () => {
-    const acts = [action({ source: "jobwatch-web" }), action({ source: "jobwatch-web" })];
+    const acts = [action({ source: "storefront-web" }), action({ source: "storefront-web" })];
     expect(collectRepoBadges(acts, "", sources)).toHaveLength(1);
   });
 

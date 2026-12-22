@@ -4,7 +4,7 @@
 
 **Goal:** Replace the cosmetic `AccountModal` with a real passwordless account flow driven by the Phase-2 `rigel.account` bridge: signed-out (email → 6-digit code) and signed-in (real profile + Sign out), matching the approved Pencil design.
 
-**Design (approved):** frame **"Accounts — Passwordless Sign-in (design)"** (`uTr7u`) in `/Users/tyrelchambers/Desktop/clankerlocal.pen`. Four states: (1) Enter email, (2) Enter code, (2b) Code error, (3) Signed in. The signed-in state reuses the existing Account Card design (avatar, name, email, Plan badge, Sign out, Done).
+**Design (approved):** frame **"Accounts — Passwordless Sign-in (design)"** (`uTr7u`) in `clankerlocal.pen`. Four states: (1) Enter email, (2) Enter code, (2b) Code error, (3) Signed in. The signed-in state reuses the existing Account Card design (avatar, name, email, Plan badge, Sign out, Done).
 
 **Tech Stack:** React 19, TypeScript, Tailwind v4 + CSS-var tokens, shadcn Dialog primitives, `<Button>` (cva), Vitest + jsdom + RTL.
 
@@ -196,11 +196,11 @@ function fakeAccount(over: Partial<UseAccountResult> = {}): UseAccountResult {
 }
 
 test("signed-in shows profile + actions", () => {
-  const acc = fakeAccount({ status: "signed-in", account: { id: "1", email: "tychambers3@gmail.com", name: "Tyrel Chambers" }, me: { account: { id: "1", email: "tychambers3@gmail.com", name: "Tyrel Chambers" } } });
+  const acc = fakeAccount({ status: "signed-in", account: { id: "1", email: "ada@example.com", name: "Ada Example" }, me: { account: { id: "1", email: "ada@example.com", name: "Ada Example" } } });
   const onOpenChange = vi.fn();
   render(<AccountModal open onOpenChange={onOpenChange} account={acc} />);
-  expect(screen.getByText("Tyrel Chambers")).toBeTruthy();
-  expect(screen.getByText("tychambers3@gmail.com")).toBeTruthy();
+  expect(screen.getByText("Ada Example")).toBeTruthy();
+  expect(screen.getByText("ada@example.com")).toBeTruthy();
   expect(screen.getByText("Sign out")).toBeTruthy();
   fireEvent.click(screen.getByText("Done"));
   expect(onOpenChange).toHaveBeenCalledWith(false);

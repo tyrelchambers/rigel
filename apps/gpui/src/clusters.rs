@@ -491,7 +491,7 @@ users:
         assert_eq!(classify("do", "https://y.k8s.ondigitalocean.com"), Provider::DigitalOcean);
         assert_eq!(classify("kind-dev", "https://127.0.0.1:52001"), Provider::Local);
         assert_eq!(classify("k3d-test", "https://0.0.0.0:6443"), Provider::Local);
-        assert_eq!(classify("home", "https://100.99.155.125:6443"), Provider::Local);
+        assert_eq!(classify("home", "https://100.64.0.5:6443"), Provider::Local);
         assert_eq!(classify("lan", "https://172.20.0.4:6443"), Provider::Local);
         assert_eq!(classify("public", "https://172.40.0.4:6443"), Provider::Generic);
         assert_eq!(classify("mystery", "https://k8s.example.com:6443"), Provider::Generic);

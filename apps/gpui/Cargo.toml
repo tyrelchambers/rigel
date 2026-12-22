@@ -3,7 +3,7 @@ name = "rigel-gpui"
 version = "1.5.0"
 edition = "2024"
 publish = false
-description = "Prototype: Rigel's main screens rendered natively with GPUI (Zed's UI framework)"
+description = "The Rigel desktop app: Kubernetes with an AI assistant, built with GPUI"
 
 [[bin]]
 name = "rigel-gpui"

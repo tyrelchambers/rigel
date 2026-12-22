@@ -903,7 +903,7 @@ In `packages/k8s/src/assistant.ts`, inside the ClusterRole `rules:` block, add a
 Run:
 
 ```bash
-cd /Users/tyrelchambers/home/claude-k8s && node -e "import('@rigel/k8s/src/assistant.ts').catch(()=>{}); " 2>/dev/null; grep -n "services/proxy" packages/k8s/src/assistant.ts
+cd ~/rigel && node -e "import('@rigel/k8s/src/assistant.ts').catch(()=>{}); " 2>/dev/null; grep -n "services/proxy" packages/k8s/src/assistant.ts
 ```
 
 Expected: the `grep` prints the new `services/proxy` line (confirming it's in the template).

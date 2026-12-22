@@ -50,17 +50,17 @@ function fakeAccount(over: Partial<UseAccountResult> = {}): UseAccountResult {
 test("signed-in shows profile + actions", () => {
   const acc = fakeAccount({
     status: "signed-in",
-    account: { id: "1", email: "tychambers3@gmail.com", name: "Tyrel Chambers" },
-    me: { account: { id: "1", email: "tychambers3@gmail.com", name: "Tyrel Chambers" } },
+    account: { id: "1", email: "ada@example.com", name: "Ada Example" },
+    me: { account: { id: "1", email: "ada@example.com", name: "Ada Example" } },
     orgs: [
-      { id: "o1", kind: "personal", name: "Tyrel Chambers", role: "owner" },
+      { id: "o1", kind: "personal", name: "Ada Example", role: "owner" },
       { id: "o2", kind: "team", name: "Acme", role: "member" },
     ],
   });
   const onOpenChange = vi.fn();
   render(<AccountModal open onOpenChange={onOpenChange} account={acc} />);
-  expect(screen.getByText("Tyrel Chambers")).toBeTruthy();
-  expect(screen.getByText("tychambers3@gmail.com")).toBeTruthy();
+  expect(screen.getByText("Ada Example")).toBeTruthy();
+  expect(screen.getByText("ada@example.com")).toBeTruthy();
   expect(screen.getByText("Sign out")).toBeTruthy();
   expect(screen.getByText("Personal")).toBeTruthy();
   expect(screen.getByText("Owner")).toBeTruthy();

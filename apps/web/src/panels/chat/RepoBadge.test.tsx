@@ -5,32 +5,32 @@ import { RepoBadge } from "./RepoBadge";
 
 describe("RepoBadge", () => {
   it("labels the badge with the repo slug", () => {
-    render(<RepoBadge slug="tyrelchambers/jobwatch-canada" />);
-    expect(screen.getByLabelText("tyrelchambers/jobwatch-canada")).toBeInTheDocument();
+    render(<RepoBadge slug="acme/storefront" />);
+    expect(screen.getByLabelText("acme/storefront")).toBeInTheDocument();
   });
 
   it("renders an external link to the PR when href is given", () => {
-    render(<RepoBadge slug="tyrelchambers/jobwatch-canada" href="https://github.com/tyrelchambers/jobwatch-canada/pull/42" />);
-    const link = screen.getByRole("link", { name: "tyrelchambers/jobwatch-canada" });
-    expect(link).toHaveAttribute("href", "https://github.com/tyrelchambers/jobwatch-canada/pull/42");
+    render(<RepoBadge slug="acme/storefront" href="https://github.com/acme/storefront/pull/42" />);
+    const link = screen.getByRole("link", { name: "acme/storefront" });
+    expect(link).toHaveAttribute("href", "https://github.com/acme/storefront/pull/42");
     expect(link).toHaveAttribute("target", "_blank");
   });
 
   it("is non-interactive (no link) when href is absent", () => {
-    render(<RepoBadge slug="tyrelchambers/jobwatch-canada" />);
+    render(<RepoBadge slug="acme/storefront" />);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("includes the PR number and state in the label and stamps the state", () => {
     render(
       <RepoBadge
-        slug="tyrelchambers/jobwatch-canada"
-        href="https://github.com/tyrelchambers/jobwatch-canada/pull/42"
+        slug="acme/storefront"
+        href="https://github.com/acme/storefront/pull/42"
         state="merged"
         prNumber={42}
       />,
     );
-    const link = screen.getByRole("link", { name: "tyrelchambers/jobwatch-canada #42 · merged" });
+    const link = screen.getByRole("link", { name: "acme/storefront #42 · merged" });
     expect(link).toHaveAttribute("data-pr-state", "merged");
   });
 });

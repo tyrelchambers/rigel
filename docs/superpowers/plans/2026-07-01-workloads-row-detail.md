@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-07-01-workloads-row-detail-design.md`
 
-**Working dir for all commands:** `apps/web` (run `pnpm --filter web <script>` from repo root, or `cd apps/web` first). All file paths below are relative to the repo root `/Users/tyrelchambers/home/claude-k8s`.
+**Working dir for all commands:** `apps/web` (run `pnpm --filter web <script>` from repo root, or `cd apps/web` first). All file paths below are relative to the repo root `~/rigel`.
 
 ---
 

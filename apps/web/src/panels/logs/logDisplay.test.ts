@@ -156,7 +156,7 @@ describe("formatTimestamp", () => {
 
 describe("shortPodId", () => {
   it("returns the trailing hash segment", () => {
-    expect(shortPodId("big-o-6c9f-r929r")).toBe("r929r");
+    expect(shortPodId("web-app-6c9f-r929r")).toBe("r929r");
     expect(shortPodId("web-abc")).toBe("abc");
   });
   it("returns a dashless name whole", () => {

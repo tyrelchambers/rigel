@@ -1,170 +1,72 @@
 # Rigel
 
-A Kubernetes control center with a built-in Claude copilot, available as a **macOS desktop app** (Electron).
+Rigel is a desktop app for running Kubernetes, with an AI assistant that finds and fixes problems. It's built for solo developers and small teams who host their own software. It runs on macOS, Windows and Linux.
 
-Rigel gives you a fast, read-at-a-glance view of your cluster across purpose-built
-panels, and pairs it with a persistent Claude chat that can investigate problems and
-run changes for you — every mutation gated behind an explicit confirmation.
+[Website](https://rigel.run) · [Download](https://rigel.run/download) · [Docs](https://rigel.run/docs)
 
-> Rigel is one of the brightest stars in the night sky — a fixed point to navigate by.
+![The Overview page with the chat open beside it, explaining a crash loop](apps/marketing/src/assets/shots/overview.webp)
 
 ## What it does
 
-- **Live cluster panels** — a single set of `kubectl` watches feeds every view, so
-  state stays current without manual refreshes:
-  - **Overview** — cluster health at a glance
-  - **Assistant** — install and steer the autonomous remediation agent (see below)
-  - **Namespaces** — list, create, delete, and scope other panels by namespace
-  - **Deployments** — replica status, rollout history, per-container resources
-  - **Pods** — phase, restarts, CPU/memory sparklines, exec, logs
-  - **Workloads** — StatefulSets, DaemonSets, Jobs, and CronJobs in one place
-  - **Right-sizing** — compares requests/limits against real usage and suggests fits
-  - **Nodes** — capacity, conditions, pod counts, metrics
-  - **Ingresses** — class, TLS, host/path → service routing, external address
-  - **Services** — type, ports, endpoints, with one-click `kubectl port-forward`
-  - **Databases** — detected CloudNativePG (CNPG) clusters
-  - **Secrets** — view, create, edit, and move secrets
-  - **ConfigMaps** — view, create, and edit config maps
-  - **Storage** — PersistentVolumeClaims, PersistentVolumes, and StorageClasses
-  - **RBAC** — roles, bindings, and service accounts
-  - **Apps** — a catalog of installable apps with a guided install wizard
-  - **Events** — recent warnings and normal events, filterable
-  - **Logs** — multi-pod live tail, color-coded per pod, with probe-noise filtering
-  - **Settings** — deploy the Signal notification bridge and link your phone (see below)
-- **Claude copilot** — a chat pane that understands your cluster. Ask "what's broken?"
-  and it investigates using structured, purpose-built MCP tools rather than guessing.
-  Copy the whole conversation to the clipboard from the chat header.
-- **Context handoff** — right-click most resources to "Ask Claude," which sends the
-  relevant `describe`/logs/events context straight into the chat.
-- **Guarded actions** — restarts, scaling, deletes, and secret edits run through a
-  confirmation sheet that shows the exact `kubectl` command before it executes.
-- **Notifications** — webhook and Signal delivery from the in-cluster assistant (see below).
+- **See what's wrong.** Issues lists what's broken now, most serious first. Checks lists what could cause trouble later, including APIs removed in the next Kubernetes version.
+- **Ask about it.** The chat reads logs, events and related resources, then suggests fixes as buttons. You see the exact command and confirm it before anything runs.
+- **Install apps.** A catalog of self-hosted apps, such as Sentry, Supabase, Nextcloud and Immich, with guided setup, updates and clean uninstalls. Helm charts, Compose files, plain YAML and GitOps from a GitHub repository work too.
+- **See what changed.** The timeline puts rollouts, config edits, restarts and warnings on one time axis.
+- **Manage the cluster.** Pages for workloads, networking, certificates, databases, backups, storage, nodes and access, plus logs, a terminal, port-forwarding and a pod file browser.
 
-## The Assistant — autonomous remediation
+## The assistant
 
-The **Assistant** is an optional agent that runs **inside** your cluster, detects
-incidents, has Claude diagnose them, and auto-remediates only the **safe tier** under
-deterministic guardrails. Destructive actions are blocked by RBAC and instead surface
-in Rigel as suggestions for you to approve. It authenticates with your **Claude
-subscription** — no API key — via a token from `claude setup-token`.
+The assistant is an optional agent that runs in your cluster and keeps working when the app is closed. It opens a case for each problem, looks for the cause, applies a fix and checks that it worked. You can message it on Matrix or Signal.
 
-- **Guided install** — the Assistant tab installs the agent's RBAC cage, ConfigMaps,
-  Secret (your OAuth token), and Deployment for you; uninstall is one click. Token
-  expiry is tracked so you can refresh before it lapses.
-- **Autonomy modes** — **Auto** (run safe fixes), **Advisory** (queue everything for
-  approval), or **Quiet-hours** (auto during the day, queue overnight on a window).
-- **Guardrails, always on** — an RBAC cage (never touches Secrets), a circuit breaker
-  (per-resource/hour, nightly total, per-incident attempt caps), a spend cap, a
-  **kill-switch** for an instant stop, backup-before-mutate, and fail-closed on any
-  model or exec error.
-- **Full visibility in Rigel** — live incidents, an audit timeline, the queue of
-  suggested fixes you can run, one-click revert from automatic backups, namespace
-  scoping, and a silence list — all read from the agent's `assistant-state` /
-  `assistant-config` ConfigMaps.
+It has full access to the cluster, including Secrets, and what it reads can be sent to the AI provider you choose. It saves each resource before changing it, so changes can be reverted. Deleting a volume, database, namespace or node always waits for your approval.
 
-The agent itself lives in [`agent/`](agent/README.md) (TypeScript); its image is built
-and pushed to GHCR by CI.
+See the [assistant guide](https://rigel.run/docs/autonomous-agent) and [`agent/README.md`](agent/README.md).
 
-## Notifications
+## Get started
 
-- **Webhook** — point the assistant at a **Slack / Discord / ntfy** URL (Assistant tab)
-  to get pushed about incidents and the actions it takes.
-- **Signal** — for self-hosted push to your phone, the **Settings** tab deploys a
-  self-hosted `signal-cli-rest-api` bridge into the cluster, shows an in-app QR code to
-  link your device, and sends a test message. Recipients default to your own number
-  (send-to-self); the assistant then messages you over Signal.
-- **Signal, two-way** — flip on two-way in **Settings** and you can text the assistant
-  back: ask anything to get a **read-only diagnosis** ("why is payments crashlooping?"),
-  reply `queue` to list pending fixes, and `approve N` to run one through the same
-  guardrails as the autonomous loop. Only your linked recipients are obeyed; texting a
-  question never mutates the cluster.
+You need:
 
-## Architecture at a glance
+- `kubectl` and a kubeconfig that can reach your cluster. If you don't have a cluster, Rigel can create a local one with k3d or kind.
+- For the AI features, an account with Claude, Codex, Gemini or OpenCode, and that provider's command-line tool. Everything else works without one.
 
-Rigel is a **pnpm monorepo** written in TypeScript:
+[Download Rigel](https://rigel.run/download), open it and pick a cluster. The [getting started guide](https://rigel.run/docs/getting-started) covers the rest.
 
-- **`apps/web`** — React 19 + Vite SPA. All cluster panels, the chat copilot, the
-  catalog wizard, and the Assistant UI live here.
-- **`apps/server`** — Node.js backend using `@hono/node-server` and `ws`. Runs the
-  guarded `kubectl` commands, streams the `claude` CLI for chat (in `stream-json` mode
-  with a curated tool allowlist), and manages interactive PTY sessions via `node-pty`.
-- **`apps/gpui`** — the native desktop app (Rust, GPUI) for macOS, Windows and
-  Linux. Talks to the cluster directly and runs the assistant's agent CLIs itself.
-- **`packages/k8s`** — shared Kubernetes client utilities (watch helpers, resource
-  types).
-- **`packages/catalog`** — the installable-apps catalog (also bundled into the server).
-- **`agent/`** — the in-cluster Assistant agent (TypeScript); coordinates with Rigel
-  entirely through ConfigMaps (`assistant-state`, `assistant-config`,
-  `assistant-backups`), keeping the UI a thin, observable control surface.
-- **`apps/CONTRACTS.md`** — the chat action-block contract between the server and the
-  web UI (action blocks, question blocks, suggested actions).
+There's no Rigel account. The app runs on your computer and connects straight to your cluster.
 
-The **Signal bridge** is a `signal-cli-rest-api` Deployment/Service applied by
-Rigel. The UI reaches it over a short-lived `kubectl port-forward`; the agent
-reaches it in-cluster via its service FQDN. See
-[`agent/README.md`](agent/README.md#two-way-signal-texting-the-assistant).
+## Development
 
-## Prerequisites
-
-- **`kubectl`** on your `PATH`, with a working kubeconfig (Rigel uses your current
-  context and all contexts from `~/.kube/config`)
-- **`claude` CLI** on your `PATH` — required for the chat copilot. The panels work
-  without it; only the chat needs it.
-
-Optional, for richer data:
-
-- **metrics-server** — enables CPU/memory sparklines for pods and nodes
-- **CloudNativePG** — enables the Databases panel
-
-For the **Assistant** agent and **Signal** notifications:
-
-- **A Claude subscription token** — run `claude setup-token` (on a machine signed into
-  your plan) and paste it into the Assistant tab's install wizard. No API key required.
-- **A default StorageClass** — the Signal bridge requests a small PersistentVolume so
-  the device link survives pod restarts.
-
-To **build from source**, you also need:
-
-- **Node.js 20+** and **pnpm 9+**
-
-## Getting started
-
-### Desktop app
-
-The desktop app is native Rust in `apps/gpui` (Rust 1.100+):
+The app is written in Rust with [GPUI](https://www.gpui.rs/). With [rustup](https://rustup.rs) installed:
 
 ```sh
 cd apps/gpui
+cargo run --release -- --demo  # a made-up cluster, no kubeconfig needed
 cargo run --release            # your current kube context
-cargo run --release -- --demo  # a fake cluster, no kubeconfig needed
 ```
 
-To cut a downloadable release, see **[RELEASING.md](RELEASING.md)**.
+[`apps/gpui/README.md`](apps/gpui/README.md) has the system packages, shortcuts and development setup.
 
-### Develop
+## What's in this repo
 
-Run the web UI and server in parallel during development:
+| Path | What it is |
+| --- | --- |
+| `apps/gpui` | The desktop app (Rust) |
+| `agent` | The in-cluster assistant (TypeScript) |
+| `apps/timeline` | The in-cluster recorder behind the timeline (Rust) |
+| `packages/catalog` | The app catalog |
+| `apps/marketing` | [rigel.run](https://rigel.run) and the docs (Astro) |
+| `apps/web`, `apps/server` | The earlier web version of the app |
+| `apps/api` | Accounts and billing service from the earlier version |
+
+The TypeScript packages need Node 22 or newer and pnpm:
 
 ```sh
-# React SPA (Vite dev server, hot-reload)
-pnpm --filter web dev
-
-# Node backend (restarts on file changes)
-pnpm --filter @rigel/server dev   # uses tsx watch internally
-```
-
-Run tests and type-checks across the monorepo:
-
-```sh
-pnpm -r test       # vitest
+pnpm install
+pnpm -r test
 pnpm -r typecheck
 ```
 
-## Notes
+To cut a release, see [RELEASING.md](RELEASING.md).
 
-- All cluster mutations from the app are surfaced and confirmed before they run —
-  Rigel never changes your cluster without an explicit click.
-- The **Assistant** agent is the one exception by design: in **Auto** mode it applies
-  safe-tier fixes on its own, within the guardrails above. Use **Advisory** mode or the
-  kill-switch if you'd rather approve everything.
-- The `claude` CLI keeps its own state (sessions, OAuth token) under `~/.claude`.
+## License
+
+Rigel is free to use. The source code is not licensed for reuse or redistribution. See [LICENSE](LICENSE).

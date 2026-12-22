@@ -203,7 +203,7 @@ export function formatTimestamp(ts: Date | null, withMillis = false): string {
 
 /**
  * The trailing segment of a pod name (its ReplicaSet/hash suffix), for the
- * compact colored pod column. "big-o-6c9f-r929r" → "r929r"; a name with no
+ * compact colored pod column. "web-app-6c9f-r929r" → "r929r"; a name with no
  * dash is returned whole. The full name is still available for the tooltip.
  */
 export function shortPodId(podName: string): string {

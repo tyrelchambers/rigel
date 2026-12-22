@@ -37,3 +37,6 @@ apps/web/.shots/
 # Swift build output + locally built macOS app
 .build/
 Rigel.app/
+
+# Old Swift app bundle
+Helmsman.app/

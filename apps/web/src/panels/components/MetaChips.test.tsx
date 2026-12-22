@@ -15,9 +15,9 @@ describe("MetaChips", () => {
   });
 
   it("renders a plain entry's value text and a copy button", () => {
-    render(<MetaChips title="Labels" entries={{ app: "big-o" }} />);
+    render(<MetaChips title="Labels" entries={{ app: "web-app" }} />);
     expect(screen.getByText("app")).toBeTruthy();
-    expect(screen.getByText("big-o")).toBeTruthy();
+    expect(screen.getByText("web-app")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
   });
 
@@ -59,7 +59,7 @@ describe("MetaChips", () => {
   });
 
   it("does not show the expand-all toggle when there are no json entries", () => {
-    render(<MetaChips title="Labels" entries={{ app: "big-o", tier: "web" }} />);
+    render(<MetaChips title="Labels" entries={{ app: "web-app", tier: "web" }} />);
     expect(screen.queryByRole("button", { name: "Expand all" })).toBeNull();
   });
 
@@ -69,8 +69,8 @@ describe("MetaChips", () => {
       value: { writeText: (text: string) => { calls.push(text); return Promise.resolve(); } },
       configurable: true,
     });
-    render(<MetaChips title="Labels" entries={{ app: "big-o" }} />);
+    render(<MetaChips title="Labels" entries={{ app: "web-app" }} />);
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
-    expect(calls).toEqual(["big-o"]);
+    expect(calls).toEqual(["web-app"]);
   });
 });
