@@ -44,7 +44,7 @@
 | `apps/web/src/panels/settings/SettingsPanel.tsx` | Modify | Render `<MatrixSection>` alongside `<SignalSection>`. |
 
 **Test commands** (cwd resets between shells — use absolute `cd` for the agent):
-- Agent: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/<file>.test.ts` (whole suite: `pnpm vitest run`; typecheck: `pnpm typecheck`).
+- Agent: `cd ~/rigel/agent && pnpm vitest run src/<file>.test.ts` (whole suite: `pnpm vitest run`; typecheck: `pnpm typecheck`).
 - k8s: `pnpm --filter @rigel/k8s test src/<file>.test.ts`.
 - Server: `pnpm --filter @rigel/server test src/<file>.test.ts` (typecheck: `pnpm --filter @rigel/server typecheck`).
 - Web: `pnpm --filter web test src/<path>/<file>` (typecheck: `pnpm --filter web typecheck`).
@@ -128,7 +128,7 @@ describe("SeenEventIds", () => {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/matrixInbound.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/matrixInbound.test.ts`
 Expected: FAIL — `Cannot find module './matrixInbound.js'`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -225,7 +225,7 @@ export class SeenEventIds {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/matrixInbound.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/matrixInbound.test.ts`
 Expected: PASS (3 + 1 + 1 tests).
 
 - [ ] **Step 5: Commit**
@@ -272,7 +272,7 @@ describe("dispatchCommand", () => {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/signalInbound.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/signalInbound.test.ts`
 Expected: FAIL — `dispatchCommand`/`CommandHandlers` not exported.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -337,7 +337,7 @@ Then in `handleInbound` (currently ~L200-226), replace the per-command `switch` 
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/signalInbound.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/signalInbound.test.ts`
 Expected: PASS — the new `dispatchCommand` block AND every existing `handleInbound` test (the refactor preserves behavior).
 
 - [ ] **Step 5: Commit**
@@ -448,7 +448,7 @@ describe("handleMatrixInbound", () => {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/matrixInbound.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/matrixInbound.test.ts`
 Expected: FAIL — `handleMatrixInbound` not exported.
 
 - [ ] **Step 3: Write minimal implementation** (append to `agent/src/matrixInbound.ts`; add the import at the top of the file)
@@ -518,7 +518,7 @@ export async function handleMatrixInbound(
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/matrixInbound.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/matrixInbound.test.ts`
 Expected: PASS (all blocks).
 
 - [ ] **Step 5: Commit**
@@ -594,7 +594,7 @@ describe("receiveMatrix", () => {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/notify.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/notify.test.ts`
 Expected: FAIL — `notifyMatrix`/`receiveMatrix` not exported.
 
 - [ ] **Step 3: Write minimal implementation** (add to `agent/src/notify.ts`; add the import at the top)
@@ -658,7 +658,7 @@ export async function receiveMatrix(
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/notify.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/notify.test.ts`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -718,7 +718,7 @@ describe("parseMatrixConfig", () => {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/runtimeConfig.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/runtimeConfig.test.ts`
 Expected: FAIL — `parseMatrixConfig` not exported.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -764,7 +764,7 @@ Add `matrix: MatrixRuntime;` to the `RuntimeConfig` interface (next to `signalIn
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run src/runtimeConfig.test.ts`
+Run: `cd ~/rigel/agent && pnpm vitest run src/runtimeConfig.test.ts`
 Expected: PASS (new block + every existing runtimeConfig test).
 
 - [ ] **Step 5: Commit**
@@ -959,12 +959,12 @@ Call it in `tick`, right after the existing Signal inbound block:
 
 - [ ] **Step 3: Typecheck**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm typecheck`
+Run: `cd ~/rigel/agent && pnpm typecheck`
 Expected: PASS (no type errors).
 
 - [ ] **Step 4: Run the full agent suite**
 
-Run: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm vitest run`
+Run: `cd ~/rigel/agent && pnpm vitest run`
 Expected: PASS — every existing + new test green (Signal handlers refactored through `buildCommandHandlers` with no behavior change).
 
 - [ ] **Step 5: Commit**
@@ -2431,7 +2431,7 @@ git commit -m "feat(web): Matrix connect wizard (paths A/B, token-vs-login, firs
 
 ## Final verification (run once, after Task 14)
 
-- [ ] Agent: `cd /Users/tyrelchambers/home/claude-k8s/agent && pnpm typecheck && pnpm vitest run` — all green.
+- [ ] Agent: `cd ~/rigel/agent && pnpm typecheck && pnpm vitest run` — all green.
 - [ ] k8s: `pnpm --filter @rigel/k8s test` — all green.
 - [ ] Server: `pnpm --filter @rigel/server typecheck && pnpm --filter @rigel/server test` — all green.
 - [ ] Web: `pnpm --filter web typecheck && pnpm --filter web test` — all green.

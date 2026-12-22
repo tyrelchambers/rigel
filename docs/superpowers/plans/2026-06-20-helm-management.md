@@ -16,7 +16,7 @@
 
 - **UI windows are Dialogs.** Use `Modal` from `apps/web/src/components/ui/modal.tsx` (built on `dialog.tsx`) for confirms and forms. Do NOT use shadcn Sheet or mirror `components/ConfirmSheet.tsx`.
 - **Pure logic is TDD'd with vitest** (the house style: `test("…", () => expect(...).toEqual(...))`). React components are NOT unit-tested in this repo; verify them with `pnpm --filter web typecheck` and `pnpm --filter web build`.
-- **Run from repo root** `/Users/tyrelchambers/home/claude-k8s`.
+- **Run from repo root** `~/rigel`.
 - Commit after each task with the message shown.
 
 ## File structure (created / modified)

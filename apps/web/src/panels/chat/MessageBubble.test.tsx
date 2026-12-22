@@ -137,36 +137,36 @@ describe("MessageBubble structure", () => {
 });
 
 describe("MessageBubble repo badge", () => {
-  const seedJobWatch = () => {
+  const seedStorefront = () => {
     gitState.sources = [
       {
-        name: "JobWatch",
-        repoURL: "https://github.com/tyrelchambers/jobwatch-canada.git",
+        name: "Storefront",
+        repoURL: "https://github.com/acme/storefront.git",
         branch: "main",
-        deployments: [{ name: "jobwatch-web", path: "k8s" }],
+        deployments: [{ name: "storefront-web", path: "k8s" }],
       },
     ];
   };
 
   test("assistant proposeRepoFix message shows an unlinked repo badge", () => {
-    seedJobWatch();
-    const action = JSON.stringify({ kind: "proposeRepoFix", label: "Open PR", source: "jobwatch-web" });
+    seedStorefront();
+    const action = JSON.stringify({ kind: "proposeRepoFix", label: "Open PR", source: "storefront-web" });
     const msg = makeMessage({
       text: `I'll update it.\n\n\`\`\`action\n${action}\n\`\`\`\n\n\`\`\`yaml\nreplicas: 3\n\`\`\``,
     });
     render(<MessageBubble message={msg} onAction={noop} />);
-    expect(screen.getByLabelText("tyrelchambers/jobwatch-canada")).toBeInTheDocument();
+    expect(screen.getByLabelText("acme/storefront")).toBeInTheDocument();
     expect(screen.queryByRole("link")).toBeNull();
   });
 
   test("system result message links its repo badge to the PR", () => {
     const msg = makeMessage({
       role: "system",
-      text: "✓ Open PR — Opened pull request: https://github.com/tyrelchambers/jobwatch-canada/pull/42",
+      text: "✓ Open PR — Opened pull request: https://github.com/acme/storefront/pull/42",
     });
     render(<MessageBubble message={msg} onAction={noop} />);
-    const link = screen.getByRole("link", { name: "tyrelchambers/jobwatch-canada #42" });
-    expect(link).toHaveAttribute("href", "https://github.com/tyrelchambers/jobwatch-canada/pull/42");
+    const link = screen.getByRole("link", { name: "acme/storefront #42" });
+    expect(link).toHaveAttribute("href", "https://github.com/acme/storefront/pull/42");
   });
 });
 

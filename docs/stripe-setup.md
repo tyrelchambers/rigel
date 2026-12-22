@@ -32,9 +32,8 @@ deployment's `BILLING_ENDPOINT` so the in-app billing window detects the redirec
 
 ## Running the backend locally
 
-The api runs straight on your machine — no Docker, no local Postgres. Its database
-is `rigel` on the shared Postgres at `100.85.103.61`, the same server every other
-app uses.
+The api runs straight on your machine — no Docker. Point
+`DATABASE_URL` at any Postgres with an empty `rigel` database.
 
 ```sh
 cp .env.example .env          # then fill in your TEST-mode Stripe values
@@ -49,12 +48,7 @@ the desktop at it:
 RIGEL_SIGNUP_ENDPOINT=http://localhost:8080 pnpm --filter desktop dev
 ```
 
-For a clean slate, recreate the database on the remote node:
-
-```sh
-ssh docker-remote "docker exec infra-postgres psql -U postgres \
-  -c 'drop database rigel' -c 'create database rigel owner rigel'"
-```
+For a clean slate, drop and recreate that database.
 
 ## 1. Product + Price
 
@@ -121,14 +115,14 @@ cannot mount checkout.
 
 ## Configured values (record)
 
-### Test (sandbox — `acct_1TtXi5LV2nDXZUGB`, "Rigel sandbox")
+### Test (sandbox)
 
 Created and verified via the Stripe CLI/MCP:
 
 | Thing | Value |
 |---|---|
-| Product | `prod_UtKVhNnDFsRPBl` (Rigel Pro) |
-| Price (per-seat / mo, licensed) | `price_1TtXr8LV2nDXZUGBi2rUVGYy` — $20 placeholder → `STRIPE_PRICE_ID` (test) |
+| Product | `prod_…` (Rigel Pro) |
+| Price (per-seat / mo, licensed) | `price_…` — $20 placeholder → `STRIPE_PRICE_ID` (test) |
 | Features (attached) | `reliability` · `security` · `performance` · `cloudConnect` · `agentAutonomy` |
 | Customer Portal | default config active (cancel + payment-method + invoice history) |
 | `STRIPE_SECRET_KEY` (test) | grab an `sk_test_`/`rk_test_` key from the sandbox's Developers → API keys |

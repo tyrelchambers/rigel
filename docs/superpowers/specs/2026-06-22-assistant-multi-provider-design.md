@@ -151,7 +151,7 @@ Extend `handleAssistant` (`apps/server/src/assistant.ts`) and the manifest gener
 
 ### 4. UI — Assistant tab (Pencil first)
 
-Designed in Pencil (`/Users/tyrelchambers/Desktop/clankerlocal.pen`, frame
+Designed in Pencil (`clankerlocal.pen`, frame
 **"Assistant — Agents & Providers"** `fo4qH`) before any code — the .pen is the visual/interaction
 source of truth. A new **"Agents"** section in the Assistant panel (the install flow reuses the same
 controls), reusing the chat's `agentRegistry`, `agentModels`, and brand `AgentGlyph`:

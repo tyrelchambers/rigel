@@ -14,7 +14,7 @@ test("classifyProvider tags cloud contexts", () => {
 test("classifyProvider tags local/generic contexts", () => {
   expect(classifyProvider(ctx("kind-dev", "https://127.0.0.1:52001"))).toBe("local");
   expect(classifyProvider(ctx("k3d-test", "https://0.0.0.0:6443"))).toBe("local");
-  expect(classifyProvider(ctx("home", "https://100.99.155.125:6443"))).toBe("local");
+  expect(classifyProvider(ctx("home", "https://100.64.0.5:6443"))).toBe("local");
   expect(classifyProvider(ctx("mystery", "https://k8s.example.com:6443"))).toBe("generic");
 });
 

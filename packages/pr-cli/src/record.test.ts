@@ -4,10 +4,10 @@ import type { GitSource } from "@rigel/k8s";
 
 const sources: GitSource[] = [
   {
-    name: "jobwatch",
-    repoURL: "https://github.com/o/jobwatch.git",
+    name: "storefront",
+    repoURL: "https://github.com/o/storefront.git",
     branch: "main",
-    deployments: [{ name: "jobwatch-web", path: "k8s" }],
+    deployments: [{ name: "storefront-web", path: "k8s" }],
   },
 ];
 
@@ -25,7 +25,7 @@ function deps(over: Partial<RecordDeps> = {}): RecordDeps {
   };
 }
 
-const URL = "https://github.com/o/jobwatch/pull/42";
+const URL = "https://github.com/o/storefront/pull/42";
 
 describe("recordPr", () => {
   it("labels the PR and writes it to the ledger", async () => {
@@ -33,23 +33,23 @@ describe("recordPr", () => {
     const res = await recordPr({ prUrl: URL }, d);
 
     expect(res.ok).toBe(true);
-    expect(d.applyLabels).toHaveBeenCalledWith({ owner: "o", repo: "jobwatch" }, "TOK", 42, "chat");
+    expect(d.applyLabels).toHaveBeenCalledWith({ owner: "o", repo: "storefront" }, "TOK", 42, "chat");
     const [written] = vi.mocked(d.writeLedger).mock.calls[0]!;
     expect(written).toHaveLength(1);
     expect(written[0]).toMatchObject({
       id: "uuid-1",
       prUrl: URL,
       number: 42,
-      repoSlug: "o/jobwatch",
-      repoName: "jobwatch",
-      source: "jobwatch-web",
+      repoSlug: "o/storefront",
+      repoName: "storefront",
+      source: "storefront-web",
       title: "Raise memory",
       branch: "rigel/fix-x",
     });
   });
 
   it("rejects a url that is not a GitHub pull request", async () => {
-    const res = await recordPr({ prUrl: "https://github.com/o/jobwatch" }, deps());
+    const res = await recordPr({ prUrl: "https://github.com/o/storefront" }, deps());
     expect(res.ok).toBe(false);
     expect(res.message).toMatch(/pull request url/i);
   });
@@ -78,8 +78,8 @@ describe("recordPr", () => {
   it("leaves the source empty when the repo has several deployments to choose from", async () => {
     const many: GitSource[] = [
       {
-        name: "jobwatch",
-        repoURL: "https://github.com/o/jobwatch.git",
+        name: "storefront",
+        repoURL: "https://github.com/o/storefront.git",
         branch: "main",
         deployments: [{ name: "a", path: "k8s/a" }, { name: "b", path: "k8s/b" }],
       },

@@ -28,7 +28,7 @@ test("classifyProvider detects local clusters by name prefix or local/private se
   expect(classifyProvider(ctx("k3d-test", "https://0.0.0.0:6443"))).toBe("local");
   expect(classifyProvider(ctx("docker-desktop", "https://kubernetes.docker.internal:6443"))).toBe("local");
   expect(classifyProvider(ctx("minikube", "https://192.168.49.2:8443"))).toBe("local");
-  expect(classifyProvider(ctx("home", "https://100.99.155.125:6443"))).toBe("local");
+  expect(classifyProvider(ctx("home", "https://100.64.0.5:6443"))).toBe("local");
   expect(classifyProvider(ctx("lab", "https://10.0.0.5:6443"))).toBe("local");
 });
 

@@ -1,6 +1,6 @@
 # Public HTTPS endpoint for OpenClaw (which blocks tailnet/private IPs via its SSRF guard).
 # The tailnet-only ingress (ingress.yaml) stays for Element / personal use; this adds a
-# public path. Synapse server_name remains matrix.tail8a13da.ts.net; this is only a
+# public path. Synapse server_name remains matrix.example.ts.net; this is only a
 # connection endpoint. Hardened: registration off, federation off, token auth.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
