@@ -1,211 +1,131 @@
 ---
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
-import PageHeader from "../components/PageHeader.astro";
-import CapabilitySection from "../components/CapabilitySection.astro";
+import PageSky from "../components/PageSky.astro";
+import PageTop from "../components/PageTop.astro";
+import SideIndex from "../components/SideIndex.astro";
+import Facts from "../components/Facts.astro";
+import Shot from "../components/home/Shot.astro";
 import FinalCta from "../components/FinalCta.astro";
 import Footer from "../components/Footer.astro";
+import confirm from "../assets/shots/confirm.webp";
+import "../styles/page.css";
 
-const approval = [
-  {
-    icon: "lucide:bot",
-    title: "The chat can't change anything",
-    desc: "The assistant's write commands are blocked. When it finds a fix, you get a button with the exact command on it, not a change that already happened.",
-  },
-  {
-    icon: "lucide:file-check",
-    title: "You confirm every change",
-    desc: "Anything that touches the cluster shows you the exact command and waits for you to say yes.",
-  },
-  {
-    icon: "lucide:eye",
-    title: "Reading and writing are separate",
-    desc: "Live cluster data comes in over a read-only stream. Changes go through a different, guarded path that only you trigger.",
-  },
+const index = [
+  { id: "app", name: "The app" },
+  { id: "chat", name: "Changes from chat" },
+  { id: "assistant", name: "The assistant" },
+  { id: "data", name: "What leaves your computer" },
+  { id: "credentials", name: "Credentials" },
 ];
 
-const access = [
-  {
-    icon: "lucide:laptop",
-    title: "Runs on your Mac",
-    desc: "It's an app on your machine, not a server. Nothing listens on the network, so there's no public surface to attack.",
-  },
-  {
-    icon: "lucide:plug",
-    title: "Connects out, never in",
-    desc: "Rigel reaches your clusters from your Mac using the kubeconfig you already have. There's no Rigel server in the middle to lock down.",
-  },
-  {
-    icon: "lucide:shield-check",
-    title: "It can only do what you can",
-    desc: "Rigel acts as you. If your kubeconfig and your cluster's RBAC don't allow something, neither does Rigel.",
-  },
-  {
-    icon: "lucide:folder-lock",
-    title: "Scoped to what you're touching",
-    desc: "Pick a namespace and the whole app narrows to it. Your cluster's RBAC still applies on top of that.",
-  },
+const app: [string, string][] = [
+  ["Direct connection", "It talks straight to your cluster's API server. There's no Rigel server in between and no account to create."],
+  ["Your permissions", "It uses your kubeconfig, so it can only do what your account is allowed to do."],
+  ["No telemetry", "The app doesn't collect analytics or usage data."],
+  ["Public source code", "It's all on GitHub, so you can check any of this."],
 ];
 
-const data = [
-  {
-    icon: "lucide:laptop",
-    title: "Local, end to end",
-    desc: "Rigel runs on your Mac and uses your kubeconfig to reach your clusters directly. There's no Rigel server in between.",
-  },
-  {
-    icon: "lucide:radar",
-    title: "No telemetry",
-    desc: "No analytics, no tracking, no phone-home. We don't see anything about your cluster.",
-  },
-  {
-    icon: "lucide:cpu",
-    title: "Your own AI key",
-    desc: "Chat uses an AI key you provide. That's the one place your cluster's details ever leave your machine.",
-  },
-  {
-    icon: "lucide:bell",
-    title: "Notifications you run",
-    desc: "Alerts go out through a Signal bridge you run yourself, not a third-party paging service.",
-  },
+const chat: [string, string][] = [
+  ["Commands that read", "The chat can run these on its own, such as fetching logs or describing a pod."],
+  ["Commands that change things", "They're blocked. The chat has to offer them as a button instead, and nothing runs until you confirm it."],
 ];
 
-const agent = [
-  {
-    icon: "lucide:circle-dollar-sign",
-    title: "Spend cap",
-    desc: "A hard dollar limit on what the agent can spend on its own.",
-  },
-  {
-    icon: "lucide:power",
-    title: "Kill-switch",
-    desc: "Turn it off whenever you want. If it can't even read its own config, it shuts itself down rather than guess.",
-  },
-  {
-    icon: "lucide:folder-lock",
-    title: "Namespace-scoped",
-    desc: "It only acts in the namespaces you've put on its allowlist.",
-  },
-  {
-    icon: "lucide:key-round",
-    title: "Never reads your Secrets",
-    desc: "The agent runs inside an RBAC cage that leaves Secrets out entirely. It can't read them, so it can't leak them.",
-  },
-  {
-    icon: "lucide:save",
-    title: "Backs up first",
-    desc: "It snapshots a resource's YAML before changing it, so nothing it does is one-way.",
-  },
-  {
-    icon: "lucide:rotate-ccw",
-    title: "Logged, with undo",
-    desc: "Every action is recorded with a before-and-after, so you can roll it back.",
-  },
+const assistant: [string, string][] = [
+  ["Cluster access", "It has full access to the cluster, including Secrets. Install it only where you're comfortable with that."],
+  ["When it asks first", "It can't delete a volume, database, namespace, node or custom resource definition without your approval. No setting turns that off."],
+  ["Snapshots", "The manifest is saved before every change, so you can revert it."],
+  ["Pause", "One button in the app stops it."],
 ];
 
-const faqs = [
-  {
-    q: "Does my cluster data leave my machine?",
-    a: "It stays on your Mac and in your clusters. For chat, it goes to the AI provider you set up, using your own key. Update checks send just the image names you already run to public registries to spot new versions. Anything else, like GitOps to your own Git host, only happens if you turn it on. Nothing phones home.",
-  },
-  {
-    q: "What can the AI do on its own?",
-    a: "In chat, nothing that changes the cluster. Write commands are blocked, and fixes come back as buttons you approve. The optional agent can act, but only inside the spend cap, namespaces, and kill-switch you set, and it backs up and logs everything.",
-  },
-  {
-    q: "Where are my credentials stored?",
-    a: "Your kubeconfig stays right where it already lives on your Mac. The AI key you give Rigel is stored locally by the app. Rigel doesn't add its own encryption on top, so treat them like any other credential on your machine.",
-  },
-  {
-    q: "Do I have to expose anything to the internet?",
-    a: "No. Rigel is a desktop app, so there's nothing to expose. It connects out to your clusters from your Mac, and you don't open any ports or stand up a server.",
-  },
+const sent: [string, string][] = [
+  ["Your AI provider", "Your questions and what the AI reads to answer them, such as logs and manifests. Only when you use the chat or the assistant."],
+  ["Image registries", "The names of images you run, to check for newer versions."],
+  ["GitHub", "Requests for release notes and app updates. If you use GitOps or code fixes, also changes to the repositories you connect."],
+  ["Chart repositories", "Your searches on Artifact Hub, and downloads from the Helm repositories you add."],
+  ["Cloud providers", "Requests to list your clusters, if you connect one from EKS, GKE, AKS or DigitalOcean."],
+  ["Messaging services", "Alerts, digests and replies from the assistant, on the channels you set up."],
+];
+
+const credentials: [string, string][] = [
+  ["Kubeconfig", "It stays where it already is on your computer."],
+  ["AI account", "API keys and the Claude token are kept in a Kubernetes Secret in your cluster. Other logins stay with the provider's own command-line tool."],
+  ["GitHub and registry tokens", "Also stored as Secrets in your cluster. The confirm screen hides their values."],
+  ["Who can read them", "Anyone with access to Secrets in that namespace, as with any Kubernetes Secret."],
 ];
 ---
 
 <Base
-  title="Security & control in Rigel"
-  description="How Rigel handles access to your cluster: it runs on your Mac, asks before it changes anything, sends no telemetry, uses your own AI key, and keeps the autonomous agent inside hard limits."
+  title="Rigel security"
+  description="What Rigel can access, what the AI can and can't do in your cluster, what leaves your computer, and where credentials are stored."
 >
-  <Nav />
-  <main id="main">
-    <PageHeader
-      eyebrowIcon={null}
-      eyebrow="SECURITY"
-      title="You stay in control."
-      subtitle="Giving any tool access to your cluster is a real decision, so here's exactly how Rigel works. It runs on your own Mac, it asks before it changes anything, and it never reports back to us."
-    />
+  <PageSky />
+  <Nav clear />
+  <main id="main" class="page">
+    <PageTop title="Security">
+      What Rigel can access, what the AI is allowed to do, and where your data
+      goes.
+    </PageTop>
 
-    <CapabilitySection
-      id="approval"
-      variant="primary"
-      eyebrow="APPROVAL"
-      heading="Nothing changes without your say-so."
-      copy="Rigel can dig through your cluster and suggest fixes, but it doesn't make the change itself. It hands you the exact command and waits for you to click."
-      items={approval}
-    />
+    <SideIndex items={index}>
+      <section id="app">
+        <h2>The app runs on your computer</h2>
+        <p class="intro">
+          Rigel connects out to your clusters. It doesn't open a port to the
+          internet, and you don't need to install anything in the cluster to
+          use it.
+        </p>
+        <Facts items={app} />
+      </section>
 
-    <CapabilitySection
-      id="access"
-      variant="sunken"
-      reverse
-      eyebrow="RUNS LOCALLY"
-      heading="It runs on your Mac, nowhere else."
-      copy="Rigel isn't a server you have to stand up and protect. It's an app on your machine that talks to your clusters directly, so there's nothing exposed to the internet."
-      items={access}
-    />
-
-    <CapabilitySection
-      id="data"
-      variant="primary"
-      eyebrow="YOUR DATA"
-      heading="Your data doesn't go anywhere."
-      copy="Rigel runs on your Mac. The only thing that ever leaves is what you choose to send to the AI, using your own key."
-      items={data}
-    />
-
-    <CapabilitySection
-      id="agent"
-      variant="sunken"
-      reverse
-      eyebrow="AGENT GUARDRAILS"
-      heading="The agent has hard limits."
-      copy="The optional agent that fixes things while you're away only works inside the limits you set, and it keeps a record of everything it does."
-      items={agent}
-    />
-
-    <section class="border-t border-line-subtle bg-surface">
-      <div class="mx-auto max-w-[760px] px-6 py-20 sm:px-8 lg:py-24">
-        <div data-reveal class="flex items-center gap-2.5">
-          <span class="font-mono text-xs tracking-[0.15em] text-fg-tertiary"
-            >COMMON QUESTIONS</span
-          >
+      <section id="chat">
+        <h2>The chat can't change anything by itself</h2>
+        <p class="intro">
+          When it suggests a fix, you see the exact command before it runs.
+        </p>
+        <div class="media">
+          <Shot src={confirm} alt="A confirmation showing the kubectl command that is about to run" />
         </div>
-        <h2
-          data-reveal
-          class="mt-5 text-[clamp(1.85rem,3.6vw,2.5rem)] font-bold leading-[1.08] tracking-[-0.03em] text-fg"
-        >
-          Questions people ask.
-        </h2>
+        <Facts items={chat} />
+      </section>
 
-        <dl class="mt-10 flex flex-col gap-8">
-          {
-            faqs.map((f, i) => (
-              <div data-reveal style={`--reveal-delay:${i * 50}ms`}>
-                <dt class="text-[16px] font-semibold tracking-tight text-fg">
-                  {f.q}
-                </dt>
-                <dd class="mt-2.5 text-[14.5px] leading-relaxed text-fg-secondary">
-                  {f.a}
-                </dd>
-              </div>
-            ))
-          }
-        </dl>
-      </div>
-    </section>
+      <section id="assistant">
+        <h2>The assistant can make changes</h2>
+        <p class="intro">
+          The assistant is optional. It runs in your cluster and fixes problems
+          without waiting for you, so it needs much more access than the app.
+          <a href="/agent">Read how it works</a>.
+        </p>
+        <Facts items={assistant} />
+      </section>
 
+      <section id="data">
+        <h2>What leaves your computer</h2>
+        <p class="intro">
+          These are the services Rigel contacts besides your cluster, and what
+          it sends to each one.
+        </p>
+        <Facts items={sent} />
+      </section>
+
+      <section id="credentials">
+        <h2>Where credentials are stored</h2>
+        <Facts items={credentials} />
+      </section>
+    </SideIndex>
     <FinalCta />
   </main>
   <Footer />
 </Base>
+
+<style>
+  .media {
+    max-width: 620px;
+    margin-top: 36px;
+  }
+  .intro a {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+</style>

@@ -4,6 +4,7 @@ import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
 import PageSky from "../components/PageSky.astro";
 import PageTop from "../components/PageTop.astro";
+import SideIndex from "../components/SideIndex.astro";
 import Facts from "../components/Facts.astro";
 import Shot from "../components/home/Shot.astro";
 import Tabs from "../components/home/Tabs.astro";
@@ -31,14 +32,7 @@ const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
       your cluster. This page covers what each part does.
     </PageTop>
 
-    <div class="wrap body">
-      <nav class="index" aria-label="On this page" data-index>
-        <ul>
-          {FEATURES.map((f) => <li><a href={`#${f.id}`}>{f.nav}</a></li>)}
-        </ul>
-      </nav>
-
-      <div class="list">
+    <SideIndex items={FEATURES.map((f) => ({ id: f.id, name: f.nav }))}>
         {
           FEATURES.map((f) => (
             <section id={f.id}>
@@ -58,91 +52,17 @@ const shot = (name: string) => files[`../assets/shots/${name}.webp`].default;
             </section>
           ))
         }
-      </div>
-    </div>
+    </SideIndex>
     <FinalCta />
   </main>
   <Footer />
 </Base>
 
-<script>
-  // Marks the section being read in the side index.
-  const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-index] a")];
-  const sections = links.map((a) => document.getElementById(a.hash.slice(1))!);
-  const mark = () => {
-    const last = scrollY + innerHeight > document.documentElement.scrollHeight - 700;
-    const reading = last ? sections.length - 1 : sections.findLastIndex((s) => s.getBoundingClientRect().top < innerHeight * 0.4);
-    links.forEach((a, i) => a.toggleAttribute("aria-current", i === reading));
-  };
-  addEventListener("scroll", mark, { passive: true });
-  mark();
-</script>
-
 <style>
-  .body {
-    display: grid;
-    grid-template-columns: 190px minmax(0, 1fr);
-    gap: clamp(40px, 6vw, 96px);
-    align-items: start;
-  }
-  .index {
-    position: sticky;
-    top: 104px;
-  }
-  .index ul {
-    display: grid;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .index a {
-    display: block;
-    padding-block: 6px;
-    font-size: 15px;
-    color: #9aa0b4;
-    transition: color 0.15s;
-  }
-  .index a:hover {
-    color: var(--color-fg);
-  }
-  .index a[aria-current] {
-    font-weight: 700;
-    color: var(--color-accent);
-  }
-
-  .list {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: clamp(88px, 10vw, 136px);
-  }
-  section {
-    scroll-margin-top: 104px;
-  }
-  h2 {
-    font-size: clamp(1.75rem, 2.7vw, 2.35rem);
-  }
-  .intro {
-    max-width: 36em;
-    margin-top: 16px;
-  }
   .media {
     margin-top: 36px;
   }
   .small {
     max-width: 620px;
-  }
-  @media (max-width: 899px) {
-    .body {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 64px;
-    }
-    .index {
-      position: static;
-    }
-    .index ul {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 24px;
-    }
   }
 </style>

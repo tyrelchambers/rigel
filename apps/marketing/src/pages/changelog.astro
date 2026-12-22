@@ -1,69 +1,96 @@
 ---
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
-import PageHeader from "../components/PageHeader.astro";
+import PageSky from "../components/PageSky.astro";
+import PageTop from "../components/PageTop.astro";
 import Footer from "../components/Footer.astro";
-import { getReleases } from "../lib/releases";
+import { getReleases, RELEASES_URL } from "../lib/releases";
+import "../styles/page.css";
 
 // Pulled from GitHub releases at build time (marketing-build.yml re-runs on
-// `release: [released]`). Empty on any failure or before the first release,
-// which renders the graceful "watch GitHub releases" state below.
+// `release: [released]`). Empty on any failure or before the first release.
 const releases = await getReleases();
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
 ---
 
-<Base
-  title="Changelog for Rigel"
-  description="What's new in Rigel: releases, features, and fixes."
->
-  <Nav />
-  <main id="main">
-    <PageHeader
-      eyebrowIcon="lucide:scroll-text"
-      eyebrow="CHANGELOG"
-      title="What's new."
-      subtitle="Releases, features, and fixes as they ship."
-    />
+<Base title="Rigel changelog" description="What changed in each release of Rigel.">
+  <PageSky />
+  <Nav clear />
+  <main id="main" class="page">
+    <PageTop title="Changelog">What changed in each release of Rigel.</PageTop>
 
-    <section class="mx-auto max-w-[760px] px-6 py-16 sm:px-8 lg:py-20">
+    <div class="wrap">
       {
         releases.length === 0 ? (
-          <div class="rounded-xl border border-line-subtle bg-surface-elevated px-6 py-10 text-center">
-            <p class="text-[15px] text-fg-secondary">
-              Release notes are on the way. Watch the{" "}
-              <a
-                href="https://github.com/tyrelchambers/rigel/releases"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-accent underline-offset-2 hover:underline"
-              >GitHub releases</a>{" "}in the meantime.
-            </p>
-          </div>
+          <p class="none">
+            Release notes are on{" "}
+            <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">GitHub</a>.
+          </p>
         ) : (
-          <ol class="flex flex-col gap-12">
+          <ol>
             {releases.map((r) => (
-              <li class="flex flex-col gap-3">
-                <div class="flex items-baseline gap-3">
-                  <a
-                    href={r.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="font-mono text-sm font-bold text-fg underline-offset-2 hover:text-accent hover:underline"
-                  >
-                    {r.version}
-                  </a>
-                  <span class="text-[12.5px] text-fg-tertiary">{r.date}</span>
-                </div>
-                <ul class="flex flex-col gap-2 text-fg-secondary">
-                  {r.notes.map((n) => (
-                    <li class="text-[15px] leading-relaxed">{n}</li>
-                  ))}
+              <li>
+                <h2>
+                  <a href={r.url} target="_blank" rel="noopener noreferrer">{r.version}</a>
+                </h2>
+                {r.date && <time datetime={r.date}>{day(r.date)}</time>}
+                <ul>
+                  {r.notes.map((n) => <li>{n}</li>)}
                 </ul>
               </li>
             ))}
           </ol>
         )
       }
-    </section>
+    </div>
   </main>
   <Footer />
 </Base>
+
+<style>
+  .wrap {
+    padding-bottom: clamp(96px, 11vw, 150px);
+  }
+  .none a {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  ol,
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  ol {
+    max-width: 760px;
+  }
+  ol > li {
+    padding-block: 36px;
+    border-top: 1px solid rgb(202 216 255 / 0.13);
+  }
+  h2 {
+    font-size: 24px;
+  }
+  h2 a:hover {
+    color: var(--color-accent);
+  }
+  time {
+    display: block;
+    margin-top: 8px;
+    font-size: 15px;
+    color: #9aa0b4;
+  }
+  ul {
+    display: grid;
+    gap: 10px;
+    margin-top: 20px;
+  }
+  ul li {
+    font-size: 16px;
+    line-height: 1.6;
+    color: #b9bdcc;
+    overflow-wrap: anywhere;
+  }
+</style>

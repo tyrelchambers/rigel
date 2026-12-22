@@ -22,7 +22,7 @@ const steps = [
   ["Closes the case", "You get a message with the cause and what changed, and the case stays in the activity log."],
 ];
 
-const checks = [
+const checks: [string, string][] = [
   ["Pods", "Crash loops, OOM kills, failed image pulls, stuck pending"],
   ["Workloads", "Deployments, StatefulSets and DaemonSets with fewer replicas than they should have"],
   ["Nodes", "Not ready, or low on memory, disk or process IDs"],
@@ -91,7 +91,7 @@ const access: [string, string][] = [
       routine ones, and asks before anything that can't be undone.
     </PageTop>
 
-    <div class="wrap list">
+    <div class="wrap sections">
       <Shot src={cases} alt="The Assistant page: two cases waiting for an answer and two being worked on" eager />
 
       <section id="how">
@@ -108,16 +108,7 @@ const access: [string, string][] = [
 
       <section id="checks">
         <h2>What it checks</h2>
-        <table>
-          <tbody>
-            {checks.map(([name, text]) => (
-              <tr>
-                <th scope="row">{name}</th>
-                <td>{text}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Facts items={checks} />
       </section>
 
       <section id="approval">
@@ -168,21 +159,6 @@ const access: [string, string][] = [
 </Base>
 
 <style>
-  .list {
-    display: grid;
-    grid-template-columns: minmax(0, 940px);
-    gap: clamp(88px, 10vw, 136px);
-  }
-  section {
-    scroll-margin-top: 104px;
-  }
-  h2 {
-    font-size: clamp(1.75rem, 2.7vw, 2.35rem);
-  }
-  .intro {
-    max-width: 36em;
-    margin-top: 16px;
-  }
   .media {
     max-width: 620px;
     margin-top: 36px;
@@ -196,7 +172,7 @@ const access: [string, string][] = [
   }
   ol li {
     display: grid;
-    grid-template-columns: 44px minmax(0, 4fr) minmax(0, 9fr);
+    grid-template-columns: 36px minmax(0, 1fr);
     padding-block: 20px;
     border-top: 1px solid rgb(202 216 255 / 0.13);
     counter-increment: step;
@@ -213,33 +189,11 @@ const access: [string, string][] = [
     line-height: 1.5;
   }
   ol p {
-    font-size: 16px;
-  }
-
-  table {
-    width: 100%;
-    margin-top: 32px;
-    border-collapse: collapse;
-    text-align: left;
+    grid-column: 2;
+    max-width: 40em;
+    margin-top: 5px;
     font-size: 16px;
     line-height: 1.55;
-  }
-  tr {
-    border-top: 1px solid rgb(202 216 255 / 0.13);
-  }
-  th,
-  td {
-    padding-block: 15px;
-    vertical-align: top;
-  }
-  th {
-    width: 190px;
-    padding-right: 24px;
-    font-weight: 700;
-    color: var(--color-fg);
-  }
-  td {
-    color: #b9bdcc;
   }
 
   .split {
@@ -277,17 +231,6 @@ const access: [string, string][] = [
   }
 
   @media (max-width: 899px) {
-    ol li {
-      grid-template-columns: 32px minmax(0, 1fr);
-    }
-    ol p {
-      grid-column: 2;
-      margin-top: 4px;
-    }
-    th {
-      width: 118px;
-      padding-right: 16px;
-    }
     .split {
       grid-template-columns: minmax(0, 1fr);
     }

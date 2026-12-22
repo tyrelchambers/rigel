@@ -75,3 +75,23 @@
   width: min(100% - 48px, 1180px);
   margin-inline: auto;
 }
+
+/* A page's sections, stacked. */
+.sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(88px, 10vw, 136px);
+}
+.sections > section {
+  scroll-margin-top: 104px;
+}
+.sections h2 {
+  font-size: clamp(1.75rem, 2.7vw, 2.35rem);
+}
+.sections .intro {
+  max-width: 36em;
+  margin-top: 16px;
+}
+.wrap.sections {
+  grid-template-columns: minmax(0, 940px);
+}
