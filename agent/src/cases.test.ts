@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
+import { HANDOVER_MS, handOver, settlePullRequest,
   applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, casesContext, CASE_SETTLE_MS, MAX_CASE_TURNS,
   keepSteer, noteCase, steerCase, parseCaseNotes, parseCaseReply, scopeOf, sweepCases, type CaseIncident, type CaseRecord,
 } from "./cases.js";
@@ -115,6 +115,29 @@ describe("sweepCases", () => {
   });
 });
 
+describe("a fix in the source code", () => {
+  const other = "loggedError|prod|api-1-a|panic";
+  test("holds the case open while it is written and while its pull request waits, even with the error quiet", () => {
+    const c = handOver(open1(), T0);
+    expect(sweep([c], [], T0 + HANDOVER_MS - 1).cases[0]).toEqual(c);
+    const pr = open1({ status: "waiting", prUrl: "https://github.com/me/api/pull/1" });
+    expect(sweep([pr], [], T0 + 7 * 24 * 3_600_000).cases[0]).toEqual(pr);
+  });
+
+  test("a merged one is looked at again after a deploy, a closed one is left alone", () => {
+    const pr = open1({ status: "waiting", ask: "Review", prUrl: "https://github.com/me/api/pull/1" });
+    expect(settlePullRequest(pr, true, T0)).toMatchObject({ status: "watching", nextCheckAt: T0 + HANDOVER_MS, ask: undefined });
+    expect(settlePullRequest(pr, false, T0)).toMatchObject({ status: "parked", ask: undefined });
+  });
+
+  test("the same logged error from another pod joins the open case, a different one doesn't", () => {
+    const c = open1({ status: "waiting", fingerprints: [other] });
+    const at = (fingerprint: string) => assignIncidents([c], [{ fingerprint, incidentKind: "loggedError", namespace: "prod", name: "x", text: "t" }], T0);
+    expect(at("loggedError|prod|api-2-b|panic").cases).toHaveLength(1);
+    expect(at("loggedError|prod|api-2-b|oom").cases).toHaveLength(2);
+  });
+});
+
 describe("parseCaseReply", () => {
   test("plain prose is the message and the case will be re-checked", () => {
     const r = parseCaseReply("api was OOMKilled. I raised its limit to 1Gi and it is serving again.");
@@ -132,8 +155,8 @@ describe("parseCaseReply", () => {
     expect(parseCaseReply('Rolling out.\n```followup\n{"inMinutes":10,"note":"rollout done?"}\n```').followup).toEqual({ inMinutes: 10, note: "rollout done?" });
     const quiet = parseCaseReply('```silence\n{"reason":"expected during backups"}\n```\nNOTHING_TO_REPORT');
     expect(quiet).toEqual({ message: "", silence: { reason: "expected during backups" } });
-    const pr = parseCaseReply('Limit is too low.\n```action\n{"kind":"openFixPR","filePath":"apps/api.yaml","content":"x: 1\\n","title":"Raise api memory"}\n```');
-    expect(pr.fixPr).toMatchObject({ kind: "openFixPR", filePath: "apps/api.yaml", label: "Raise api memory" });
+    const pr = parseCaseReply('Limit is too low.\n```action\n{"kind":"openFixPR","title":"Raise api memory","body":"OOMKilled at 128Mi"}\n```');
+    expect(pr.fixPr).toMatchObject({ kind: "openFixPR", body: "OOMKilled at 128Mi", label: "Raise api memory" });
   });
 
   test("a malformed or foreign block is ignored, never executed", () => {

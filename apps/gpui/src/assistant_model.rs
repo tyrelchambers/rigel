@@ -733,6 +733,8 @@ pub struct Case {
     pub updated_at: String,
     pub report: Option<String>,
     pub ask: Option<String>,
+    /// The pull request that fixes it.
+    pub pr_url: Option<String>,
     pub check_note: Option<String>,
     pub last_error: Option<String>,
     pub changes: u64,
@@ -819,6 +821,7 @@ pub fn decode_state(raw: Option<&str>) -> Option<ClusterState> {
                     updated_at: req_str(c, "updatedAt"),
                     report: opt_str(c, "report"),
                     ask: opt_str(c, "ask"),
+                    pr_url: opt_str(c, "prUrl").filter(|u| u.starts_with("https://github.com/")),
                     check_note: opt_str(c, "checkNote"),
                     last_error: opt_str(c, "lastError"),
                     changes: c["changes"].as_u64().unwrap_or(0),
@@ -933,6 +936,7 @@ pub fn token_label(days: i64, level: TokenLevel) -> String {
 pub fn relative_time(iso: &str, now: chrono::DateTime<chrono::Utc>) -> String {
     let Ok(t) = chrono::DateTime::parse_from_rfc3339(iso) else { return String::new() };
     let s = (now - t.with_timezone(&chrono::Utc)).num_seconds().max(0);
+    crate::model::counts_seconds(s);
     match s {
         0..60 => format!("{s}s"),
         60..3600 => format!("{}m", s / 60),

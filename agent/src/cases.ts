@@ -9,6 +9,7 @@
  * the IO.
  */
 import type { SuggestedAction } from "./action.js";
+import { problemKey } from "./state.js";
 
 export type CaseStatus =
   /** A turn is running or due. */
@@ -42,6 +43,10 @@ export interface CaseRecord {
   report?: string;
   /** The open question, while `waiting`. */
   ask?: string;
+  /** The pull request that fixes it, once one is open. */
+  prUrl?: string;
+  /** Epoch ms until which a fix in the source code may still come back. */
+  fixUntil?: number;
   /** Epoch ms of the next look, while `working` or `watching`. */
   nextCheckAt?: number;
   /** Why the next look was scheduled, in the assistant's words. */
@@ -65,6 +70,8 @@ export const MAX_CASE_TURNS = 4;
 export const CASE_SETTLE_MS = 3 * 60_000;
 /** Retry delay after a turn that failed to run. */
 export const CASE_RETRY_MS = 5 * 60_000;
+/** Longer than a fix Job is allowed to take. */
+export const HANDOVER_MS = 90 * 60_000;
 export const MAX_FOLLOWUP_MS = 24 * 3_600_000;
 const MAX_FINGERPRINTS = 30;
 const MAX_NOTES = 5;
@@ -116,6 +123,14 @@ export function assignIncidents(cases: CaseRecord[], confirmed: CaseIncident[], 
   const fresh = new Map<string, CaseIncident[]>();
   for (const inc of confirmed) {
     if (next.some((c) => isOpen(c) && c.fingerprints.includes(inc.fingerprint))) continue;
+    // The same logged error from a new pod is the same problem, whatever its case
+    // is waiting for: every rollout and every replica would otherwise open another.
+    const same = inc.incidentKind === "loggedError" && next.find((c) => isOpen(c) && c.fingerprints.some((fp) => problemKey(fp) === problemKey(inc.fingerprint)));
+    if (same) {
+      same.fingerprints = [inc.fingerprint, ...same.fingerprints].slice(0, MAX_FINGERPRINTS);
+      same.clearSince = undefined;
+      continue;
+    }
     const scope = scopeOf(inc);
     const active = next.find((c) => c.scope === scope && (c.status === "working" || c.status === "watching"));
     if (active) {
@@ -148,6 +163,9 @@ export interface CaseSweep {
   stuck: CaseRecord[];
 }
 
+/** A fix in the source is being written, or waits for the operator to merge it. */
+const awaitsFix = (c: CaseRecord, now: number): boolean => (c.fixUntil ?? 0) > now || (c.status === "waiting" && !!c.prUrl);
+
 /**
  * One pass over the open cases against what detection sees now. `present` is
  * every fingerprint currently detected; `reliable` is false when detection
@@ -170,6 +188,9 @@ export function sweepCases(
     const live = c.fingerprints.some((fp) => present.has(fp));
     if (live) {
       c = c.clearSince === undefined ? c : { ...c, clearSince: undefined };
+    } else if (awaitsFix(c, now)) {
+      // An error that isn't logged at this moment isn't fixed: the source still is.
+      return c;
     } else if (opts.reliable) {
       const since = c.clearSince ?? now;
       if (now - since >= CASE_SETTLE_MS) {
@@ -260,7 +281,7 @@ export function parseCaseReply(text: string): CaseReply {
       if (Number.isFinite(mins) && mins > 0) reply.followup = { inMinutes: mins, note: str(body.note) };
     } else if (kind === "silence") {
       reply.silence = { reason: str(body.reason) || "judged harmless" };
-    } else if (kind === "action" && body.kind === "openFixPR" && str(body.filePath) && typeof body.content === "string") {
+    } else if (kind === "action" && body.kind === "openFixPR" && str(body.title) && str(body.body)) {
       reply.fixPr = { ...(body as unknown as SuggestedAction), label: str(body.label) || str(body.title) || "Open fix PR" };
     }
   }
@@ -293,6 +314,21 @@ export function applyCaseReply(c: CaseRecord, reply: CaseReply, sessionId: strin
     return { ...base, status: "watching", nextCheckAt: now + wait, checkNote: reply.followup.note.slice(0, 300) || undefined };
   }
   return { ...base, status: "watching", nextCheckAt: now + CASE_SETTLE_MS };
+}
+
+/** The fix is being written in the source code: leave the case alone until the
+ *  Job reports back, or long enough that it must have been lost. */
+export function handOver(c: CaseRecord, now: number): CaseRecord {
+  return { ...c, status: "watching", ask: undefined, prUrl: undefined, fixUntil: now + HANDOVER_MS, nextCheckAt: now + HANDOVER_MS, checkNote: "whether the fix in the source code came back" };
+}
+
+/** The operator merged or closed the pull request. Merged: look again once there
+ *  was time to deploy it. Closed: they turned it down, so leave it. */
+export function settlePullRequest(c: CaseRecord, merged: boolean, now: number): CaseRecord {
+  const base = { ...c, ask: undefined, clearSince: undefined, updatedAt: new Date(now).toISOString() };
+  return merged
+    ? { ...base, status: "watching", nextCheckAt: now + HANDOVER_MS, checkNote: "whether the merged fix is deployed and working" }
+    : { ...base, status: "parked", nextCheckAt: undefined };
 }
 
 /** Fold a turn that failed to run (model error, timeout) into its case. */
@@ -338,7 +374,9 @@ export interface CasePromptInput {
   /** Known-safe fixes computed without a model, offered as a starting point. */
   hints?: string[];
   /** The source repository behind the workload, when a fix can go there as a PR. */
-  fixRepo?: { source: string; repoURL: string; branch: string; path: string } | null;
+  fixRepo?: { app: string; repoURL: string } | null;
+  /** The last day's attempt at this in the source code. */
+  lastFix?: { at: string; prUrl?: string; summary: string; status: string };
 }
 
 /** The instructions a case turn runs under, on top of the operating principles. */
@@ -362,11 +400,11 @@ End your turn in exactly one of these ways:
 {"reason":"<why it is safe to ignore>"}
 \`\`\`
 and, unless the operator would want to know, make your whole message exactly ${NOTHING_TO_REPORT}.
-- The real fix belongs in the workload's source repository (only when you are told below that one is connected): add
+- The real fix belongs in the app's source code or its manifests (only when you are told below that its repository is known): add
 \`\`\`action
-{"kind":"openFixPR","filePath":"<path in the repo>","content":"<the full new file>","title":"<PR title>","body":"<what and why>","label":"<short label>"}
+{"kind":"openFixPR","title":"<what is wrong, as a pull request title>","body":"<your diagnosis for the engineer who will fix it: what fails and when, the exact error and stack trace, the version running, what you ruled out>","label":"<short label>"}
 \`\`\`
-A pull request is opened for the operator to merge. Stabilise the live workload first if it is down.`;
+You can't see the code from here. An engineer downloads the repository, finds the cause, makes the change, tests it and opens a pull request for the operator to merge, or reports back if they aren't confident. They have no access to the cluster, so the body is all they get; leave secrets and personal data out of it, since it can end up in the pull request. Do this for a bug in the app instead of working around it live, unless it is down: then stabilise it first.`;
 }
 
 /** The message that starts or continues a case. */
@@ -389,7 +427,16 @@ export function casePrompt(c: CaseRecord, input: CasePromptInput): string {
   if (c.steeredAt) lines.push("", "Their word settles the question you asked. A command on the fixed floor still can't run in this turn, even with a yes: put it in an ask block with its command, and they run it themselves with one press.");
   if (input.hints?.length) lines.push("", "Known-safe starting points (verify before you rely on them):", ...input.hints.map((h) => `- ${h}`));
   if (input.fixRepo) {
-    lines.push("", `A source repository is connected for this workload (${input.fixRepo.repoURL}, branch ${input.fixRepo.branch}, path ${input.fixRepo.path || "/"}), so a fix that belongs in its manifests can be opened as a pull request with an openFixPR block.`);
+    lines.push("", `The source of ${input.fixRepo.app} is known (${input.fixRepo.repoURL}), so a fix that belongs in its code or manifests can be handed over with an openFixPR block.`);
+  }
+  if (input.lastFix) {
+    lines.push(
+      input.lastFix.status === "merged"
+        ? `A pull request for this was merged (${input.lastFix.at}): ${input.lastFix.prUrl}. Check whether the running version contains it. If it does and the error goes on, the fix wasn't enough: hand it over again with what you see now.`
+        : input.lastFix.prUrl
+        ? `A pull request for this was already opened (${input.lastFix.at}): ${input.lastFix.prUrl}. The error goes on until it is merged and deployed, so don't hand it over again.`
+        : `A fix in the source was already tried (${input.lastFix.at}) and none was opened: ${input.lastFix.summary}`,
+    );
   }
   return lines.join("\n");
 }

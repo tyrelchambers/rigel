@@ -67,9 +67,10 @@ export const opencodeBridge: ProviderBridge = {
     // Headless permission config: allow by default (read-only kubectl runs), DENY
     // edit/webfetch/websearch, no "ask" (would stall headless). The guard shim still
     // denies cluster mutations on top of the allowed bash tool.
+    const permissions = JSON.stringify({ permission: { "*": "allow", edit: input.projectDir ? "allow" : "deny", webfetch: "deny", websearch: "deny" } });
     await writeFile(
       join(runDir, "opencode.json"),
-      JSON.stringify({ permission: { "*": "allow", edit: "deny", webfetch: "deny", websearch: "deny" } }),
+      permissions,
     );
     let guardBin: string | undefined;
     try {
@@ -85,9 +86,10 @@ export const opencodeBridge: ProviderBridge = {
         ...(process.env as Record<string, string>),
         ...auth,
         PATH: `${guardBin}${path.delimiter}${process.env.PATH ?? ""}`,
+        ...(input.projectDir ? { OPENCODE_CONFIG: join(runDir, "opencode.json") } : {}),
       };
       const run = await collectJsonlRun({
-        argv: buildOpencodeArgs(fullPrompt, input, runDir),
+        argv: buildOpencodeArgs(fullPrompt, input, input.projectDir ?? runDir),
         env,
         signal: input.signal,
         timeoutMs: input.timeoutMs,

@@ -15,7 +15,7 @@ const BRIDGES: Record<ProviderId, ProviderBridge> = {
 
 export interface RunModelOptions {
   /** The live runtime config (already read this tick — runModel does NOT re-read). */
-  config: RuntimeConfig;
+  config: Pick<RuntimeConfig, "model" | "legacyModel">;
   prompt: string;
   systemPrompt?: string;
   /** Read-only kubectl allowlist (Claude's --allowedTools; others use the shim). */
@@ -34,13 +34,15 @@ export interface RunModelOptions {
   onInterimText?: (text: string) => void;
   /** Working directory for the turn (Claude only). */
   cwd?: string;
+  /** A checkout to edit, in a pod with no cluster access. */
+  projectDir?: string;
   /** Extra environment for this one turn (Claude only). */
   env?: Record<string, string>;
 }
 
 /** The model everything runs on. An install from when there were two may only
  *  have a credential for the other one, so that is the fallback. */
-function selectionFor(config: RuntimeConfig): ModelSelection {
+function selectionFor(config: RunModelOptions["config"]): ModelSelection {
   const { model, legacyModel } = config;
   if (!BRIDGES[model.provider]?.authEnv() && BRIDGES[legacyModel.provider]?.authEnv()) return legacyModel;
   return model;
@@ -78,6 +80,7 @@ export async function runModel(opts: RunModelOptions): Promise<ProviderResult> {
     settingsJson: opts.settingsJson,
     onInterimText: opts.onInterimText,
     cwd: opts.cwd,
+    projectDir: opts.projectDir,
     env: opts.env,
   };
 

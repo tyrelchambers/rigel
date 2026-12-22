@@ -54,7 +54,9 @@ export async function ensureCheckout(
   await mkdir(REPO_ROOT, { recursive: true });
 
   const depth = shallow ? ["--depth", "1"] : [];
-  const clone = await runGit(["clone", ...depth, "--single-branch", "--branch", target.branch, authed, dir]);
+  // No branch named = the repository's default one.
+  const branch = target.branch ? ["--branch", target.branch] : [];
+  const clone = await runGit(["clone", ...depth, "--single-branch", ...branch, authed, dir]);
   if (clone.code !== 0) {
     return { ok: false, message: redactURL(clone.stderr || clone.stdout || "git clone failed") };
   }
@@ -223,6 +225,7 @@ export async function proposeRepoFix(input: RepoFixInput): Promise<RepoFixResult
   const slug = parseRepoSlug(input.source.repoURL);
   if (!slug) return { ok: false, message: "could not parse owner/repo from the source repoURL" };
   if (!input.token) return { ok: false, message: "a token with repo + pull-request scope is required to open a PR" };
+  const token = input.token;
 
   const invalid = validateChangeShape(input);
   if (invalid) return { ok: false, message: invalid };
@@ -242,37 +245,84 @@ export async function proposeRepoFix(input: RepoFixInput): Promise<RepoFixResult
     await writeProposedFile(co.dir, file.rel, file.content);
     await runGit(["-C", co.dir, "add", file.rel]);
   }
+  const result = await commitAndOpen(co.dir, slug, { repoURL: input.source.repoURL, token, branch, base: input.source.branch, title: input.title, body: input.body, origin: input.origin });
+  return result.ok ? { ...result, filePaths: change.files.map((f) => f.rel), repoSlug: `${slug.owner}/${slug.repo}` } : result;
+}
+
+/** Commit what is staged on `branch`, push it, and open the pull request. */
+async function commitAndOpen(
+  dir: string,
+  slug: { owner: string; repo: string },
+  pr: { repoURL: string; token: string; branch: string; base: string; title: string; body?: string; origin?: RepoFixOrigin },
+): Promise<RepoFixResult> {
   const commit = await runGit([
-    "-C", co.dir,
+    "-C", dir,
     "-c", "user.email=rigel@users.noreply.github.com",
     "-c", "user.name=Rigel",
-    "commit", "-m", input.title,
+    "commit", "-m", pr.title,
   ]);
   if (commit.code !== 0) {
     return { ok: false, message: commit.stderr || commit.stdout || "nothing to commit (file unchanged?)" };
   }
 
   // Push using the authed URL directly (the stored remote was scrubbed).
-  const authed = buildAuthedCloneURL(input.source.repoURL, input.token);
-  const push = await runGit(["-C", co.dir, "push", authed, `${branch}:${branch}`]);
-  if (push.code !== 0) return { ok: false, branch, message: redactURL(push.stderr || "git push failed") };
+  const authed = buildAuthedCloneURL(pr.repoURL, pr.token);
+  const push = await runGit(["-C", dir, "push", authed, `${pr.branch}:${pr.branch}`]);
+  if (push.code !== 0) return { ok: false, branch: pr.branch, message: redactURL(push.stderr || "git push failed") };
 
-  const result = await createPullRequest(slug, input.token, {
-    title: input.title,
-    head: branch,
-    base: input.source.branch,
-    body: input.body ?? "",
-  });
+  const result = await createPullRequest(slug, pr.token, { title: pr.title, head: pr.branch, base: pr.base, body: pr.body ?? "" });
   if (!result.ok) {
     // The branch is pushed but nothing points at it, so take it back rather
     // than leaving a dangling branch behind on the operator's repo.
-    await runGit(["-C", co.dir, "push", authed, "--delete", branch]);
+    await runGit(["-C", dir, "push", authed, "--delete", pr.branch]);
     return result;
   }
-  if (result.number && input.origin) {
-    await labelPullRequest(slug, input.token, result.number, input.origin);
-  }
-  return { ...result, filePaths: change.files.map((f) => f.rel), repoSlug: `${slug.owner}/${slug.repo}` };
+  if (result.number && pr.origin) await labelPullRequest(slug, pr.token, result.number, pr.origin);
+  return result;
+}
+
+export interface PatchPrInput {
+  /** The checkout's directory name, a slug. */
+  name: string;
+  repoURL: string;
+  /** "" = the repository's default branch. */
+  branch: string;
+  token: string | null;
+  /** Path to a `git diff --binary` made against the same branch. */
+  patchFile: string;
+  title: string;
+  body: string;
+}
+
+/** CI definitions run with the repository's secrets as soon as they are pushed,
+ *  before anyone reviews them, so a proposed change never includes them. */
+const CI_PATH = /^(\.github\/(workflows|actions)\/|\.gitlab-ci\.yml$|\.circleci\/|\.woodpecker(\/|\.ya?ml$)|\.drone\.yml$)/;
+
+/** Apply a patch made elsewhere to a fresh clone and open it as a pull request.
+ *  Nothing from the repository or the patch is executed here. */
+export async function openPatchPr(input: PatchPrInput): Promise<RepoFixResult> {
+  const slug = parseRepoSlug(input.repoURL);
+  if (!slug) return { ok: false, message: "could not parse owner/repo from the repository URL" };
+  if (!input.token) return { ok: false, message: "a token with repo + pull-request scope is required to open a PR" };
+  const repoURL = `https://github.com/${slug.owner}/${slug.repo}.git`;
+
+  const co = await ensureCheckout({ name: input.name, repoURL, branch: input.branch, path: "." }, input.token, false);
+  if (!co.ok || !co.dir) return { ok: false, message: co.message };
+  const base = (await runGit(["-C", co.dir, "symbolic-ref", "--short", "HEAD"])).stdout.trim();
+
+  const branch = fixBranchName(input.title, randomSuffix());
+  const created = await runGit(["-C", co.dir, "checkout", "-b", branch]);
+  if (created.code !== 0) return { ok: false, message: created.stderr || "failed to create branch" };
+  const applied = await runGit(["-C", co.dir, "apply", "--index", "--3way", input.patchFile]);
+  if (applied.code !== 0) return { ok: false, message: `the change no longer applies: ${applied.stderr.slice(0, 500)}` };
+
+  const names = await runGit(["-C", co.dir, "diff", "--cached", "--name-only", "--no-renames", "-z"]);
+  const filePaths = names.stdout.split("\0").filter(Boolean);
+  const ci = filePaths.filter((p) => CI_PATH.test(p));
+  if (ci.length > 0) return { ok: false, message: `the fix changes the CI setup (${ci.join(", ")}), which has to be done by hand` };
+
+  const result = await commitAndOpen(co.dir, slug, { repoURL, token: input.token, branch, base, title: input.title, body: input.body, origin: "agent" });
+  return result.ok ? { ...result, filePaths, repoSlug: `${slug.owner}/${slug.repo}` } : result;
 }
 
 async function writeProposedFile(dir: string, rel: string, content: string): Promise<void> {

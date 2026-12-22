@@ -6,20 +6,14 @@ import { parseDigests, type DigestSubscription } from "@rigel/k8s/src/digest.js"
 import { parseNotifyAllowlist, type ChannelId } from "@rigel/k8s/src/channels.js";
 import { parseApprovedFixes, type ApprovedFix } from "@rigel/k8s/src/actionLevels.js";
 
-/** The surface autofix (agent-opened fix PRs + the log-error scan that feeds it)
- *  is allowed to touch: specific `namespace/deployment` projects. Empty = nothing
- *  opted in. Scope is per-project ONLY — a namespace holds deployments mapping to
- *  many different repos, so opting in a whole namespace is never one-to-one. */
-export interface AutofixScope {
-  projects: string[];
-}
-
-/** Autofix control surface: the master opt-in plus the scope it applies to. Read
- *  from the assistant-config ConfigMap; the WRITE side (UI/control plane) lands in
- *  a later task. Defaults safely to disabled + empty scope. */
+/** Auto-fix: when on, every app with a known repository is covered. Read from the
+ *  assistant-config ConfigMap; defaults to off. */
 export interface AutofixConfig {
   enabled: boolean;
-  scope: AutofixScope;
+  /** Repositories confirmed in the app, by `namespace/deployment`. */
+  repos: Record<string, string>;
+  /** Apps switched off, as `namespace/deployment`. */
+  off: string[];
 }
 
 const PROVIDERS = new Set<ProviderId>(["claude", "codex", "gemini", "opencode"]);
@@ -63,34 +57,25 @@ export interface RuntimeConfig {
   entitlementRefreshAt?: string;
 }
 
-/** Parse the autofix opt-in (`autofixEnabled`, default false) + scope
- *  (`autofixScope`, a JSON `{ projects }`, default empty) from the
- *  assistant-config data map. Tolerant of absence/junk — fails safe to disabled. */
+/** Parse auto-fix (`autofixEnabled`, `autofixRepos`, `autofixOff`) from the
+ *  assistant-config data map. Junk in a key reads as that key being empty. */
 export function parseAutofixConfig(data: Record<string, string>): AutofixConfig {
+  const json = (key: string): unknown => {
+    try {
+      return JSON.parse(data[key] || "null");
+    } catch {
+      return null;
+    }
+  };
+  const repos = json("autofixRepos");
+  const off = json("autofixOff");
   return {
     enabled: data["autofixEnabled"] === "true",
-    scope: parseAutofixScope(data["autofixScope"]),
+    repos: repos && typeof repos === "object" && !Array.isArray(repos)
+      ? Object.fromEntries(Object.entries(repos).filter((e): e is [string, string] => typeof e[1] === "string" && e[1].trim() !== ""))
+      : {},
+    off: Array.isArray(off) ? off.filter((x): x is string => typeof x === "string") : [],
   };
-}
-
-/** Decode the `autofixScope` JSON blob into a normalized `{ projects }`. A legacy
- *  stored `namespaces` key (from the pre-per-project scope) is tolerated but
- *  ignored, never used. Non-string / non-array members are dropped; malformed
- *  JSON → empty scope. */
-export function parseAutofixScope(raw: string | undefined): AutofixScope {
-  if (!raw || !raw.trim()) return { projects: [] };
-  let obj: unknown;
-  try {
-    obj = JSON.parse(raw);
-  } catch {
-    return { projects: [] };
-  }
-  const o = obj as { projects?: unknown };
-  const strings = (v: unknown): string[] =>
-    Array.isArray(v)
-      ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((s) => s.trim())
-      : [];
-  return { projects: strings(o?.projects) };
 }
 
 /** Parse the `alertRules` JSON blob out of the assistant-config data map. */

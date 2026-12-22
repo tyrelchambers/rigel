@@ -5,7 +5,7 @@
 //! setAutofix / saveAlert / saveDigest / sendDigestNow. Every function returns the keys to merge into
 //! assistant-config; the page sends them through the confirm sheet.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
@@ -495,39 +495,32 @@ pub fn silence_updates(c: &Config, fp: &str, add: bool) -> Updates {
 
 // ── autofix (useAssistant parseAutofixFromConfig / autofixConfigUpdates) ───
 
-#[derive(Clone, Debug, PartialEq)]
+/// Auto-fix covers every app (`namespace/deployment`) whose repository is known,
+/// except the ones switched off.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Autofix {
     pub enabled: bool,
-    pub projects: Vec<String>,
+    /// App → the repository confirmed for it.
+    pub repos: BTreeMap<String, String>,
+    pub off: BTreeSet<String>,
 }
 
 pub fn parse_autofix(c: &Config) -> Autofix {
-    let projects = c
-        .get("autofixScope")
-        .filter(|s| !s.trim().is_empty())
-        .and_then(|s| serde_json::from_str::<Value>(s).ok())
-        .and_then(|v| v["projects"].as_array().cloned())
-        .map(|a| a.iter().filter_map(|x| x.as_str()).filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string()).collect())
-        .unwrap_or_default();
-    Autofix { enabled: c.get("autofixEnabled").is_some_and(|v| v == "true"), projects }
+    let json = |k: &str| c.get(k).and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or_default();
+    Autofix {
+        enabled: c.get("autofixEnabled").is_some_and(|v| v == "true"),
+        repos: json("autofixRepos").as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect(),
+        off: json("autofixOff").as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(),
+    }
 }
 
-/// `autofixConfigUpdates`: only the provided fields; the scope trimmed and deduped.
-pub fn autofix_updates(enabled: Option<bool>, projects: Option<&[String]>) -> Updates {
-    let mut u = Updates::new();
-    if let Some(e) = enabled {
-        u.insert("autofixEnabled".into(), e.to_string());
-    }
-    if let Some(p) = projects {
-        let mut clean: Vec<String> = Vec::new();
-        for s in p.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            if !clean.iter().any(|c| c == s) {
-                clean.push(s.to_string());
-            }
-        }
-        u.insert("autofixScope".into(), json!({ "projects": clean }).to_string());
-    }
-    u
+/// The keys that hold `a`, whatever changed in it.
+pub fn autofix_updates(a: &Autofix) -> Updates {
+    Updates::from([
+        ("autofixEnabled".to_string(), a.enabled.to_string()),
+        ("autofixRepos".to_string(), json!(a.repos).to_string()),
+        ("autofixOff".to_string(), json!(a.off).to_string()),
+    ])
 }
 
 /// "<namespace>/<deployment>" → (namespace, deployment).
@@ -927,16 +920,13 @@ mod tests {
 
     #[test]
     fn autofix_parse_and_updates() {
-        assert_eq!(parse_autofix(&cfg(&[])), Autofix { enabled: false, projects: vec![] });
-        let a = parse_autofix(&cfg(&[("autofixEnabled", "true"), ("autofixScope", r#"{"projects":[" a/b ","",3]}"#)]));
-        assert_eq!(a, Autofix { enabled: true, projects: vec!["a/b".into()] });
-        assert_eq!(parse_autofix(&cfg(&[("autofixScope", "{bad")])).projects, Vec::<String>::new());
-        let u = autofix_updates(Some(true), None);
-        assert_eq!(u.len(), 1);
-        assert_eq!(u["autofixEnabled"], "true");
-        let u = autofix_updates(None, Some(&["a/b".into(), " a/b".into(), "".into(), "c/d".into()]));
-        assert_eq!(u["autofixScope"], r#"{"projects":["a/b","c/d"]}"#);
-        assert_eq!(split_project("ns/web"), ("ns".into(), "web".into()));
+        assert_eq!(parse_autofix(&cfg(&[])), Autofix::default());
+        assert_eq!(parse_autofix(&cfg(&[("autofixRepos", "{bad"), ("autofixOff", "{}")])), Autofix::default());
+        let a = parse_autofix(&cfg(&[("autofixEnabled", "true"), ("autofixRepos", r#"{"a/b":"https://github.com/me/b","c/d":3}"#), ("autofixOff", r#"["a/b",3]"#)]));
+        assert_eq!(a, Autofix { enabled: true, repos: BTreeMap::from([("a/b".into(), "https://github.com/me/b".into())]), off: BTreeSet::from(["a/b".into()]) });
+        let u = autofix_updates(&a);
+        assert_eq!(u["autofixRepos"], r#"{"a/b":"https://github.com/me/b"}"#);
+        assert_eq!(parse_autofix(&u.into_iter().collect()), a);
     }
 
     #[test]

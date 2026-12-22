@@ -1,10 +1,11 @@
 import { MAX_APPROVED_FIXES, queuedSuggestionId, type ApprovedFix } from "@rigel/k8s/src/actionLevels.js";
 import { resourceKeyFor } from "./action.js";
-import type { AutofixEligibility } from "./autofixEligibility.js";
+import type { ResolvedRepo } from "./autofixScope.js";
+import type { EnvEntry } from "./config.js";
+import type { ModelSelection } from "./providers/types.js";
 import { incidentFromFingerprint, type Incident } from "./detector.js";
-import { fixJobId, fixResourceName } from "./fixJob.js";
 import type { CircuitBreaker } from "./guardrails.js";
-import { dispatchRepoFix, type RepoFixDeps } from "./repoFixDispatch.js";
+import { dispatchRepoFix, fixJobName, type RepoFixDeps } from "./repoFixDispatch.js";
 import {
   appendAudit,
   isApprovable,
@@ -17,12 +18,13 @@ import {
 /**
  * Open a queued fix PR the operator approved, from chat or from the desktop.
  * The approval is the decision, so it skips the level, autonomy and breaker
- * checks (the breaker still counts it). Eligibility (scope + GitOps source) is re-resolved now, since the item
- * may have waited a while. The item leaves the queue once dispatch is attempted.
+ * checks (the breaker still counts it). The app's repository is looked up again now,
+ * since the item may have waited a while. The item leaves the queue once dispatch is attempted.
  */
 export interface ApproveFixDeps {
   repoFix: RepoFixDeps;
-  eligibility(incident: Incident): Promise<AutofixEligibility>;
+  /** The repository behind an incident's app, or null when it isn't covered. */
+  repoFor(incident: Incident): Promise<ResolvedRepo | null>;
 }
 
 export interface ApproveFixContext {
@@ -33,6 +35,9 @@ export interface ApproveFixContext {
   auditMaxEntries: number;
   namespace: string;
   image: string;
+  model: ModelSelection;
+  legacyModel: ModelSelection;
+  modelEnv: EnvEntry[];
 }
 
 export interface ApproveFixOutcome {
@@ -53,18 +58,10 @@ export async function approveQueuedFix(
   const action = item.action;
   const fp = item.fingerprint ?? "";
 
-  if (await deps.repoFix.jobExists(fixResourceName(fixJobId(fp, action.filePath ?? "")), ctx.namespace)) {
-    return { state, reply: `"${action.label}" is already being opened.` };
-  }
-
   const incident = incidentFromFingerprint(fp);
-  let e: AutofixEligibility = { inScope: false, repo: null };
-  if (incident) {
-    try {
-      e = await deps.eligibility(incident);
-    } catch {
-      e = { inScope: false, repo: null };
-    }
+  const repo = incident ? await deps.repoFor(incident).catch(() => null) : null;
+  if (repo && (await deps.repoFix.jobExists(fixJobName(repo.app, fp), ctx.namespace))) {
+    return { state, reply: `"${action.label}" is already being worked on.` };
   }
 
   cb.record(fp, resourceKeyFor(action), ctx.nowMs);
@@ -72,11 +69,11 @@ export async function approveQueuedFix(
   const remaining = { ...state, queue: state.queue.filter((q) => !(queuedSuggestionId(q) === id && q.fingerprint === item.fingerprint)) };
   const outcome = await dispatchRepoFix(deps.repoFix, remaining, {
     at: ctx.at, fingerprint: fp, incident: item.incident, action, analysis: "",
-    repo: e.repo, inScope: e.inScope, auditMaxEntries: ctx.auditMaxEntries,
+    repo, model: ctx.model, legacyModel: ctx.legacyModel, modelEnv: ctx.modelEnv, auditMaxEntries: ctx.auditMaxEntries,
     namespace: ctx.namespace, image: ctx.image, tier: ctx.tier, actor: ctx.actor, verdict: "approved",
   });
   if (!outcome.notification) {
-    return { state: outcome.state, reply: `✗ Couldn't open the fix PR: ${outcome.state.audit[0]?.detail ?? "unknown error"}` };
+    return { state: outcome.state, reply: `✗ Couldn't start the fix: ${outcome.state.audit[0]?.detail ?? "unknown error"}` };
   }
   return { state: outcome.state, reply: `✓ ${outcome.notification.replace(/^▸ /, "")}`, notification: outcome.notification };
 }

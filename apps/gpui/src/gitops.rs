@@ -59,6 +59,8 @@ pub struct GithubRepo {
     pub default_branch: String,
     pub private: bool,
     pub clone_url: String,
+    /// The token's account can push to it (and it isn't archived).
+    pub push: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -489,6 +491,7 @@ pub fn parse_github_repos(v: &Value) -> Vec<GithubRepo> {
                 clone_url: r["clone_url"].as_str()?.into(),
                 default_branch: r["default_branch"].as_str().unwrap_or("main").into(),
                 private: r["private"].as_bool() == Some(true),
+                push: r["permissions"]["push"].as_bool() == Some(true) && r["archived"].as_bool() != Some(true),
             })
         })
         .collect()
@@ -662,53 +665,6 @@ pub fn provenance_id(namespace: &str, deployment: &str) -> String {
     if prefix.is_empty() { hash } else { format!("{prefix}-{hash}") }
 }
 
-fn same_repo_url(a: &str, b: &str) -> bool {
-    let norm = |u: &str| u.trim().trim_end_matches(".git").trim_end_matches('/').to_string();
-    norm(a) == norm(b)
-}
-
-/// What linking writes: the new source list and the folder whose provenance
-/// annotations get stamped on the Deployment.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RepoLinkPlan {
-    pub sources: Vec<GitSource>,
-    pub dep: GitDeployment,
-    /// "owner/name".
-    pub repo: String,
-}
-
-/// `planRepoLink`: create or extend the repo's source with this workload's folder.
-pub fn plan_repo_link(sources: &[GitSource], namespace: &str, deployment: &str, repo_url: &str, branch: &str, path: &str) -> Result<RepoLinkPlan, String> {
-    let repo_url = repo_url.trim();
-    if repo_url.is_empty() {
-        return Err("repoURL is required".into());
-    }
-    let (ns, dep) = (namespace.trim(), deployment.trim());
-    if ns.is_empty() || dep.is_empty() {
-        return Err("namespace and deployment are required".into());
-    }
-    let (owner, repo) = repo_fix::parse_repo_slug(repo_url).ok_or_else(|| format!("could not parse owner/repo from repoURL: {repo_url}"))?;
-    let repo_name = slug(&format!("{owner}-{repo}"));
-    if repo_name.is_empty() {
-        return Err("could not derive a source slug from the repo URL".into());
-    }
-    let source = provenance_id(ns, dep);
-    let path = normalize_manifest_path(path)?;
-    if let Some((o, _)) = find_by_deployment(sources, &source).filter(|(o, _)| o.name != repo_name) {
-        return Err(format!("deployment id \"{source}\" is already linked to repo \"{}\"", o.name));
-    }
-    let existing = sources.iter().find(|s| s.name == repo_name);
-    if let Some(e) = existing.filter(|e| !same_repo_url(&e.repo_url, repo_url)) {
-        return Err(format!("source slug \"{repo_name}\" is already used by {}; cannot link a different repo ({repo_url}) under the same slug", e.repo_url));
-    }
-    let branch = Some(branch.trim()).filter(|b| !b.is_empty()).map(String::from).or_else(|| existing.map(|e| e.branch.clone())).unwrap_or_else(|| "main".into());
-    let deployments = upsert_deployment(existing.map(|e| e.deployments.as_slice()).unwrap_or(&[]), &source, &path);
-    let dep_entry = deployments.iter().find(|d| d.name == source).cloned().unwrap_or_default();
-    let next = GitSource { name: repo_name.clone(), repo_url: repo_url.into(), branch, deployments };
-    let merged = if existing.is_some() { sources.iter().map(|s| if s.name == repo_name { next.clone() } else { s.clone() }).collect() } else { sources.iter().cloned().chain([next]).collect() };
-    Ok(RepoLinkPlan { sources: merged, dep: dep_entry, repo: format!("{owner}/{repo}") })
-}
-
 /// A workload's resolved link: (repo label "owner/name" or the URL, branch, path).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RepoLink {
@@ -855,7 +811,7 @@ mod tests {
         let e = parse_repo_contents(&v);
         assert_eq!(e.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["a", "z", "b.yaml"]);
         let r: Value = serde_json::from_str(r#"[{"full_name":"a/b","clone_url":"https://github.com/a/b.git","private":true},{"full_name":"bad"}]"#).unwrap();
-        assert_eq!(parse_github_repos(&r), vec![GithubRepo { full_name: "a/b".into(), default_branch: "main".into(), private: true, clone_url: "https://github.com/a/b.git".into() }]);
+        assert_eq!(parse_github_repos(&r), vec![GithubRepo { full_name: "a/b".into(), default_branch: "main".into(), private: true, clone_url: "https://github.com/a/b.git".into(), push: false }]);
         assert_eq!(enc("feature/x y", false), "feature%2Fx%20y");
         assert_eq!(enc("k8s/a b", true), "k8s/a%20b");
     }
@@ -883,32 +839,6 @@ mod tests {
         assert_ne!(a, b);
         let long = provenance_id(&"a".repeat(80), &"b".repeat(80));
         assert!(long.len() <= 63 && !long.contains("--"));
-    }
-
-    #[test]
-    fn plan_repo_link_creates_extends_and_rejects() {
-        let id = provenance_id("default", "web");
-        let p = plan_repo_link(&[], "default", "web", "https://github.com/me/my-app.git", "main", "k8s/prod").unwrap();
-        assert_eq!(p.repo, "me/my-app");
-        assert_eq!(p.sources.len(), 1);
-        assert_eq!(p.sources[0].name, "me-my-app");
-        assert_eq!(p.dep, dep(&id, "k8s/prod"));
-
-        let existing = vec![GitSource { name: "me-my-app".into(), repo_url: "https://github.com/me/my-app".into(), branch: "develop".into(), deployments: vec![dep("default-api-legacy", "k8s/api")] }];
-        let p = plan_repo_link(&existing, "default", "web", "https://github.com/me/my-app", "", "k8s/web").unwrap();
-        assert_eq!(p.sources[0].branch, "develop");
-        assert_eq!(p.sources[0].deployments.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["default-api-legacy", id.as_str()]);
-        let p = plan_repo_link(&existing, "default", "web", "https://github.com/me/my-app.git", "", "").unwrap();
-        assert_eq!(p.dep.path, ".");
-
-        let other = vec![GitSource { name: "me-other".into(), repo_url: "https://github.com/me/other".into(), branch: "main".into(), deployments: vec![dep(&id, ".")] }];
-        assert!(plan_repo_link(&other, "default", "web", "https://github.com/me/my-app", "", "").unwrap_err().contains("already linked to repo \"me-other\""));
-        let clash = vec![GitSource { name: "me-my-app".into(), repo_url: "https://github.com/me/my_app".into(), branch: "main".into(), deployments: vec![] }];
-        assert!(plan_repo_link(&clash, "default", "web", "https://github.com/me/my-app", "", "").unwrap_err().contains("already used by https://github.com/me/my_app"));
-        assert!(plan_repo_link(&[], "n", "d", "", "", "").unwrap_err().contains("repoURL is required"));
-        assert!(plan_repo_link(&[], "", "d", "https://github.com/me/r", "", "").unwrap_err().contains("namespace and deployment"));
-        assert!(plan_repo_link(&[], "n", "d", "not a url", "", "").unwrap_err().contains("owner/repo"));
-        assert!(plan_repo_link(&[], "n", "d", "https://github.com/me/r", "", "../escape").unwrap_err().contains(".."));
     }
 
     #[test]

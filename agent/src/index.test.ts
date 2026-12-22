@@ -58,9 +58,6 @@ const CRASH_FP = "unhealthyPod|default|memos-7d9f-abc|CrashLoopBackOff";
 const OPEN_FIX_PR = {
   label: "Open fix PR",
   kind: "openFixPR",
-  source: "memos",
-  filePath: "apps/memos/deployment.yaml",
-  content: "kind: Deployment\n...",
   title: "Bump memos image to a healthy tag",
   body: "The pinned tag CrashLoops.",
 };
@@ -81,18 +78,13 @@ const LOG_TEXT = "panic: runtime error: nil pointer dereference";
 // autofix on + project "default/logger" in scope → LOG_POD's logs are scanned.
 const LOG_SCAN_CONFIG = {
   enabled: "true", autofixEnabled: "true",
-  autofixScope: JSON.stringify({ projects: ["default/logger"] }),
+  autofixRepos: JSON.stringify({ "default/logger": "https://github.com/me/logger" }),
 };
 
 const GIT_SOURCES = [
   { name: "infra", repoURL: "https://github.com/me/infra", branch: "main", deployments: [{ name: "memos", path: "apps/memos" }] },
 ];
-
-// The owning Deployment "memos", provenance-stamped so resolveWorkloadRepo matches.
-const DEPLOYMENT_JSON = JSON.stringify({
-  kind: "Deployment",
-  metadata: { name: "memos", annotations: { "rigel.dev/source-repo": "memos", "rigel.dev/source-path": "apps/memos" } },
-});
+const deployment = (name: string) => ({ metadata: { name, namespace: "default" } });
 
 function makeConfig(): Config {
   return {
@@ -118,6 +110,7 @@ function makeConfig(): Config {
     entitlementEndpoint: "https://api.rigel.run",
     entitlementCheckMs: 12 * 60 * 60 * 1000,
     entitlementGraceMs: 30 * 24 * 60 * 60 * 1000,
+    modelEnv: [],
   };
 }
 
@@ -134,7 +127,6 @@ function captureState(stdin: string | undefined): AssistantState | undefined {
  *  `kubectl logs` so the log-error scan can surface a `loggedError` incident. */
 function wireCluster(opts: {
   configData: Record<string, string>;
-  deploymentJSON?: string;
   pods?: Record<string, unknown>[];
   logText?: string;
   /** Seed the persisted `assistant-state` (e.g. prior `pullRequests`); empty when unset. */
@@ -143,6 +135,8 @@ function wireCluster(opts: {
   fixJobs?: unknown[];
   /** Force the `get jobs` list to FAIL: a non-zero exit, or a spawn-style throw. */
   failJobsList?: "nonzero" | "throw";
+  /** Where the app keeps the GitHub token. */
+  tokenNamespace?: string;
   nodes?: Record<string, unknown>[];
   deployments?: Record<string, unknown>[];
   clusters?: Record<string, unknown>[];
@@ -159,9 +153,11 @@ function wireCluster(opts: {
         : res("{}"); // empty → fresh state
     }
     if (cm === "assistant-config") return res(JSON.stringify({ data: opts.configData }));
-    if (cm === "rigel-git-sources") return res(JSON.stringify({ data: { "sources.json": JSON.stringify(GIT_SOURCES) } }));
+    const named = args.find((a) => a.startsWith("metadata.name="))?.slice("metadata.name=".length);
+    if (named === "rigel-git-sources") return res(JSON.stringify({ items: [{ metadata: { namespace: "default" }, data: { "sources.json": JSON.stringify(GIT_SOURCES) } }] }));
+    if (named === "rigel-github") return res(JSON.stringify({ items: [{ metadata: { namespace: opts.tokenNamespace ?? "default" }, data: { token: "Z2hw" } }] }));
     if (args[0] === "get" && args[1] === "pods") return res(JSON.stringify({ items: pods }));
-    if (args[0] === "get" && args[1] === "deployments") return res(JSON.stringify({ items: opts.deployments ?? [] }));
+    if (args[0] === "get" && args[1] === "deployments") return res(JSON.stringify({ items: opts.deployments ?? [deployment("memos"), deployment("logger")] }));
     if (args[0] === "get" && args[1] === "clusters.postgresql.cnpg.io") return opts.clusters ? res(JSON.stringify({ items: opts.clusters })) : res("", 1);
     if (args[0] === "patch") return res("cluster.postgresql.cnpg.io/postgres patched");
     if (args[0] === "get" && args[1] === "nodes") return res(JSON.stringify({ items: opts.nodes ?? [] }));
@@ -170,7 +166,6 @@ function wireCluster(opts: {
       if (opts.failJobsList === "nonzero") return res("", 1); // RBAC denial / 429 / timeout
       return res(JSON.stringify({ items: opts.fixJobs ?? [] }));
     }
-    if (args[0] === "get" && args[1] === "deployment") return opts.deploymentJSON ? res(opts.deploymentJSON) : res("", 1);
     if (args[0] === "logs") return opts.logText !== undefined ? res(opts.logText) : res("", 1);
     if (args[0] === "rollout") return res("deployment.apps/memos restarted");
     if (args[0] === "delete") return res("deleted");
@@ -188,7 +183,7 @@ function wireCluster(opts: {
 function openPr(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     at: new Date().toISOString(), fingerprint: "old", filePath: "a.yaml", incident: "i",
-    app: "memos", repo: "https://github.com/me/infra", title: "t", summary: "",
+    app: "default/memos", repo: "https://github.com/me/infra", title: "t", summary: "",
     status: "open", kind: "config", ...over,
   };
 }
@@ -196,7 +191,7 @@ function openPr(over: Record<string, unknown> = {}): Record<string, unknown> {
 /** An autofix-on, in-scope config. */
 const AUTOFIX_ON: Record<string, string> = {
   enabled: "true", autofixEnabled: "true",
-  autofixScope: JSON.stringify({ projects: ["default/memos"] }),
+  autofixRepos: JSON.stringify({ "default/memos": "https://github.com/me/memos" }),
 };
 
 /** Whether any applied manifest was a `rigel-fix-*` resource (a dispatched fix). */
@@ -294,10 +289,10 @@ describe("tick() — fix-Job reconcile (Phase 4 loop close)", () => {
     expect(captured!.pullRequests).toHaveLength(1);
     expect(captured!.audit[0]).toMatchObject({ outcome: "success", tier: "auto", actor: "pr" });
     expect(captured!.pullRequests![0]).toMatchObject({
-      status: "open", prUrl: "https://github.com/me/infra/pull/7", app: "memos", kind: "config",
+      status: "open", prUrl: "https://github.com/me/infra/pull/7", app: "memos", kind: "code",
     });
-    // The Job + its same-named ConfigMap were both GC'd, and only AFTER the state write.
-    expect(order).toEqual(["apply", "delete job", "delete configmap"]);
+    // The Job, its same-named ConfigMap and its token copy were all GC'd, and only AFTER the state write.
+    expect(order).toEqual(["apply", "delete job", "delete configmap", "delete secret"]);
   });
 });
 
@@ -542,17 +537,39 @@ describe("tick() — cases", () => {
   test("a fix that belongs in the repo is opened as a pull request, once", async () => {
     const reply = "The pinned image tag crash-loops. I rolled back live and opened a PR for the manifest.\n```action\n" + JSON.stringify(OPEN_FIX_PR) + "\n```";
     caseSays(reply);
-    const { captured } = wireCluster({ configData: AUTOFIX_ON, deploymentJSON: DEPLOYMENT_JSON });
+    const { captured } = wireCluster({ configData: AUTOFIX_ON });
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
-    expect(caseCalls()[0]!.prompt).toContain("https://github.com/me/infra");
+    expect(caseCalls()[0]!.prompt).toContain("https://github.com/me/memos");
     expect(dispatchedAFix()).toBe(true);
     expect(captured()!.queue[0]).toMatchObject({ pending: true });
 
     vi.mocked(kubectl).mockClear();
     caseSays(reply);
-    const capped = wireCluster({ configData: AUTOFIX_ON, deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [], report: "", pullRequests: [openPr({ fingerprint: "unhealthyPod|default|memos-abc|CrashLoopBackOff", filePath: OPEN_FIX_PR.filePath })] } });
+    const capped = wireCluster({ configData: AUTOFIX_ON, stateSeed: { updatedAt: "", audit: [], queue: [], report: "", pullRequests: [openPr({ fingerprint: "unhealthyPod|default|memos-abc|CrashLoopBackOff" })] } });
     liveState = false;
     await tick(makeConfig(), newCb(), createLoopState());
+    expect(dispatchedAFix()).toBe(false);
+  });
+
+  test("a fix that is handed over leaves the case watching, and a second pod's error doesn't start another", async () => {
+    caseSays("It's a bug in the app.\n```action\n" + JSON.stringify(OPEN_FIX_PR) + "\n```");
+    const { captured } = wireCluster({ configData: AUTOFIX_ON, tokenNamespace: "other" });
+    await tickAndSettle(makeConfig(), newCb(), createLoopState());
+    expect(captured()!.cases![0]).toMatchObject({ status: "watching" });
+    expect(captured()!.cases![0]!.nextCheckAt! - Date.now()).toBeGreaterThan(60 * 60_000);
+    // The app keeps the token in another namespace, so the Job gets a copy of its own.
+    const applied = vi.mocked(kubectl).mock.calls.filter((c) => c[0]?.[0] === "apply").map((c) => JSON.parse(c[1]!));
+    const copy = applied.find((m) => m.kind === "Secret");
+    const job = applied.find((m) => m.kind === "Job");
+    expect(copy).toMatchObject({ metadata: { name: job.metadata.name, namespace: "default" }, data: { token: "Z2hw" } });
+    expect(JSON.stringify(job.spec.template.spec.initContainers[0].env)).toContain(copy.metadata.name);
+  });
+
+  test("an app that is switched off isn't handed over", async () => {
+    caseSays("Bug.\n```action\n" + JSON.stringify(OPEN_FIX_PR) + "\n```");
+    wireCluster({ configData: { ...AUTOFIX_ON, autofixOff: JSON.stringify(["default/memos"]) } });
+    await tickAndSettle(makeConfig(), newCb(), createLoopState());
+    expect(caseCalls()[0]!.prompt).not.toContain("github.com/me/memos");
     expect(dispatchedAFix()).toBe(false);
   });
 
@@ -561,7 +578,7 @@ describe("tick() — cases", () => {
     wireCluster({ configData: ON });
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
     expect(dispatchedAFix()).toBe(false);
-    expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("no source repository is connected"));
+    expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("I don't know which repository"));
   });
 
   test("changes the assistant made are drained from the journal into the audit log with their snapshot", async () => {
@@ -824,40 +841,40 @@ function handledLoop() {
 describe("tick() — approving a queued fix PR", () => {
   test("a desktop approval opens the queued fix PR once", async () => {
     const configData = { ...AUTOFIX_ON, approvedFixes: JSON.stringify([FIX_APPROVAL]) };
-    const { captured } = wireCluster({ configData, deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" } });
+    const { captured } = wireCluster({ configData, stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" } });
     await tick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(true);
     const after = captured()!;
     expect(after.approvedFixTokens).toEqual(["tok-1"]);
     expect(after.audit[0]).toMatchObject({ outcome: "queued", verdict: "approved", actor: "desktop", tier: "ask" });
     expect(after.queue).toHaveLength(1);
-    expect(after.queue[0]!.reason).toBe("fix PR pending the fix-runner");
+    expect(after.queue[0]!.reason).toBe("Working on a fix in the source code");
 
     vi.mocked(kubectl).mockClear();
-    wireCluster({ configData, deploymentJSON: DEPLOYMENT_JSON, stateSeed: { ...after, queue: [QUEUED_FIX] } as never });
+    wireCluster({ configData, stateSeed: { ...after, queue: [QUEUED_FIX] } as never });
     await tick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(false);
   });
 
   test("a chat approval opens the queued fix PR and replies", async () => {
-    const { label, source, filePath } = OPEN_FIX_PR;
-    chatSays({ kind: "openFixPR", label, source, filePath });
+    const { label, title } = OPEN_FIX_PR;
+    chatSays({ kind: "openFixPR", label, title });
     const { captured } = wireCluster({
       configData: { ...AUTOFIX_ON, ...CHAT_CONFIG },
-      deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" },
+      stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" },
     });
     await chatTick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(true);
     expect(captured()!.audit[0]).toMatchObject({ outcome: "queued", verdict: "approved", actor: "chat" });
     const { notifySignal } = await import("./notify.js");
-    expect(vi.mocked(notifySignal)).toHaveBeenCalledWith("http://sig", "+15550001111", ["+15550002222"], expect.stringContaining("✓ Fix PR pending: Bump memos image to a healthy tag"));
+    expect(vi.mocked(notifySignal)).toHaveBeenCalledWith("http://sig", "+15550001111", ["+15550002222"], expect.stringContaining("✓ Working on a fix in default/memos's source: Bump memos image to a healthy tag"));
   });
 
   test("a chat fix PR that matches only a pending item is not dispatched again", async () => {
-    const { label, source, filePath } = OPEN_FIX_PR;
-    chatSays({ kind: "openFixPR", label, source, filePath });
+    const { label, title } = OPEN_FIX_PR;
+    chatSays({ kind: "openFixPR", label, title });
     wireCluster({
-      configData: { ...AUTOFIX_ON, ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON,
+      configData: { ...AUTOFIX_ON, ...CHAT_CONFIG },
       stateSeed: { updatedAt: "", audit: [], queue: [{ ...QUEUED_FIX, reason: "fix PR pending the fix-runner", pending: true }], report: "" },
     });
     await chatTick(makeConfig(), newCb(), handledLoop());
@@ -865,9 +882,9 @@ describe("tick() — approving a queued fix PR", () => {
   });
 
   test("a chat fix PR that matches nothing queued is refused", async () => {
-    const { label, source, filePath } = OPEN_FIX_PR;
-    chatSays({ kind: "openFixPR", label, source, filePath });
-    wireCluster({ configData: { ...AUTOFIX_ON, ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON });
+    const { label, title } = OPEN_FIX_PR;
+    chatSays({ kind: "openFixPR", label, title });
+    wireCluster({ configData: { ...AUTOFIX_ON, ...CHAT_CONFIG } });
     await chatTick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(false);
   });

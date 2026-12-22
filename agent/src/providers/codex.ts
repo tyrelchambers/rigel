@@ -17,7 +17,7 @@ const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 export function buildCodexArgs(fullPrompt: string, input: RunModelInput): string[] {
   const flags = [
     "--json",
-    "-c", "sandbox_mode=workspace-write",
+    "-c", `sandbox_mode=${input.projectDir ? "danger-full-access" : "workspace-write"}`,
     "-c", "sandbox_workspace_write.network_access=true",
     "-c", "approval_policy=never",
     "--skip-git-repo-check",
@@ -108,7 +108,7 @@ export const codexBridge: ProviderBridge = {
       const run = await collectJsonlRun({
         argv: buildCodexArgs(fullPrompt, input),
         env,
-        cwd: workspaceDir,
+        cwd: input.projectDir ?? workspaceDir,
         signal: input.signal,
         timeoutMs: input.timeoutMs,
         mapEvent: mapCodexEvent,

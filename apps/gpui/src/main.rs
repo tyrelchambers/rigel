@@ -32,6 +32,7 @@ mod assistant_page;
 mod assistant_forms;
 mod assistant_alerts;
 mod assistant_autofix;
+mod repo_suggest;
 mod assistant_reports;
 mod assistant_rules;
 mod assistant_tabs;
