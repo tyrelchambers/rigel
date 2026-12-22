@@ -293,7 +293,6 @@ async function detectAll(cfg: Config, autofix: AutofixConfig, loop: LoopState): 
       (incidents.length ? `: ${incidents.map((i) => `${i.namespace}/${i.name}:${i.reason}`).join(", ")}` : "") +
       (podsRes.code !== 0 ? ` | pods stderr: ${podsRes.stderr.slice(0, 200)}` : ""),
   );
-  // (namespace filtering moved to tick() so it uses the LIVE rc.limits.namespaces)
   return { incidents, pods, deps, nodes, clusters, podsOk: podsRes.code === 0, depsOk: depsRes.code === 0, nodesOk: nodesRes.code === 0, clustersOk, staleCordonMarkers: selfCordon.stale, logScanned, checked };
 }
 
@@ -367,11 +366,6 @@ export async function tick(
   let state = await readState(cfg.stateConfigMap, cfg.stateNamespace);
 
   const rc = await readRuntimeConfig(cfg);
-  // Live operational limits: push the breaker caps from the ConfigMap (defaults
-  // to the deploy-time Config when unset — see parseLimits), so a setLimits edit
-  // goes live next tick without a restart.
-  cb.updateLimits(rc.limits);
-
   const notifications: string[] = [];
   state = {
     ...state,
@@ -384,11 +378,10 @@ export async function tick(
   // while remediation is paused, so this is no longer gated on rc.enabled — only the
   // remediate phase below is. Drop incidents the operator has silenced (known noise)
   // — no detection, no action on those fingerprints. The agent's own auto-silence set
-  // (benign incidents the worker judged "acceptable") is unioned in so they don't
+  // (benign incidents the assistant judged "acceptable") is unioned in so they don't
   // re-fire.
   const detection = await detectAll(cfg, rc.autofix, loop);
-  // Live namespace scope from rc.limits (was deploy-time cfg.namespaces in detectAll).
-  const nsAllow = rc.limits.namespaces;
+  const nsAllow = cfg.namespaces;
   const scoped = nsAllow.length > 0
     ? detection.incidents.filter((i) => i.namespace === "" || nsAllow.includes(i.namespace))
     : detection.incidents;
@@ -428,7 +421,7 @@ export async function tick(
   );
   const confirmed = incidents.filter((i) => {
     const fp = fingerprint(i);
-    return (loop.streaks.get(fp) ?? 0) >= rc.limits.confirmPolls && !loop.handled.has(fp) && repairPlans.get(fp)?.kind !== "wait";
+    return (loop.streaks.get(fp) ?? 0) >= cfg.confirmPolls && !loop.handled.has(fp) && repairPlans.get(fp)?.kind !== "wait";
   });
 
   // Note every confirmed incident in the rolling history (create as "flagged" if
@@ -504,7 +497,7 @@ export async function tick(
     for (const ev of alertResult.events) notifications.push(ev.message);
 
     if (incidents.length > 0) {
-      log(`tick: ${incidents.length} present, confirmPolls=${rc.limits.confirmPolls}, streaks=[${[...loop.streaks.entries()].map(([k, v]) => `${k}=${v}`).join("; ")}], ${confirmed.length} confirmed, ${loop.handled.size} handled`);
+      log(`tick: ${incidents.length} present, confirmPolls=${cfg.confirmPolls}, streaks=[${[...loop.streaks.entries()].map(([k, v]) => `${k}=${v}`).join("; ")}], ${confirmed.length} confirmed, ${loop.handled.size} handled`);
     }
     if (confirmed.length > 0) log(`handling ${confirmed.length} confirmed incident(s)`);
 
@@ -909,17 +902,21 @@ function record(state: AssistantState, cfg: Config, entry: AuditEntry): Assistan
   return next;
 }
 
-/** Surface a loud report when the worker provider's credential is failing (an
- * expired Claude token, a bad API key, etc.). Provider-agnostic: the Assistant
- * tab shows which provider each role uses and where to update its credential.
- * A no-op for non-auth failures. Fires for BOTH a thrown worker error and a
- * fail-closed (isError) provider/credential error. */
-function workerAuthReport(state: AssistantState, msg: string): AssistantState {
+const MODEL_AUTH_REPORT = "⚠️ The assistant can't sign in to its AI model";
+
+/** Surface a loud report when the model's credential is failing (an expired
+ * Claude token, a bad API key, etc.). A no-op for non-auth failures. */
+function modelAuthReport(state: AssistantState, msg: string): AssistantState {
   if (!/auth|oauth|401|token|unauthor/i.test(msg)) return state;
   return {
     ...state,
-    report: `⚠️ The worker AI's credentials are failing (auth error). Update the worker provider's key/token in the Assistant tab. (${msg})`,
+    report: `${MODEL_AUTH_REPORT}, so it isn't working on anything. Update the credential on the Assistant page, under Settings. (${msg})`,
   };
+}
+
+/** A turn that ran proves the credential works again. */
+function clearModelAuthReport(state: AssistantState): AssistantState {
+  return state.report?.startsWith(MODEL_AUTH_REPORT) ? { ...state, report: "" } : state;
 }
 
 /** Queue a suggestion, deduped by incident + label + action args. The args
@@ -1198,7 +1195,6 @@ async function runCase(
   const hints = live.flatMap((i) => (i.incidentKind === "cordonedNode" ? [`${i.name} was cordoned by you earlier and is Ready again; uncordoning it has already been tried several times this hour.`] : []));
   const turn = (resume: string | undefined) =>
     runModel({
-      role: "chat",
       config: rc,
       prompt: casePrompt(resume ? c : { ...c, sessionId: undefined }, { incidents: live.map(toCaseIncident), hints, fixRepo: fix?.eligibility.repo as ResolvedRepo | null | undefined }),
       systemPrompt: caseSystemPrompt(operatingPrinciples()),
@@ -1231,9 +1227,10 @@ async function runCase(
       const msg = result.errorMessage ?? "the model call failed";
       log(`case ${c.id} turn failed: ${msg}`);
       updated = applyCaseFailure(cur, msg, now);
-      state = workerAuthReport(state, msg);
+      state = modelAuthReport(state, msg);
       state = record(state, cfg, { ...audit, outcome: "skipped", detail: `couldn't work the case: ${truncate(msg)}` });
     } else {
+      state = clearModelAuthReport(state);
       const reply = parseCaseReply(result.text);
       updated = applyCaseReply(cur, reply, result.sessionId, 0, now);
       let message = reply.message;
@@ -1424,7 +1421,7 @@ async function main(): Promise<void> {
     log(`fix-runner image resolved to the agent's running image: ${fixRunnerImage}`);
   }
   const cfg: Config = { ...base, fixRunnerImage };
-  log(`starting v${VERSION} — worker=${cfg.workerModel} poll=${cfg.pollIntervalMs}ms`);
+  log(`starting v${VERSION} — poll=${cfg.pollIntervalMs}ms`);
   log(`provider CLI self-check — ${formatSelfCheck(await runSelfCheck())}`);
   const cb = new CircuitBreaker({
     maxPerResourcePerHour: cfg.maxPerResourcePerHour,

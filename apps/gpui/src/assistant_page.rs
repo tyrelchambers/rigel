@@ -1,8 +1,9 @@
 //! Assistant page: install, status and settings of the in-cluster
-//! `rigel-assistant` agent. Port of apps/web/src/panels/assistant (the
-//! AssistantPanel shell, StatusStrip, TabBar, Overview / Needs you / Activity /
-//! Settings tabs). The install wizard and the Agents tab live in
-//! assistant_forms.rs.
+//! `rigel-assistant` agent: the page shell, status strip, tab bar, and the
+//! Activity and Settings tabs. Cases and Memory live in assistant_remote.rs,
+//! per-issue conversations in assistant_talk.rs, the install and model forms in
+//! assistant_forms.rs, and Notifications in assistant_alerts.rs and
+//! assistant_reports.rs.
 //!
 //! Everything is derived from the watched store (deployments, pods,
 //! configmaps, secrets, namespaces), like useAssistant.ts. Every write is an
@@ -12,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, ElementId, Entity, EventEmitter, FontWeight, MouseButton, Rgba, SharedString, Subscription, div, prelude::*, px};
+use gpui::{AnyElement, Context, ElementId, Entity, EventEmitter, FontWeight, Rgba, SharedString, Subscription, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use crate::actions::Action;
@@ -28,30 +29,18 @@ pub type AssistantEvent = crate::app::PageEvent;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
-    Overview,
     Cases,
-    Needs,
-    Alerts,
-    AutoFix,
-    Agents,
     Activity,
     Memory,
-    Reports,
-    Audits,
+    Notifications,
     Settings,
 }
 
-const TABS: [(Tab, &str); 11] = [
-    (Tab::Overview, "Overview"),
+const TABS: [(Tab, &str); 5] = [
     (Tab::Cases, "Cases"),
-    (Tab::Needs, "Needs you"),
-    (Tab::Alerts, "Alerts"),
-    (Tab::AutoFix, "Auto Fix"),
-    (Tab::Agents, "Agents"),
     (Tab::Activity, "Activity"),
     (Tab::Memory, "Memory"),
-    (Tab::Reports, "Reports"),
-    (Tab::Audits, "Audits"),
+    (Tab::Notifications, "Notifications"),
     (Tab::Settings, "Settings"),
 ];
 
@@ -62,26 +51,22 @@ pub enum Phase {
     Ready,
 }
 
-/// Which role a picker edits.
+/// Which model picker: the install form's, or the installed assistant's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Slot {
-    InstallWorker,
-    InstallSupervisor,
-    Worker,
-    Supervisor,
+    Install,
+    Live,
 }
 
 /// The one dropdown that is open.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Menu {
     InstallNs,
-    Monitor,
     Provider(Slot),
     Model(Slot),
-    LimitsNs,
     SourceSecret,
     SourceKey,
-    /// A select in the Alerts / Auto Fix / Reports tabs, by key.
+    /// A select in the alert, auto-fix and report forms, by key.
     Pick(&'static str),
 }
 
@@ -126,18 +111,12 @@ pub struct Derived {
     /// Installed before the assistant had full access and its own API.
     pub needs_upgrade: bool,
     pub foreign_deployment: bool,
-    /// Owned-object presence by (kind, key): Some(true) present, Some(false)
-    /// missing (the kind loaded without it), None still loading.
-    pub present: HashMap<(&'static str, crate::model::Key), Option<bool>>,
-    pub extra: crate::assistant_permissions::Extra,
-    /// What the Alerts / Auto Fix / Reports tabs read beyond the above.
+    pub extra: crate::assistant_activity::Extra,
+    /// What the alert, auto-fix and report sections read beyond the above.
     pub tabs: crate::assistant_tabs::TabsData,
 }
 
 impl Derived {
-    pub fn presence(&self, kind: &str, key: &crate::model::Key) -> Option<bool> {
-        self.present.iter().find(|((k, kk), _)| *k == kind && kk == key).and_then(|(_, v)| *v)
-    }
     pub fn installed(&self) -> bool {
         self.installed_ns.is_some()
     }
@@ -152,6 +131,15 @@ impl Derived {
     }
     pub fn queue(&self) -> &[m::Queued] {
         self.state.as_ref().map_or(&[], |s| &s.queue)
+    }
+    /// What waits for approval without an open case to show it on.
+    pub fn loose_queue(&self) -> Vec<m::Queued> {
+        let open = |id: &str| self.state.as_ref().is_some_and(|s| s.cases.iter().any(|c| c.id == id && c.status != "resolved"));
+        self.queue().iter().filter(|q| !q.case_id.as_deref().is_some_and(open)).cloned().collect()
+    }
+    /// Everything waiting on the operator.
+    fn awaiting(&self) -> usize {
+        self.state.as_ref().map_or(0, |s| s.cases.iter().filter(|c| ["waiting", "stuck"].contains(&c.status.as_str())).count()) + self.loose_queue().len()
     }
 }
 
@@ -227,35 +215,8 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         .collect();
     let mut namespaces: Vec<String> = store.of("namespaces").keys().map(|(_, n)| n.clone()).collect();
     namespaces.sort();
-    let mut present = HashMap::new();
-    if let Some(ns) = &installed_ns {
-        let mut check = |kind: &'static str, key: crate::model::Key| {
-            let v = match kind {
-                "deployments" => Some(store.deployments.contains_key(&key)),
-                "pods" => Some(store.pods.contains_key(&key)),
-                k => {
-                    let slice = store.of(k);
-                    if slice.contains_key(&key) { Some(true) } else if slice.is_empty() { None } else { Some(false) }
-                }
-            };
-            present.insert((kind, key), v);
-        };
-        let n = |s: &str| (ns.clone(), s.to_string());
-        check("deployments", n(m::DEPLOYMENT_NAME));
-        if let Some(p) = &agent_pod {
-            check("pods", n(&p.name));
-        }
-        for c in ["assistant-config", "assistant-state", "assistant-backups"] {
-            check("configmaps", n(c));
-        }
-        check("serviceaccounts", n(m::DEPLOYMENT_NAME));
-        check("clusterroles", (String::new(), m::DEPLOYMENT_NAME.into()));
-        check("clusterrolebindings", (String::new(), m::DEPLOYMENT_NAME.into()));
-        check("secrets", n(m::SECRET_NAME));
-        check("secrets", n(m::CREDENTIALS_SECRET_NAME));
-    }
     let foreign_deployment = store.deployments.get(&(hint.to_string(), m::DEPLOYMENT_NAME.to_string())).is_some_and(|d| !m::is_managed(&d.labels));
-    let extra = crate::assistant_permissions::extra(store, &state_ns);
+    let extra = crate::assistant_activity::extra(store, &state_ns);
     let services = store.of("services");
     let no_service = !services.is_empty() && !services.contains_key(&(state_ns.clone(), m::DEPLOYMENT_NAME.to_string()));
     let needs_upgrade = installed_ns.is_some() && (extra.live_rules.as_ref().is_some_and(|r| !m::has_full_access(r)) || no_service);
@@ -279,7 +240,6 @@ pub fn derive(store: &Store, hint: &str) -> Derived {
         needs_reconcile,
         needs_upgrade,
         foreign_deployment,
-        present,
         extra,
         tabs,
     }
@@ -299,21 +259,16 @@ pub struct AssistantPage {
     pub install_token: Entity<TextInput>,
     pub install_image: Entity<TextInput>,
     pub install_ns: Entity<TextInput>,
-    pub monitored: Vec<String>,
     pub show_manifest: bool,
-    pub install_worker: Role,
-    pub install_supervisor: Role,
+    pub install_model: Role,
     pub staged: m::Creds,
     /// The Claude token already saved for chat (env or cluster), per context.
     pub saved_token: Option<(String, Option<String>)>,
 
-    // agents tab
-    pub worker: Option<Role>,
-    pub supervisor: Option<Role>,
-    pub limit_inputs: Vec<Entity<TextInput>>,
-    pub limits_seed: Option<m::Limits>,
-    pub limits_ns: Option<Vec<String>>,
-    pub roles_seed: Option<(Role, Role)>,
+    // settings
+    /// The model picked but not saved yet.
+    pub model: Option<Role>,
+    pub model_seed: Option<Role>,
     pub models: HashMap<String, (Vec<String>, Vec<String>)>,
     models_loading: HashSet<String>,
     pub source: Option<SourceDialog>,
@@ -321,17 +276,17 @@ pub struct AssistantPage {
     pub cred_value: Entity<TextInput>,
     pub cred_blob: Entity<TextInput>,
 
-    // overview / activity
-    report_open: Option<usize>,
+    // cases / activity
+    report_open: Option<String>,
     report_all: bool,
-    open_rows: HashSet<String>,
-    copied: bool,
     activity_page: usize,
     clear_armed: Option<Instant>,
-    pub perms: crate::assistant_permissions::PermsState,
+    pub activity: crate::assistant_activity::ActivityState,
     /// Cases and Memory.
     pub remote: crate::assistant_remote::RemoteState,
-    /// Alerts / Auto Fix / Reports dialogs and fields.
+    /// The conversations about single issues.
+    pub talk: crate::assistant_talk::TalkState,
+    /// Alert, auto-fix and report dialogs and fields.
     pub tabs: crate::assistant_tabs::TabsState,
     _subs: Vec<Subscription>,
 }
@@ -350,11 +305,10 @@ impl AssistantPage {
         cred_value.update(cx, |i, _| i.set_masked(true));
         let cred_blob = input(cx, "", "");
         cred_blob.update(cx, |i, _| i.set_multiline(5, 10));
-        let limit_inputs = m::LIMIT_FIELDS.iter().map(|_| input(cx, "", "")).collect();
         let tabs = crate::assistant_tabs::TabsState::new(cx, &mut subs);
-        let remote = crate::assistant_remote::RemoteState::new(cx, &mut subs);
+        let talk = crate::assistant_talk::TalkState::new(cx, &mut subs);
         AssistantPage {
-            tab: Tab::Overview,
+            tab: Tab::Cases,
             error: None,
             menu: None,
             menu_closed: None,
@@ -365,18 +319,12 @@ impl AssistantPage {
             install_token,
             install_image,
             install_ns,
-            monitored: Vec::new(),
             show_manifest: false,
-            install_worker: m::default_worker(),
-            install_supervisor: m::default_supervisor(),
+            install_model: m::default_model(),
             staged: m::Creds::new(),
             saved_token: None,
-            worker: None,
-            supervisor: None,
-            limit_inputs,
-            limits_seed: None,
-            limits_ns: None,
-            roles_seed: None,
+            model: None,
+            model_seed: None,
             models: HashMap::new(),
             models_loading: HashSet::new(),
             source: None,
@@ -385,12 +333,11 @@ impl AssistantPage {
             cred_blob,
             report_open: None,
             report_all: false,
-            open_rows: HashSet::new(),
-            copied: false,
             activity_page: 0,
             clear_armed: None,
-            perms: Default::default(),
-            remote,
+            activity: Default::default(),
+            remote: Default::default(),
+            talk,
             tabs,
             _subs: subs,
         }
@@ -508,10 +455,8 @@ impl AssistantPage {
         if self.context != context {
             self.context = context.clone();
             self.saved_token = None;
-            self.worker = None;
-            self.supervisor = None;
-            self.limits_seed = None;
-            self.roles_seed = None;
+            self.model = None;
+            self.model_seed = None;
         }
         self.demo = demo;
         let d = self.derived(store, cx);
@@ -524,7 +469,7 @@ impl AssistantPage {
         if phase == Phase::Ready {
             let enabled = m::is_enabled(&d.config);
             let ns = d.ns();
-            header = header.child(status_pill(enabled)).child(
+            header = header.child(
                 if enabled { destructive_button("as-kill", "Pause agent") } else { primary_button("as-kill", "Resume agent", true) }.on_click(cx.listener(move |this, _, _, cx| {
                     let mut u = BTreeMap::new();
                     u.insert("enabled".to_string(), (!enabled).to_string());
@@ -546,7 +491,7 @@ impl AssistantPage {
             .size_full()
             .child(header.border_b_1().border_color(t::border()))
             .child(div().id("assistant-scroll").flex_1().min_h(px(0.)).overflow_y_scroll().child(body));
-        if let Some(o) = self.render_dialogs(&d, cx).or_else(|| self.perms_dialogs(&d, cx)) {
+        if let Some(o) = self.render_dialogs(&d, cx).or_else(|| self.talk_dialog(&d, cx)) {
             root = root.child(o);
         }
         root.into_any_element()
@@ -599,7 +544,7 @@ impl AssistantPage {
                 let enabled = m::is_enabled(&d.config);
                 let tone = if enabled { t::ok() } else { t::fg3() };
                 let ready = d.state.is_some();
-                let queue = d.queue().len();
+                let queue = d.awaiting();
                 let fixed = d.audit().iter().filter(|e| e.outcome == "success").count();
                 let failed = d.audit().iter().filter(|e| e.outcome == "failure").count();
                 let st = |v: usize, c: Rgba| if ready { value(v.to_string(), c) } else { skel() };
@@ -615,16 +560,17 @@ impl AssistantPage {
                         .into_any_element(),
                     _ => skel(),
                 };
+                let live = div().id("as-live").cursor_pointer().child(stat("Live", if d.pods_ready { value(d.live_issues.to_string(), if d.live_issues == 0 { t::ok() } else { t::bad() }) } else { skel() })).on_click(cx.listener(|_, _, _, cx| cx.emit(AssistantEvent::OpenIn(Panel::Issues, None, None))));
                 strip
                     .child(
                         left.child(div().flex().items_center().gap(px(8.)).child(div().size(px(8.)).rounded_full().bg(tone)).child(sans(16.).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(if enabled { "Active" } else { "Paused" })))
                             .child(divider())
                             .child(stat("Awaiting", st(queue, if queue == 0 { t::fg() } else { t::warn() })))
-                            .child(stat("Live", if d.pods_ready { value(d.live_issues.to_string(), if d.live_issues == 0 { t::ok() } else { t::bad() }) } else { skel() }))
+                            .child(live)
                             .child(stat("Fixed", st(fixed, t::ok())))
                             .child(stat("Failed", st(failed, if failed == 0 { t::fg() } else { t::bad() }))),
                     )
-                    .child(div().flex().flex_wrap().items_center().gap(px(12.)).children(self.agent_update(d, cx)).child(token_group(token)))
+                    .child(div().flex().flex_wrap().items_center().gap(px(12.)).children(self.agent_update(d, cx)).when(!d.secrets_ready || d.token.is_some(), |el| el.child(token_group(token))))
                     .into_any_element()
             }
         }
@@ -633,7 +579,7 @@ impl AssistantPage {
     fn render_tabs(&self, d: &Derived, phase: Phase, cx: &mut Context<Self>) -> AnyElement {
         let rail = || div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(6.)).bg(t::sunken()).border_1().border_color(t::border());
         match phase {
-            Phase::Loading => div().flex().child(rail().children((0..6).map(|_| bar(80., 30.)))).into_any_element(),
+            Phase::Loading => div().flex().child(rail().children((0..5).map(|_| bar(80., 30.)))).into_any_element(),
             Phase::Install => div()
                 .flex()
                 .child(sans(13.).font_weight(FontWeight::MEDIUM).text_color(t::fg2()).px(px(14.)).py(px(6.)).rounded_full().bg(t::white_a(0x0d)).child("Set up"))
@@ -644,9 +590,7 @@ impl AssistantPage {
                 for (tab, label) in TABS {
                     let on = self.tab == tab;
                     let badge = match tab {
-                        Tab::Needs if ready => Some(d.queue().len() + d.live_issues),
-                        Tab::Cases if ready => d.state.as_ref().map(|s| s.cases.iter().filter(|c| c.status != "resolved").count()),
-                        Tab::Activity if ready => Some(d.audit().len()),
+                        Tab::Cases if ready => d.state.as_ref().map(|s| s.cases.iter().filter(|c| c.status != "resolved").count() + d.loose_queue().len()),
                         _ => None,
                     };
                     r = r.child(
@@ -675,7 +619,7 @@ impl AssistantPage {
             Phase::Loading => div().flex().flex_col().gap(px(12.)).children((0..3).map(|_| div().h(px(84.)).rounded(px(8.4)).bg(t::white_a(0x0a)))).into_any_element(),
             Phase::Install => self.render_install(d, cx),
             Phase::Ready => {
-                let needs_state = matches!(self.tab, Tab::Overview | Tab::Cases | Tab::Needs | Tab::Alerts | Tab::AutoFix | Tab::Activity);
+                let needs_state = matches!(self.tab, Tab::Cases | Tab::Activity);
                 if needs_state && d.state.is_none() {
                     return div()
                         .flex()
@@ -689,83 +633,21 @@ impl AssistantPage {
                         .into_any_element();
                 }
                 match self.tab {
-                    Tab::Overview => self.render_overview(d, cx),
-                    Tab::Needs => self.render_needs(d, cx),
-                    Tab::Activity => self.render_activity(d, cx),
-                    Tab::Agents => self.render_agents(d, cx),
-                    Tab::Settings => self.render_settings(d, cx),
                     Tab::Cases => self.render_cases(d, cx),
+                    Tab::Activity => self.render_activity(d, cx),
                     Tab::Memory => self.render_memory(d, cx),
-                    Tab::Alerts => self.render_alerts(d, cx),
-                    Tab::AutoFix => self.render_autofix(d, cx),
-                    Tab::Reports => self.render_reports(d, cx),
-                    Tab::Audits => self.render_audits(cx),
+                    Tab::Notifications => self.render_notifications(d, cx),
+                    Tab::Settings => self.render_settings(d, cx),
                 }
             }
         }
     }
 
-    // ── overview ────────────────────────────────────────────────────────
-
-    fn render_overview(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        let ns = d.ns();
-        let mut col = div().flex().flex_col().gap(px(20.));
-        let st = d.state.as_ref();
-        if let Some(s) = st.filter(|s| !s.auto_silenced.is_empty() || !report_text(&s.report).is_empty()) {
-            col = col.child(self.render_report(s, &ns, cx));
-        }
-        if d.needs_upgrade {
-            col = col.child(self.upgrade_notice(d, cx));
-        }
-        let waiting = st.map_or(0, |s| s.cases.iter().filter(|c| c.status == "waiting").count());
-        if waiting > 0 {
-            col = col.child(banner("as-cases-waiting", "circle-help", t::warn(), format!("The assistant is waiting on your answer in {waiting} case{}", if waiting == 1 { "" } else { "s" })).on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Cases, cx))));
-        }
-        let queue = d.queue().len();
-        if queue > 0 {
-            col = col.child(banner("as-queue", "triangle-alert", t::warn(), format!("{queue} fix{} awaiting your approval", if queue == 1 { "" } else { "es" })).on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Needs, cx))));
-        }
-        let prs = st.map_or(0, |s| s.pull_requests);
-        if prs > 0 {
-            col = col.child(banner("as-prs", "git-pull-request", t::ok(), format!("Agent opened {prs} pull request{}", if prs == 1 { "" } else { "s" })).on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::AutoFix, cx))));
-        }
-        let view_all = ui::button("as-view-activity", None, "View all in Activity").child(icon("arrow-right", 14., t::fg())).on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Activity, cx)));
-        let mut section = div().flex().flex_col().gap(px(16.)).child(section_header("audio-waveform", "Recent activity".into(), None, "The latest actions Rigel took on your cluster.".into(), Some(view_all.into_any_element())));
-        if d.audit().is_empty() {
-            let rel = st.and_then(|s| s.updated_at.as_deref()).map(|u| m::relative_time(u, chrono::Utc::now())).unwrap_or_default();
-            let checked = if rel.is_empty() || rel == "0s" { "just now".to_string() } else { format!("{rel} ago") };
-            section = section.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.))
-                    .px(px(24.))
-                    .py(px(32.))
-                    .rounded(px(8.4))
-                    .bg(t::elevated())
-                    .border_1()
-                    .border_color(t::border())
-                    .child(div().size(px(46.)).rounded_full().flex().items_center().justify_center().bg(t::ok().alpha(0.09)).child(icon("radar", 22., t::ok())))
-                    .child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("All quiet"))
-                    .child(sans(12.).text_color(t::fg2()).child("The agent is watching and hasn't needed to act."))
-                    .child(mono(10.).text_color(t::fg3()).child(format!("Checked {checked} · 0 actions today"))),
-            );
-        } else {
-            let entries: Vec<m::AuditEntry> = d.audit().iter().take(5).cloned().collect();
-            let mut list = div().flex().flex_col().gap(px(12.));
-            for e in entries {
-                list = list.child(self.activity_card(&e, &ns, cx));
-            }
-            section = section.child(list);
-        }
-        col = col.child(section).child(self.render_owned(d, cx));
-        col.into_any_element()
-    }
+    // ── cases: the parts around the list ────────────────────────────────
 
     /// An install from before full access: one confirm brings it up to date
     /// without touching its settings or credentials.
-    fn upgrade_notice(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
+    pub fn upgrade_notice(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
         let ns = d.ns();
         let container = d.extra.agent.as_ref().map(|a| a.1.clone()).unwrap_or_else(|| "agent".to_string());
         div()
@@ -791,64 +673,55 @@ impl AssistantPage {
             .into_any_element()
     }
 
-    fn render_report(&mut self, s: &ClusterState, ns: &str, cx: &mut Context<Self>) -> AnyElement {
-        let report = s.report.clone();
-        let items: Vec<(m::Fingerprint, String)> = s
+    /// A warning the assistant raised about itself (its credential failing, say).
+    pub fn own_warning(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = d.state.as_ref().map(|s| report_text(&s.report)).filter(|t| !t.is_empty())?;
+        let ns = d.ns();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .p(px(12.))
+                .rounded(px(8.4))
+                .border_1()
+                .border_color(t::warn().alpha(0.3))
+                .bg(t::warn().alpha(0.08))
+                .child(icon("triangle-alert", 16., t::warn()))
+                .child(sans(13.).flex_1().min_w(px(0.)).child(text.trim_start_matches("⚠️").trim().to_string()))
+                .child(ui::button("as-report-clear", None, "Dismiss").on_click(cx.listener(move |this, _, _, cx| {
+                    let raw = this.cache.as_ref().and_then(|(_, _, d)| d.state_raw.clone());
+                    if let Some(args) = raw.and_then(|r| m::cleared_state_args(&ns, &r, json!({"report": ""}))) {
+                        let mut a = command(args);
+                        a.label = Some("Dismiss this message".into());
+                        this.emit_confirm(a, cx);
+                    }
+                })))
+                .into_any_element(),
+        )
+    }
+
+    /// What the assistant looked into and judged harmless, while it lasts.
+    pub fn harmless(&mut self, s: &ClusterState, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let items: Vec<(String, m::Fingerprint, String)> = s
             .auto_silenced
             .iter()
             .filter_map(|fp| {
                 let p = m::parse_fingerprint(fp)?;
                 let detail = s.auto_silenced_reasons.get(fp).filter(|r| !r.is_empty()).cloned().unwrap_or_else(|| p.reason.clone());
-                Some((p, detail))
+                Some((fp.clone(), p, detail))
             })
             .collect();
-        let other = report_text(&report);
-        let copied = self.copied;
-        let copy_text = report.clone();
-        let clear_ns = ns.to_string();
-        let actions = div()
-            .flex()
-            .gap(px(8.))
-            .child(ui::button("as-report-copy", Some(if copied { "check" } else { "copy" }), if copied { "Copied" } else { "Copy" }).on_click(cx.listener(move |this, _, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
-                this.copied = true;
-                cx.notify();
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_millis(1500)).await;
-                    let _ = this.update(cx, |p, cx| {
-                        p.copied = false;
-                        cx.notify();
-                    });
-                })
-                .detach();
-            })))
-            .child(ui::button("as-report-clear", Some("trash-2"), "Clear").on_click(cx.listener(move |this, _, _, cx| {
-                let raw = this.cache.as_ref().and_then(|(_, _, d)| d.state_raw.clone());
-                if let Some(args) = raw.and_then(|r| m::cleared_state_args(&clear_ns, &r, json!({"report": ""}))) {
-                    let mut a = command(args);
-                    a.label = Some("Clear the last report".into());
-                    this.emit_confirm(a, cx);
-                }
-            })));
-        let mut card = div().flex().flex_col().gap(px(16.)).child(section_header("shield-check", "Last report".into(), None, "Things happening now that the assistant looked into and judged harmless. Each leaves this list when it stops.".into(), Some(actions.into_any_element())));
-        if !items.is_empty() {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(icon("circle-check", 16., t::ok()))
-                    .child(sans(13.).text_color(t::fg2()).child(format!("Rigel checked {} flagged issue{} and found nothing that needs your attention", items.len(), if items.len() == 1 { "" } else { "s" }))),
-            );
+        if items.is_empty() {
+            return None;
         }
-        if !other.is_empty() {
-            card = card.child(sans(13.).text_color(t::fg2()).child(other.clone()));
-        }
-        let shown = if self.report_all { items.len() } else { items.len().min(4) };
+        let shown = if self.report_all { items.len() } else { 0 };
         let mut list = div().flex().flex_col().gap(px(8.));
-        for (i, (fp, detail)) in items.iter().take(shown).enumerate() {
+        for (i, (raw, fp, detail)) in items.iter().take(shown).enumerate() {
             let (chip, panel_name, panel, row_kind) = report_target(&fp.kind);
-            let open = self.report_open == Some(i);
+            let open = self.report_open.as_deref() == Some(raw.as_str());
+            let key = raw.clone();
+            let talk = self.talk_button(crate::assistant_talk::Subject::flagged(raw, fp, chip, detail), cx);
             let mut row = div()
                 .flex()
                 .flex_col()
@@ -864,16 +737,17 @@ impl AssistantPage {
                         .items_center()
                         .gap(px(10.))
                         .px(px(14.))
-                        .py(px(12.))
+                        .py(px(8.))
                         .cursor_pointer()
                         .hover(|s| s.bg(t::white_a(0x05)))
                         .when(open, |d| d.border_b_1().border_color(t::border()))
                         .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3()))
-                        .child(icon("shield-check", 14., t::fg3()))
-                        .child(mono(13.).font_weight(FontWeight::SEMIBOLD).child(fp.name.clone()))
+                        .child(mono(12.).min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().font_weight(FontWeight::SEMIBOLD).child(fp.name.clone()))
                         .child(pill(chip, t::fg2()))
+                        .child(div().flex_1())
+                        .child(talk)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.report_open = if this.report_open == Some(i) { None } else { Some(i) };
+                            this.report_open = if this.report_open.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) };
                             cx.notify();
                         })),
                 );
@@ -887,320 +761,56 @@ impl AssistantPage {
                         .gap(px(12.))
                         .p(px(14.))
                         .when(!detail.is_empty(), |d| d.child(log_block(label, detail)))
-                        .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(4.)).rounded(px(4.8)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).child(icon("box", 12., t::fg3())).child(mono(11.).text_color(t::fg2()).child(format!("{} / {}", fp.namespace, fp.name)))))
-                        .child(div().flex().child(ui::button(eid(format!("as-rep-open-{i}")), None, format!("Open in {panel_name}")).child(icon("arrow-right", 14., t::fg())).on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(AssistantEvent::OpenIn(panel, Some(tns.clone()).filter(|n| !n.is_empty()), row_kind.map(|k| (k, (tns.clone(), tname.clone())))));
-                        })))),
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .child(ui::button(eid(format!("as-rep-open-{i}")), None, format!("Open in {panel_name}")).child(icon("arrow-right", 14., t::fg())).on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(AssistantEvent::OpenIn(panel, Some(tns.clone()).filter(|n| !n.is_empty()), row_kind.map(|k| (k, (tns.clone(), tname.clone())))));
+                                })))
+                                .children(Some(fp.namespace.clone()).filter(|n| !n.is_empty()).map(|n| mono(11.).text_color(t::fg3()).child(format!("in {n}")))),
+                        ),
                 );
             }
             list = list.child(row);
         }
-        if !items.is_empty() {
-            card = card.child(list);
-        }
-        if items.len() > 4 {
-            let all = self.report_all;
-            card = card.child(
-                div()
-                    .id("as-rep-all")
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .cursor_pointer()
-                    .child(icon(if all { "chevron-up" } else { "chevron-down" }, 14., t::accent()))
-                    .child(sans(12.).font_weight(FontWeight::MEDIUM).text_color(t::accent()).child(if all { "Show less".to_string() } else { format!("Show all {}", items.len()) }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.report_all = !this.report_all;
-                        cx.notify();
-                    })),
-            );
-        }
-        if items.is_empty() && other.is_empty() {
-            card = card.child(sans(13.).text_color(t::fg2()).child(report));
-        }
-        card.into_any_element()
-    }
-
-    /// RecentActivityCard / ActivityCard: header row, expanding to the AI
-    /// analysis and a resolution row. Right-click silences the incident.
-    fn activity_card(&mut self, e: &m::AuditEntry, ns: &str, cx: &mut Context<Self>) -> AnyElement {
-        let id = format!("{}|{}|{}|{}", e.at, e.fingerprint, e.proposal.as_deref().unwrap_or(""), e.outcome);
-        let parsed = m::parse_fingerprint(&e.fingerprint);
-        let kind = parsed.as_ref().map_or("", |p| p.kind.as_str());
-        let (panel, panel_name, fallback) = match kind {
-            "degradedDeployment" => (Panel::Deployments, "Deployments", "Degraded"),
-            "loggedError" => (Panel::Pods, "Pods", "Error burst"),
-            "unhealthyPod" => (Panel::Pods, "Pods", "Unhealthy"),
-            k => (Panel::Pods, "Pods", if k.is_empty() { "Incident" } else { k }),
-        };
-        let name = parsed.as_ref().map_or(e.incident.clone(), |p| p.name.clone());
-        let condition = if kind == "loggedError" { "Error burst".to_string() } else { parsed.as_ref().map(|p| p.reason.clone()).filter(|r| !r.is_empty()).unwrap_or_else(|| fallback.to_string()) };
-        let (st_icon, st_color) = match e.outcome.as_str() {
-            "success" | "skipped" => ("circle-check", t::ok()),
-            "failure" => ("circle-alert", t::bad()),
-            _ => ("triangle-alert", crate::theme::warn_soft()),
-        };
-        let can_expand = m::can_expand(&e.detail, e.analysis.as_deref());
-        let synopsis = e.analysis.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| e.detail.clone());
-        let preview = synopsis
-            .lines()
-            .chain(e.proposal.as_deref().unwrap_or("").lines())
-            .map(str::trim)
-            .find(|l| !l.is_empty() && !l.starts_with("```"))
-            .map(|l| l.replace("**", "").trim_start_matches(|c: char| "#>- ".contains(c)).to_string())
-            .unwrap_or_default();
-        let open = self.open_rows.contains(&id);
-        let crash = {
-            let l = condition.to_lowercase();
-            ["crash", "oom", "fatal", "panic", "backoff"].iter().any(|w| l.contains(w))
-        };
-        let cond_color = if crash { crate::theme::bad_soft() } else { crate::theme::warn_soft() };
-        let silence_fp = e.fingerprint.clone();
-        let silence_ns = ns.to_string();
-        let row_id = id.clone();
-        let mut header = div()
-            .id(eid(format!("as-act-{id}")))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(14.))
-            .py(px(12.))
-            .when(can_expand, |d| d.cursor_pointer().hover(|s| s.bg(t::white_a(0x05))))
-            .when(open, |d| d.border_b_1().border_color(t::border()))
-            .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., if can_expand { t::fg3() } else { t::transparent() }))
-            .child(icon(st_icon, 14., st_color))
-            .children(parsed.as_ref().map(|p| mono(12.).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0a)).border_1().border_color(t::border()).text_color(t::fg3()).child(p.namespace.clone())))
-            .child(mono(13.).flex_none().font_weight(FontWeight::SEMIBOLD).child(name))
-            .child(mono(10.).flex_none().font_weight(FontWeight::MEDIUM).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(cond_color.alpha(0.12)).text_color(cond_color).child(condition));
-        header = if !open && !preview.is_empty() {
-            header.child(sans(11.).flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t::fg3()).child(preview))
-        } else {
-            header.child(div().flex_1())
-        };
-        if let Some(l) = m::actor_label(e.actor.as_deref()) {
-            header = header.child(mono(10.).flex_none().px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0d)).text_color(t::fg3()).child(l.to_uppercase()));
-        }
-        if !e.tier.is_empty() {
-            header = header.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(8.))
-                    .py(px(2.))
-                    .rounded(px(4.8))
-                    .bg(t::white_a(0x0d))
-                    .child(div().size(px(4.)).rounded_full().bg(t::fg3()))
-                    .child(mono(10.).text_color(t::fg3()).child(m::tier_label(&e.tier).to_uppercase())),
-            );
-        }
-        header = header.child(mono(12.).flex_none().text_color(t::fg3()).child(m::relative_time(&e.at, chrono::Utc::now())));
-        let header = header
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if can_expand {
-                    if !this.open_rows.remove(&row_id) {
-                        this.open_rows.insert(row_id.clone());
-                    }
-                    cx.notify();
-                }
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| {
-                let mut s = this.cache.as_ref().map(|(_, _, d)| m::silenced(&d.config)).unwrap_or_default();
-                s.insert(silence_fp.clone());
-                let mut u = BTreeMap::new();
-                u.insert("silenced".to_string(), s.into_iter().collect::<Vec<_>>().join("\n"));
-                this.patch_config(&silence_ns, "Silence this incident", u, None, cx);
-            }));
-        let mut card = div().flex().flex_col().rounded(px(6.)).bg(t::elevated()).border_1().border_color(t::border()).overflow_hidden().child(header);
-        if open && can_expand {
-            let queued = e.outcome == "queued";
-            let resolution = if queued {
-                format!("Needs you{}", e.proposal.as_ref().map(|p| format!(": {p}")).unwrap_or_default())
-            } else if e.outcome == "failure" {
-                "Action failed".into()
-            } else {
-                e.proposal.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| "Auto-cleared, no action needed.".into())
-            };
-            let mut body = div().flex().flex_col().gap(px(14.)).p(px(14.));
-            if !synopsis.is_empty() {
-                body = body.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(div().flex().child(div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::accent().alpha(0.1)).child(icon("rigel", 12., t::fg())).child(mono(10.).text_color(t::accent()).child("AI ANALYSIS"))))
-                        .child(crate::chat::markdown(&format!("as-syn-{id}"), &synopsis)),
-                );
-            }
-            let target = parsed.clone();
-            let action: Option<AnyElement> = if queued {
-                Some(
-                    div()
-                        .id(eid(format!("as-review-{id}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(12.))
-                        .py(px(6.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(t::accent().alpha(0.3))
-                        .bg(t::accent().alpha(0.12))
-                        .cursor_pointer()
-                        .child(icon("wrench", 14., t::accent()))
-                        .child(sans(12.).font_weight(FontWeight::SEMIBOLD).text_color(t::accent()).child("Review fix"))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Needs, cx)))
-                        .into_any_element(),
-                )
-            } else {
-                target.map(|p| {
-                    let kind = if panel == Panel::Deployments { "deployments" } else { "pods" };
-                    ui::button(eid(format!("as-open-{id}")), None, format!("Open in {panel_name}"))
-                        .child(icon("arrow-right", 14., t::fg()))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::OpenIn(panel, Some(p.namespace.clone()), Some((kind, (p.namespace.clone(), p.name.clone())))))))
-                        .into_any_element()
-                })
-            };
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(div().flex().flex_1().min_w(px(0.)).items_center().gap(px(8.)).child(icon(st_icon, 14., st_color)).child(sans(12.).text_color(t::fg2()).child(resolution)))
-                    .children(action),
-            );
-            card = card.child(body);
-        }
-        card.into_any_element()
-    }
-
-    fn render_owned(&mut self, d: &Derived, cx: &mut Context<Self>) -> AnyElement {
-        let Some(ns) = d.installed_ns.clone() else { return div().into_any_element() };
-        let pod = d.agent_pod.as_ref().map(|p| p.name.clone());
-        let mut groups: Vec<(&str, Vec<(&str, &str, String, Panel, bool)>)> = vec![
-            ("Workload", {
-                let mut v = vec![("Deployment", "deployments", m::DEPLOYMENT_NAME.to_string(), Panel::Deployments, true)];
-                if let Some(p) = pod {
-                    v.push(("Pod", "pods", p, Panel::Pods, true));
-                }
-                v
-            }),
-            (
-                "Config & state",
-                ["assistant-config", "assistant-state", "assistant-backups"].iter().map(|n| ("ConfigMap", "configmaps", n.to_string(), Panel::ConfigMaps, true)).collect(),
-            ),
-            (
-                "Access (RBAC)",
-                vec![
-                    ("ServiceAccount", "serviceaccounts", m::DEPLOYMENT_NAME.to_string(), Panel::Access, true),
-                    ("ClusterRole", "clusterroles", m::DEPLOYMENT_NAME.to_string(), Panel::Access, false),
-                    ("ClusterRoleBinding", "clusterrolebindings", m::DEPLOYMENT_NAME.to_string(), Panel::Access, false),
-                ],
-            ),
-            (
-                "Credentials",
-                [m::SECRET_NAME, m::CREDENTIALS_SECRET_NAME]
-                    .iter()
-                    .filter(|n| d.presence("secrets", &(ns.clone(), n.to_string())) == Some(true))
-                    .map(|n| ("Secret", "secrets", n.to_string(), Panel::Secrets, true))
-                    .collect(),
-            ),
-        ];
-        groups.retain(|(_, v)| !v.is_empty());
-        let total: usize = groups.iter().map(|(_, v)| v.len()).sum();
-        let mut left = div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(18.));
-        let mut right = div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(18.));
-        for (title, items) in groups {
-            let mut g = div().flex().flex_col().gap(px(10.)).child(mono(10.).text_color(t::fg3()).child(format!("{} · {}", title.to_uppercase(), items.len())));
-            let mut list = div().flex().flex_col().gap(px(8.));
-            for (kind, store_kind, name, panel, namespaced) in items {
-                let key = (if namespaced { ns.clone() } else { String::new() }, name.clone());
-                let state = d.presence(store_kind, &key);
-                let (dot, _) = match state {
-                    Some(true) => (t::ok(), "Present"),
-                    Some(false) => (t::bad(), "Missing"),
-                    None => (t::fg3(), "Checking…"),
-                };
-                let (bg, fg) = match kind {
-                    "Deployment" | "Pod" => (t::accent().alpha(0.12), t::accent()),
-                    "ServiceAccount" | "ClusterRole" | "ClusterRoleBinding" => (crate::theme::white_a(0x14), crate::theme::fg2()),
-                    "Secret" => (t::warn().alpha(0.12), t::warn()),
-                    _ => (t::white_a(0x12), t::fg2()),
-                };
-                let open_ns = namespaced.then(|| ns.clone());
-                list = list.child(
-                    div()
-                        .id(eid(format!("as-own-{kind}-{name}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .px(px(12.))
-                        .py(px(10.))
-                        .rounded(px(6.))
-                        .bg(t::elevated())
-                        .border_1()
-                        .border_color(t::border())
-                        .cursor_pointer()
-                        .hover(|s| s.border_color(t::border_strong()).bg(t::white_a(0x05)))
-                        .child(div().size(px(7.)).flex_none().rounded_full().bg(dot))
-                        .child(mono(10.).flex_none().font_weight(FontWeight::MEDIUM).px(px(8.)).py(px(3.)).rounded(px(2.)).bg(bg).text_color(fg).child(kind))
-                        .child(mono(12.).min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(name.clone()))
-                        .child(div().flex_1())
-                        .child(icon("arrow-up-right", 15., t::fg3()))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AssistantEvent::OpenIn(panel, open_ns.clone(), None)))),
-                );
-            }
-            g = g.child(list);
-            if title == "Workload" || title == "Config & state" {
-                left = left.child(g);
-            } else {
-                right = right.child(g);
-            }
-        }
-        let title = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child("Resources")
-            .child(mono(12.).font_weight(FontWeight::SEMIBOLD).px(px(8.)).py(px(2.)).rounded_full().bg(t::elevated()).border_1().border_color(t::border()).text_color(t::fg2()).child(total.to_string()));
-        div()
+        let all = self.report_all;
+        let col = div()
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .child(section_header("boxes", "".into(), Some(title.into_any_element()), format!("Kubernetes objects this assistant owns in {ns}."), None))
-            .child(div().flex().gap(px(16.)).child(left).child(right))
-            .into_any_element()
+            .gap(px(10.))
+            .child(crate::assistant_remote::fold("as-harmless", &format!("Checked and harmless ({})", items.len()), all).on_click(cx.listener(|this, _, _, cx| {
+                this.report_all = !this.report_all;
+                cx.notify();
+            })))
+            .when(all, |el| el.child(sans(12.).text_color(t::fg3()).child("Still happening, but the assistant looked and nothing needs doing. Each one leaves when it stops.")).child(list));
+        Some(col.into_any_element())
     }
 
-    // ── needs you ───────────────────────────────────────────────────────
-
-    fn render_needs(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        let mut col = div().flex().flex_col().gap(px(14.));
-        if d.live_issues > 0 {
-            col = col.child(banner("as-live", "triangle-alert", t::bad(), format!("{} live {}", d.live_issues, if d.live_issues == 1 { "issue" } else { "issues" })).on_click(cx.listener(|_, _, _, cx| cx.emit(AssistantEvent::OpenIn(Panel::Issues, None, None)))));
-        }
-        let queue: Vec<m::Queued> = d.queue().to_vec();
-        if !queue.is_empty() {
-            let ns = d.ns();
-            let mut sec = div().flex().flex_col().gap(px(8.)).child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(format!("Awaiting your approval ({})", queue.len())));
-            for (i, q) in queue.into_iter().enumerate() {
-                let mut c = card().flex().flex_col().gap(px(6.)).child(mono(13.).font_weight(FontWeight::MEDIUM).child(q.incident.clone())).child(sans(13.).child(q.suggestion.clone())).child(sans(12.).text_color(t::fg3()).child(q.reason.clone()));
-                if q.pending {
-                    c = c.child(sans(12.).text_color(t::fg3()).child("Opening PR…"));
-                } else if let Some(raw) = q.action.clone() {
-                    let label = raw["label"].as_str().unwrap_or("Run").to_string();
-                    let ns = ns.clone();
-                    c = c.child(div().flex().child(primary_button(eid(format!("as-q-{i}")), &label, true).on_click(cx.listener(move |this, _, _, cx| {
-                        this.run_queued(&ns, &q, &raw, cx);
-                    }))));
-                }
-                sec = sec.child(c);
+    /// Fixes waiting for approval that belong to no open case.
+    pub fn loose_approvals(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let queue = d.loose_queue();
+        let ns = d.ns();
+        let mut cards = Vec::new();
+        for (i, q) in queue.into_iter().enumerate() {
+            let talk = self.talk_button(crate::assistant_talk::Subject::approval(&q), cx);
+            let mut c = card().flex().flex_col().gap(px(6.)).child(
+                div().flex().items_center().gap(px(10.)).child(sans(13.).flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).child(q.suggestion.clone())).child(talk),
+            );
+            c = c.child(mono(11.).text_color(t::fg3()).child(q.incident.clone())).child(sans(12.).text_color(t::fg2()).child(q.reason.clone()));
+            if q.pending {
+                c = c.child(sans(12.).text_color(t::fg3()).child("Opening the pull request…"));
+            } else if let Some(raw) = q.action.clone() {
+                let label = raw["label"].as_str().unwrap_or("Run").to_string();
+                let ns = ns.clone();
+                c = c.child(div().flex().child(primary_button(eid(format!("as-q-{i}")), &label, true).on_click(cx.listener(move |this, _, _, cx| {
+                    this.run_queued(&ns, &q, &raw, cx);
+                }))));
             }
-            col = col.child(sec);
+            cards.push(c.into_any_element());
         }
-        col.into_any_element()
+        cards
     }
 
     /// Runs what the assistant left for approval: a pull request goes through
@@ -1293,7 +903,7 @@ impl AssistantPage {
                 .items_center()
                 .justify_between()
                 .child(div().flex().items_center().gap(px(8.)).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Activity")).child(mono(12.).text_color(t::fg3()).child(audit.len().to_string())))
-                .child(div().flex().items_center().gap(px(16.)).children(self.see_all_link(audit.len(), cx)).child(clear)),
+                .child(clear),
         );
         if audit.is_empty() {
             col = col.child(div().px(px(24.)).py(px(32.)).rounded(px(8.4)).bg(t::elevated()).border_1().border_color(t::border()).flex().justify_center().child(sans(13.).text_color(t::fg3()).child("No activity yet.")));
@@ -1380,6 +990,8 @@ impl AssistantPage {
             .flex()
             .flex_col()
             .gap(px(14.))
+            .child(self.render_model(d, cx))
+            .child(self.render_autofix(d, cx))
             .child(
                 card()
                     .child(
@@ -1473,68 +1085,8 @@ pub fn destructive_button(id: impl Into<ElementId>, label: &str) -> gpui::Statef
         .child(label.to_string())
 }
 
-fn status_pill(enabled: bool) -> gpui::Div {
-    mono(10.)
-        .font_weight(FontWeight::MEDIUM)
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(px(3.6))
-        .bg(if enabled { t::ok().alpha(0.15) } else { t::white_a(0x0d) })
-        .text_color(if enabled { t::ok() } else { t::fg3() })
-        .child(if enabled { "active" } else { "paused" })
-}
-
 pub fn pill(text: &str, color: Rgba) -> gpui::Div {
     mono(10.).flex_none().px(px(8.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0f)).text_color(color).child(text.to_string())
-}
-
-fn banner(id: &'static str, ic: &'static str, color: Rgba, text: String) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .p(px(12.))
-        .rounded(px(8.4))
-        .bg(t::elevated())
-        .border_1()
-        .border_color(t::border())
-        .cursor_pointer()
-        .hover(|s| s.bg(t::white_a(0x08)))
-        .child(icon(ic, 16., color))
-        .child(sans(13.).font_weight(FontWeight::MEDIUM).child(text))
-        .child(div().flex_1())
-        .child(icon("chevron-right", 16., t::fg3()))
-}
-
-/// SectionHeader.tsx: accent tile, title, subtitle, actions on the right.
-pub fn section_header(ic: &'static str, title: String, title_el: Option<AnyElement>, subtitle: String, actions: Option<AnyElement>) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(12.))
-        .child(
-            div()
-                .flex()
-                .min_w(px(0.))
-                .items_center()
-                .gap(px(10.))
-                .child(div().size(px(30.)).flex_none().rounded(px(8.4)).flex().items_center().justify_center().bg(t::accent().alpha(0.15)).child(icon(ic, 16., t::accent())))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w(px(0.))
-                        .gap(px(2.))
-                        .child(match title_el {
-                            Some(e) => sans(14.).font_weight(FontWeight::BOLD).child(e),
-                            None => sans(14.).font_weight(FontWeight::BOLD).child(title),
-                        })
-                        .child(sans(12.).text_color(t::fg3()).child(subtitle)),
-                ),
-        )
-        .children(actions.map(|a| div().flex().flex_none().items_center().gap(px(8.)).child(a)))
 }
 
 /// LogBlock.tsx, without the expander: label header and colour-coded lines.

@@ -3,7 +3,7 @@ import { claudeBridge } from "./providers/claude.js";
 import { codexBridge } from "./providers/codex.js";
 import { geminiBridge } from "./providers/gemini.js";
 import { opencodeBridge } from "./providers/opencode.js";
-import { errorResult, type ProviderBridge, type ProviderId, type ProviderResult, type Role, type RoleSelection } from "./providers/types.js";
+import { errorResult, type ProviderBridge, type ProviderId, type ProviderResult, type ModelSelection } from "./providers/types.js";
 
 /** The provider bridges, by id. */
 const BRIDGES: Record<ProviderId, ProviderBridge> = {
@@ -14,8 +14,6 @@ const BRIDGES: Record<ProviderId, ProviderBridge> = {
 };
 
 export interface RunModelOptions {
-  /** Which role's selection to use. */
-  role: Role;
   /** The live runtime config (already read this tick — runModel does NOT re-read). */
   config: RuntimeConfig;
   prompt: string;
@@ -40,31 +38,30 @@ export interface RunModelOptions {
   env?: Record<string, string>;
 }
 
-/** The {provider, model, effort} a role runs on. Chat takes the supervisor's
- *  selection when that provider has a credential, else the worker's. */
-function selectionFor(role: Role, config: RuntimeConfig): RoleSelection {
-  if (role === "worker") return config.worker;
-  if (role === "chat" && !BRIDGES[config.supervisor.provider]?.authEnv()) return config.worker;
-  return config.supervisor;
+/** The model everything runs on. An install from when there were two may only
+ *  have a credential for the other one, so that is the fallback. */
+function selectionFor(config: RuntimeConfig): ModelSelection {
+  const { model, legacyModel } = config;
+  if (!BRIDGES[model.provider]?.authEnv() && BRIDGES[legacyModel.provider]?.authEnv()) return legacyModel;
+  return model;
 }
 
 /**
- * Single model-dispatch entry point. Reads the role's {provider, model, effort}
+ * Single model-dispatch entry point. Reads the one {provider, model, effort}
  * from the live config, selects the bridge, fails closed if no credential, and runs
  * one turn — returning the normalized ProviderResult. For a STRUCTURED turn on a
  * non-Claude provider (which has no --json-schema), it validates the parsed output
- * and REPROMPTS ONCE on failure; a second failure fails closed (the supervisor maps
- * that to "escalate" — never auto-approve on a bad verdict). Claude's structured
+ * and REPROMPTS ONCE on failure; a second failure fails closed (never act on a bad verdict). Claude's structured
  * output is schema-validated by the CLI, so it passes straight through.
  */
 export async function runModel(opts: RunModelOptions): Promise<ProviderResult> {
-  const selection = selectionFor(opts.role, opts.config);
+  const selection = selectionFor(opts.config);
   const bridge = BRIDGES[selection.provider];
-  if (!bridge) return errorResult(`Unknown provider "${selection.provider}" for the ${opts.role} role.`);
+  if (!bridge) return errorResult(`Unknown provider "${selection.provider}".`);
 
   if (!bridge.authEnv()) {
     return errorResult(
-      `${opts.role} provider ${selection.provider} has no credential — add a key for it.`,
+      `${selection.provider} has no credential — add a key for it.`,
     );
   }
 

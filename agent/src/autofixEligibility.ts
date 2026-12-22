@@ -7,7 +7,7 @@ import { isInAutofixScope, podProjectId } from "./autofixScope.js";
  * Decide whether an incident's workload is autofix-eligible — the single place
  * that combines the master opt-in, the autofix scope, the owning-Deployment walk
  * and the GitOps-source lookup. Used twice per confirmed incident: Stage A tells
- * the worker it MAY open a fix PR (only when a source actually resolved), and
+ * the assistant it MAY open a fix PR (only when a source actually resolved), and
  * Stage B reuses the result to route an `openFixPR` proposal WITHOUT re-resolving
  * (and without mistaking a pod name for a Deployment name — the 2b deferral).
  */
@@ -16,7 +16,7 @@ export interface AutofixEligibility {
   /** autofix enabled AND the owning Deployment is within the autofix scope. */
   inScope: boolean;
   /** The resolved GitOps source — null when out of scope OR not GitOps-tracked.
-   *  A non-null repo is exactly the "the worker MAY open a fix PR" signal. */
+   *  A non-null repo is exactly the "the assistant MAY open a fix PR" signal. */
   repo: ResolvedRepo | null;
 }
 

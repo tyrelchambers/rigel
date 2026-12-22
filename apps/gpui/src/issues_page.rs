@@ -1196,6 +1196,12 @@ impl IssuesPage {
                 .child(action_btn("chk-git", "scan", "Scan Git repos", false).on_click(cx.listener(move |this, _, _, cx| this.start_git_scan(ctx.clone(), cx))));
         }
 
+        let mut deeper = div().flex().flex_wrap().items_center().gap(px(8.)).child(sans(12.).text_color(t::fg3()).child("Go through it with Rigel:"));
+        for (kind, title, ic, _, display) in crate::assistant_rules::AUDIT_SKILLS {
+            deeper = deeper.child(action_btn(&format!("chk-audit-{kind}"), ic, title, false).on_click(cx.listener(move |_, _, _, cx| cx.emit(IssuesEvent::Ask(crate::assistant_rules::audit_command(kind), Some(display.to_string()))))));
+        }
+        list = list.child(deeper);
+
         for &(id, heading) in checks::SECTIONS {
             let items: Vec<Issue> = live.iter().filter(|i| i.category == id).cloned().collect();
             // Best-practice sections score rules passed: a rule passes when

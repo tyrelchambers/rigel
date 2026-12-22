@@ -1,6 +1,7 @@
 //! Assistant page: Cases lists the problems the in-cluster assistant is
 //! working, from its state, and Memory shows the notes it keeps, read from
-//! the assistant's own API. Talking to it happens on your chat channel.
+//! the assistant's own API, which also carries the per-issue conversations
+//! (assistant_talk.rs).
 //!
 //! The API is reached through the API server's Service proxy with the token
 //! the assistant wrote to its own Secret, so nothing is exposed outside the
@@ -9,14 +10,15 @@
 use std::rc::Rc;
 
 use base64::Engine;
-use gpui::{AnyElement, Context, Entity, FontWeight, Rgba, Subscription, div, prelude::*, px};
+use futures::channel::mpsc::UnboundedSender;
+use futures::{AsyncBufReadExt, StreamExt};
+use gpui::{AnyElement, Context, FontWeight, Rgba, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use crate::assistant_model as m;
-use crate::assistant_forms::input_box;
 use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, eid, pill, primary_button};
 use crate::assistant_tabs::{heading, info_line, panel};
-use crate::input::{InputEvent, TextInput};
+use crate::assistant_talk::{Subject, place};
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
@@ -27,6 +29,27 @@ const TOKEN_HEADER: &str = "x-rigel-token";
 
 pub fn proxy_path(ns: &str, path: &str) -> String {
     format!("/api/v1/namespaces/{ns}/services/{}:8080/proxy{path}", m::DEPLOYMENT_NAME)
+}
+
+/// One line of the chat stream.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatEvent {
+    Progress(String),
+    Reply(String),
+    Error(String),
+}
+
+/// A line of the chat reply (one JSON object per line); None for keep-alives
+/// and anything unreadable.
+pub fn parse_line(line: &str) -> Option<ChatEvent> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    let text = v["text"].as_str().unwrap_or("").to_string();
+    match v["type"].as_str()? {
+        "progress" if !text.is_empty() => Some(ChatEvent::Progress(text)),
+        "reply" => Some(ChatEvent::Reply(text)),
+        "error" => Some(ChatEvent::Error(text)),
+        _ => None,
+    }
 }
 
 /// (path, bytes, updatedAt) for each note in a `/v1/memory` reply.
@@ -49,6 +72,28 @@ pub fn status_style(status: &str) -> (&'static str, Rgba) {
         "resolved" => ("Resolved", t::ok()),
         _ => ("Open", t::fg2()),
     }
+}
+
+/// The page's opening line: how things stand, most pressing first.
+fn summary(needs: usize, busy: usize, done: usize) -> String {
+    let mut parts = Vec::new();
+    match needs {
+        0 => {}
+        1 => parts.push("1 needs you".to_string()),
+        n => parts.push(format!("{n} need you")),
+    }
+    if busy > 0 {
+        parts.push(format!("{busy} being worked on"));
+    }
+    if done > 0 {
+        parts.push(format!("{done} resolved in the last day"));
+    }
+    if parts.is_empty() { "All quiet".into() } else { parts.join(", ") }
+}
+
+/// A section title that opens and closes what is under it.
+pub fn fold(id: &'static str, title: &str, open: bool) -> gpui::Stateful<gpui::Div> {
+    div().id(id).flex().items_center().gap(px(6.)).cursor_pointer().child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3())).child(sans(14.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg2()).child(title.to_string()))
 }
 
 /// The prompt that takes a case into the app's own chat. What the in-cluster
@@ -86,7 +131,7 @@ pub fn steer_problem(body: &str) -> Option<String> {
 fn explain(code: u16, message: &str) -> String {
     match code {
         401 | 403 => "The assistant refused the request. Its API token may have changed; try again in a moment.".into(),
-        404 | 503 => "The assistant isn't answering yet. It may still be starting, or this install is older than this view (see the upgrade notice on Overview).".into(),
+        404 | 503 => "The assistant isn't answering yet. It may still be starting, or this install is older than this view (see the upgrade notice under Cases).".into(),
         _ => format!("Couldn't reach the assistant: {message}"),
     }
 }
@@ -148,9 +193,42 @@ pub fn steer(ctx: &str, ns: &str, id: &str, note: &str, leave: bool) -> Result<(
     })
 }
 
+/// Sends one chat message on a thread and forwards the stream as it arrives. Always ends
+/// with a Reply or an Error.
+pub fn chat(ctx: &str, ns: &str, thread: &str, message: &str, tx: &UnboundedSender<ChatEvent>) {
+    let r: Result<bool, String> = block_on(async {
+        let c = client(ctx).await?;
+        let tok = token(&c, ns).await?;
+        let body = json!({ "thread": thread, "message": message }).to_string().into_bytes();
+        let req = http::Request::post(proxy_path(ns, "/v1/chat")).header(TOKEN_HEADER, tok).header("content-type", "application/json").body(body).expect("request");
+        let stream = c.request_stream(req).await.map_err(fail)?;
+        let mut lines = Box::pin(stream).lines();
+        let mut ended = false;
+        while let Some(line) = lines.next().await {
+            let line = line.map_err(|e| explain(0, &e.to_string()))?;
+            if let Some(ev) = parse_line(&line) {
+                ended |= !matches!(ev, ChatEvent::Progress(_));
+                let _ = tx.unbounded_send(ev);
+            }
+        }
+        Ok(ended)
+    });
+    match r {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = tx.unbounded_send(ChatEvent::Error("The assistant stopped answering before it finished. Ask again to pick up where it left off.".into()));
+        }
+        Err(e) => {
+            let _ = tx.unbounded_send(ChatEvent::Error(e));
+        }
+    }
+}
+
 // ── state ──────────────────────────────────────────────────────────────────
 
+#[derive(Default)]
 pub struct RemoteState {
+    show_resolved: bool,
     /// The cluster the notes belong to.
     context: String,
     /// The notes list: None until asked, then the result.
@@ -159,8 +237,6 @@ pub struct RemoteState {
     /// (path, text) of the open note.
     note: Option<(String, Result<String, String>)>,
     open_case: Option<String>,
-    /// The reply box of the open case.
-    reply: Entity<TextInput>,
     /// The last thing sent to a case: (case id, its updatedAt then, how it went).
     sent: Option<(String, String, Sent)>,
 }
@@ -172,18 +248,6 @@ enum Sent {
     Failed(String),
 }
 
-impl RemoteState {
-    pub fn new(cx: &mut Context<AssistantPage>, subs: &mut Vec<Subscription>) -> Self {
-        let reply = crate::assistant_tabs::text_input(cx, subs, "Tell the assistant what to do about this…", "");
-        subs.push(cx.subscribe(&reply, |this: &mut AssistantPage, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Submit) {
-                this.send_reply(cx);
-            }
-        }));
-        RemoteState { context: String::new(), notes: None, notes_loading: false, note: None, open_case: None, reply, sent: None }
-    }
-}
-
 impl AssistantPage {
     /// A different cluster is a different assistant: drop what's on screen.
     fn remote_for_context(&mut self) {
@@ -193,19 +257,13 @@ impl AssistantPage {
             self.remote.note = None;
             self.remote.open_case = None;
             self.remote.sent = None;
+            self.talk.reset();
         }
     }
 
     fn toggle_case(&mut self, id: &str, cx: &mut Context<Self>) {
         self.remote.open_case = if self.remote.open_case.as_deref() == Some(id) { None } else { Some(id.to_string()) };
-        self.remote.reply.update(cx, |i, cx| i.set_text("", cx));
         cx.notify();
-    }
-
-    fn send_reply(&mut self, cx: &mut Context<Self>) {
-        let text = self.remote.reply.read(cx).text().trim().to_string();
-        let Some(id) = self.remote.open_case.clone().filter(|_| !text.is_empty()) else { return };
-        self.steer_case(&id, text, false, cx);
     }
 
     /// Hands a case back to the in-cluster assistant with the operator's word.
@@ -234,12 +292,7 @@ impl AssistantPage {
                     return;
                 }
                 let how = match r {
-                    Ok(()) => {
-                        if p.remote.open_case.as_deref() == Some(sent_id.as_str()) {
-                            p.remote.reply.update(cx, |i, cx| i.set_text("", cx));
-                        }
-                        Sent::Taken(if leave { "Left alone." } else { "Sent. The assistant starts on it within a minute." })
-                    }
+                    Ok(()) => Sent::Taken(if leave { "Left alone." } else { "Sent. The assistant starts on it within a minute." }),
                     Err(e) => Sent::Failed(e),
                 };
                 p.remote.sent = Some((sent_id, at, how));
@@ -249,8 +302,8 @@ impl AssistantPage {
         .detach();
     }
 
-    /// The buttons (and, when open, the reply box) of a case that isn't resolved.
-    fn case_actions(&mut self, d: &Rc<Derived>, c: &m::Case, open: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The buttons of a case that isn't resolved.
+    fn case_actions(&mut self, d: &Rc<Derived>, c: &m::Case, cx: &mut Context<Self>) -> AnyElement {
         let id = c.id.clone();
         let waiting = c.status == "waiting";
         let sending = matches!(&self.remote.sent, Some((_, _, Sent::Sending)));
@@ -270,26 +323,11 @@ impl AssistantPage {
         row = row.child(ui::button(eid(format!("as-case-look-{id}")), Some("rigel"), "Investigate").on_click(cx.listener(move |_, _, _, cx| {
             cx.emit(AssistantEvent::Ask(investigate_prompt(&case), Some(format!("Investigate: {}", case.title))));
         })));
-        if !open {
-            let cid = id.clone();
-            row = row.child(ui::button(eid(format!("as-case-reply-{id}")), None, if waiting { "Answer" } else { "Reply" }).on_click(cx.listener(move |this, _, _, cx| this.toggle_case(&cid, cx))));
-        }
         if c.status != "parked" {
             let cid = id.clone();
             row = row.child(ui::button(eid(format!("as-case-leave-{id}")), None, "Leave it alone").on_click(cx.listener(move |this, _, _, cx| this.steer_case(&cid, String::new(), true, cx))));
         }
         let mut col = div().flex().flex_col().gap(px(8.)).child(row);
-        if open {
-            let can = !sending && !self.remote.reply.read(cx).text().trim().is_empty();
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(input_box(&self.remote.reply, false, cx).child(self.remote.reply.clone()))
-                    .child(primary_button(eid(format!("as-case-send-{id}")), "Send", can).on_click(cx.listener(|this, _, _, cx| this.send_reply(cx)))),
-            );
-        }
         if let Some((_, _, how)) = self.remote.sent.as_ref().filter(|(i, at, how)| *i == c.id && (matches!(how, Sent::Sending) || *at == c.updated_at)) {
             col = col.child(match how {
                 Sent::Sending => sans(12.).text_color(t::fg3()).child("Sending to the assistant…"),
@@ -348,57 +386,101 @@ impl AssistantPage {
         // A resolved case stays a day, then leaves the list.
         let recent = |c: &m::Case| chrono::DateTime::parse_from_rfc3339(&c.updated_at).is_ok_and(|t| (now - t.with_timezone(&chrono::Utc)).num_hours() < 24);
         let cases: Vec<m::Case> = cases.into_iter().filter(|c| c.status != "resolved" || recent(c)).collect();
-        let mut col = div().flex().flex_col().gap(px(12.)).child(heading("Cases", "Each problem the assistant is working, from first sign to resolved. It keeps one line of investigation per case."));
-        if cases.is_empty() {
-            return col
-                .child(panel().items_center().gap(px(8.)).py(px(32.)).child(icon("radar", 22., t::ok())).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Nothing open")).child(sans(12.).text_color(t::fg3()).child("When something goes wrong, the assistant opens a case here and works it.")))
-                .into_any_element();
-        }
+        let (mut needs, mut busy, mut done) = (Vec::new(), Vec::new(), Vec::new());
         for c in cases {
-            let (label, color) = status_style(&c.status);
-            let open = self.remote.open_case.as_deref() == Some(c.id.as_str());
-            let id = c.id.clone();
-            let when = m::relative_time(&c.updated_at, now);
-            let mut card = panel().gap(px(10.)).p(px(14.)).child(
-                div()
-                    .id(eid(format!("as-case-{}", c.id)))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .cursor_pointer()
-                    .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
-                    .child(sans(13.).min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
-                    .child(pill(label, color))
-                    .child(div().flex_1())
-                    .child(mono(10.).flex_none().text_color(t::fg3()).child(format!("{} · {} change{} · {when} ago", c.scope, c.changes, if c.changes == 1 { "" } else { "s" })))
-                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_case(&id, cx);
-                    })),
-            );
-            if let Some(ask) = c.ask.as_ref().filter(|_| c.status == "waiting") {
-                card = card.child(div().flex().gap(px(8.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(t::warn().alpha(0.1)).child(icon("circle-help", 14., t::warn())).child(sans(12.).min_w(px(0.)).text_color(t::fg()).child(ask.clone())));
+            match c.status.as_str() {
+                "waiting" | "stuck" => needs.push(c),
+                "resolved" => done.push(c),
+                _ => busy.push(c),
             }
-            if open {
-                if let Some(r) = c.report.as_ref().filter(|r| !r.is_empty()) {
-                    card = card.child(sans(12.).text_color(t::fg2()).child(r.clone()));
-                }
-                if let Some(n) = c.check_note.as_ref().filter(|n| !n.is_empty()) {
-                    card = card.child(info_line(format!("Next look: {n}")));
-                }
-                if let Some(e) = c.last_error.as_ref().filter(|e| !e.is_empty()) {
-                    card = card.child(mono(11.).text_color(t::bad()).child(e.clone()));
-                }
-                for fp in &c.fingerprints {
-                    card = card.child(mono(10.).text_color(t::fg3()).child(fp.clone()));
-                }
-            }
-            if c.status != "resolved" {
-                card = card.child(self.case_actions(d, &c, open, cx));
-            }
-            col = col.child(card);
         }
-        col.child(info_line("Investigate opens the case in Rigel's chat. The other buttons go to the assistant in the cluster, the same as replying to it on your chat channel.")).into_any_element()
+        let approvals = self.loose_approvals(d, cx);
+        let summary = summary(needs.len() + approvals.len(), busy.len(), done.len());
+        let quiet = needs.is_empty() && busy.is_empty() && approvals.is_empty();
+
+        let mut page = div().flex().flex_col().gap(px(24.));
+        if d.needs_upgrade {
+            page = page.child(self.upgrade_notice(d, cx));
+        }
+        page = page.children(self.own_warning(d, cx)).child(sans(18.).font_weight(FontWeight::SEMIBOLD).child(summary));
+        if quiet {
+            page = page.child(panel().items_center().gap(px(8.)).py(px(32.)).child(icon("radar", 22., t::ok())).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Nothing needs attention")).child(sans(12.).text_color(t::fg3()).child("When something goes wrong, the assistant opens a case here and works it.")));
+        }
+        if !needs.is_empty() || !approvals.is_empty() {
+            let mut sec = div().flex().flex_col().gap(px(10.)).child(heading("Needs you", "The assistant won't go further on these without you."));
+            for c in &needs {
+                sec = sec.child(self.case_card(d, c, now, cx));
+            }
+            page = page.child(sec.children(approvals));
+        }
+        if !busy.is_empty() {
+            let mut sec = div().flex().flex_col().gap(px(10.)).child(heading("Being worked on", "Nothing for you to do unless you want to step in."));
+            for c in &busy {
+                sec = sec.child(self.case_card(d, c, now, cx));
+            }
+            page = page.child(sec);
+        }
+        if !done.is_empty() {
+            let open = self.remote.show_resolved;
+            let mut sec = div().flex().flex_col().gap(px(10.)).child(fold("as-resolved", &format!("Resolved in the last day ({})", done.len()), open).on_click(cx.listener(|this, _, _, cx| {
+                this.remote.show_resolved = !this.remote.show_resolved;
+                cx.notify();
+            })));
+            if open {
+                for c in &done {
+                    sec = sec.child(self.case_card(d, c, now, cx));
+                }
+            }
+            page = page.child(sec);
+        }
+        let harmless = d.state.as_ref().and_then(|s| self.harmless(s, cx));
+        page.children(harmless).into_any_element()
+    }
+
+    fn case_card(&mut self, d: &Rc<Derived>, c: &m::Case, now: chrono::DateTime<chrono::Utc>, cx: &mut Context<Self>) -> AnyElement {
+        let (label, color) = status_style(&c.status);
+        let open = self.remote.open_case.as_deref() == Some(c.id.as_str());
+        let id = c.id.clone();
+        let when = m::relative_time(&c.updated_at, now);
+        let mut card = panel().gap(px(10.)).p(px(14.)).child(
+            div()
+                .id(eid(format!("as-case-{}", c.id)))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .cursor_pointer()
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
+                .child(sans(13.).min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
+                .child(pill(label, color))
+                .child(div().flex_1())
+                .child(mono(10.).flex_none().text_color(t::fg3()).child(format!("{}{} · {when} ago", place(&c.scope), match c.changes { 0 => String::new(), 1 => " · 1 change".into(), n => format!(" · {n} changes") })))
+                .child(self.talk_button(Subject::case(c), cx))
+                .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg3()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_case(&id, cx);
+                })),
+        );
+        if let Some(ask) = c.ask.as_ref().filter(|_| c.status == "waiting") {
+            card = card.child(div().flex().gap(px(8.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(t::warn().alpha(0.1)).child(icon("circle-help", 14., t::warn())).child(sans(12.).min_w(px(0.)).text_color(t::fg()).child(ask.clone())));
+        }
+        if open {
+            if let Some(r) = c.report.as_ref().filter(|r| !r.is_empty()) {
+                card = card.child(sans(12.).text_color(t::fg2()).child(r.clone()));
+            }
+            if let Some(n) = c.check_note.as_ref().filter(|n| !n.is_empty()) {
+                card = card.child(info_line(format!("Next look: {n}")));
+            }
+            if let Some(e) = c.last_error.as_ref().filter(|e| !e.is_empty()) {
+                card = card.child(mono(11.).text_color(t::bad()).child(e.clone()));
+            }
+            for fp in &c.fingerprints {
+                card = card.child(mono(10.).text_color(t::fg3()).child(fp.clone()));
+            }
+        }
+        if c.status != "resolved" {
+            card = card.child(self.case_actions(d, c, cx));
+        }
+        card.into_any_element()
     }
 
     // ── memory ──────────────────────────────────────────────────────────
@@ -466,6 +548,20 @@ impl AssistantPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_leads_with_what_needs_you() {
+        assert_eq!(summary(0, 0, 0), "All quiet");
+        assert_eq!(summary(1, 0, 3), "1 needs you, 3 resolved in the last day");
+        assert_eq!(summary(2, 1, 0), "2 need you, 1 being worked on");
+    }
+
+    #[test]
+    fn reads_the_chat_stream() {
+        assert_eq!(parse_line(r#"{"type":"progress","text":"checking"}"#), Some(ChatEvent::Progress("checking".into())));
+        assert_eq!(parse_line(r#"{"type":"reply","text":"done"}"#), Some(ChatEvent::Reply("done".into())));
+        assert_eq!((parse_line(r#"{"type":"working"}"#), parse_line("")), (None, None));
+    }
 
     #[test]
     fn memory_listing_and_paths() {

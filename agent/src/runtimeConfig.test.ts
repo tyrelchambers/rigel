@@ -1,7 +1,6 @@
 import { describe, expect, it, test, vi } from "vitest";
-import { parseWindow, inWindow, decideAutonomy, readRuntimeConfig, parseAlertRulesFromConfig, parseMatrixConfig, parseAutofixConfig, parseAutofixScope, parseAutofixMaxPerDay, parseHHMM, parseDigestsFromConfig, parseDigestRunNow } from "./runtimeConfig.js";
+import { readRuntimeConfig, parseAlertRulesFromConfig, parseMatrixConfig, parseAutofixConfig, parseAutofixScope, parseAutofixMaxPerDay, parseHHMM, parseDigestsFromConfig, parseDigestRunNow } from "./runtimeConfig.js";
 import { kubectl } from "./kubectl.js";
-import { PRESETS } from "@rigel/k8s/src/actionLevels.js";
 import type { Config } from "./config.js";
 
 vi.mock("./kubectl.js", () => ({ kubectl: vi.fn() }));
@@ -11,12 +10,6 @@ const CFG = {
   stateNamespace: "default",
   workerModel: "claude-sonnet-4-6",
   supervisorModel: "claude-opus-4-8",
-  pollIntervalMs: 30_000,
-  maxPerResourcePerHour: 3,
-  maxPerNight: 20,
-  maxAttemptsPerIncident: 3,
-  confirmPolls: 2,
-  namespaces: [],
 } as unknown as Config;
 
 function mockConfigMap(data: Record<string, string>): void {
@@ -26,50 +19,6 @@ function mockConfigMap(data: Record<string, string>): void {
     code: 0,
   });
 }
-
-describe("parseWindow", () => {
-  test("parses HH:MM-HH:MM into minutes-of-day", () => {
-    expect(parseWindow("22:00-07:00")).toEqual({ startMin: 1320, endMin: 420 });
-    expect(parseWindow("09:30-17:00")).toEqual({ startMin: 570, endMin: 1020 });
-  });
-  test("returns null on malformed input", () => {
-    expect(parseWindow("")).toBeNull();
-    expect(parseWindow("nonsense")).toBeNull();
-    expect(parseWindow("25:00-07:00")).toBeNull();
-  });
-});
-
-describe("inWindow", () => {
-  test("same-day window", () => {
-    const w = { startMin: 570, endMin: 1020 }; // 09:30-17:00
-    expect(inWindow(600, w)).toBe(true); // 10:00
-    expect(inWindow(540, w)).toBe(false); // 09:00
-    expect(inWindow(1020, w)).toBe(false); // 17:00 exclusive end
-  });
-  test("overnight window (wraps midnight)", () => {
-    const w = { startMin: 1320, endMin: 420 }; // 22:00-07:00
-    expect(inWindow(1380, w)).toBe(true); // 23:00
-    expect(inWindow(60, w)).toBe(true); // 01:00
-    expect(inWindow(720, w)).toBe(false); // 12:00
-  });
-});
-
-describe("decideAutonomy", () => {
-  const w = { startMin: 1320, endMin: 420 }; // overnight
-  test("auto mode always allows auto-execute", () => {
-    expect(decideAutonomy("auto", undefined, 720)).toBe("auto");
-  });
-  test("advisory mode always queues", () => {
-    expect(decideAutonomy("advisory", undefined, 60)).toBe("queue");
-  });
-  test("window mode auto-executes only inside the window", () => {
-    expect(decideAutonomy("window", w, 60)).toBe("auto"); // 01:00 inside
-    expect(decideAutonomy("window", w, 720)).toBe("queue"); // 12:00 outside
-  });
-  test("window mode with no window falls back to queue (safe)", () => {
-    expect(decideAutonomy("window", undefined, 60)).toBe("queue");
-  });
-});
 
 describe("parseAlertRulesFromConfig", () => {
   it("parses the alertRules key, empty when absent", () => {
@@ -86,23 +35,6 @@ describe("readRuntimeConfig — signal config", () => {
     expect(rc.signalApiUrl).toBe("http://sig");
     expect(rc.signalNumber).toBe("+1555");
     expect((rc as any).signalInbound).toBeUndefined();
-  });
-});
-
-describe("readRuntimeConfig — mode is fail-closed", () => {
-  test("a missing mode defaults to advisory, never auto", async () => {
-    mockConfigMap({ enabled: "true" });
-    expect((await readRuntimeConfig(CFG)).mode).toBe("advisory");
-  });
-  test("a garbage mode falls back to advisory", async () => {
-    mockConfigMap({ enabled: "true", mode: "banana" });
-    expect((await readRuntimeConfig(CFG)).mode).toBe("advisory");
-  });
-  test("explicit auto / window are still honored", async () => {
-    mockConfigMap({ enabled: "true", mode: "auto" });
-    expect((await readRuntimeConfig(CFG)).mode).toBe("auto");
-    mockConfigMap({ enabled: "true", mode: "window", window: "09:00-17:00" });
-    expect((await readRuntimeConfig(CFG)).mode).toBe("window");
   });
 });
 
@@ -175,66 +107,30 @@ describe("readRuntimeConfig — entitlementRefreshAt", () => {
   });
 });
 
-describe("readRuntimeConfig — role selections", () => {
-  test("defaults to claude worker=sonnet supervisor=opus when no role keys are set", async () => {
+describe("readRuntimeConfig — the model", () => {
+  test("defaults to claude when no keys are set, even on an unreadable config map", async () => {
     mockConfigMap({ enabled: "true" });
+    expect((await readRuntimeConfig(CFG)).model).toEqual({ provider: "claude", model: "claude-opus-4-8", effort: undefined });
+    vi.mocked(kubectl).mockResolvedValueOnce({ stdout: "", stderr: "nf", code: 1 });
     const rc = await readRuntimeConfig(CFG);
-    expect(rc.worker).toEqual({ provider: "claude", model: "claude-sonnet-4-6", effort: undefined });
-    expect(rc.supervisor).toEqual({ provider: "claude", model: "claude-opus-4-8", effort: undefined });
+    expect(rc.enabled).toBe(false);
+    expect(rc.model.provider).toBe("claude");
   });
 
-  test("parses an explicit per-role provider/model/effort", async () => {
+  test("an install with two models runs on the one that did the work", async () => {
     mockConfigMap({
       enabled: "true",
       workerProvider: "gemini", workerModel: "gemini-2.5-pro",
       supervisorProvider: "claude", supervisorModel: "claude-opus-4-8", supervisorEffort: "high",
     });
     const rc = await readRuntimeConfig(CFG);
-    expect(rc.worker).toEqual({ provider: "gemini", model: "gemini-2.5-pro", effort: undefined });
-    expect(rc.supervisor).toEqual({ provider: "claude", model: "claude-opus-4-8", effort: "high" });
+    expect(rc.model).toEqual({ provider: "claude", model: "claude-opus-4-8", effort: "high" });
+    expect(rc.legacyModel).toEqual({ provider: "gemini", model: "gemini-2.5-pro", effort: undefined });
   });
 
-  test("an unknown provider value falls back to claude (safe default)", async () => {
-    mockConfigMap({ enabled: "true", workerProvider: "bogus", workerModel: "x" });
-    const rc = await readRuntimeConfig(CFG);
-    expect(rc.worker.provider).toBe("claude");
-  });
-
-  test("an empty model string falls back to the Config legacy model", async () => {
-    mockConfigMap({ enabled: "true", workerProvider: "claude", workerModel: "  " });
-    const rc = await readRuntimeConfig(CFG);
-    expect(rc.worker.model).toBe("claude-sonnet-4-6");
-  });
-});
-
-describe("readRuntimeConfig — operational limits", () => {
-  test("falls back to Config values when limit keys are absent", async () => {
-    mockConfigMap({ enabled: "true" });
-    const rc = await readRuntimeConfig(CFG);
-    expect(rc.limits).toEqual({
-      pollIntervalMs: 30_000, maxPerResourcePerHour: 3, maxPerNight: 20,
-      maxAttemptsPerIncident: 3, confirmPolls: 2, namespaces: [],
-    });
-  });
-
-  test("parses overrides and ignores non-numeric junk (keeps the Config fallback)", async () => {
-    mockConfigMap({
-      enabled: "true",
-      pollIntervalMs: "15000", maxPerNight: "5", confirmPolls: "nope", namespaces: "default, kube-system",
-    });
-    const rc = await readRuntimeConfig(CFG);
-    expect(rc.limits.pollIntervalMs).toBe(15000);
-    expect(rc.limits.maxPerNight).toBe(5);
-    expect(rc.limits.confirmPolls).toBe(2); // junk → Config fallback
-    expect(rc.limits.namespaces).toEqual(["default", "kube-system"]);
-  });
-
-  test("role selections are claude defaults even on an unreadable config map (fail-closed)", async () => {
-    vi.mocked(kubectl).mockResolvedValueOnce({ stdout: "", stderr: "nf", code: 1 });
-    const rc = await readRuntimeConfig(CFG);
-    expect(rc.enabled).toBe(false);
-    expect(rc.worker.provider).toBe("claude");
-    expect(rc.limits.pollIntervalMs).toBe(30_000);
+  test("an unknown provider or empty model falls back to the defaults", async () => {
+    mockConfigMap({ enabled: "true", supervisorProvider: "bogus", supervisorModel: "  " });
+    expect((await readRuntimeConfig(CFG)).model).toEqual({ provider: "claude", model: "claude-opus-4-8", effort: undefined });
   });
 });
 
@@ -409,17 +305,5 @@ describe("parseDigestRunNow", () => {
   it("returns undefined on junk or bad mode", () => {
     expect(parseDigestRunNow({ digestRunNow: "x" })).toBeUndefined();
     expect(parseDigestRunNow({ digestRunNow: JSON.stringify({ id: "a", mode: "boom", token: "t" }) })).toBeUndefined();
-  });
-});
-
-describe("readRuntimeConfig — action levels", () => {
-  test("Balanced when actionLevels is absent", async () => {
-    mockConfigMap({});
-    expect((await readRuntimeConfig(CFG)).actionLevels).toEqual(PRESETS.balanced);
-  });
-
-  test("parsed from assistant-config when present", async () => {
-    mockConfigMap({ actionLevels: JSON.stringify({ ...PRESETS.balanced, uncordon: "ask" }) });
-    expect((await readRuntimeConfig(CFG)).actionLevels.uncordon).toBe("ask");
   });
 });

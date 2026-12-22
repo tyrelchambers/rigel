@@ -197,7 +197,7 @@ function renderDigestPrompt(data: DigestData): string {
 export async function generateDigestBody(rc: RuntimeConfig, data: DigestData): Promise<string | null> {
   try {
     const result = await runModel({
-      role: "worker", config: rc, prompt: renderDigestPrompt(data),
+      config: rc, prompt: renderDigestPrompt(data),
       systemPrompt: DIGEST_SYSTEM_PROMPT, timeoutMs: 90_000,
     });
     if (result.isError) return null;

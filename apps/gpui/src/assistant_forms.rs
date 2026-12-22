@@ -1,6 +1,6 @@
 //! The Assistant page's forms: the install wizard (InstallView.tsx) and the
-//! Agents tab (AssistantConfigSection, RolePicker, CredentialsManager,
-//! CredentialSourceDialog, LimitsForm). State lives on `AssistantPage`.
+//! model card in Settings (RolePicker, CredentialsManager,
+//! CredentialSourceDialog). State lives on `AssistantPage`.
 
 use std::rc::Rc;
 
@@ -271,25 +271,21 @@ fn now_iso() -> String {
 impl AssistantPage {
     fn role(&self, slot: Slot, d: &Derived) -> Role {
         match slot {
-            Slot::InstallWorker => self.install_worker.clone(),
-            Slot::InstallSupervisor => self.install_supervisor.clone(),
-            Slot::Worker => self.worker.clone().unwrap_or_else(|| m::roles(&d.config).0),
-            Slot::Supervisor => self.supervisor.clone().unwrap_or_else(|| m::roles(&d.config).1),
+            Slot::Install => self.install_model.clone(),
+            Slot::Live => self.model.clone().unwrap_or_else(|| m::model(&d.config)),
         }
     }
 
     fn set_role(&mut self, slot: Slot, r: Role, cx: &mut Context<Self>) {
         match slot {
-            Slot::InstallWorker => self.install_worker = r,
-            Slot::InstallSupervisor => self.install_supervisor = r,
-            Slot::Worker => self.worker = Some(r),
-            Slot::Supervisor => self.supervisor = Some(r),
+            Slot::Install => self.install_model = r,
+            Slot::Live => self.model = Some(r),
         }
         cx.notify();
     }
 
     /// RolePicker.tsx: provider, model and (when the provider has them) effort.
-    fn role_picker(&mut self, slot: Slot, label: &'static str, description: &'static str, d: &Derived, cx: &mut Context<Self>) -> AnyElement {
+    fn model_picker(&mut self, slot: Slot, d: &Derived, cx: &mut Context<Self>) -> AnyElement {
         let mut r = self.role(slot, d);
         self.ensure_models(&r.provider, cx);
         let (models, efforts) = self.models.get(&r.provider).cloned().unwrap_or_default();
@@ -360,11 +356,11 @@ impl AssistantPage {
             .flex_col()
             .flex_1()
             .min_w(px(0.))
-            .child(trigger(eid(format!("as-model-{slot:?}")), if r.model.is_empty() { "Select a model".into() } else { r.model.clone() }, true, model_enabled).on_click(cx.listener(move |this, _, _, cx| {
+            .child(div().flex().child(trigger(eid(format!("as-model-{slot:?}")), if r.model.is_empty() { "Select a model".into() } else { r.model.clone() }, true, model_enabled).on_click(cx.listener(move |this, _, _, cx| {
                 if model_enabled {
                     this.toggle_menu(mmenu, cx)
                 }
-            })))
+            }))))
             .when(self.menu == Some(mmenu), |el| {
                 let cur = r.clone();
                 let items = models
@@ -384,10 +380,8 @@ impl AssistantPage {
         let mut c = card()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w(px(0.))
             .gap(px(10.))
-            .child(div().flex().flex_col().child(sans(13.).font_weight(FontWeight::SEMIBOLD).child(label)).child(sans(12.).text_color(t::fg3()).child(description)))
+            .child(div().flex().flex_col().child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("Model")).child(sans(12.).text_color(t::fg3()).child("The AI behind everything the assistant does.")))
             .child(field("Provider", 80., provider))
             .child(field("Model", 80., model));
         if !efforts.is_empty() {
@@ -403,11 +397,12 @@ impl AssistantPage {
         c.into_any_element()
     }
 
-    /// CredentialsManager.tsx. `install` stages values locally.
+    /// How the picked provider signs in (CredentialsManager.tsx). `install`
+    /// stages values locally.
     fn credentials(&mut self, d: &Derived, install: bool, cx: &mut Context<Self>) -> AnyElement {
         let conflicts: Vec<String> = if install { Vec::new() } else { d.resolution.conflicts.clone() };
         let mut head = div().flex().items_start().gap(px(8.)).child(
-            div().flex().flex_col().min_w(px(0.)).child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("Credentials")).child(sans(12.).text_color(t::fg3()).child("Stored as a Kubernetes Secret in the cluster. Only providers a role uses need a key.")),
+            div().flex().flex_col().min_w(px(0.)).child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("Sign-in")).child(sans(12.).text_color(t::fg3()).child("Stored as a Kubernetes Secret in the cluster. Changing it restarts the assistant.")),
         );
         if !install && d.needs_reconcile {
             let ns = d.ns();
@@ -419,7 +414,8 @@ impl AssistantPage {
             })));
         }
         let mut c = card().flex().flex_col().gap(px(8.)).child(head);
-        for id in PROVIDERS {
+        let picked = self.role(if install { Slot::Install } else { Slot::Live }, d).provider;
+        for id in PROVIDERS.into_iter().filter(|id| *id == picked) {
             let ready = keys_for(id).iter().any(|k| if install { self.staged.get(*k).is_some_and(|v| !v.trim().is_empty()) } else { d.cred_ready(k) });
             let conflict = keys_for(id).iter().any(|k| conflicts.iter().any(|c| c == k));
             c = c.child(
@@ -489,28 +485,30 @@ impl AssistantPage {
         let c = m::InstallConfig {
             image: self.install_image.read(cx).text().trim().to_string(),
             install_namespace: ns,
-            namespaces: self.monitored.join(","),
-            worker_model: self.install_worker.model.clone(),
-            supervisor_model: self.install_supervisor.model.clone(),
-            worker: Some(self.install_worker.clone()),
-            supervisor: Some(self.install_supervisor.clone()),
+            model: self.install_model.clone(),
             ..Default::default()
         };
         c
     }
 
+    /// What the install would store: the staged keys, and the Claude token when
+    /// Claude is the model.
+    fn install_creds(&self, cx: &gpui::App) -> std::collections::BTreeMap<String, String> {
+        let mut creds: std::collections::BTreeMap<String, String> = self.staged.iter().filter(|(k, v)| keys_for(&self.install_model.provider).contains(&k.as_str()) && !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        if self.install_model.provider == "claude" {
+            let typed = Some(self.install_token.read(cx).text().trim().to_string()).filter(|t| !t.is_empty());
+            // The saved token only stands in when nothing else was given.
+            if let Some(t) = typed.or_else(|| self.saved_token.as_ref().and_then(|(_, t)| t.clone()).filter(|_| creds.is_empty())) {
+                creds.insert("claudeToken".into(), t);
+            }
+        }
+        creds
+    }
+
     fn install(&mut self, d: &Derived, cx: &mut Context<Self>) {
-        let token = self.install_token.read(cx).text().trim().to_string();
-        let saved = self.saved_token.as_ref().and_then(|(_, t)| t.clone());
-        if token.is_empty() && saved.is_none() {
-            return;
-        }
         let config = self.install_config(d, cx);
-        let mut creds = self.staged.clone();
-        if let Some(t) = Some(token).filter(|t| !t.is_empty()).or(saved) {
-            creds.insert("claudeToken".into(), t);
-        }
-        let has_any = creds.values().any(|v| !v.trim().is_empty());
+        let creds = self.install_creds(cx);
+        let has_any = !creds.is_empty();
         if let Err(e) = m::validate_install(&config.install_namespace, has_any, &config.image) {
             self.error = Some(e);
             cx.notify();
@@ -557,7 +555,7 @@ impl AssistantPage {
             "Your assistant inside the cluster. It watches for trouble, works out what is wrong and fixes it, and you can ask it to check or change anything. It has full access. It keeps a copy before every change, and it always asks you first before anything that can't be undone, such as deleting a volume, a namespace or a database.".into(),
         ).mt(px(4.)));
 
-        let mut token = card().flex().flex_col().child(title("1. Subscription token"));
+        let mut token = div().flex().flex_col().child(title("Claude subscription token"));
         token = if has_saved {
             token.child(muted("✓ Using the token you already saved. Paste a new one below only to replace it.".into()).mt(px(4.)))
         } else {
@@ -568,7 +566,7 @@ impl AssistantPage {
         };
         token = token
             .child(div().flex().mt(px(8.)).child(input_box(&self.install_token, true, cx)))
-            .child(sans(12.).mt(px(8.)).text_color(t::fg3()).child(format!("Stored as Secret {} in namespace {} — never shown again.", m::SECRET_NAME, if ns_text.is_empty() { "default" } else { &ns_text })));
+            .child(sans(12.).mt(px(8.)).text_color(t::fg3()).child(format!("Stored as Secret {} in namespace {}. It is never shown again.", m::SECRET_NAME, if ns_text.is_empty() { "default" } else { &ns_text })));
 
         // 2. Configuration
         let ns_menu_open = self.menu == Some(Menu::InstallNs);
@@ -602,68 +600,19 @@ impl AssistantPage {
                         el.child(self.menu_list(Menu::InstallNs, 220., items, cx))
                     }),
             );
-        let monitor_label = if self.monitored.is_empty() { "All namespaces".to_string() } else { self.monitored.join(", ") };
-        let monitor = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.))
-            .child(trigger("as-monitor".into(), monitor_label, false, true).on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Monitor, cx))))
-            .when(self.menu == Some(Menu::Monitor), |el| {
-                let mut items = vec![
-                    menu_item("as-mon-all".into(), "All namespaces".into(), Some(self.monitored.is_empty()), false)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.monitored.clear();
-                            this.menu = None;
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                    div().h(px(1.)).my(px(4.)).bg(t::border()).into_any_element(),
-                ];
-                for n in &d.namespaces {
-                    let n2 = n.clone();
-                    items.push(
-                        menu_item(eid(format!("as-mon-{n}")), n.clone(), Some(self.monitored.contains(n)), false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(i) = this.monitored.iter().position(|x| *x == n2) {
-                                    this.monitored.remove(i);
-                                } else {
-                                    this.monitored.push(n2.clone());
-                                    this.monitored.sort();
-                                }
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                el.child(self.menu_list(Menu::Monitor, 320., items, cx))
-            });
         let mut config = card()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(title("2. Configuration"))
+            .child(title("2. Where it runs"))
             .child(field("Image", 160., input_box(&self.install_image, true, cx)))
             .child(field("Install namespace", 160., ns_field));
         if ns_missing {
-            config = config.child(sans(13.).text_color(t::warn()).child(format!("Namespace \"{ns_text}\" doesn't exist — you'll be asked to create it on Install.")));
+            config = config.child(sans(13.).text_color(t::warn()).child(format!("Namespace \"{ns_text}\" doesn't exist yet. Installing creates it.")));
         }
-        config = config.child(field("Monitor namespaces", 160., monitor));
 
-        let agents = card()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(title("2b. Agents & providers"))
-            .child(sans(12.).text_color(t::fg3()).child("Pick which AI runs each role. Defaults to Claude. Add a key for any non-Claude provider you choose."))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(12.))
-                    .child(self.role_picker(Slot::InstallWorker, "Worker", "Investigates incidents, proposes fixes", d, cx))
-                    .child(self.role_picker(Slot::InstallSupervisor, "Supervisor", "Adversarially reviews risky actions", d, cx)),
-            )
-            .child(self.credentials(d, true, cx));
+        let claude = self.install_model.provider == "claude";
+        let model = div().flex().flex_col().gap(px(12.)).child(title("1. Model")).child(self.model_picker(Slot::Install, d, cx)).when(claude, |el| el.child(card().child(token))).child(self.credentials(d, true, cx));
 
         let show = self.show_manifest;
         let mut review = card()
@@ -675,7 +624,7 @@ impl AssistantPage {
                     cx.notify();
                 }))),
             )
-            .child(muted("Exactly what will be applied — including the RBAC cage. Nothing is applied until you click Install. The token Secret is not shown here.".into()).mt(px(4.)));
+            .child(muted("Exactly what will be applied, including its full access to the cluster. Nothing is applied until you click Install. The sign-in Secret is not shown here.".into()).mt(px(4.)));
         if show {
             review = review.child(
                 div()
@@ -690,8 +639,7 @@ impl AssistantPage {
             );
         }
 
-        let token_text = self.install_token.read(cx).text().trim().to_string();
-        let can = !token_text.is_empty() || has_saved;
+        let can = !self.install_creds(cx).is_empty();
         let dd = d.clone();
         let install_btn = primary_button("as-install", "Install", can).w_full().h(px(36.)).on_click(cx.listener(move |this, _, _, cx| {
             if can {
@@ -699,215 +647,43 @@ impl AssistantPage {
             }
         }));
 
-        div().flex().flex_col().gap(px(12.)).child(intro).child(token).child(config).child(agents).child(review).child(install_btn).into_any_element()
+        div().flex().flex_col().gap(px(12.)).child(intro).child(model).child(config).child(review).child(install_btn).into_any_element()
     }
 
-    // ── agents tab ──────────────────────────────────────────────────────
+    // ── settings: the model ─────────────────────────────────────────────
 
-    pub fn render_agents(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
-        // Re-seed from live config when it changes (AssistantConfigSection's effects).
-        let live_roles = m::roles(&d.config);
-        if self.roles_seed.as_ref() != Some(&live_roles) {
-            self.worker = None;
-            self.supervisor = None;
-            self.roles_seed = Some(live_roles.clone());
+    pub fn render_model(&mut self, d: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
+        // Start over from the live config when it changes.
+        let live = m::model(&d.config);
+        if self.model_seed.as_ref() != Some(&live) {
+            self.model = None;
+            self.model_seed = Some(live.clone());
         }
-        let live_limits = m::limits(&d.config);
-        if self.limits_seed.as_ref() != Some(&live_limits) {
-            for (i, (k, _)) in m::LIMIT_FIELDS.iter().enumerate() {
-                let v = live_limits.get(k).to_string();
-                self.limit_inputs[i].update(cx, |inp, cx| inp.set_text(v, cx));
-            }
-            self.limits_ns = None;
-            self.limits_seed = Some(live_limits.clone());
-        }
-        let current = self.current_limits(&live_limits, cx);
-        let (w, s) = (self.role(Slot::Worker, d), self.role(Slot::Supervisor, d));
-        let dirty = w != live_roles.0 || s != live_roles.1 || current != live_limits;
-
-        let mut grid = div().grid().grid_cols(2).gap(px(12.));
-        for (i, (_, label)) in m::LIMIT_FIELDS.iter().enumerate() {
-            grid = grid.child(div().flex().flex_col().gap(px(4.)).child(sans(12.).text_color(t::fg3()).child(*label)).child(div().flex().child(input_box(&self.limit_inputs[i], true, cx))));
-        }
-        let ns_sel = current.namespaces.clone();
-        let ns_picker = div()
-            .flex()
-            .flex_col()
-            .col_span(2)
-            .gap(px(4.))
-            .child(sans(12.).text_color(t::fg3()).child("Monitor namespaces (blank = all)"))
-            .child(
-                div()
-                    .id("as-limits-ns")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .min_h(px(32.))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .bg(t::sunken())
-                    .border_1()
-                    .border_color(t::border_strong())
-                    .cursor_pointer()
-                    .child(if ns_sel.is_empty() {
-                        sans(13.).text_color(t::fg3()).child("All namespaces")
-                    } else {
-                        let mut chips = div().flex().flex_wrap().flex_1().gap(px(6.));
-                        for n in &ns_sel {
-                            let n2 = n.clone();
-                            chips = chips.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .px(px(6.))
-                                    .py(px(2.))
-                                    .rounded(px(4.8))
-                                    .bg(t::white_a(0x0d))
-                                    .border_1()
-                                    .border_color(t::border())
-                                    .child(mono(12.).child(n.clone()))
-                                    .child(
-                                        div()
-                                            .id(eid(format!("as-ns-x-{n}")))
-                                            .cursor_pointer()
-                                            .child(icon("x", 12., t::fg3()))
-                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let mut v = this.limits_ns.clone().unwrap_or_else(|| this.limits_seed.clone().map(|l| l.namespaces).unwrap_or_default());
-                                                v.retain(|x| *x != n2);
-                                                this.limits_ns = Some(v);
-                                                cx.notify();
-                                            })),
-                                    ),
-                            );
-                        }
-                        chips
-                    })
-                    .child(icon("chevron-down", 16., t::fg3()))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_menu(Menu::LimitsNs, cx);
-                        if this.menu == Some(Menu::LimitsNs) {
-                            let e = this.tabs.ns_filter.clone();
-                            e.update(cx, |i, cx| i.set_text("", cx));
-                            window.focus(&e.read(cx).focus_handle(cx), cx);
-                        }
-                    })),
-            )
-            .when(self.menu == Some(Menu::LimitsNs), |el| {
-                let mut options: Vec<String> = d.namespaces.clone();
-                for n in &ns_sel {
-                    if !options.contains(n) {
-                        options.push(n.clone());
-                    }
-                }
-                options.sort();
-                let q = self.tabs.ns_filter.read(cx).text().to_lowercase();
-                options.retain(|n| q.is_empty() || n.to_lowercase().contains(&q));
-                let filter = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .border_b_1()
-                    .border_color(t::border())
-                    .child(icon("search", 14., t::fg3()))
-                    .child(div().flex_1().min_w(px(0.)).text_size(px(13.)).child(self.tabs.ns_filter.clone()));
-                let mut items = vec![
-                    filter.into_any_element(),
-                    menu_item("as-lns-all".into(), "All namespaces".into(), Some(ns_sel.is_empty()), false)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.limits_ns = Some(Vec::new());
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ];
-                if options.is_empty() {
-                    items.push(sans(12.).italic().px(px(12.)).py(px(8.)).text_color(t::fg3()).child("No matches").into_any_element());
-                }
-                for n in options {
-                    let n2 = n.clone();
-                    items.push(
-                        menu_item(eid(format!("as-lns-{n}")), n.clone(), Some(ns_sel.contains(&n)), true)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let mut v = this.limits_ns.clone().unwrap_or_else(|| this.limits_seed.clone().map(|l| l.namespaces).unwrap_or_default());
-                                if let Some(i) = v.iter().position(|x| *x == n2) {
-                                    v.remove(i);
-                                } else {
-                                    v.push(n2.clone());
-                                }
-                                this.limits_ns = Some(v);
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                el.child(self.menu_list(Menu::LimitsNs, 360., items, cx))
-            });
-        grid = grid.child(ns_picker);
-
+        let picked = self.role(Slot::Live, d);
+        let dirty = picked != live;
         let ns = d.ns();
-        let footer = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pt(px(12.))
-            .border_t_1()
-            .border_color(t::border())
-            .child(sans(12.).text_color(t::fg3()).child("Model and limit changes are live (next poll). Credential changes restart the agent."))
-            .child(
+        let mut col = div().flex().flex_col().gap(px(14.)).child(self.model_picker(Slot::Live, d, cx));
+        if dirty {
+            let ready = keys_for(&picked.provider).iter().any(|k| d.cred_ready(k));
+            let note = if ready { "Takes effect the next time it checks in." } else { "Add a sign-in for this provider below, or the assistant can't use it." };
+            col = col.child(
                 div()
                     .flex()
+                    .items_center()
                     .gap(px(8.))
-                    .child(
-                        ui::button("as-agents-cancel", None, "Cancel")
-                            .when(!dirty, |d| d.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if dirty {
-                                    this.worker = None;
-                                    this.supervisor = None;
-                                    this.limits_seed = None;
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .child(primary_button("as-agents-save", "Save changes", true).on_click(cx.listener(move |this, _, _, cx| {
-                        let mut u = m::role_updates(&w, &s);
-                        u.extend(current.updates());
-                        this.patch_config(&ns, "Save agent settings", u, None, cx);
+                    .child(sans(12.).flex_1().min_w(px(0.)).text_color(if ready { t::fg3() } else { t::warn() }).child(note))
+                    .child(ui::button("as-model-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        this.model = None;
+                        cx.notify();
+                    })))
+                    .child(primary_button("as-model-save", "Save model", !picked.model.is_empty()).on_click(cx.listener(move |this, _, _, cx| {
+                        if !picked.model.is_empty() {
+                            this.patch_config(&ns, "Change the assistant's model", m::model_updates(&picked), None, cx);
+                        }
                     }))),
             );
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(div().flex().flex_col().child(sans(13.).font_weight(FontWeight::SEMIBOLD).child("Agents & providers")).child(sans(12.).text_color(t::fg3()).child("Pick which AI runs each role of the Assistant. Model changes apply on the next poll; adding a credential restarts the agent.")))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(12.))
-                    .child(self.role_picker(Slot::Worker, "Worker", "Investigates incidents, proposes fixes", d, cx))
-                    .child(self.role_picker(Slot::Supervisor, "Supervisor", "Adversarially reviews risky actions", d, cx)),
-            )
-            .child(self.credentials(d, false, cx))
-            .child(div().flex().flex_col().gap(px(8.)).child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child("Operational limits")).child(card().child(grid)))
-            .child(footer)
-            .into_any_element()
-    }
-
-    fn current_limits(&self, live: &m::Limits, cx: &gpui::App) -> m::Limits {
-        let mut l = live.clone();
-        for (i, (k, _)) in m::LIMIT_FIELDS.iter().enumerate() {
-            l.set(k, self.limit_inputs[i].read(cx).text().trim().to_string());
         }
-        if let Some(ns) = &self.limits_ns {
-            l.namespaces = ns.clone();
-        }
-        l
+        col.child(self.credentials(d, false, cx)).into_any_element()
     }
 
     // ── dialogs ─────────────────────────────────────────────────────────

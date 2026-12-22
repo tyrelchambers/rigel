@@ -18,7 +18,7 @@ export function plainUpdate(lines: string[]): string {
 export async function composeUpdate(rc: RuntimeConfig, lines: string[]): Promise<string> {
   try {
     const result = await runModel({
-      role: "worker", config: rc, systemPrompt: SYSTEM_PROMPT, timeoutMs: 45_000,
+      config: rc, systemPrompt: SYSTEM_PROMPT, timeoutMs: 45_000,
       prompt: `Updates:\n${lines.join("\n")}\n\nWrite the message.`,
     });
     const text = result.isError ? "" : result.text.trim();

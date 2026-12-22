@@ -21,7 +21,7 @@ export interface Config {
   /** Consecutive polls an incident must persist before the agent acts —
    * debounces transient states like a mid-rollout deployment. */
   confirmPolls: number;
-  /** Max Worker (diagnosis) model calls in flight at once when several incidents
+  /** Max diagnosis model calls in flight at once when several incidents
    * are confirmed in one tick. Kept small to overlap latency without hammering
    * the Claude subscription rate limit. */
   maxConcurrentDiagnoses: number;

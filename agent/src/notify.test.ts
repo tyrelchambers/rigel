@@ -9,14 +9,10 @@ afterEach(() => vi.unstubAllGlobals());
  *  the channel fields they need. */
 function rc(over: Partial<RuntimeConfig> = {}): RuntimeConfig {
   return {
-    enabled: true, mode: "auto", silenced: new Set(),
+    enabled: true, silenced: new Set(),
     signalRecipients: [], matrix: { allowedSenders: [] },
-    alertRules: [], worker: { provider: "claude", model: "m" },
-    supervisor: { provider: "claude", model: "m" },
-    limits: {
-      pollIntervalMs: 0, maxPerResourcePerHour: 0, maxPerNight: 0,
-      maxAttemptsPerIncident: 0, confirmPolls: 0, namespaces: [],
-    },
+    alertRules: [], model: { provider: "claude", model: "m" },
+    legacyModel: { provider: "claude", model: "m" },
     autofix: { enabled: false, scope: { projects: [] }, maxPerDay: 5 },
     digests: [], notifyAllowlist: null,
     ...over,

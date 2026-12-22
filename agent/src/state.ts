@@ -34,7 +34,7 @@ export interface AuditEntry {
   outcome: Outcome;
   detail: string;
   backupRef?: string;
-  /** The worker's full prose reasoning + the supervisor verdict reason, for the
+  /** The model's full prose reasoning, for the
    * Rigel drill-down (why the agent did what it did). */
   analysis?: string;
   /** Who initiated this action. Absent on entries written before actor stamping. */

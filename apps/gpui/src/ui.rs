@@ -493,6 +493,11 @@ impl gpui::Render for TextTip {
     }
 }
 
+/// A tooltip builder for `.tooltip(…)`.
+pub fn tip(text: &'static str) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView {
+    move |_, cx| cx.new(|_| TextTip(text.into())).into()
+}
+
 /// A unified diff (git, `kubectl diff` or `diff::diff` output), coloured by
 /// line: additions green, removals red, hunk headers accent. Scrolls past
 /// `max_h`; at most 2000 lines are drawn.

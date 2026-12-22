@@ -25,8 +25,7 @@ import {
  *                        queued pending the fix-runner, surfaced for visibility
  *
  * The two skip short-circuits run BEFORE any Job/ConfigMap creation, so the
- * non-dispatchable call site can never create a Job. The supervisor-approve gate
- * lives upstream in tick(), ahead of the approve-path call.
+ * non-dispatchable call site can never create a Job.
  */
 export interface RepoFixDeps {
   /** True when a fix Job already exists for this id (dedup — don't re-create). */
