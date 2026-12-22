@@ -3,8 +3,10 @@
 //! Every change Rigel makes to a cluster goes through here: an `Action` (the
 //! ```action block schema from apps/CONTRACTS.md, also built by the drawer
 //! buttons) becomes an exact `kubectl` argv, the confirm sheet shows that argv
-//! verbatim, and only the sheet's Run button executes it. Nothing else in the
-//! app spawns kubectl.
+//! verbatim, and only the sheet's Run button executes it. The one exception is
+//! `run_approved`: a chat with "Approve all" on runs the kinds
+//! `assistant::approve` allows without the sheet. Nothing else in the app
+//! spawns kubectl.
 //!
 //! The argv table mirrors `buildCommand` in apps/server/src/actions.ts.
 
@@ -950,7 +952,8 @@ impl Confirm {
     }
 }
 
-/// Open the confirm sheet for `action`. This is the only way to run one.
+/// Open the confirm sheet for `action`. Every change goes through it, except
+/// the ones a chat runs with "Approve all" on (`run_approved`).
 pub fn open_confirm(app: &mut RigelApp, action: Action, window: &mut Window, cx: &mut Context<RigelApp>) {
     // Purge has its own typed-name sheet (PurgeSheet.tsx).
     if action.kind == "purge" {
@@ -1032,6 +1035,63 @@ pub fn close(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>
     cx.notify();
 }
 
+/// The change timeline credits what `a` changes to Rigel ("Scaled to 3, from Rigel").
+fn note_write(context: &str, a: &Action) {
+    let mut targets: Vec<String> = [&a.name, &a.deployment, &a.node].into_iter().flatten().cloned().collect();
+    if let Some(m) = &a.manifest {
+        targets.extend(crate::timeline::manifest_names(m));
+    }
+    let k = a.kind.to_lowercase();
+    let deletes = ["delete", "purge", "uninstall"].iter().any(|w| k.contains(w));
+    crate::timeline::note_rigel_write(context, &a.title(), a.namespace.as_deref(), targets, deletes);
+}
+
+/// Run a chat action without the sheet, because its chat has "Approve all" on.
+/// Checked again here: only what `assistant::approve` allows runs, and only
+/// while `cluster` is still the active one. `done` gets the command and result.
+pub fn run_approved(
+    app: &mut RigelApp,
+    action: Result<Action, String>,
+    label: &str,
+    cluster: &str,
+    cx: &mut Context<RigelApp>,
+    done: impl FnOnce(&mut RigelApp, String, RunResult, &mut Context<RigelApp>) + 'static,
+) {
+    let context = app.kube_context();
+    let checked = action.and_then(|a| {
+        if app.is_demo() {
+            return Err("This is the demo cluster, so nothing runs.".into());
+        }
+        if context != cluster {
+            return Err("The active cluster changed, so this didn't run.".into());
+        }
+        if let Some(why) = crate::assistant::approve::action_waits(&a) {
+            return Err(format!("This needs the user's yes, because {why}."));
+        }
+        full_argv(&a, &context).map(|argv| (a, argv))
+    });
+    let (a, argv) = match checked {
+        Ok(v) => v,
+        Err(e) => return done(app, label.to_string(), RunResult { ok: false, output: e }, cx),
+    };
+    note_write(&context, &a);
+    let shown = shell_quote(&argv);
+    let stdin = a.manifest.clone().filter(|_| a.kind == "applyManifest");
+    // No toast: the chat shows each command and its result, and toasts would
+    // cover the composer's Stop button.
+    let task = cx.background_spawn(async move { execute(&argv, stdin.as_deref()) });
+    cx.spawn(async move |this, cx| {
+        let res = task.await;
+        let _ = this.update(cx, |app, cx| {
+            app.recent.update(cx, |r, cx| r.mark_stale(cx));
+            done(app, shown, res, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
 pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) {
     let Some(c) = app.confirm.as_mut() else { return };
     if !matches!(c.state, RunState::Ready) || c.demo {
@@ -1047,14 +1107,7 @@ pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) 
         cx.notify();
         return;
     }
-    // The change timeline credits what this changes to Rigel ("Scaled to 3, from Rigel").
-    let mut targets: Vec<String> = [&a.name, &a.deployment, &a.node].into_iter().flatten().cloned().collect();
-    if let Some(m) = &a.manifest {
-        targets.extend(crate::timeline::manifest_names(m));
-    }
-    let k = a.kind.to_lowercase();
-    let deletes = ["delete", "purge", "uninstall"].iter().any(|w| k.contains(w));
-    crate::timeline::note_rigel_write(&c.context, &a.title(), a.namespace.as_deref(), targets, deletes);
+    note_write(&c.context, &a);
     // A debug container is interactive: it runs in a terminal session, not in the background.
     if crate::pod_shell::is_interactive(&a.kind) {
         app.confirm = None;

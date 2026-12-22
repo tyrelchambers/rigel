@@ -14,7 +14,7 @@ use super::bridge::{AgentEvent, Turn, TurnOpts, agent_env, clip, stream_process}
 use super::{guard, prompt};
 
 pub fn build_args(prompt_text: &str, opts: &TurnOpts, run_dir: &str) -> Vec<String> {
-    let full_prompt = format!("{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts));
+    let full_prompt = format!("{}{}\n\n# User request\n{prompt_text}", prompt::system_prompt(opts.context.as_deref(), &[], &opts.ssh_hosts), opts.approve_text());
     let mut argv: Vec<String> = ["opencode", "run", "--format", "json", "--thinking", "--dir", run_dir].map(String::from).into();
     if let Some(m) = opts.model.as_deref().filter(|m| !m.is_empty() && !agents::is_claude_model(m)) {
         argv.extend(["-m".into(), m.into()]);
