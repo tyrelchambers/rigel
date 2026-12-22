@@ -1,6 +1,24 @@
 // Lists for the homepage. Every claim here is something the app or the
 // in-cluster assistant does today.
 
+export const WHY: { icon: string; title: string; text: string }[] = [
+  {
+    icon: "lucide:receipt",
+    title: "Subscriptions add up",
+    text: "Error tracking, analytics, docs and password managers mostly charge per seat or by usage. A small project can end up paying for a dozen of them, and the total climbs with every person you add.",
+  },
+  {
+    icon: "lucide:package-open",
+    title: "Most have an open-source version",
+    text: "Sentry, Plausible, Outline and Vaultwarden all run on your own servers. Kubernetes restarts them when they crash and moves them when a machine goes down.",
+  },
+  {
+    icon: "lucide:wrench",
+    title: "Rigel handles the upkeep",
+    text: "Install apps from a catalog, see what's failing and why, and let the assistant deal with routine problems. One person can keep a cluster running this way.",
+  },
+];
+
 /** What you'd otherwise rent, and the catalog app that does it. */
 export const RENT: [need: string, app: string][] = [
   ["Error tracking", "Sentry"],
@@ -21,54 +39,54 @@ export const RENT: [need: string, app: string][] = [
   ["Support inbox", "Zammad"],
 ];
 
-export const NIGHT: [time: string, what: string, more: string][] = [
-  ["3:12", "Your billing worker runs out of memory", "It restarts, runs out again, and invoices stop going out."],
-  ["3:13", "The assistant opens a case", "It reads the logs, the events and the memory graph, and checks what changed this week."],
-  ["3:15", "It makes one change", "It saves the current settings, raises the memory limit, and waits to see if that holds."],
-  ["3:19", "It checks its own work", "The worker is steady and the queue is moving again, so the case gets closed."],
-  ["8:30", "You read about it over coffee", "One message says what broke, why, and what it did. If you disagree, the old settings are a click away."],
+export const WATCHES: { icon: string; name: string; checks: string }[] = [
+  { icon: "lucide:box", name: "Pods", checks: "Crash loops, OOM kills, stuck pending" },
+  { icon: "lucide:server", name: "Nodes", checks: "NotReady, memory and disk pressure" },
+  { icon: "lucide:database", name: "Postgres", checks: "No ready primary, missing replicas" },
+  { icon: "lucide:shield-check", name: "Certificates", checks: "Not issued, or expiring soon" },
+  { icon: "lucide:calendar-clock", name: "Jobs", checks: "Failed runs and CronJobs" },
+  { icon: "lucide:ship-wheel", name: "Helm releases", checks: "Failed, or stuck mid-upgrade" },
+  { icon: "lucide:scroll-text", name: "Logs", checks: "Panics, stack traces, repeated errors" },
+  { icon: "lucide:bell-ring", name: "Alerts", checks: "Anything Alertmanager sends it" },
 ];
 
-export const WATCHES = [
-  "Apps that crash, or never start",
-  "Machines that drop out or fill up",
-  "Databases that lose their primary",
-  "Certificates about to expire",
-  "Scheduled jobs that fail",
-  "Helm installs that get stuck",
-  "Errors that keep repeating in the logs",
-  "Alerts from Prometheus, if you run it",
+export const NIGHT: { time: string; what: string; more: string; code?: string }[] = [
+  { time: "03:12", what: "billing-worker is OOMKilled", more: "Third restart in ten minutes. The container hits its 512Mi limit every time." },
+  { time: "03:13", what: "The assistant opens a case", more: "It reads the logs, the events, the pod's memory use and the last rollout." },
+  { time: "03:15", what: "It raises the memory limit", more: "The current manifest is saved first, so the change can be reverted.", code: "kubectl set resources deploy/billing-worker -n prod --limits=memory=1Gi" },
+  { time: "03:19", what: "It closes the case", more: "The pod is ready and hasn't restarted since the change." },
+  { time: "03:20", what: "You get a summary", more: "A message on Matrix or Signal with the cause, the change and how to undo it." },
 ];
 
-export const INSTALL: [title: string, text: string][] = [
-  ["It checks the fit first", "Sentry wants 8 GB of memory. A password manager wants almost none. You see which of your machines has room before you install."],
-  ["Bring your Compose file", "Already running things with Docker Compose? Paste the file in and Rigel turns it into Kubernetes, and explains what it changed."],
-  ["Updates come with notes", "Rigel spots new versions and shows you the release notes, so you know what you're getting before you press the button."],
-  ["Uninstall means gone", "It finds everything an app left behind, shows you the list, and removes what you agree to."],
+export const ASKS: { icon: string; text: string }[] = [
+  { icon: "lucide:activity", text: "Why did checkout go down last night?" },
+  { icon: "lucide:memory-stick", text: "What's using all the memory on node-2?" },
+  { icon: "lucide:circle-arrow-up", text: "Is it safe to update Postgres?" },
+  { icon: "lucide:globe", text: "Put this app on its own subdomain" },
 ];
 
-export const PROBLEMS: [question: string, answer: string][] = [
-  ["Why can't anyone reach my site?", "Follow the request from the domain, through the router and the service, to the app that should answer. You see where it stops."],
-  ["Am I paying for servers I don't need?", "Rigel compares what each app asks for with what it used over the last 30 days, then suggests a size that fits."],
-  ["Did last night's backup run?", "Database backups and volume snapshots sit in one list, with the failed ones at the top."],
-  ["What did I change last week?", "Everything you installed or applied in the past 14 days is listed, and you can undo any of it."],
-  ["Who can touch what?", "See every account's access in plain terms, with the ones that can do too much called out."],
-  ["Can I deploy straight from GitHub?", "Point Rigel at a repository and a folder. It shows you what would change, and you press sync."],
+export const TOOLS: { icon: string; title: string; text: string }[] = [
+  { icon: "lucide:route", title: "Connectivity", text: "Trace a request from the hostname through the ingress and service to the pods behind it, and see where it stops." },
+  { icon: "lucide:scaling", title: "Right-sizing", text: "Compare each workload's requests and limits with 30 days of real usage, and apply the suggested values." },
+  { icon: "lucide:archive", title: "Backups", text: "Postgres backups and volume snapshots in one list, with failed runs at the top." },
+  { icon: "lucide:undo-2", title: "Recent changes", text: "Everything you installed or applied through Rigel in the past 14 days, with an undo for each one." },
+  { icon: "lucide:key-round", title: "Access", text: "See what every user and service account can do, and which ones have more access than they need." },
+  { icon: "lucide:git-branch", title: "GitOps", text: "Point Rigel at a GitHub repository and folder, review the diff, and sync." },
 ];
 
 export const COMPARE: { row: string; hand: string; rented: string; rigel: string }[] = [
-  { row: "What you pay for", hand: "Servers, and your weekends", rented: "Every seat, service and gigabyte", rigel: "Servers. Rigel is free while in beta" },
-  { row: "Who's up at 3am", hand: "You", rented: "Them, for their part of it", rigel: "The assistant. It wakes you if it has to" },
-  { row: "What you need to know", hand: "YAML, kubectl and Helm", rented: "A different dashboard for each one", rigel: "What you want, in plain English" },
-  { row: "Where your data lives", hand: "Your servers", rented: "Theirs", rigel: "Your servers" },
-  { row: "If you stop using it", hand: "Nothing changes", rented: "You migrate everything", rigel: "Your apps keep running. It's all plain Kubernetes" },
+  { row: "Cost", hand: "Servers", rented: "Per seat or by usage, for each tool", rigel: "Servers and your AI account. Rigel is free in beta" },
+  { row: "When something breaks", hand: "You debug it", rented: "The vendor fixes it", rigel: "The assistant fixes routine failures and asks about the rest" },
+  { row: "Skills you need", hand: "kubectl, Helm and YAML", rented: "None", rigel: "Kubernetes basics help. The rest is explained as you go" },
+  { row: "Where your data is", hand: "Your servers", rented: "The vendor's servers", rigel: "Your servers" },
+  { row: "If you leave", hand: "Nothing to migrate", rented: "Export and migrate", rigel: "Nothing to migrate. Your apps keep running" },
 ];
 
 export const FAQ: [q: string, a: string][] = [
-  ["Do I need to know Kubernetes?", "No, though you'll pick some up. Rigel explains problems in plain English and shows the exact command behind every button, so you learn as you go and never have to take its word for it."],
-  ["I don't have a cluster yet. Where do I start?", "Rigel can create one on your own computer so you can try things out. When you want something permanent, connect a managed cluster from AWS, Google Cloud, Azure or DigitalOcean, or import the config from a server you set up yourself."],
-  ["Which AI does it use?", "Claude, Codex, Gemini or OpenCode, with your own account, so you pay the provider directly and we never sit in between. Everything that isn't the assistant works without any AI at all."],
-  ["What if the AI gets it wrong?", "In the app's chat, nothing runs until you press the button and confirm the command. The assistant in your cluster does act on its own, so it saves a copy of whatever it's about to change, and it can't delete a volume, a database, a namespace or a machine unless you say yes."],
-  ["Does my data go through you?", "No. The app runs on your computer and talks straight to your cluster. There's no Rigel server and no account to create. When you use the AI, what it reads goes to the provider you chose."],
-  ["What does it cost?", "Nothing while it's in beta. You pay for your own servers and your own AI account."],
+  ["Do I need to know Kubernetes?", "The basics help, but you don't need to be fluent. Rigel explains problems in plain English and shows the command behind every action, so you can check what it's doing."],
+  ["Can I use it if I don't have a cluster yet?", "Yes. Rigel can create a local k3d or kind cluster on your computer. You can also connect EKS, GKE, AKS or DigitalOcean, or import a kubeconfig from a server you set up yourself."],
+  ["Which AI models does it work with?", "Claude, Codex, Gemini and OpenCode, using your own account. You pay the provider directly. Everything outside the assistant works without AI."],
+  ["What stops the AI from breaking something?", "In the app's chat, nothing runs until you confirm the command. The in-cluster assistant can act on its own, so it saves each manifest before changing it, and it needs your approval to delete a volume, database, namespace or node."],
+  ["Does my data go through your servers?", "No. The app runs on your computer and connects straight to your cluster, with no Rigel account. When you use the AI, the context it reads is sent to the provider you chose."],
+  ["How much does it cost?", "Rigel is free while it's in beta. You pay for your own servers and AI account."],
 ];

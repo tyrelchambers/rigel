@@ -1,8 +1,8 @@
 // A flare that breaks off Rigel and travels down the page with the reader.
 //
 // It drops onto each screenshot in turn, runs around the border and sets it
-// alight, gathers at the far edge, then lets go and falls to the next one. At
-// the bottom of the page it lands on Rigel's place in Orion.
+// alight, gathers at the far edge, then lets go and falls to the next one. The
+// last frame on the page stays alight.
 //
 // Everything is a function of scroll position, so it plays backwards too.
 
@@ -29,8 +29,6 @@ interface FlareState {
   /** Head first, in CSS pixels on screen. */
   tail: V2[];
   power: number;
-  /** 0 to 1: how far it has merged back into Rigel. */
-  home: number;
   lit: { x: number; y: number };
   hold?: { stop: Stop; t: number };
 }
@@ -69,12 +67,11 @@ export function startFlare(gl: WebGL2RenderingContext, shots: HTMLElement[]) {
   let stops: Stop[] = [];
   let limb: V2 = [0, 0];
   let start = 0;
-  let endTop = 1;
   let vh = 1;
   let phone = false;
 
-  function measure(m: { w: number; h: number; endTop: number; limb: V2 }) {
-    ({ endTop, limb, h: vh } = m);
+  function measure(m: { w: number; h: number; limb: V2 }) {
+    ({ limb, h: vh } = m);
     start = vh * 0.02;
     // One column on a phone, so the flare flies behind the copy: keep it quiet.
     phone = m.w < 900;
@@ -100,6 +97,7 @@ export function startFlare(gl: WebGL2RenderingContext, shots: HTMLElement[]) {
       const next = stops[i + 1];
       if (next && next.from < s.to + gap) s.to = Math.max(s.from + vh * 0.25, (next.from + s.to - gap) / 2);
       free = s.to + gap;
+      if (!next) s.to = Infinity;
     });
   }
 
@@ -116,8 +114,8 @@ export function startFlare(gl: WebGL2RenderingContext, shots: HTMLElement[]) {
     ];
   }
 
-  /** `y` is the eased scroll position; `rigel` is where the star is on screen. */
-  function at(y: number, rigel: V2): FlareState | null {
+  /** `y` is the eased scroll position. */
+  function at(y: number): FlareState | null {
     if (!stops.length || y < start) return null;
     const onScreen = ([px, py]: V2): V2 => [px - scrollX, py - scrollY];
     const landing = (s: Stop): V2 => [s.x + s.w * s.k, s.y];
@@ -125,31 +123,28 @@ export function startFlare(gl: WebGL2RenderingContext, shots: HTMLElement[]) {
 
     const i = stops.findIndex((s) => y < s.to);
     const s = stops[i];
-    if (s && y >= s.from) {
-      const t = (y - s.from) / (s.to - s.from);
+    if (y >= s.from) {
+      // The last one catches light, then holds halfway through its burn.
+      const t = s.to === Infinity ? Math.min(0.5, (y - s.from) / vh) : (y - s.from) / (s.to - s.from);
       const p = onScreen(t < 0.5 ? landing(s) : leaving(s));
       return {
         tail: Array(TAIL).fill(p),
         // It sinks into the border, then gathers itself to go.
         power: Math.max(smooth(0.1, 0, t), smooth(0.88, 1, t)),
-        home: 0,
         lit: { x: p[0], y: mix(s.y, s.y + s.h, smooth(0.15, 0.85, t)) - scrollY },
         hold: { stop: s, t },
       };
     }
 
-    const prev = i < 0 ? stops[stops.length - 1] : stops[i - 1];
+    const prev = stops[i - 1];
     const a = prev ? leaving(prev) : limb;
-    const b: V2 = s ? landing(s) : [rigel[0] + scrollX, rigel[1] + scrollY];
+    const b = landing(s);
     const y0 = prev ? prev.to : start;
-    const y1 = s ? s.from : Math.max(y0 + 1, endTop - vh * 0.04);
-    const u = clamp((y - y0) / (y1 - y0));
+    const u = clamp((y - y0) / (s.from - y0));
     const tail = Array.from({ length: TAIL }, (_, n) => onScreen(leg(a, b, u - n * 0.034)));
-    const home = s ? 0 : smooth(0.86, 1, u);
     return {
       tail,
-      power: (prev ? 1 : smooth(0, 0.25, u)) * (1 - home),
-      home,
+      power: prev ? 1 : smooth(0, 0.25, u),
       lit: { x: tail[0][0], y: tail[0][1] },
     };
   }

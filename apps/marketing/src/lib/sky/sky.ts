@@ -28,16 +28,6 @@ const FIGURE: [V3, V3, number][] = [
   [MIN, BEL, 0.4], [TAK, BET, 0.4], [BEL, BET, 0.55], [BEL, MEI, 0.6], [BET, MEI, 0.6],
 ];
 
-export interface SkyFrame {
-  /** Rigel's position in CSS pixels. */
-  x: number;
-  y: number;
-  /** 0 to 1: how much of Orion's figure is drawn. */
-  figure: number;
-  /** Where the light on the page comes from: the flare, or Rigel itself. */
-  light: { x: number; y: number };
-}
-
 export interface SkyOptions {
   canvas: HTMLCanvasElement;
   /** The camera leaves the star while this scrolls away. */
@@ -46,7 +36,8 @@ export interface SkyOptions {
   end: HTMLElement;
   /** Screenshots the flare visits on its way down, in order. */
   shots: HTMLElement[];
-  onFrame?: (f: SkyFrame) => void;
+  /** Told where the light on the page comes from: the flare, or Rigel itself. */
+  onFrame?: (light: { x: number; y: number }) => void;
 }
 
 /** Starts the sky. Throws when WebGL2 isn't available, so callers can fall back. */
@@ -145,7 +136,7 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
     heroH = hero.offsetHeight;
     endTop = end.getBoundingClientRect().top + scrollY + end.offsetHeight - h;
     const star0 = parked(0);
-    flare.measure({ w, h, endTop, limb: [star0.x - star0.r * 0.2, star0.y + star0.r * 0.96] });
+    flare.measure({ w, h, limb: [star0.x - star0.r * 0.2, star0.y + star0.r * 0.96] });
     wake();
   }
 
@@ -167,22 +158,22 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
     }
     const travelled = RIGEL_PC * smooth(0, 1, trip) * 0.5 + RIGEL_PC * trip * 0.5;
 
-    const f = (wide ? h * 1.92 : Math.min(w * 1.9, h * 1.05));
-    const home = wide ? [w * 0.82, h * 0.8] : [w * 0.72, h * 0.44];
+    const f = (wide ? h * 1.5 : Math.min(w * 1.9, h * 1.05));
+    const home = wide ? [mix(w * 0.5, Math.min(w * 0.5 + 540, w - 24), 0.68), h * 0.74] : [w * 0.72, h * 0.44];
     const k = smooth(0.35, 1, trip);
     const p = parked(away);
     const r = p.r;
     const cx = mix(p.x, home[0], k) + px * (1 - away * 0.6);
-    // On a phone the last copy sits under Orion, so they scroll away together.
-    const past = wide ? 0 : Math.max(0, y - endTop);
+    // Orion sits inside the last panel, so they scroll away together.
+    const past = Math.max(0, y - endTop);
     const cy = mix(p.y, home[1], k) + py * (1 - away * 0.6) - past;
     const X = cx * dpr;
     const Y = (h - cy) * dpr;
-    const figure = still.matches ? trip : smooth(0.93, 1, trip);
+    const figure = still.matches ? trip : smooth(0.95, 1, trip);
     // Quieter behind the copy in the middle of the page.
     const dim = 1 - 0.25 * smooth(0.6, 1, away) * (1 - smooth(0.82, 0.97, trip));
 
-    const f1 = still.matches ? null : flare.at(y, [cx, cy]);
+    const f1 = still.matches ? null : flare.at(y);
 
     gl!.viewport(0, 0, canvas.width, canvas.height);
     gl!.disable(gl!.BLEND);
@@ -221,8 +212,8 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
       gl!.drawArrays(gl!.LINES, 0, FIGURE.length * 2);
     }
 
-    // The flare carries most of Rigel's light until it gets home.
-    const lent = f1 ? 1 - 0.7 * smooth(0.7, 1, away) * (1 - f1.home) : 1;
+    // The flare carries most of Rigel's light until Orion appears.
+    const lent = f1 ? 1 - 0.7 * smooth(0.7, 1, away) * (1 - figure) : 1;
     // Only the star's own box is shaded, so it costs nothing once it's small.
     const reach = Math.max(r * 3.3, 130) * dpr;
     gl!.useProgram(star.p);
@@ -239,7 +230,7 @@ export function startSky({ canvas, hero, end, shots, onFrame }: SkyOptions) {
     if (f1) flare.draw(f1, t, canvas.width, canvas.height, dpr, gain);
     else flare.clear();
 
-    onFrame?.({ x: cx, y: cy, figure, light: f1?.lit ?? { x: cx, y: cy } });
+    onFrame?.(f1?.lit ?? { x: cx, y: cy });
   }
 
   let raf = 0;
