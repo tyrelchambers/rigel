@@ -82,9 +82,7 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
-      # Informational off macOS until the suite has run there once.
       - name: Test
-        continue-on-error: ${{ runner.os != 'macOS' }}
         run: cargo test --release --locked
 
       # ── macOS: .app bundle + .dmg ─────────────────────────────────────────

@@ -254,7 +254,7 @@ pub fn resolve_kubeconfig_path(kubeconfig_env: Option<&str>, home: &Path) -> Pat
 
 pub fn kubeconfig_path() -> PathBuf {
     let env = std::env::var("KUBECONFIG").ok();
-    resolve_kubeconfig_path(env.as_deref(), &PathBuf::from(std::env::var_os("HOME").unwrap_or_default()))
+    resolve_kubeconfig_path(env.as_deref(), &crate::platform::home_dir())
 }
 
 /// `backupKubeconfigPath`.
@@ -526,7 +526,8 @@ users:
         assert_eq!(resolve_kubeconfig_path(None, home), PathBuf::from("/home/u/.kube/config"));
         assert_eq!(resolve_kubeconfig_path(Some("  "), home), PathBuf::from("/home/u/.kube/config"));
         assert_eq!(resolve_kubeconfig_path(Some("/x/kc"), home), PathBuf::from("/x/kc"));
-        assert_eq!(resolve_kubeconfig_path(Some("/x/a:/x/b"), home), PathBuf::from("/x/a"));
+        let list = std::env::join_paths(["/x/a", "/x/b"]).unwrap();
+        assert_eq!(resolve_kubeconfig_path(list.to_str(), home), PathBuf::from("/x/a"));
         assert_eq!(backup_path(Path::new("/x/kc"), "20260621-101500"), PathBuf::from("/x/kc.rigel-backup-20260621-101500"));
         use chrono::TimeZone;
         assert_eq!(backup_stamp(chrono::Local.with_ymd_and_hms(2026, 6, 21, 10, 15, 0).unwrap()), "20260621-101500");

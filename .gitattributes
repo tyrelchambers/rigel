@@ -1,0 +1,3 @@
+# LF on every OS: files embedded in the native app (prompts, manifests) and
+# snapshot tests compare bytes, so a Windows checkout must not add CRs.
+* text=auto eol=lf
