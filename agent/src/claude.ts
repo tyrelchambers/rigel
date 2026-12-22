@@ -47,6 +47,7 @@ function extractJsonObject(stdout: string): Record<string, any> {
 
 export interface RunClaudeOptions {
   model: string;
+  effort?: string;
   prompt: string;
   /** Read-only tool allowlist passed via repeated --allowedTools flags. */
   allowedTools?: string[];
@@ -67,8 +68,11 @@ export interface RunClaudeOptions {
   onInterimText?: (text: string) => void;
 }
 
+const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+
 export function buildClaudeArgs(opts: RunClaudeOptions): string[] {
   const args = ["-p", opts.prompt, "--model", opts.model];
+  if (opts.effort && EFFORTS.has(opts.effort)) args.push("--effort", opts.effort);
   if (opts.onInterimText) args.push("--output-format", "stream-json", "--verbose");
   else args.push("--output-format", "json");
   for (const tool of opts.allowedTools ?? []) args.push("--allowedTools", tool);

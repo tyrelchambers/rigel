@@ -119,8 +119,6 @@ pub struct TabsState {
     pub zones: Vec<&'static str>,
     pub local_tz: String,
     // auto fix
-    pub max_prs: Entity<TextInput>,
-    pub max_seed: Option<i64>,
     pub project_search: Entity<TextInput>,
     /// The picked deployment whose GitOps sources couldn't be read yet.
     pub check_error: Option<(String, String)>,
@@ -135,7 +133,7 @@ pub struct TabsState {
 impl TabsState {
     pub fn new(cx: &mut Context<AssistantPage>, subs: &mut Vec<Subscription>) -> Self {
         let mut i = |ph: &str, text: &str| text_input(cx, subs, ph, text);
-        let state = TabsState {
+        TabsState {
             alert_open: false,
             alert_editing: None,
             alert_form: r::AlertForm::default(),
@@ -160,8 +158,6 @@ impl TabsState {
             awaiting: None,
             zones: r::timezones(),
             local_tz: r::local_timezone(),
-            max_prs: i("", ""),
-            max_seed: None,
             project_search: i("Search deployments…", ""),
             check_error: None,
             link: None,
@@ -169,13 +165,7 @@ impl TabsState {
             link_branch: i("main", "main"),
             link_path: i("k8s/", ""),
             link_error: None,
-        };
-        subs.push(cx.subscribe(&state.max_prs, |this: &mut AssistantPage, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Submit) {
-                this.commit_max_prs(cx);
-            }
-        }));
-        state
+        }
     }
 }
 

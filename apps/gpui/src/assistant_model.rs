@@ -43,7 +43,7 @@ impl Role {
 
 /// The one model that does everything, unless the operator picks another.
 pub fn default_model() -> Role {
-    Role::new("claude", "claude-opus-5-5", Some("high"))
+    Role::new("claude", "claude-opus-5-6", Some("high"))
 }
 
 #[derive(Clone, Debug)]
@@ -998,7 +998,7 @@ mod tests {
         assert!(y.contains("kind: Service\n"));
         assert!(y.contains("name: RIGEL_WORKDIR"));
         assert!(!y.contains("rbacPolicy"));
-        assert!(y.contains("  supervisorModel: claude-opus-5-5\n") && !y.contains("NAMESPACES"));
+        assert!(y.contains("  supervisorModel: claude-opus-5-6\n") && !y.contains("NAMESPACES"));
         assert!(uninstall_args("x").contains(&"service/rigel-assistant".to_string()));
     }
 
@@ -1093,7 +1093,7 @@ mod tests {
         assert_eq!(model(&c), Role::new("gemini", "gemini-3-pro", None));
         assert_eq!(silenced(&c).len(), 3);
         let u = model_updates(&default_model());
-        assert_eq!((u["workerModel"].as_str(), u["supervisorModel"].as_str()), ("claude-opus-5-5", "claude-opus-5-5"));
+        assert_eq!((u["workerModel"].as_str(), u["supervisorModel"].as_str()), ("claude-opus-5-6", "claude-opus-5-6"));
         // A provider without effort levels clears the old one.
         assert_eq!(model_updates(&Role::new("gemini", "gemini-3-pro", None))["supervisorEffort"], "");
     }

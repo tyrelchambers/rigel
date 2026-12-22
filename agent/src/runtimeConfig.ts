@@ -20,13 +20,7 @@ export interface AutofixScope {
 export interface AutofixConfig {
   enabled: boolean;
   scope: AutofixScope;
-  /** Rolling-24h cap on agent-opened fix PRs (the daily budget). Default 5;
-   *  fail-safe to the default on a missing/garbage value. 0 disables fix PRs. */
-  maxPerDay: number;
 }
-
-/** Default rolling-24h cap on agent-opened fix PRs. */
-export const DEFAULT_AUTOFIX_MAX_PER_DAY = 5;
 
 const PROVIDERS = new Set<ProviderId>(["claude", "codex", "gemini", "opencode"]);
 
@@ -76,18 +70,7 @@ export function parseAutofixConfig(data: Record<string, string>): AutofixConfig 
   return {
     enabled: data["autofixEnabled"] === "true",
     scope: parseAutofixScope(data["autofixScope"]),
-    maxPerDay: parseAutofixMaxPerDay(data["autofixMaxPerDay"]),
   };
-}
-
-/** Parse the rolling-24h fix-PR cap (`autofixMaxPerDay`). Default 5; a
- *  non-finite/negative/garbage value fails safe to the default. Floored to a whole
- *  number; 0 is honored (no fix PRs). */
-export function parseAutofixMaxPerDay(raw: string | undefined): number {
-  const v = (raw ?? "").trim();
-  if (!v) return DEFAULT_AUTOFIX_MAX_PER_DAY;
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_AUTOFIX_MAX_PER_DAY;
 }
 
 /** Decode the `autofixScope` JSON blob into a normalized `{ projects }`. A legacy

@@ -22,7 +22,6 @@ function deps(over: Partial<ApproveFixDeps> & { jobExists?: boolean } = {}) {
   const eligibility = vi.fn(async () => ({ inScope: true, repo: REPO }));
   const d: ApproveFixDeps = {
     repoFix: { jobExists: async () => over.jobExists ?? false, apply },
-    listFixJobs: async () => [],
     eligibility,
     ...over,
   };
@@ -32,7 +31,7 @@ function deps(over: Partial<ApproveFixDeps> & { jobExists?: boolean } = {}) {
 const cb = () => new CircuitBreaker({ maxPerResourcePerHour: 3, maxPerNight: 20, maxAttemptsPerIncident: 3, windowMs: 86_400_000 });
 const ctx: ApproveFixContext = {
   at: "2026-10-11T01:00:00.000Z", nowMs: Date.parse("2026-10-11T01:00:00.000Z"), actor: "chat", tier: "ask",
-  maxPerDay: 5, auditMaxEntries: 200, namespace: "rigel", image: "ghcr.io/me/rigel-assistant:abc",
+  auditMaxEntries: 200, namespace: "rigel", image: "ghcr.io/me/rigel-assistant:abc",
 };
 const seeded = (): AssistantState => ({ ...emptyState(), queue: [ITEM] });
 
@@ -58,23 +57,6 @@ describe("approveQueuedFix", () => {
     for (let i = 0; i < 3; i++) breaker.record("x", "default/memos", ctx.nowMs);
     await approveQueuedFix(d, breaker, seeded(), ITEM, ctx);
     expect(apply).toHaveBeenCalledTimes(2);
-  });
-
-  test("the daily budget still applies: nothing is created and the item stays queued", async () => {
-    const { d, apply } = deps({ listFixJobs: async () => [{}, {}] });
-    const out = await approveQueuedFix(d, cb(), seeded(), ITEM, { ...ctx, maxPerDay: 2 });
-    expect(apply).not.toHaveBeenCalled();
-    expect(out.state.queue).toEqual([ITEM]);
-    expect(out.state.audit[0]).toMatchObject({ outcome: "skipped", verdict: "approved", detail: "daily fix-PR budget reached (2/2): not opening another fix PR until a slot frees up" });
-    expect(out.reply).toMatch(/^✗ Couldn't open the fix PR: daily fix-PR budget reached/);
-    expect(out.notification).toBeUndefined();
-  });
-
-  test("an unreadable in-flight list defers the approval", async () => {
-    const { d, apply } = deps({ listFixJobs: async () => null });
-    const out = await approveQueuedFix(d, cb(), seeded(), ITEM, ctx);
-    expect(apply).not.toHaveBeenCalled();
-    expect(out.state.audit[0]!.detail).toMatch(/unverifiable/);
   });
 
   test("a fix already in flight is left alone", async () => {

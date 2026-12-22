@@ -8,6 +8,9 @@ import { errorResult, type ProviderBridge, type ProviderResult, type RunModelInp
 
 const CLAUDE_ALIASES = new Set(["opus", "sonnet", "haiku"]);
 
+/** Levels every current Codex model takes (apps/server codexBridge CODEX_EFFORTS). */
+const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+
 /** Build `codex exec --json …` argv. Pure + exported for unit tests. Mirrors
  *  apps/server/src/codexBridge.ts buildCodexArgs. The fullPrompt positional already
  *  embeds the system prompt (codex has no append-system-prompt flag). */
@@ -20,6 +23,7 @@ export function buildCodexArgs(fullPrompt: string, input: RunModelInput): string
     "--skip-git-repo-check",
   ];
   if (input.model && !CLAUDE_ALIASES.has(input.model)) flags.push("-m", input.model);
+  if (input.effort && EFFORTS.has(input.effort)) flags.push("-c", `model_reasoning_effort=${input.effort}`);
   if (input.resumeSessionId) {
     return ["codex", "exec", "resume", input.resumeSessionId, ...flags, fullPrompt];
   }

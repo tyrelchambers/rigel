@@ -16,7 +16,7 @@ use gpui::{AnyElement, Context, FontWeight, Rgba, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use crate::assistant_model as m;
-use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, eid, pill, primary_button};
+use crate::assistant_page::{AssistantEvent, AssistantPage, Derived, eid, pill, primary_button, recent};
 use crate::assistant_tabs::{heading, info_line, panel};
 use crate::assistant_talk::{Subject, place};
 use crate::theme as t;
@@ -72,23 +72,6 @@ pub fn status_style(status: &str) -> (&'static str, Rgba) {
         "resolved" => ("Resolved", t::ok()),
         _ => ("Open", t::fg2()),
     }
-}
-
-/// The page's opening line: how things stand, most pressing first.
-fn summary(needs: usize, busy: usize, done: usize) -> String {
-    let mut parts = Vec::new();
-    match needs {
-        0 => {}
-        1 => parts.push("1 needs you".to_string()),
-        n => parts.push(format!("{n} need you")),
-    }
-    if busy > 0 {
-        parts.push(format!("{busy} being worked on"));
-    }
-    if done > 0 {
-        parts.push(format!("{done} resolved in the last day"));
-    }
-    if parts.is_empty() { "All quiet".into() } else { parts.join(", ") }
 }
 
 /// A section title that opens and closes what is under it.
@@ -384,8 +367,7 @@ impl AssistantPage {
         let cases: Vec<m::Case> = d.state.as_ref().map(|s| s.cases.clone()).unwrap_or_default();
         let now = chrono::Utc::now();
         // A resolved case stays a day, then leaves the list.
-        let recent = |c: &m::Case| chrono::DateTime::parse_from_rfc3339(&c.updated_at).is_ok_and(|t| (now - t.with_timezone(&chrono::Utc)).num_hours() < 24);
-        let cases: Vec<m::Case> = cases.into_iter().filter(|c| c.status != "resolved" || recent(c)).collect();
+        let cases: Vec<m::Case> = cases.into_iter().filter(|c| c.status != "resolved" || recent(c, now)).collect();
         let (mut needs, mut busy, mut done) = (Vec::new(), Vec::new(), Vec::new());
         for c in cases {
             match c.status.as_str() {
@@ -395,14 +377,13 @@ impl AssistantPage {
             }
         }
         let approvals = self.loose_approvals(d, cx);
-        let summary = summary(needs.len() + approvals.len(), busy.len(), done.len());
         let quiet = needs.is_empty() && busy.is_empty() && approvals.is_empty();
 
         let mut page = div().flex().flex_col().gap(px(24.));
         if d.needs_upgrade {
             page = page.child(self.upgrade_notice(d, cx));
         }
-        page = page.children(self.own_warning(d, cx)).child(sans(18.).font_weight(FontWeight::SEMIBOLD).child(summary));
+        page = page.children(self.own_warning(d, cx));
         if quiet {
             page = page.child(panel().items_center().gap(px(8.)).py(px(32.)).child(icon("radar", 22., t::ok())).child(sans(14.).font_weight(FontWeight::SEMIBOLD).child("Nothing needs attention")).child(sans(12.).text_color(t::fg3()).child("When something goes wrong, the assistant opens a case here and works it.")));
         }
@@ -548,13 +529,6 @@ impl AssistantPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn summary_leads_with_what_needs_you() {
-        assert_eq!(summary(0, 0, 0), "All quiet");
-        assert_eq!(summary(1, 0, 3), "1 needs you, 3 resolved in the last day");
-        assert_eq!(summary(2, 1, 0), "2 need you, 1 being worked on");
-    }
 
     #[test]
     fn reads_the_chat_stream() {

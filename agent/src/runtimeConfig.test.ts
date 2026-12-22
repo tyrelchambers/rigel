@@ -1,5 +1,5 @@
 import { describe, expect, it, test, vi } from "vitest";
-import { readRuntimeConfig, parseAlertRulesFromConfig, parseMatrixConfig, parseAutofixConfig, parseAutofixScope, parseAutofixMaxPerDay, parseHHMM, parseDigestsFromConfig, parseDigestRunNow } from "./runtimeConfig.js";
+import { readRuntimeConfig, parseAlertRulesFromConfig, parseMatrixConfig, parseAutofixConfig, parseAutofixScope, parseHHMM, parseDigestsFromConfig, parseDigestRunNow } from "./runtimeConfig.js";
 import { kubectl } from "./kubectl.js";
 import type { Config } from "./config.js";
 
@@ -156,58 +156,38 @@ describe("parseAutofixScope", () => {
   });
 });
 
-describe("parseAutofixMaxPerDay", () => {
-  test("defaults to 5 when absent/blank", () => {
-    expect(parseAutofixMaxPerDay(undefined)).toBe(5);
-    expect(parseAutofixMaxPerDay("")).toBe(5);
-    expect(parseAutofixMaxPerDay("   ")).toBe(5);
-  });
-  test("parses a whole-number override (floored)", () => {
-    expect(parseAutofixMaxPerDay("3")).toBe(3);
-    expect(parseAutofixMaxPerDay("2.9")).toBe(2);
-    expect(parseAutofixMaxPerDay("0")).toBe(0); // 0 honored — no fix PRs
-  });
-  test("fails safe to the default on garbage / negatives", () => {
-    expect(parseAutofixMaxPerDay("nope")).toBe(5);
-    expect(parseAutofixMaxPerDay("-1")).toBe(5);
-    expect(parseAutofixMaxPerDay("NaN")).toBe(5);
-  });
-});
-
 describe("parseAutofixConfig", () => {
-  test("defaults disabled + empty scope + maxPerDay 5 when keys absent", () => {
-    expect(parseAutofixConfig({})).toEqual({ enabled: false, scope: { projects: [] }, maxPerDay: 5 });
+  test("defaults disabled + empty scope when keys absent", () => {
+    expect(parseAutofixConfig({})).toEqual({ enabled: false, scope: { projects: [] } });
   });
   test("only the literal \"true\" enables autofix", () => {
     expect(parseAutofixConfig({ autofixEnabled: "true" }).enabled).toBe(true);
     expect(parseAutofixConfig({ autofixEnabled: "yes" }).enabled).toBe(false);
     expect(parseAutofixConfig({ autofixEnabled: "1" }).enabled).toBe(false);
   });
-  test("parses the scope + per-day cap alongside the enable flag", () => {
+  test("parses the scope alongside the enable flag", () => {
     const cfg = parseAutofixConfig({
       autofixEnabled: "true",
       autofixScope: JSON.stringify({ projects: ["prod/api"] }),
-      autofixMaxPerDay: "3",
     });
-    expect(cfg).toEqual({ enabled: true, scope: { projects: ["prod/api"] }, maxPerDay: 3 });
+    expect(cfg).toEqual({ enabled: true, scope: { projects: ["prod/api"] } });
   });
 });
 
 describe("readRuntimeConfig — autofix", () => {
-  test("defaults off + empty scope + maxPerDay 5 when keys are absent", async () => {
+  test("defaults off + empty scope when keys are absent", async () => {
     mockConfigMap({ enabled: "true" });
     const rc = await readRuntimeConfig(CFG);
-    expect(rc.autofix).toEqual({ enabled: false, scope: { projects: [] }, maxPerDay: 5 });
+    expect(rc.autofix).toEqual({ enabled: false, scope: { projects: [] } });
   });
-  test("reads the enable flag + scope + per-day cap from the config map", async () => {
+  test("reads the enable flag + scope from the config map", async () => {
     mockConfigMap({
       enabled: "true",
       autofixEnabled: "true",
       autofixScope: JSON.stringify({ projects: ["default/memos"] }),
-      autofixMaxPerDay: "2",
     });
     const rc = await readRuntimeConfig(CFG);
-    expect(rc.autofix).toEqual({ enabled: true, scope: { projects: ["default/memos"] }, maxPerDay: 2 });
+    expect(rc.autofix).toEqual({ enabled: true, scope: { projects: ["default/memos"] } });
   });
   test("fail-closed (autofix off) on an unreadable config map", async () => {
     vi.mocked(kubectl).mockResolvedValueOnce({ stdout: "", stderr: "nf", code: 1 });

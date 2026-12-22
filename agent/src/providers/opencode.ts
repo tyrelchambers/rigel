@@ -8,10 +8,13 @@ import { errorResult, type ProviderBridge, type ProviderResult, type RunModelInp
 
 const CLAUDE_ALIASES = new Set(["opus", "sonnet", "haiku"]);
 
+const EFFORTS = new Set(["low", "medium", "high"]);
+
 /** Build `opencode run …` argv. Pure + exported. Mirrors apps/server opencodeBridge. */
 export function buildOpencodeArgs(fullPrompt: string, input: RunModelInput, runDir: string): string[] {
   const flags = ["--format", "json", "--thinking", "--dir", runDir];
   if (input.model && !CLAUDE_ALIASES.has(input.model)) flags.push("-m", input.model);
+  if (input.effort && EFFORTS.has(input.effort)) flags.push("--variant", input.effort);
   if (input.resumeSessionId) return ["opencode", "run", ...flags, "-s", input.resumeSessionId, fullPrompt];
   return ["opencode", "run", ...flags, fullPrompt];
 }

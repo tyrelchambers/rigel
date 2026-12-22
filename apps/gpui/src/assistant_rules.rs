@@ -495,18 +495,13 @@ pub fn silence_updates(c: &Config, fp: &str, add: bool) -> Updates {
 
 // ── autofix (useAssistant parseAutofixFromConfig / autofixConfigUpdates) ───
 
-pub const DEFAULT_AUTOFIX_MAX_PER_DAY: i64 = 5;
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Autofix {
     pub enabled: bool,
-    pub max_per_day: i64,
     pub projects: Vec<String>,
 }
 
 pub fn parse_autofix(c: &Config) -> Autofix {
-    let raw = c.get("autofixMaxPerDay").map_or("", |s| s.trim());
-    let max_per_day = raw.parse::<f64>().ok().filter(|n| !raw.is_empty() && n.is_finite() && *n >= 0.).map_or(DEFAULT_AUTOFIX_MAX_PER_DAY, |n| n.floor() as i64);
     let projects = c
         .get("autofixScope")
         .filter(|s| !s.trim().is_empty())
@@ -514,17 +509,14 @@ pub fn parse_autofix(c: &Config) -> Autofix {
         .and_then(|v| v["projects"].as_array().cloned())
         .map(|a| a.iter().filter_map(|x| x.as_str()).filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string()).collect())
         .unwrap_or_default();
-    Autofix { enabled: c.get("autofixEnabled").is_some_and(|v| v == "true"), max_per_day, projects }
+    Autofix { enabled: c.get("autofixEnabled").is_some_and(|v| v == "true"), projects }
 }
 
 /// `autofixConfigUpdates`: only the provided fields; the scope trimmed and deduped.
-pub fn autofix_updates(enabled: Option<bool>, max_per_day: Option<i64>, projects: Option<&[String]>) -> Updates {
+pub fn autofix_updates(enabled: Option<bool>, projects: Option<&[String]>) -> Updates {
     let mut u = Updates::new();
     if let Some(e) = enabled {
         u.insert("autofixEnabled".into(), e.to_string());
-    }
-    if let Some(m) = max_per_day {
-        u.insert("autofixMaxPerDay".into(), m.max(0).to_string());
     }
     if let Some(p) = projects {
         let mut clean: Vec<String> = Vec::new();
@@ -935,15 +927,14 @@ mod tests {
 
     #[test]
     fn autofix_parse_and_updates() {
-        assert_eq!(parse_autofix(&cfg(&[])), Autofix { enabled: false, max_per_day: 5, projects: vec![] });
-        let a = parse_autofix(&cfg(&[("autofixEnabled", "true"), ("autofixMaxPerDay", "2.9"), ("autofixScope", r#"{"projects":[" a/b ","",3]}"#)]));
-        assert_eq!(a, Autofix { enabled: true, max_per_day: 2, projects: vec!["a/b".into()] });
-        assert_eq!(parse_autofix(&cfg(&[("autofixMaxPerDay", "-1"), ("autofixScope", "{bad")])).max_per_day, 5);
-        let u = autofix_updates(Some(true), None, None);
+        assert_eq!(parse_autofix(&cfg(&[])), Autofix { enabled: false, projects: vec![] });
+        let a = parse_autofix(&cfg(&[("autofixEnabled", "true"), ("autofixScope", r#"{"projects":[" a/b ","",3]}"#)]));
+        assert_eq!(a, Autofix { enabled: true, projects: vec!["a/b".into()] });
+        assert_eq!(parse_autofix(&cfg(&[("autofixScope", "{bad")])).projects, Vec::<String>::new());
+        let u = autofix_updates(Some(true), None);
         assert_eq!(u.len(), 1);
         assert_eq!(u["autofixEnabled"], "true");
-        let u = autofix_updates(None, Some(-3), Some(&["a/b".into(), " a/b".into(), "".into(), "c/d".into()]));
-        assert_eq!(u["autofixMaxPerDay"], "0");
+        let u = autofix_updates(None, Some(&["a/b".into(), " a/b".into(), "".into(), "c/d".into()]));
         assert_eq!(u["autofixScope"], r#"{"projects":["a/b","c/d"]}"#);
         assert_eq!(split_project("ns/web"), ("ns".into(), "web".into()));
     }

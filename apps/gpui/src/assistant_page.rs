@@ -137,10 +137,25 @@ impl Derived {
         let open = |id: &str| self.state.as_ref().is_some_and(|s| s.cases.iter().any(|c| c.id == id && c.status != "resolved"));
         self.queue().iter().filter(|q| !q.case_id.as_deref().is_some_and(open)).cloned().collect()
     }
-    /// Everything waiting on the operator.
-    fn awaiting(&self) -> usize {
-        self.state.as_ref().map_or(0, |s| s.cases.iter().filter(|c| ["waiting", "stuck"].contains(&c.status.as_str())).count()) + self.loose_queue().len()
+    /// The status card's counts: what waits on the operator, what is being
+    /// worked on, and what was resolved in the last day.
+    fn case_counts(&self) -> (usize, usize, usize) {
+        let now = chrono::Utc::now();
+        let (mut needs, mut busy, mut done) = (self.loose_queue().len(), 0, 0);
+        for c in self.state.iter().flat_map(|s| &s.cases) {
+            match c.status.as_str() {
+                "waiting" | "stuck" => needs += 1,
+                "resolved" => done += recent(c, now) as usize,
+                _ => busy += 1,
+            }
+        }
+        (needs, busy, done)
     }
+}
+
+/// Whether a case changed in the last day.
+pub fn recent(c: &m::Case, now: chrono::DateTime<chrono::Utc>) -> bool {
+    chrono::DateTime::parse_from_rfc3339(&c.updated_at).is_ok_and(|t| (now - t.with_timezone(&chrono::Utc)).num_hours() < 24)
 }
 
 const ERROR_REASONS: [&str; 6] = ["CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "RunContainerError", "InvalidImageName"];
@@ -525,7 +540,7 @@ impl AssistantPage {
                 .child(
                     left.child(div().flex().items_center().gap(px(8.)).child(div().size(px(8.)).rounded_full().bg(t::white_a(0x14))).child(bar(56., 14.)))
                         .child(divider())
-                        .children(["Awaiting", "Live", "Fixed", "Failed"].map(|l| stat(l, skel()))),
+                        .children(["Needs you", "Working on", "Resolved today", "Failed actions", "Live issues"].map(|l| stat(l, skel()))),
                 )
                 .child(token_group(skel()))
                 .into_any_element(),
@@ -535,7 +550,7 @@ impl AssistantPage {
                     .child(
                         left.child(div().flex().items_center().gap(px(8.)).child(div().size(px(8.)).rounded_full().bg(t::fg3())).child(sans(16.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg3()).child("Not installed")))
                             .child(divider())
-                            .children(["Awaiting", "Live", "Fixed", "Failed"].map(|l| stat(l, dash()))),
+                            .children(["Needs you", "Working on", "Resolved today", "Failed actions", "Live issues"].map(|l| stat(l, dash()))),
                     )
                     .child(token_group(dash()))
                     .into_any_element()
@@ -544,8 +559,7 @@ impl AssistantPage {
                 let enabled = m::is_enabled(&d.config);
                 let tone = if enabled { t::ok() } else { t::fg3() };
                 let ready = d.state.is_some();
-                let queue = d.awaiting();
-                let fixed = d.audit().iter().filter(|e| e.outcome == "success").count();
+                let (needs, busy, done) = d.case_counts();
                 let failed = d.audit().iter().filter(|e| e.outcome == "failure").count();
                 let st = |v: usize, c: Rgba| if ready { value(v.to_string(), c) } else { skel() };
                 let token = match (d.secrets_ready, d.token) {
@@ -560,15 +574,16 @@ impl AssistantPage {
                         .into_any_element(),
                     _ => skel(),
                 };
-                let live = div().id("as-live").cursor_pointer().child(stat("Live", if d.pods_ready { value(d.live_issues.to_string(), if d.live_issues == 0 { t::ok() } else { t::bad() }) } else { skel() })).on_click(cx.listener(|_, _, _, cx| cx.emit(AssistantEvent::OpenIn(Panel::Issues, None, None))));
+                let live = div().id("as-live").cursor_pointer().child(stat("Live issues", if d.pods_ready { value(d.live_issues.to_string(), if d.live_issues == 0 { t::ok() } else { t::bad() }) } else { skel() })).on_click(cx.listener(|_, _, _, cx| cx.emit(AssistantEvent::OpenIn(Panel::Issues, None, None))));
                 strip
                     .child(
                         left.child(div().flex().items_center().gap(px(8.)).child(div().size(px(8.)).rounded_full().bg(tone)).child(sans(16.).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(if enabled { "Active" } else { "Paused" })))
                             .child(divider())
-                            .child(stat("Awaiting", st(queue, if queue == 0 { t::fg() } else { t::warn() })))
-                            .child(live)
-                            .child(stat("Fixed", st(fixed, t::ok())))
-                            .child(stat("Failed", st(failed, if failed == 0 { t::fg() } else { t::bad() }))),
+                            .child(stat("Needs you", st(needs, if needs == 0 { t::fg() } else { t::warn() })))
+                            .child(stat("Working on", st(busy, t::fg())))
+                            .child(stat("Resolved today", st(done, if done == 0 { t::fg() } else { t::ok() })))
+                            .child(stat("Failed actions", st(failed, if failed == 0 { t::fg() } else { t::bad() })))
+                            .child(live),
                     )
                     .child(div().flex().flex_wrap().items_center().gap(px(12.)).children(self.agent_update(d, cx)).when(!d.secrets_ready || d.token.is_some(), |el| el.child(token_group(token))))
                     .into_any_element()

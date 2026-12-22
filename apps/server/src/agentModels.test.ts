@@ -46,23 +46,23 @@ describe("agentModels", () => {
   test("claude → the full Claude model ids + the five effort levels", async () => {
     const r = await agentModels("claude");
     expect(r.models).toEqual([
-      "claude-opus-5-5",
-      "claude-sonnet-5-5",
-      "claude-haiku-4-5-20251001",
-      "claude-fable-5-1",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
+      "claude-haiku-5-5",
+      "claude-fable-5-2",
     ]);
     expect(r.efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
   });
 
   test("codex → the curated codex model set + its effort levels", async () => {
     const r = await agentModels("codex");
-    expect(r.models).toEqual(["gpt-5-codex", "gpt-5.4", "gpt-5"]);
-    expect(r.efforts).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
+    expect(r.models).toEqual(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"]);
+    expect(r.efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
   });
 
   test("gemini → the curated gemini model set, no efforts (no CLI lever)", async () => {
     const r = await agentModels("gemini");
-    expect(r.models).toEqual(["gemini-3-pro", "gemini-3-flash", "gemini-2.5-pro", "gemini-2.5-flash"]);
+    expect(r.models).toEqual(["gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
     expect(r.efforts).toEqual([]);
   });
 

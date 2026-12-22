@@ -48,7 +48,7 @@ export interface RunModelInput {
   allowedReads?: string[];
   /** When set, request structured JSON matching this JSON-Schema string. */
   structuredSchema?: string;
-  /** Claude-family reasoning effort; ignored by other providers. */
+  /** Reasoning effort, in the provider's own words; Gemini's CLI takes none. */
   effort?: string;
   /** Prior CLI session id (Claude resumes; others run fresh per turn). */
   resumeSessionId?: string;

@@ -7,8 +7,6 @@ import type { CircuitBreaker } from "./guardrails.js";
 import { dispatchRepoFix, type RepoFixDeps } from "./repoFixDispatch.js";
 import {
   appendAudit,
-  countFixPrBudget,
-  fixBudgetHold,
   isApprovable,
   type AssistantState,
   type AuditActor,
@@ -19,14 +17,11 @@ import {
 /**
  * Open a queued fix PR the operator approved, from chat or from the desktop.
  * The approval is the decision, so it skips the level, autonomy and breaker
- * checks (the breaker still counts it), but the daily fix-PR budget still caps
- * it. Eligibility (scope + GitOps source) is re-resolved now, since the item
+ * checks (the breaker still counts it). Eligibility (scope + GitOps source) is re-resolved now, since the item
  * may have waited a while. The item leaves the queue once dispatch is attempted.
  */
 export interface ApproveFixDeps {
   repoFix: RepoFixDeps;
-  /** The in-flight fix Jobs, or null when they couldn't be listed. */
-  listFixJobs(): Promise<unknown[] | null>;
   eligibility(incident: Incident): Promise<AutofixEligibility>;
 }
 
@@ -35,7 +30,6 @@ export interface ApproveFixContext {
   nowMs: number;
   actor: AuditActor;
   tier: Tier;
-  maxPerDay: number;
   auditMaxEntries: number;
   namespace: string;
   image: string;
@@ -61,21 +55,6 @@ export async function approveQueuedFix(
 
   if (await deps.repoFix.jobExists(fixResourceName(fixJobId(fp, action.filePath ?? "")), ctx.namespace)) {
     return { state, reply: `"${action.label}" is already being opened.` };
-  }
-
-  let inFlight: unknown[] | null;
-  try {
-    inFlight = await deps.listFixJobs();
-  } catch {
-    inFlight = null;
-  }
-  const hold = fixBudgetHold(inFlight === null ? null : countFixPrBudget(state.pullRequests, inFlight.length, ctx.nowMs), ctx.maxPerDay);
-  if (hold) {
-    const next = appendAudit(state, {
-      at: ctx.at, fingerprint: fp, incident: item.incident, proposal: action.label,
-      tier: ctx.tier, verdict: "approved", outcome: "skipped", detail: hold, actor: ctx.actor,
-    }, ctx.auditMaxEntries);
-    return { state: next, reply: `✗ Couldn't open the fix PR: ${hold}` };
   }
 
   const incident = incidentFromFingerprint(fp);

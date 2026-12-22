@@ -238,10 +238,10 @@ export function claudeResultError(ev: any): string {
  * Update when a new Claude model ships — there is no `claude` CLI command to list models.
  */
 export const ALLOWED_MODELS = new Set([
-  "claude-opus-5-5",
-  "claude-sonnet-5-5",
-  "claude-haiku-4-5-20251001",
-  "claude-fable-5-1",
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
+  "claude-haiku-5-5",
+  "claude-fable-5-2",
 ]);
 
 /**
@@ -260,14 +260,15 @@ export const ALLOWED_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]
 
 /**
  * True when `model` is a Claude model string the `claude` CLI accepts for --model:
- * one of our advertised full ids or a bare latest-alias. Used (a) to gate the
+ * a full Claude id or a bare latest-alias. Used (a) to gate the
  * --model flag in buildClaudeArgs, and (b) by the codex/gemini/opencode bridges to
  * SKIP a stale Claude selection rather than passing it as their own `-m` (which would
  * error, e.g. on "opus" / "claude-opus-4-8"), falling back to their configured default.
  * Shared so the rule stays in one place.
  */
 export function isClaudeModel(model: string): boolean {
-  return ALLOWED_MODELS.has(model) || CLAUDE_ALIASES.has(model);
+  // Any Claude id, so a choice saved before a newer model shipped keeps working.
+  return model.startsWith("claude-") || CLAUDE_ALIASES.has(model);
 }
 
 export interface RunClaudeOpts {

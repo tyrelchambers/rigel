@@ -24,15 +24,15 @@ export interface AgentModels {
  * it only takes `-m`/`--model`), so this is a hand-maintained set of the current
  * Codex-runnable models. Update when OpenAI ships new ones.
  */
-const CODEX_MODELS = ["gpt-5-codex", "gpt-5.4", "gpt-5"];
+const CODEX_MODELS = ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"];
 
 /**
  * Gemini model list. CURATED: gemini-cli has no "list models" command (verified
  * against gemini 0.27 — only `-m`/`--model`), so this is a hand-maintained set of
- * the current Gemini models (the 3.x line, then the prior 2.5 line). Update when
+ * the current Gemini models, newest first. Update when
  * Google ships new ones.
  */
-const GEMINI_MODELS = ["gemini-3-pro", "gemini-3-flash", "gemini-2.5-pro", "gemini-2.5-flash"];
+const GEMINI_MODELS = ["gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
 
 /**
  * Parse the stdout of `opencode models` into a deduped, sorted list of model ids.

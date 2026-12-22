@@ -193,14 +193,11 @@ function openPr(over: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
-/** An autofix-on, in-scope config with a per-day fix-PR cap. */
-function budgetConfig(maxPerDay: string): Record<string, string> {
-  return {
-    enabled: "true", autofixEnabled: "true",
-    autofixScope: JSON.stringify({ projects: ["default/memos"] }),
-    autofixMaxPerDay: maxPerDay,
-  };
-}
+/** An autofix-on, in-scope config. */
+const AUTOFIX_ON: Record<string, string> = {
+  enabled: "true", autofixEnabled: "true",
+  autofixScope: JSON.stringify({ projects: ["default/memos"] }),
+};
 
 /** Whether any applied manifest was a `rigel-fix-*` resource (a dispatched fix). */
 function dispatchedAFix(): boolean {
@@ -542,10 +539,10 @@ describe("tick() — cases", () => {
     expect(caseCalls()).toHaveLength(1);
   });
 
-  test("a fix that belongs in the repo is opened as a pull request, inside the daily budget", async () => {
+  test("a fix that belongs in the repo is opened as a pull request, once", async () => {
     const reply = "The pinned image tag crash-loops. I rolled back live and opened a PR for the manifest.\n```action\n" + JSON.stringify(OPEN_FIX_PR) + "\n```";
     caseSays(reply);
-    const { captured } = wireCluster({ configData: budgetConfig("5"), deploymentJSON: DEPLOYMENT_JSON });
+    const { captured } = wireCluster({ configData: AUTOFIX_ON, deploymentJSON: DEPLOYMENT_JSON });
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
     expect(caseCalls()[0]!.prompt).toContain("https://github.com/me/infra");
     expect(dispatchedAFix()).toBe(true);
@@ -553,7 +550,7 @@ describe("tick() — cases", () => {
 
     vi.mocked(kubectl).mockClear();
     caseSays(reply);
-    const capped = wireCluster({ configData: budgetConfig("1"), deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [], report: "", pullRequests: [openPr()] } });
+    const capped = wireCluster({ configData: AUTOFIX_ON, deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [], report: "", pullRequests: [openPr({ fingerprint: "unhealthyPod|default|memos-abc|CrashLoopBackOff", filePath: OPEN_FIX_PR.filePath })] } });
     liveState = false;
     await tick(makeConfig(), newCb(), createLoopState());
     expect(dispatchedAFix()).toBe(false);
@@ -826,7 +823,7 @@ function handledLoop() {
 
 describe("tick() — approving a queued fix PR", () => {
   test("a desktop approval opens the queued fix PR once", async () => {
-    const configData = { ...budgetConfig("5"), approvedFixes: JSON.stringify([FIX_APPROVAL]) };
+    const configData = { ...AUTOFIX_ON, approvedFixes: JSON.stringify([FIX_APPROVAL]) };
     const { captured } = wireCluster({ configData, deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" } });
     await tick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(true);
@@ -846,7 +843,7 @@ describe("tick() — approving a queued fix PR", () => {
     const { label, source, filePath } = OPEN_FIX_PR;
     chatSays({ kind: "openFixPR", label, source, filePath });
     const { captured } = wireCluster({
-      configData: { ...budgetConfig("5"), ...CHAT_CONFIG },
+      configData: { ...AUTOFIX_ON, ...CHAT_CONFIG },
       deploymentJSON: DEPLOYMENT_JSON, stateSeed: { updatedAt: "", audit: [], queue: [QUEUED_FIX], report: "" },
     });
     await chatTick(makeConfig(), newCb(), handledLoop());
@@ -860,7 +857,7 @@ describe("tick() — approving a queued fix PR", () => {
     const { label, source, filePath } = OPEN_FIX_PR;
     chatSays({ kind: "openFixPR", label, source, filePath });
     wireCluster({
-      configData: { ...budgetConfig("5"), ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON,
+      configData: { ...AUTOFIX_ON, ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON,
       stateSeed: { updatedAt: "", audit: [], queue: [{ ...QUEUED_FIX, reason: "fix PR pending the fix-runner", pending: true }], report: "" },
     });
     await chatTick(makeConfig(), newCb(), handledLoop());
@@ -870,7 +867,7 @@ describe("tick() — approving a queued fix PR", () => {
   test("a chat fix PR that matches nothing queued is refused", async () => {
     const { label, source, filePath } = OPEN_FIX_PR;
     chatSays({ kind: "openFixPR", label, source, filePath });
-    wireCluster({ configData: { ...budgetConfig("5"), ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON });
+    wireCluster({ configData: { ...AUTOFIX_ON, ...CHAT_CONFIG }, deploymentJSON: DEPLOYMENT_JSON });
     await chatTick(makeConfig(), newCb(), handledLoop());
     expect(dispatchedAFix()).toBe(false);
   });

@@ -70,9 +70,8 @@ import {
   appendAudit,
   autoSilence,
   pruneAutoSilenced,
-  countFixPrBudget,
   dispositionFromAudit,
-  fixBudgetHold,
+  hasRecentFixPr,
   isApprovable,
   readState,
   reconcileQueue,
@@ -135,7 +134,6 @@ function repoFixDeps(): RepoFixDeps {
 function approveFixDeps(cfg: Config, rc: RuntimeConfig): ApproveFixDeps {
   return {
     repoFix: repoFixDeps(),
-    listFixJobs: () => fixReconcileDeps(cfg).listFixJobs(),
     eligibility: async (incident) => {
       const res = await kubectl(["get", "pods", "-n", incident.namespace, "-o", "json"]);
       return resolveAutofixEligibility(rc.autofix, incident, res.code === 0 ? itemsOf(safeParse(res.stdout)) : [], {
@@ -145,10 +143,10 @@ function approveFixDeps(cfg: Config, rc: RuntimeConfig): ApproveFixDeps {
   };
 }
 
-function approveFixContext(cfg: Config, rc: RuntimeConfig, actor: ApproveFixContext["actor"], nowMs: number): ApproveFixContext {
+function approveFixContext(cfg: Config, actor: ApproveFixContext["actor"], nowMs: number): ApproveFixContext {
   return {
     at: new Date(nowMs).toISOString(), nowMs, actor, tier: "ask",
-    maxPerDay: rc.autofix.maxPerDay, auditMaxEntries: cfg.auditMaxEntries,
+    auditMaxEntries: cfg.auditMaxEntries,
     namespace: cfg.stateNamespace, image: cfg.fixRunnerImage,
   };
 }
@@ -552,7 +550,7 @@ export async function tick(
 
     // Fix PRs the operator approved from the desktop since the last tick.
     if (rc.approvedFixes.length > 0) {
-      const approved = await consumeFixApprovals(approveFixDeps(cfg, rc), cb, state, rc.approvedFixes, approveFixContext(cfg, rc, "desktop", now));
+      const approved = await consumeFixApprovals(approveFixDeps(cfg, rc), cb, state, rc.approvedFixes, approveFixContext(cfg, "desktop", now));
       state = approved.state;
       notifications.push(...approved.notifications);
     }
@@ -770,7 +768,7 @@ async function executeChatAction(
       const fresh = await readState(cfg.stateConfigMap, cfg.stateNamespace);
       const item = fresh.queue.filter(isApprovable).find((q) => sameAction(q.action, action));
       if (!item) return `"${matched.suggestion}" is no longer waiting for approval.`;
-      const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, fresh, item, approveFixContext(cfg, rc, "chat", Date.now()));
+      const out = await approveQueuedFix(approveFixDeps(cfg, rc), cb, fresh, item, approveFixContext(cfg, "chat", Date.now()));
       if (out.state !== fresh) await writeState(cfg.stateConfigMap, cfg.stateNamespace, out.state);
       return out.reply;
     });
@@ -1263,8 +1261,8 @@ async function runCase(
   });
 }
 
-/** Open the pull request a case asked for, inside the daily budget. Returns the
- *  line to add to the case's message. */
+/** Open the pull request a case asked for. Returns the line to add to the
+ *  case's message. */
 async function openCaseFixPr(
   cfg: Config,
   rc: RuntimeConfig,
@@ -1282,18 +1280,9 @@ async function openCaseFixPr(
     const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: "no source repository is connected for this workload" });
     return { state: next, line: "I couldn't open a pull request for that: no source repository is connected for this workload." };
   }
-  let inFlight: unknown[] | null;
-  try {
-    inFlight = await fixReconcileDeps(cfg).listFixJobs();
-  } catch {
-    inFlight = null;
-  }
-  // Fail closed: an unreadable job list must never read as "none in flight".
-  const hold = fixBudgetHold(inFlight === null ? null : countFixPrBudget(state.pullRequests, inFlight.length, now), rc.autofix.maxPerDay);
-  if (hold) {
-    log(`${hold}; skipping ${action.label}`);
-    const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: hold, analysis: truncate(analysis) });
-    return { state: next, line: `I held back the pull request (${hold}).` };
+  if (hasRecentFixPr(state.pullRequests, fp, action.filePath ?? "", now)) {
+    const next = record(state, cfg, { at: ts, fingerprint: fp, incident, proposal: action.label, tier: "auto", outcome: "skipped", detail: "a pull request for this is already open", analysis: truncate(analysis) });
+    return { state: next, line: "A pull request for this is already open, so I didn't open another." };
   }
   const outcome = await dispatchRepoFix(repoFixDeps(), state, {
     at: ts, fingerprint: fp, incident, action, analysis,

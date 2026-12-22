@@ -39,6 +39,12 @@ describe("claudeBridge.run", () => {
     expect(r.structuredOutput).toEqual({ decision: "approve", confidence: 0.9, reason: "ok" });
   });
 
+  test("passes the reasoning effort to the CLI, and drops one it doesn't know", () => {
+    const args = claudeMod.buildClaudeArgs({ model: "claude-opus-5-6", effort: "high", prompt: "p" });
+    expect(args[args.indexOf("--effort") + 1]).toBe("high");
+    expect(claudeMod.buildClaudeArgs({ model: "claude-opus-5-6", effort: "nope", prompt: "p" })).not.toContain("--effort");
+  });
+
   test("forwards model/allowedTools/jsonSchema/resume to runClaude", async () => {
     const spy = vi.spyOn(claudeMod, "runClaude").mockResolvedValue({ text: "x", costUsd: 0, isError: false });
     await claudeBridge.run({

@@ -1109,7 +1109,7 @@ pub struct ModelConfig {
 }
 
 pub fn resolve_model_config(agent: &str, stored: Option<&ModelConfig>, models: &[String], efforts: &[String]) -> Option<ModelConfig> {
-    const DEFAULT_MODEL: &str = "claude-opus-5-5";
+    const DEFAULT_MODEL: &str = "claude-opus-5-6";
     const DEFAULT_EFFORT: &str = "high";
     let first = models.first()?;
     let model = match stored {
@@ -1128,7 +1128,7 @@ pub fn resolve_model_config(agent: &str, stored: Option<&ModelConfig>, models: &
     Some(ModelConfig { model, effort: Some(effort) })
 }
 
-/// "Opus 5.5" for a known Claude id; the raw id otherwise (`modelName`).
+/// "Opus 5.6" for a known Claude id; the raw id otherwise (`modelName`).
 fn model_name(agent: &str, model: &str) -> String {
     if agent == "claude" {
         if let Some((_, n)) = MODELS.iter().find(|(id, _)| *id == model) {
@@ -2869,11 +2869,11 @@ mod tests {
     #[test]
     fn model_and_scope_resolution() {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let models = v(&["claude-sonnet-5-5", "claude-opus-5-5"]);
+        let models = v(&["claude-sonnet-5-6", "claude-opus-5-6"]);
         let efforts = v(&["low", "high"]);
-        assert_eq!(resolve_model_config("claude", None, &models, &efforts), Some(ModelConfig { model: "claude-opus-5-5".into(), effort: Some("high".into()) }));
+        assert_eq!(resolve_model_config("claude", None, &models, &efforts), Some(ModelConfig { model: "claude-opus-5-6".into(), effort: Some("high".into()) }));
         let stale = ModelConfig { model: "gone".into(), effort: Some("low".into()) };
-        assert_eq!(resolve_model_config("claude", Some(&stale), &models, &efforts).unwrap(), ModelConfig { model: "claude-opus-5-5".into(), effort: Some("low".into()) });
+        assert_eq!(resolve_model_config("claude", Some(&stale), &models, &efforts).unwrap(), ModelConfig { model: "claude-opus-5-6".into(), effort: Some("low".into()) });
         assert_eq!(resolve_model_config("codex", None, &v(&["gpt-5"]), &[]), Some(ModelConfig { model: "gpt-5".into(), effort: None }));
         assert_eq!(resolve_model_config("gemini", None, &[], &[]), None);
         let all = v(&["a", "b", "c"]);

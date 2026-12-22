@@ -414,39 +414,15 @@ export function recordPullRequest(
   return { state: { ...state, pullRequests: [record, ...existing].slice(0, max) }, added: true };
 }
 
-/** The rolling window for the per-day fix-PR budget (24h). */
-export const FIX_PR_BUDGET_WINDOW_MS = 24 * 3_600_000;
+/** How long a fix PR stands in the way of the assistant opening the same one again. */
+export const FIX_PR_REPEAT_MS = 24 * 3_600_000;
 
-/**
- * Count fix PRs that consume the rolling-24h budget: real opened PRs recorded in
- * the window (`status: "open"`) PLUS the fix Jobs currently in flight (dispatched
- * but not yet reconciled into `pullRequests`). The two are disjoint in steady
- * state — a reconciled Job is GC'd the same tick it is recorded — so the only
- * overlap is a Job whose post-record GC failed, which OVER-counts (conservative,
- * never under-counts), keeping the cap unbreachable. A "failed" record never
- * counts (it opened no PR); a record whose `at` is unparsable is dropped. Pure —
- * the caller adds any same-tick dispatches on top of this baseline. */
-export function countFixPrBudget(
-  pullRequests: PullRequestRecord[] | undefined,
-  inFlightJobCount: number,
-  nowMs: number,
-  windowMs = FIX_PR_BUDGET_WINDOW_MS,
-): number {
-  const since = nowMs - windowMs;
-  const recordedOpen = (pullRequests ?? []).filter((p) => {
-    if (p.status !== "open") return false;
-    const at = Date.parse(p.at);
-    return Number.isFinite(at) && at >= since;
-  }).length;
-  return recordedOpen + Math.max(0, inFlightJobCount);
-}
-
-/** Why a fix PR can't be opened against the daily budget right now, or null
- *  when it can. `used` is null when the in-flight fix Jobs couldn't be listed. */
-export function fixBudgetHold(used: number | null, cap: number): string | null {
-  if (used === null) return "fix-PR budget unverifiable (the in-flight fix-Job list was unreadable this tick): deferring";
-  if (used >= cap) return `daily fix-PR budget reached (${cap}/${cap}): not opening another fix PR until a slot frees up`;
-  return null;
+/** Whether a PR for this incident and file was opened in the last day, so a
+ *  problem that comes back before it is merged doesn't open a second one. */
+export function hasRecentFixPr(pullRequests: PullRequestRecord[] | undefined, fingerprint: string, filePath: string, nowMs: number): boolean {
+  return (pullRequests ?? []).some(
+    (p) => p.status === "open" && p.fingerprint === fingerprint && p.filePath === filePath && nowMs - Date.parse(p.at) <= FIX_PR_REPEAT_MS,
+  );
 }
 
 /**
