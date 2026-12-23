@@ -80,12 +80,17 @@ export function startFlare(gl: WebGL2RenderingContext, shots: HTMLElement[]) {
       const b = shot.getBoundingClientRect();
       if (!b.width) continue; // a tab that isn't showing
       const y = b.top + scrollY;
+      // The frame's own size: a grid can stretch the box around it. Its layout
+      // size, because the frame itself is tilted.
+      const frame = shot.firstElementChild as HTMLElement;
+      const w = frame.offsetWidth;
+      const h = frame.offsetHeight;
       stops.push({
-        frame: shot.firstElementChild as HTMLElement,
-        x: b.left + scrollX, y, w: b.width, h: b.height,
-        k: phone ? 0.9 : b.width > m.w * 0.6 ? 0.76 : 0.5,
+        frame,
+        x: b.left + scrollX, y, w, h,
+        k: phone ? 0.9 : w > m.w * 0.6 ? 0.76 : 0.5,
         from: y - vh * 0.62,
-        to: y + b.height - vh * 0.42,
+        to: y + h - vh * 0.42,
       });
     }
     // Keep them in order with room to fly, even where frames overlap.
