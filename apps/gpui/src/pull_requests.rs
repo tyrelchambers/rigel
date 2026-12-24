@@ -59,7 +59,7 @@ impl PrState {
         match self {
             PrState::Open => ("git-pull-request", t::ok()),
             PrState::Draft => ("git-pull-request-draft", t::fg2()),
-            PrState::Merged => ("git-merge", t::accent()),
+            PrState::Merged => ("git-merge", t::merged()),
             PrState::Closed => ("git-pull-request-closed", t::bad()),
         }
     }

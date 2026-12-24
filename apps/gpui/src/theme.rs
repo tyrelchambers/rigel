@@ -86,6 +86,8 @@ pub fn deep() -> Rgba { sunken() }
 pub fn raised() -> Rgba { elevated() }
 /// No purple in the palette: what used to be violet is secondary text.
 pub fn violet() -> Rgba { fg2() }
+/// A merged pull request: GitHub's own purple, the one exception.
+pub fn merged() -> Rgba { rgb(0xab7df8) }
 pub fn fg_muted() -> Rgba { fg2() }
 /// Chart series and log-stream colours. Never for state, buttons or text.
 pub const SERIES: [u32; 6] = [0x7aa2f7, 0x5fc9a8, 0xe0a458, 0xc792ea, 0xe37f9b, 0x9ab86a];

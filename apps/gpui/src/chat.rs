@@ -1848,7 +1848,7 @@ impl ChatPane {
             let status = href.as_ref().and_then(|h| self.pr_status.get(h).copied().flatten());
             let (color, hover) = match status.map(|s| s.1) {
                 Some("open") => (t::warn(), t::warn()),
-                Some("merged") => (crate::theme::violet(), crate::theme::violet()),
+                Some("merged") => (crate::theme::merged(), crate::theme::merged()),
                 _ => (t::fg3(), t::fg()),
             };
             let label = [Some(slug.clone()), status.map(|s| format!("#{}", s.0)), status.map(|s| format!("· {}", s.1))].into_iter().flatten().collect::<Vec<_>>().join(" ");
