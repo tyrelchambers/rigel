@@ -1,3 +1,5 @@
+import { Marked } from "marked";
+import { MATRIX_CHUNK } from "./matrixInbound.js";
 import { chunkText } from "./signalInbound.js";
 import { applyNotifyAllowlist, type ChannelId } from "@rigel/k8s/src/channels.js";
 import type { RuntimeConfig } from "./runtimeConfig.js";
@@ -104,6 +106,20 @@ export async function receiveSignal(apiUrl: string, number: string): Promise<unk
   return res.json();
 }
 
+const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const markdown = new Marked({ breaks: true, renderer: { html: ({ text }) => escapeHtml(text) } });
+
+/** A Matrix message body: the text as HTML for the room, and without its
+ *  Markdown marks for notifications and clients that show plain text. */
+export function matrixContent(text: string): Record<string, string> {
+  return {
+    msgtype: "m.text",
+    body: text.replace(/\*\*|`/g, ""),
+    format: "org.matrix.custom.html",
+    formatted_body: (markdown.parse(text, { async: false }) as string).trim(),
+  };
+}
+
 /**
  * Send a reply into a Matrix room via the client-server API
  * (`PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}`). One PUT
@@ -118,7 +134,7 @@ export async function notifyMatrix(
 ): Promise<boolean> {
   const base = homeserver.replace(/\/+$/, "");
   let ok = true;
-  for (const chunk of chunkText(text)) {
+  for (const chunk of chunkText(text, MATRIX_CHUNK)) {
     const txnId = `rigel-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     try {
       const res = await fetch(
@@ -126,7 +142,7 @@ export async function notifyMatrix(
         {
           method: "PUT",
           headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
-          body: JSON.stringify({ msgtype: "m.text", body: chunk }),
+          body: JSON.stringify(matrixContent(chunk)),
           signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
         },
       );

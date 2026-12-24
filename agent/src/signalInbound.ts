@@ -184,12 +184,12 @@ export async function withTyping<T>(set: ((typing: boolean) => Promise<void>) | 
  * Sends progress lines one after another, in the order written, and lets the
  * final reply wait for them so it never overtakes one.
  */
-export function progressSender(send: (chunk: string) => Promise<void>): { sink: ProgressSink; drain(): Promise<void> } {
+export function progressSender(send: (chunk: string) => Promise<void>, max?: number): { sink: ProgressSink; drain(): Promise<void> } {
   let tail: Promise<void> = Promise.resolve();
   return {
     sink: (text) => {
       tail = tail.then(async () => {
-        for (const chunk of chunkText(text)) await send(chunk);
+        for (const chunk of chunkText(text, max)) await send(chunk);
       }).catch(() => {});
     },
     drain: () => tail,

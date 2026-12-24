@@ -58,7 +58,7 @@ describe("reconcileFixJobs", () => {
       app: "memos", repo: "https://github.com/me/infra", title: TITLE, fingerprint: FP, kind: "code",
     });
     expect(r.notifications).toHaveLength(1);
-    expect(r.notifications[0]).toBe(`Rigel opened a PR for memos: ${TITLE} (https://github.com/me/infra/pull/7)`);
+    expect(r.notifications[0]!.text).toBe(`Rigel opened a PR for memos: ${TITLE} (https://github.com/me/infra/pull/7)`);
     expect(r.gc).toEqual([JOB_NAME]);
     // The terminal audit entry was recorded.
     expect(r.state.audit[0]).toMatchObject({ outcome: "success", proposal: TITLE, fingerprint: FP, actor: "pr", tier: "review" });
@@ -111,7 +111,7 @@ describe("reconcileFixJobs", () => {
     const r = await reconcileFixJobs(deps({ readTerminationMessage: async () => "not json at all" }), emptyState(), ctx);
     expect(r.state.pullRequests![0]).toMatchObject({ status: "failed", prUrl: undefined });
     expect(r.state.pullRequests![0]?.summary).toMatch(/malformed/);
-    expect(r.notifications[0]).toMatch(/^▸ I couldn't finish the fix for memos/);
+    expect(r.notifications[0]!.text).toMatch(/^▸ I couldn't finish the fix for memos/);
     expect(r.state.audit[0]).toMatchObject({ outcome: "failure", actor: "pr" });
     expect(r.gc).toEqual([JOB_NAME]);
   });
@@ -133,7 +133,7 @@ describe("reconcileFixJobs", () => {
     expect(r.state.pullRequests![0]).toMatchObject({ status: "failed", prUrl: undefined, summary: "git push rejected" });
     expect(r.state.audit[0]).toMatchObject({ outcome: "failure" });
     expect(r.state.audit[0]?.detail).toMatch(/git push rejected/);
-    expect(r.notifications[0]).toMatch(/^▸ I couldn't finish the fix for memos/);
+    expect(r.notifications[0]!.text).toMatch(/^▸ I couldn't finish the fix for memos/);
     expect(r.gc).toEqual([JOB_NAME]);
   });
 
@@ -143,7 +143,7 @@ describe("reconcileFixJobs", () => {
       emptyState(), ctx,
     );
     expect(r.state.pullRequests![0]).toMatchObject({ status: "failed", prUrl: undefined });
-    expect(r.notifications[0]).toMatch(/^▸ I couldn't finish the fix for memos/);
+    expect(r.notifications[0]!.text).toMatch(/^▸ I couldn't finish the fix for memos/);
   });
 
   test("a still-running Job is skipped entirely (no record, no GC, no term-message read)", async () => {
@@ -209,7 +209,7 @@ describe("reconcileFixJobs", () => {
     const message = JSON.stringify({ ok: false, declined: true, message: "The bad data comes from upstream." });
     const declined = await reconcileFixJobs(deps({ readTerminationMessage: async () => message }), { ...emptyState(), cases: [c] }, ctx);
     expect(declined.state.cases![0]).toMatchObject({ status: "stuck", report: "The bad data comes from upstream." });
-    expect(declined.notifications[0]).toMatch(/didn't open a pull request\. The bad data/);
+    expect(declined.notifications[0]!.text).toMatch(/didn't open a pull request\. The bad data/);
     const parked = await reconcileFixJobs(deps(), { ...emptyState(), cases: [{ ...c, status: "parked" }] }, ctx);
     expect(parked.state.cases![0]!.status).toBe("parked");
   });

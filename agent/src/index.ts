@@ -40,6 +40,7 @@ import {
 import { planDatabaseRepair, type DatabaseRepairPlan } from "./databaseRepair.js";
 import { pendingVerification, verifyFix } from "./verify.js";
 import { composeUpdate } from "./summarize.js";
+import { assembleBrief, briefed, clockLine, closeOut, composeBrief, inQuietHours, isBriefDue, recoveries, route, type Update } from "./outreach.js";
 import { kubectl, kubectlApply } from "./kubectl.js";
 import { helmJson } from "./helm.js";
 import { createApiServer, ensureApiToken, type SteerResult } from "./api.js";
@@ -54,7 +55,7 @@ import { approveQueuedFix, consumeFixApprovals, type ApproveFixContext, type App
 import { runModel } from "./runModel.js";
 import { PR_CHECK_MS, pullRequestOutcome, settlePullRequests, waitingOnPr } from "./pullRequestWatch.js";
 import {
-  applyCaseFailure, applyCaseReply, assignIncidents, handOver, isOpen, keepSteer, steerCase, casePrompt, caseSystemPrompt, casesContext, noteCase,
+  applyCaseFailure, applyCaseReply, assignIncidents, handOver, isOpen, keepSteer, steerCase, casePrompt, caseSystemPrompt, tellOf, casesContext, noteCase,
   parseCaseNotes, parseCaseReply, sweepCases, type CaseIncident, type CaseRecord,
 } from "./cases.js";
 import { hookSettings, memoryDir, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
@@ -400,7 +401,14 @@ export async function tick(
   let state = await readState(cfg.stateConfigMap, cfg.stateNamespace);
 
   const rc = await readRuntimeConfig(cfg);
+  // What to send this tick. Everything the operator didn't ask for passes through
+  // `tell`, which sends it now or keeps it for the daily brief.
   const notifications: string[] = [];
+  const tell = (u: Update): void => {
+    const routed = route(state, u, rc.hours, now);
+    state = routed.state;
+    if (routed.send) notifications.push(routed.send);
+  };
   state = {
     ...state,
     updatedAt: ts,
@@ -489,7 +497,7 @@ export async function tick(
       if (detection.nodesOk) checkedKinds.add("cordonedNode");
       if (detection.clustersOk) checkedKinds.add("databaseNotReady");
       for (const kind of detection.checked) checkedKinds.add(kind);
-      const recon = reconcileQueue(state.queue, presentNow, checkedKinds, now, cfg.queueTtlMs);
+      const recon = reconcileQueue(state.queue, presentNow, checkedKinds, now, cfg.queueTtlMs, new Set((state.cases ?? []).filter(isOpen).map((c) => c.id)));
       if (recon.cleared.length > 0) {
         state = { ...state, queue: recon.kept };
         for (const c of recon.cleared) {
@@ -507,7 +515,11 @@ export async function tick(
       }
     }
 
-    if (detection.podsOk && detection.depsOk) state = checkFixes(state, cfg, loop, notifications, detection, present, now, ts);
+    if (detection.podsOk && detection.depsOk) {
+      const checked = checkFixes(state, cfg, loop, detection, present, now, ts);
+      state = checked.state;
+      checked.updates.forEach(tell);
+    }
 
     // Custom alert rules — deterministic, model-less, free-riding the fetch above.
     // Metric-threshold rules additionally need a per-node usage snapshot from the
@@ -528,7 +540,7 @@ export async function tick(
       detection.nodes,
     );
     state = { ...state, alertState: alertResult.alertState };
-    for (const ev of alertResult.events) notifications.push(ev.message);
+    for (const ev of alertResult.events) tell({ level: "urgent", text: ev.message });
 
     if (incidents.length > 0) {
       log(`tick: ${incidents.length} present, confirmPolls=${cfg.confirmPolls}, streaks=[${[...loop.streaks.entries()].map(([k, v]) => `${k}=${v}`).join("; ")}], ${confirmed.length} confirmed, ${loop.handled.size} handled`);
@@ -554,7 +566,9 @@ export async function tick(
         continue;
       }
       cb.record(fp, resourceKeyFor(known), now);
-      state = await runKnownFix(cfg, state, notifications, incident, known, detection, now, ts);
+      const ran = await runKnownFix(cfg, state, incident, known, detection, now, ts);
+      state = ran.state;
+      if (ran.update) tell(ran.update);
     }
 
     // ---- CASES ----
@@ -577,16 +591,24 @@ export async function tick(
     for (const c of swept.resolved) {
       log(`case ${c.id} resolved: ${c.title}`);
       state = { ...state, queue: state.queue.filter((q) => q.caseId !== c.id) };
-      // Only worth a message when the operator was told about it in the first place.
-      if (c.report) notifications.push(`✓ Resolved and holding steady: ${c.title}`);
+      const closed = closeOut(state, c, now);
+      state = closed.state;
+      if (closed.send) notifications.push(closed.send);
     }
+    const back = recoveries(state, now);
+    state = back.state;
+    notifications.push(...back.send);
     for (const c of swept.stuck) {
       log(`case ${c.id} stuck after ${c.turns} turns: ${c.title}`);
-      notifications.push(
-        c.lastError
-          ? `▸ I couldn't work on this and it is still failing: ${c.title}. My last attempt didn't run (${c.lastError}).`
-          : `▸ I'm stuck on this after ${c.turns} attempts and it is still failing: ${c.title}. It needs you.${c.report ? ` Where I got to: ${c.report}` : ""}`,
-      );
+      const about = c.summary ?? c.title;
+      tell({
+        caseId: c.id,
+        // It can't judge this one itself any more, so go by what is failing.
+        level: c.fingerprints.some((fp) => /^(databaseNotReady|nodeNotReady)\|/.test(fp)) ? "urgent" : "question",
+        text: c.lastError
+          ? `▸ I couldn't work on this and it is still failing: ${about}. My last attempt didn't run (${c.lastError}).`
+          : `▸ I'm stuck on this after ${c.turns} attempts and it is still failing: ${about}. It needs you.`,
+      });
     }
     casesToRun = swept.dispatch;
 
@@ -594,7 +616,7 @@ export async function tick(
     if (rc.approvedFixes.length > 0) {
       const approved = await consumeFixApprovals(approveFixDeps(cfg, rc), cb, state, rc.approvedFixes, approveFixContext(cfg, rc, "desktop", now));
       state = approved.state;
-      notifications.push(...approved.notifications);
+      for (const text of approved.notifications) tell({ level: "brief", text });
     }
 
     // Phase-4 loop close: reconcile any FINISHED fix-runner Jobs — record the opened
@@ -606,7 +628,7 @@ export async function tick(
         at: ts, auditMaxEntries: cfg.auditMaxEntries, tier: "auto",
       });
       state = recon.state;
-      notifications.push(...recon.notifications);
+      for (const n of recon.notifications) tell({ level: "brief", ...n });
       fixGc = recon.gc;
     } catch (e) {
       log(`fix reconcile error: ${String(e)}`);
@@ -619,7 +641,10 @@ export async function tick(
   // Scheduled digests bypass the kill-switch, so they fire on schedule even while
   // remediation is paused; send-state persists in the SAME durable write below.
   state = await evaluateDigests(rc, state, detection, now);
-  if (rc.enabled) state = await sendUpdates(rc, state, notifications, ts);
+  if (rc.enabled) {
+    state = await sendUpdates(rc, state, notifications, ts, now);
+    state = await sendBrief(rc, state, now, ts);
+  }
   await writeState(cfg.stateConfigMap, cfg.stateNamespace, state);
 
   if (rc.enabled) {
@@ -713,8 +738,8 @@ function buildMessageHandler(
       const hKey = historyKey(threadKey ?? source);
       const startedAt = Date.now();
       loop.turnStarts.set(hKey, { current: startedAt, previous: loop.turnStarts.get(hKey)?.current ?? 0 });
-      const ctx = [pendingFixesContext(state.queue), casesContext(state.cases ?? [], startedAt)].filter(Boolean).join("\n\n");
-      const framed = ctx ? `${ctx}\n\n${message}` : message;
+      const ctx = [clockLine(rc.hours, startedAt), pendingFixesContext(state.queue), casesContext(state.cases ?? [], startedAt, state.brief?.asks)].filter(Boolean).join("\n\n");
+      const framed = `${ctx}\n\n${message}`;
       // A fresh session (first message, pod restart, idle reset, failed resume)
       // starts with the thread's last few exchanges so nothing has to be repeated.
       const primed = (q: string): string => {
@@ -1022,9 +1047,20 @@ function truncate(s: string, max = 2000): string {
 const DELIVERY_PREFIX = "⚠️ I can't reach you";
 const MAX_MISSED = 5;
 
-async function sendUpdates(rc: RuntimeConfig, state: AssistantState, notifications: string[], ts: string): Promise<AssistantState> {
-  if (notifications.length === 0 && !state.delivery) return state;
+async function sendUpdates(rc: RuntimeConfig, state: AssistantState, notifications: string[], ts: string, now: number): Promise<AssistantState> {
+  // What was missed waits for the morning, unless something is going out anyway.
+  if (notifications.length === 0 && (!state.delivery || inQuietHours(rc.hours, now))) return state;
   return sendText(rc, state, notifications.length > 0 ? await composeUpdate(rc, notifications) : null, ts);
+}
+
+/** The daily brief, once quiet hours end. Sent only when there is something to
+ *  say; a new install starts counting from now. */
+async function sendBrief(rc: RuntimeConfig, state: AssistantState, now: number, ts: string): Promise<AssistantState> {
+  if (!state.brief) return { ...state, brief: { at: ts, asks: [] } };
+  if (!isBriefDue(state, rc.hours, now)) return state;
+  const brief = assembleBrief(state, now);
+  const sent = brief.asks.length + brief.news.length > 0 ? await sendText(rc, state, await composeBrief(rc, brief, now), ts) : state;
+  return briefed(sent, brief, now);
 }
 
 /** Send one message to the operator on every channel, holding it (and saying so
@@ -1055,14 +1091,14 @@ function checkFixes(
   state: AssistantState,
   cfg: Config,
   loop: LoopState,
-  notifications: string[],
   detection: { incidents: Incident[]; pods: Record<string, unknown>[]; deps: Record<string, unknown>[] },
   present: ReadonlySet<string>,
   now: number,
   ts: string,
-): AssistantState {
+): { state: AssistantState; updates: Update[] } {
   const pending = state.verifications ?? [];
-  if (pending.length === 0) return state;
+  const updates: Update[] = [];
+  if (pending.length === 0) return { state, updates };
   const view = { now, present, incidents: detection.incidents, pods: detection.pods, deps: detection.deps };
   const keep: typeof pending = [];
   let next = state;
@@ -1074,15 +1110,15 @@ function checkFixes(
     }
     if (r.status === "verified") {
       next = record(next, cfg, { at: ts, fingerprint: p.fingerprint, incident: p.incident, proposal: p.label, tier: "low", outcome: "success", detail: "verified: it worked" });
-      notifications.push(`✓ Confirmed it worked: ${p.label}`);
+      updates.push({ level: "brief", text: `✓ Confirmed it worked: ${p.label}` });
       continue;
     }
     next = record(next, cfg, { at: ts, fingerprint: p.fingerprint, incident: p.incident, proposal: p.label, tier: "low", outcome: "failure", detail: `didn't work: ${r.why}` });
     next = { ...next, failedFixes: [{ atMs: now, namespace: p.action.namespace ?? "default", label: p.label, why: r.why }, ...(next.failedFixes ?? [])].slice(0, 20) };
     loop.handled.delete(p.fingerprint);
-    notifications.push(`✗ That didn't fix it (${r.why}): ${p.label}. I'm looking into it.`);
+    // It becomes a case from here, and the case says what the operator needs to know.
   }
-  return { ...next, verifications: keep };
+  return { state: { ...next, verifications: keep }, updates };
 }
 
 // ---- known fixes, the change journal and cases ----
@@ -1096,20 +1132,19 @@ function toCaseIncident(i: Incident): CaseIncident {
 async function runKnownFix(
   cfg: Config,
   state: AssistantState,
-  notifications: string[],
   incident: Incident,
   action: SuggestedAction,
   detection: { incidents: Incident[]; pods: Record<string, unknown>[] },
   now: number,
   ts: string,
-): Promise<AssistantState> {
+): Promise<{ state: AssistantState; update?: Update }> {
   const fp = fingerprint(incident);
   const entry = { at: ts, fingerprint: fp, incident: describe(incident), proposal: action.label, tier: "auto" as Tier, verdict: "auto" as const };
   try {
     const result = await executeAction(action);
     if (result.blocked) {
       log(`blocked ${action.label}: ${result.blocked}`);
-      return record(state, cfg, { ...entry, outcome: "skipped", detail: `blocked: ${result.blocked}` });
+      return { state: record(state, cfg, { ...entry, outcome: "skipped", detail: `blocked: ${result.blocked}` }) };
     }
     let backupRef: string | undefined;
     if (result.backupYaml) {
@@ -1120,7 +1155,9 @@ async function runKnownFix(
       ...entry, command: result.commands.join(" && "), outcome: result.success ? "success" : "failure", detail: truncate(result.output), backupRef,
     });
     log(`${result.success ? "✓" : "✗"} ${action.label} — ${result.commands.join(" && ")}`);
-    notifications.push(result.success ? `✓ ${conjugateDone(action.kind, action.label)}` : `✗ ${couldntPhrase(action.label)}`);
+    const update: Update = result.success
+      ? { level: "brief", text: `✓ ${conjugateDone(action.kind, action.label)}` }
+      : { level: action.kind === "repairDatabase" ? "urgent" : "brief", text: `✗ ${couldntPhrase(action.label)}` };
     if (result.success) {
       next = {
         ...next,
@@ -1130,9 +1167,9 @@ async function runKnownFix(
         ],
       };
     }
-    return next;
+    return { state: next, update };
   } catch (e) {
-    return record(state, cfg, { ...entry, outcome: "failure", detail: String(e) });
+    return { state: record(state, cfg, { ...entry, outcome: "failure", detail: String(e) }) };
   }
 }
 
@@ -1231,7 +1268,7 @@ async function runCase(
   const turn = (resume: string | undefined) =>
     runModel({
       config: rc,
-      prompt: casePrompt(resume ? c : { ...c, sessionId: undefined }, { incidents: live.map(toCaseIncident), hints, fixRepo: fix?.repo, lastFix }),
+      prompt: casePrompt(resume ? c : { ...c, sessionId: undefined }, { clock: clockLine(rc.hours, Date.now()), incidents: live.map(toCaseIncident), hints, fixRepo: fix?.repo, lastFix }),
       systemPrompt: caseSystemPrompt(operatingPrinciples()),
       allowedReads: OPERATOR_TOOLS,
       settingsJson: hookSettings(),
@@ -1258,6 +1295,7 @@ async function runCase(
     const fp = cur.fingerprints[0] ?? "";
     const audit = { at: ts, fingerprint: fp, incident: cur.title, tier: "auto" as Tier };
     let updated: CaseRecord;
+    let update: Update | undefined;
     if (result.isError) {
       const msg = result.errorMessage ?? "the model call failed";
       log(`case ${c.id} turn failed: ${msg}`);
@@ -1268,7 +1306,8 @@ async function runCase(
       state = clearModelAuthReport(state);
       const reply = parseCaseReply(result.text);
       updated = applyCaseReply(cur, reply, result.sessionId, 0, now);
-      let message = reply.message;
+      const said = tellOf(reply);
+      update = { ...said, text: said.message, caseId: c.id };
       if (reply.silence) {
         const before = state.autoSilenced?.length ?? 0;
         for (const f of cur.fingerprints) state = autoSilence(state, f, { reason: reply.silence.reason });
@@ -1283,7 +1322,7 @@ async function runCase(
         const opened = await openCaseFixPr(cfg, rc, state, cur, reply.fixPr, fix, reply.message, now, ts);
         state = opened.state;
         if (opened.started) updated = handOver(updated, now);
-        if (opened.line) message = message ? `${message}\n\n${opened.line}` : opened.line;
+        if (opened.line) update.text = [said.message, opened.line.replace(/^▸ /, "")].filter(Boolean).join(" ");
       }
       state = record(state, cfg, {
         ...audit,
@@ -1292,9 +1331,12 @@ async function runCase(
         detail: truncate(reply.message || reply.silence?.reason || "no report"),
         analysis: truncate(result.text),
       });
-      if (message) state = await sendText(rc, state, message, ts);
     }
     state = { ...state, cases: (state.cases ?? []).map((x) => (x.id === c.id ? { ...keepSteer(c, cur, updated, now), changes: x.changes } : x)) };
+    if (update) {
+      const routed = route(state, update, rc.hours, now);
+      state = routed.send ? await sendText(rc, routed.state, routed.send, ts) : routed.state;
+    }
     await writeState(cfg.stateConfigMap, cfg.stateNamespace, state);
   });
 }

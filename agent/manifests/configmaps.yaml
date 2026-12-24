@@ -10,10 +10,13 @@ metadata:
     app.kubernetes.io/managed-by: rigel-assistant
 data:
   enabled: "true"
-  # autonomy: "auto" (auto-remediate), "advisory" (suggest only), or "window"
-  # (auto only inside `window`). Optional: window "HH:MM-HH:MM", silenced
-  # (newline-separated incident fingerprints), webhookUrl (Slack/Discord/ntfy).
+  # Optional: silenced (newline-separated incident fingerprints), webhookUrl
+  # (Slack/Discord/ntfy).
   mode: "auto"
+  # Quiet hours, in `timezone`. Only outages and your own alert rules get through
+  # them, and the daily brief goes out when they end.
+  window: "22:00-07:00"
+  # timezone: "America/Toronto"
 ---
 # Agent-owned state surface that Rigel renders (audit timeline, morning
 # report, queued suggestions). Pre-created empty so the agent only needs

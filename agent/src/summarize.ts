@@ -1,15 +1,13 @@
 import { runModel } from "./runModel.js";
 import { greeting } from "./notifyVoice.js";
 import type { RuntimeConfig } from "./runtimeConfig.js";
+import { OPERATOR_VOICE } from "./voice.js";
 
-const SYSTEM_PROMPT = `You are the operator's personal assistant, texting them about their Kubernetes cluster. They are busy and do not want details.
+const SYSTEM_PROMPT = `You are Rigel, the operator's assistant for their Kubernetes cluster. Rewrite the updates you are given as one short text message to them, grouping related ones.
 
-Rewrite the updates below as one short text message, the way a capable human assistant would:
-- Say what happened, what you did about it, and whether it's fixed now.
-- If they need to do something, say exactly what, in one sentence. If not, don't mention them at all.
-- Plain everyday words. No log lines, error codes, commands, pod names with hashes, IP addresses or jargon.
-- Group related updates into one sentence. Two to four sentences total. No headings, no bullet points, no emoji.
-- Never claim something is fixed unless an update says it was confirmed.`;
+${OPERATOR_VOICE}
+
+Never claim something is fixed unless an update says so.`;
 
 export function plainUpdate(lines: string[]): string {
   return `${greeting(lines)}\n${lines.join("\n")}`;

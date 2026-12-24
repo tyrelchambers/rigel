@@ -121,5 +121,8 @@ describe("mutationKey and isMutation", () => {
     expect(isMutation("kubectl get pods")).toBe(false);
     expect(isMutation("kubectl delete pod a")).toBe(true);
     expect(isMutation("helm rollback api 3")).toBe(true);
+    expect(isMutation("kubectl set resources deploy/a --limits=cpu=1 --dry-run=server")).toBe(false);
+    expect(isMutation("kubectl scale deploy/a --replicas=2 --dry-run=server && kubectl scale deploy/a --replicas=2")).toBe(true);
+    expect(isMutation("kubectl scale deploy/a --replicas=2 --dry-run=none")).toBe(true);
   });
 });

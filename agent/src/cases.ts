@@ -9,7 +9,9 @@
  * the IO.
  */
 import type { SuggestedAction } from "./action.js";
-import { problemKey } from "./state.js";
+import type { TellLevel } from "./outreach.js";
+import { sameProblem } from "./state.js";
+import { OPERATOR_VOICE } from "./voice.js";
 
 export type CaseStatus =
   /** A turn is running or due. */
@@ -33,14 +35,24 @@ export interface CaseRecord {
   openedAt: string;
   updatedAt: string;
   resolvedAt?: string;
+  /** What it was when its trouble cleared, so a return picks up from there. */
+  closedFrom?: CaseStatus;
+  /** When the same trouble last came back after the case had closed. */
+  reopenedAt?: string;
   /** Detector fingerprints this case covers, newest first. */
   fingerprints: string[];
   /** The model session carrying the investigation, resumed each turn. */
   sessionId?: string;
   /** Turns taken so far. */
   turns: number;
-  /** The last thing the assistant told the operator about this case. */
+  /** The full findings of the last turn, for the app and for "why?". */
   report?: string;
+  /** The same in a sentence or three: what the operator is told. */
+  summary?: string;
+  /** The last time this case interrupted the operator, until they answer. */
+  told?: { at: number; level: TellLevel; asked: boolean; recovered?: boolean };
+  /** Epoch ms a daily brief last mentioned it. */
+  briefedAt?: number;
   /** The open question, while `waiting`. */
   ask?: string;
   /** The pull request that fixes it, once one is open. */
@@ -68,6 +80,10 @@ export const MAX_CASE_TURNS = 4;
 /** How long after a turn the case waits before judging whether the fix held,
  *  and how long the incidents must stay gone before the case resolves. */
 export const CASE_SETTLE_MS = 3 * 60_000;
+/** How long an unanswered question outlives the symptom that raised it. */
+export const WAITING_CLEAR_MS = 48 * 3_600_000;
+/** How long after closing a case the same trouble still belongs to it. */
+export const REOPEN_MS = 7 * 24 * 3_600_000;
 /** Retry delay after a turn that failed to run. */
 export const CASE_RETRY_MS = 5 * 60_000;
 /** Longer than a fix Job is allowed to take. */
@@ -75,7 +91,7 @@ export const HANDOVER_MS = 90 * 60_000;
 export const MAX_FOLLOWUP_MS = 24 * 3_600_000;
 const MAX_FINGERPRINTS = 30;
 const MAX_NOTES = 5;
-const MAX_RESOLVED_KEPT = 20;
+const MAX_RESOLVED_KEPT = 40;
 const REPORT_MAX = 1500;
 
 export interface CaseIncident {
@@ -109,9 +125,22 @@ export function newCaseId(now: number, taken: ReadonlySet<string>): string {
   return id;
 }
 
+/** The case picks up where it was: left alone and stuck stay that way, anything
+ *  else is worked again with a full set of turns. */
+function reopen(c: CaseRecord, fingerprint: string, now: number): CaseRecord {
+  const ts = new Date(now).toISOString();
+  const held = c.closedFrom === "parked" || c.closedFrom === "stuck" ? c.closedFrom : undefined;
+  return {
+    ...c, status: held ?? "working", turns: held ? c.turns : 0, nextCheckAt: held ? undefined : now,
+    fingerprints: [...new Set([fingerprint, ...c.fingerprints])].slice(0, MAX_FINGERPRINTS),
+    reopenedAt: ts, updatedAt: ts, resolvedAt: undefined, closedFrom: undefined, clearSince: undefined, changes: 0,
+  };
+}
+
 /**
  * Put newly confirmed incidents into cases. An incident already covered by an
- * open case changes nothing. Otherwise it joins the case being actively worked
+ * open case changes nothing, and one that a recently closed case covered reopens
+ * it. Otherwise it joins the case being actively worked
  * for its scope (and brings its next look forward), or opens a new one. A case
  * that is waiting on the operator, parked or stuck does not absorb new trouble:
  * that would hide it behind a decision already made.
@@ -123,12 +152,19 @@ export function assignIncidents(cases: CaseRecord[], confirmed: CaseIncident[], 
   const fresh = new Map<string, CaseIncident[]>();
   for (const inc of confirmed) {
     if (next.some((c) => isOpen(c) && c.fingerprints.includes(inc.fingerprint))) continue;
-    // The same logged error from a new pod is the same problem, whatever its case
-    // is waiting for: every rollout and every replica would otherwise open another.
-    const same = inc.incidentKind === "loggedError" && next.find((c) => isOpen(c) && c.fingerprints.some((fp) => problemKey(fp) === problemKey(inc.fingerprint)));
+    // The same trouble from a new pod is the same problem, whatever its case is
+    // waiting for: every rollout and every replica would otherwise open another.
+    const covers = (c: CaseRecord): boolean => c.fingerprints.some((fp) => sameProblem(fp, inc.fingerprint));
+    const same = next.find((c) => isOpen(c) && covers(c));
     if (same) {
       same.fingerprints = [inc.fingerprint, ...same.fingerprints].slice(0, MAX_FINGERPRINTS);
       same.clearSince = undefined;
+      continue;
+    }
+    const closed = next.findIndex((c) => !isOpen(c) && now - Date.parse(c.resolvedAt ?? "") <= REOPEN_MS && covers(c));
+    if (closed >= 0) {
+      const [back] = next.splice(closed, 1);
+      next.unshift(reopen(back!, inc.fingerprint, now));
       continue;
     }
     const scope = scopeOf(inc);
@@ -193,8 +229,8 @@ export function sweepCases(
       return c;
     } else if (opts.reliable) {
       const since = c.clearSince ?? now;
-      if (now - since >= CASE_SETTLE_MS) {
-        const done: CaseRecord = { ...c, status: "resolved", resolvedAt: ts, updatedAt: ts, clearSince: since, nextCheckAt: undefined, ask: undefined };
+      if (now - since >= (c.status === "waiting" ? WAITING_CLEAR_MS : CASE_SETTLE_MS)) {
+        const done: CaseRecord = { ...c, status: "resolved", closedFrom: c.status, resolvedAt: ts, updatedAt: ts, clearSince: since, nextCheckAt: undefined, ask: undefined };
         resolved.push(done);
         return done;
       }
@@ -235,8 +271,10 @@ export interface CaseAsk {
 }
 
 export interface CaseReply {
-  /** What to tell the operator, or "" when there is nothing worth a message. */
+  /** The full findings, or "" when there is nothing worth keeping. */
   message: string;
+  /** What to tell the operator about it, and how soon. */
+  tell?: { level: TellLevel; message: string };
   ask?: CaseAsk;
   followup?: { inMinutes: number; note: string };
   /** Benign: stop raising these incidents. */
@@ -246,7 +284,8 @@ export interface CaseReply {
 }
 
 export const NOTHING_TO_REPORT = "NOTHING_TO_REPORT";
-const BLOCK = /```(ask|followup|silence|action|case)\s*\n([\s\S]*?)```/g;
+const BLOCK = /```(ask|followup|silence|action|case|tell)\s*\n([\s\S]*?)```/g;
+const TELL_LEVELS: readonly string[] = ["urgent", "question", "brief", "none"] satisfies TellLevel[];
 
 function parseJson(body: string): Record<string, unknown> | null {
   try {
@@ -276,6 +315,8 @@ export function parseCaseReply(text: string): CaseReply {
     if (!body) continue;
     if (kind === "ask" && str(body.question)) {
       reply.ask = { question: str(body.question), command: strings(body.command), label: str(body.label) || undefined };
+    } else if (kind === "tell" && TELL_LEVELS.includes(str(body.level))) {
+      reply.tell = { level: str(body.level) as TellLevel, message: str(body.message) };
     } else if (kind === "followup") {
       const mins = Number(body.inMinutes);
       if (Number.isFinite(mins) && mins > 0) reply.followup = { inMinutes: mins, note: str(body.note) };
@@ -292,6 +333,15 @@ export function parseCaseReply(text: string): CaseReply {
   return reply;
 }
 
+/** What a turn has to say to the operator. A question always reaches them, and
+ *  a turn that didn't say how soon waits for the brief. */
+export function tellOf(reply: CaseReply): { level: TellLevel; message: string } {
+  const message = reply.tell?.message || reply.message;
+  const level = reply.tell?.level ?? "brief";
+  if (reply.ask) return { level: level === "none" ? "brief" : level, message };
+  return { level: level === "question" ? "brief" : level, message };
+}
+
 /** Fold a finished turn into its case. */
 export function applyCaseReply(c: CaseRecord, reply: CaseReply, sessionId: string | undefined, changes: number, now: number): CaseRecord {
   const base: CaseRecord = {
@@ -301,6 +351,7 @@ export function applyCaseReply(c: CaseRecord, reply: CaseReply, sessionId: strin
     sessionId: sessionId || c.sessionId,
     changes: c.changes + changes,
     report: reply.message ? reply.message.slice(0, REPORT_MAX) : c.report,
+    summary: tellOf(reply).message.slice(0, REPORT_MAX) || c.summary,
     lastError: undefined,
     ask: undefined,
     checkNote: undefined,
@@ -342,7 +393,8 @@ export function applyCaseFailure(c: CaseRecord, error: string, now: number): Cas
 /** Record what the operator decided about a case over chat. */
 export function noteCase(c: CaseRecord, note: string, leave: boolean, now: number): CaseRecord {
   const notes = [note.slice(0, 1000), ...(c.notes ?? [])].filter(Boolean).slice(0, MAX_NOTES);
-  const base = { ...c, notes, updatedAt: new Date(now).toISOString(), ask: undefined };
+  // They have answered, so whatever comes next is news to them again.
+  const base = { ...c, notes, updatedAt: new Date(now).toISOString(), ask: undefined, told: undefined };
   if (leave) return { ...base, status: "parked", nextCheckAt: undefined };
   // They answered or acted: look again once things have had time to settle.
   return { ...base, status: "watching", nextCheckAt: now + CASE_SETTLE_MS, turns: Math.min(base.turns, MAX_CASE_TURNS - 1) };
@@ -369,6 +421,8 @@ export function keepSteer(started: CaseRecord, current: CaseRecord, updated: Cas
 // ---- prompts ----
 
 export interface CasePromptInput {
+  /** The operator's local time, as a line. */
+  clock?: string;
   /** Incidents currently detected for this case. */
   incidents: CaseIncident[];
   /** Known-safe fixes computed without a model, offered as a starting point. */
@@ -383,7 +437,22 @@ export interface CasePromptInput {
 export function caseSystemPrompt(principles: string): string {
   return `${principles}
 
-YOU ARE WORKING A CASE ON YOUR OWN. Nobody is watching this turn. The operator is elsewhere and will read only your FINAL message, as a text on their phone, so write it for someone who has not seen any of your work: what was wrong, what you did about it, and whether it is fixed. Lead with the outcome. Plain text, no tables, under about 900 characters. Name things by their real names.
+YOU ARE WORKING A CASE ON YOUR OWN. Nobody is watching this turn. Your FINAL message has two parts.
+
+First, your findings: what was wrong and how you know, what you did about it, and whether it is fixed. Plain text, under about 1200 characters. The operator doesn't get this as a message. It is kept in the app, and it is what you will answer from if they ask "why?".
+
+Then what to tell the operator, in a fenced block:
+\`\`\`tell
+{"level":"<urgent|question|brief|none>","message":"<the message itself>"}
+\`\`\`
+Choose the level the way a considerate assistant would decide whether to interrupt someone:
+- urgent: something people use is down right now, or data is at risk. It reaches them at any hour, so be sure.
+- question: you need a decision, and waiting until tomorrow morning would cost something real. Say what in the message.
+- brief: anything else they would want to know, including a question that can wait. It goes in tomorrow morning's summary. Most things belong here.
+- none: it was brief, it is over, and there is nothing to learn or decide.
+A component that keeps restarting while everything it serves still works is not urgent. If your notes say what the operator wants to hear about, follow them. If you have already told them about this case, use none unless something they would care about has changed.
+
+${OPERATOR_VOICE}
 
 End your turn in exactly one of these ways:
 - You fixed it or made a change: just say so. It is checked again in a few minutes, and you are called back only if it did not hold.
@@ -399,7 +468,7 @@ End your turn in exactly one of these ways:
 \`\`\`silence
 {"reason":"<why it is safe to ignore>"}
 \`\`\`
-and, unless the operator would want to know, make your whole message exactly ${NOTHING_TO_REPORT}.
+and, unless the operator would want to know, make the rest of your message exactly ${NOTHING_TO_REPORT}, with no tell block.
 - The real fix belongs in the app's source code or its manifests (only when you are told below that its repository is known): add
 \`\`\`action
 {"kind":"openFixPR","title":"<what is wrong, as a pull request title>","body":"<your diagnosis for the engineer who will fix it: what fails and when, the exact error and stack trace, the version running, what you ruled out>","label":"<short label>"}
@@ -409,8 +478,10 @@ You can't see the code from here. An engineer downloads the repository, finds th
 
 /** The message that starts or continues a case. */
 export function casePrompt(c: CaseRecord, input: CasePromptInput): string {
-  const lines: string[] = [];
-  if (c.turns === 0 || !c.sessionId) {
+  const lines: string[] = input.clock ? [input.clock] : [];
+  if (c.reopenedAt && c.turns === 0 && !c.steeredAt) {
+    lines.push(`[Case ${c.id}] This is back. You closed the case when it stopped, and the same trouble has returned, so it was never really fixed. Start from what you already know and go for the cause. If the fix needs the operator's OK, ask: the question then stays open until they answer, even if the symptom pauses again. Detected now:`);
+  } else if (c.turns === 0 || !c.sessionId) {
     lines.push(`[Case ${c.id}] The cluster monitor found this and it has persisted across several checks:`);
   } else if (c.steeredAt) {
     lines.push(`[Case ${c.id}] The operator has just told you what to do about this case (their latest message is the first one below). Act on it now. Still detected:`);
@@ -422,7 +493,8 @@ export function casePrompt(c: CaseRecord, input: CasePromptInput): string {
     lines.push(`[Case ${c.id}] You asked to look again${c.checkNote ? `: ${c.checkNote}` : ""}. The monitor no longer detects the original problem; confirm for yourself before you close it.`);
   }
   for (const i of input.incidents) lines.push(`- ${i.text}`);
-  if (c.sessionId === undefined && c.report) lines.push("", `What you last told the operator about this case: ${c.report}`);
+  if (c.sessionId === undefined && c.report) lines.push("", `What you found last time: ${c.report}`);
+  if (c.told || c.briefedAt) lines.push("", `The operator has already been told: ${c.summary ?? c.report ?? c.title}`);
   if (c.notes?.length) lines.push("", "The operator said (newest first):", ...c.notes.map((n) => `- ${n}`));
   if (c.steeredAt) lines.push("", "Their word settles the question you asked. A command on the fixed floor still can't run in this turn, even with a yes: put it in an ask block with its command, and they run it themselves with one press.");
   if (input.hints?.length) lines.push("", "Known-safe starting points (verify before you rely on them):", ...input.hints.map((h) => `- ${h}`));
@@ -442,18 +514,21 @@ export function casePrompt(c: CaseRecord, input: CasePromptInput): string {
 }
 
 /** A block shown to the chat model so the operator can talk about open cases. */
-export function casesContext(cases: CaseRecord[], now: number): string {
+export function casesContext(cases: CaseRecord[], now: number, briefAsks: string[] = []): string {
   const open = cases.filter(isOpen).slice(0, 6);
   const recent = cases.filter((c) => !isOpen(c) && c.resolvedAt && now - Date.parse(c.resolvedAt) < 12 * 3_600_000).slice(0, 3);
   if (open.length === 0 && recent.length === 0) return "";
   const line = (c: CaseRecord): string => {
     const bits = [`${c.id} [${c.status}] ${c.title}`];
+    const numbered = briefAsks.indexOf(c.id);
+    if (numbered >= 0 && c.ask) bits.push(`Number ${numbered + 1} in the last daily brief`);
+    if (c.summary) bits.push(c.told || c.briefedAt ? `You told them: ${c.summary}` : `They have not been told yet: ${c.summary}`);
     if (c.ask) bits.push(`You asked them: ${c.ask}`);
-    else if (c.report) bits.push(`You told them: ${c.report.slice(0, 400)}`);
+    if (c.report) bits.push(`What you found, for when they ask why: ${c.report.slice(0, c.ask ? REPORT_MAX : 400)}`);
     return `- ${bits.join(" | ")}`;
   };
   return [
-    "[Context: cases you are working on your own in the background. The operator has seen what you told them about each. Don't bring these up unprompted.",
+    "[Context: cases you are working on your own in the background. Don't bring these up unprompted, unless they ask how things are.",
     "If their message answers a case's question or concerns one, deal with it here and now, then record it with a fenced ```case block {\"id\":\"<case id>\",\"note\":\"<what they decided or what you did>\"} so the case knows. If they want it left alone, add \"leave\":true.",
     ...open.map(line),
     ...(recent.length ? ["Recently closed:", ...recent.map(line)] : []),

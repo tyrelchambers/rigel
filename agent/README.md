@@ -41,6 +41,17 @@ model provider you configure.
 State is written to the `assistant-state` ConfigMap (cases, audit timeline,
 queued fix pull requests) and backups to `assistant-backups`, both read by Rigel.
 
+## When it messages you
+
+- **Straight away, at any hour:** something people use is down, data is at risk, or one of your alert rules fired.
+- **Straight away, outside quiet hours:** a question that would cost something to leave until morning.
+- **In the daily brief:** everything else worth knowing. It goes out when quiet hours end, and only if there is something to say.
+- **Not at all:** anything that fixed itself. It stays in the app.
+
+A problem that comes back within a week continues its earlier case, and a question stays open until you answer it or the problem has been gone for two days. Ask "why?" for the full findings behind any message.
+
+Set quiet hours with `window` (`"22:00-07:00"`) and your timezone with `timezone` (`"America/Toronto"`) in `assistant-config`. Without `timezone`, it uses the one from a scheduled digest, or UTC.
+
 ## Texting the assistant
 
 A configured channel (Signal `signalApiUrl`+`signalNumber`, or Matrix
