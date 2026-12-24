@@ -573,6 +573,8 @@ pub fn input_box(e: &gpui::Entity<crate::input::TextInput>, mono_font: bool, cx:
         .items_center()
         .min_h(px(32.))
         .px(px(10.))
+        // One 18px line comes to 32px with this; taller text keeps the same margin.
+        .py(px(6.))
         .rounded(px(6.))
         .bg(t::input_bg())
         .border_1()
