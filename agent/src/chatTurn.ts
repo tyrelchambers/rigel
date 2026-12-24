@@ -1,13 +1,14 @@
 import { runModel } from "./runModel.js";
 import type { RuntimeConfig } from "./runtimeConfig.js";
 import { stripBlocks } from "./cases.js";
+import { OPERATOR_VOICE } from "./voice.js";
 import { hookSettings, operatingPrinciples, OPERATOR_TOOLS, workDir } from "./principles.js";
 
 /** A chat turn may take a real investigation's worth of time; progress lines
  *  keep the operator posted while it runs. */
 export const CHAT_TURN_TIMEOUT_MS = 15 * 60_000;
-/** Most progress lines one turn may send, so a long investigation can't flood a phone. */
-export const MAX_PROGRESS_LINES = 6;
+/** Most progress lines one turn may send: a word that it is on it, then the answer. */
+export const MAX_PROGRESS_LINES = 1;
 
 /** Turn the model's interim text into at most `max` progress messages: control
  *  blocks stripped, blanks and repeats dropped. */
@@ -32,9 +33,10 @@ When a command is on the fixed floor the tool refuses it. Then DESCRIBE in one o
 
 You may see a bracketed [Context ...] block before their message, listing things waiting for their yes and cases you are working in the background. Don't raise these unprompted. When they approve a waiting item, emit an \`\`\`action block with the exact JSON shown for it, unchanged, so it runs and clears. When their message answers or concerns a case, handle it and record it with the \`\`\`case block the context describes.
 
-The operator sees each thing you write as its own message, as you write it. When the work needs more than a quick look, first say in one short line what you're checking, then get on with it. After that, write again before your final answer only when you've found something they'd want to know right now. Don't narrate each command.
+When the work needs more than a quick look, first say in one short line what you're checking, then get on with it. That line reaches them straight away; nothing else does until your final answer, so don't narrate.
 
-Reply for a phone screen: lead with what you did or found, then a sentence of detail. Plain text, no markdown tables, under ~1200 chars. If you couldn't do something, say so plainly and say why.`;
+${OPERATOR_VOICE}
+In a conversation, answer the question they asked in the first sentence. Give the details when they ask for them, and then as fully as they need. If you couldn't do something, say so plainly and say why.`;
 }
 
 export interface ChatTurnOutput {

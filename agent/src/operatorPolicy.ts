@@ -179,10 +179,19 @@ export function mutationTargets(command: string): MutationTarget[] {
   }).slice(0, SNAPSHOT_MAX);
 }
 
-/** Does the command change the cluster at all? */
+const changes = (command: string): boolean => ["reversible", "destructive"].includes(classifyTier(command).tier);
+
+function isDryRun(tokens: string[]): boolean {
+  const flag = tokens.find((t) => t === "--dry-run" || t.startsWith("--dry-run="));
+  return !!flag && !["none", "false"].includes(flag.split("=")[1] ?? "");
+}
+
+/** Does the command change the cluster at all? One whose every change is a dry
+ *  run does not. */
 export function isMutation(command: string): boolean {
-  const { tier } = classifyTier(command);
-  return tier === "reversible" || tier === "destructive";
+  if (!changes(command)) return false;
+  const changing = segments(command).filter((tokens) => changes(tokens.join(" ")));
+  return changing.length === 0 || !changing.every(isDryRun);
 }
 
 /** A stable key for "the same change to the same thing", for the loop guard. */
@@ -229,7 +238,7 @@ export function decideOperator(command: string, recentSame = 0): OperatorVerdict
   if (kubectlInvocations(command).some((i) => i.verb === "edit")) return { decision: "deny", reason: INTERACTIVE_HINT, mutation: false };
   const floor = floorReason(command);
   if (floor) return { decision: "deny", reason: FLOOR_HINT(floor), mutation: false };
-  const mutation = tier === "reversible" || tier === "destructive";
+  const mutation = isMutation(command);
   if (mutation && recentSame >= LOOP_GUARD_MAX) return { decision: "deny", reason: LOOP_HINT(recentSame), mutation: false };
   return { decision: "allow", reason: mutation ? "change allowed; snapshot taken first" : "read", mutation };
 }

@@ -47,8 +47,8 @@ export interface FixReconcileContext {
 
 export interface FixReconcileResult {
   state: AssistantState;
-  /** One line per NEWLY-opened PR, for this tick's outbound notifications. */
-  notifications: string[];
+  /** One line per newly finished fix, with the case that asked for it. */
+  notifications: { text: string; caseId?: string }[];
   /** Resource names (the Job == its ConfigMap name) to delete AFTER the state
    *  write — includes already-recorded Jobs so a failed prior GC is retried. */
   gc: string[];
@@ -114,7 +114,7 @@ function settleCase(c: CaseRecord, prUrl: string | null, message: string, at: st
   const base = { ...c, updatedAt: at, nextCheckAt: undefined, checkNote: undefined, fixUntil: undefined };
   return prUrl
     ? { ...base, status: "waiting", prUrl, ask: "Review the pull request and merge it if it looks right." }
-    : { ...base, status: "stuck", report: message.slice(0, 1500) || c.report };
+    : { ...base, status: "stuck", report: message.slice(0, 1500) || c.report, summary: [c.summary ?? c.title, message.slice(0, 500)].filter(Boolean).join(" ") };
 }
 
 export async function reconcileFixJobs(
@@ -122,7 +122,7 @@ export async function reconcileFixJobs(
   state: AssistantState,
   ctx: FixReconcileContext,
 ): Promise<FixReconcileResult> {
-  const notifications: string[] = [];
+  const notifications: FixReconcileResult["notifications"] = [];
   const gc: string[] = [];
 
   let jobs: unknown[] | null;
@@ -199,15 +199,17 @@ export async function reconcileFixJobs(
         ),
       };
 
+      const caseId = state.cases?.find((c) => c.status !== "resolved" && c.fingerprints.includes(meta.fingerprint))?.id;
       if (opened) {
-        notifications.push(`Rigel opened a PR for ${meta.source || "a workload"}: ${title} (${result.prUrl})`);
+        notifications.push({ caseId, text: `Rigel opened a PR for ${meta.source || "a workload"}: ${title} (${result.prUrl})` });
       } else {
         const why = result.message ?? "no detail was reported";
-        notifications.push(
-          result.declined
+        notifications.push({
+          caseId,
+          text: result.declined
             ? `▸ I read ${meta.source}'s source for "${title}" and didn't open a pull request. ${why}`
             : `▸ I couldn't finish the fix for ${meta.source} ("${title}"): ${why}`,
-        );
+        });
       }
       state = { ...state, cases: state.cases?.map((c) => (c.fingerprints.includes(meta.fingerprint) ? settleCase(c, opened ? result.prUrl! : null, result.message ?? "", ctx.at) : c)) };
     } catch {

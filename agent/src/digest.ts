@@ -52,7 +52,7 @@ function localParts(tz: string, utcMs: number): { y: number; mo: number; d: numb
 
 /** The most recent scheduled slot instant that is ≤ now, or null when none in the
  * last 8 days (e.g. an empty `days`). */
-export function mostRecentSlot(sub: DigestSubscription, now: number): number | null {
+export function mostRecentSlot(sub: Pick<DigestSubscription, "time" | "days" | "timezone">, now: number): number | null {
   const slot = parseHHMM(sub.time);
   if (slot === null || sub.days.length === 0) return null;
   for (let back = 0; back < 8; back++) {

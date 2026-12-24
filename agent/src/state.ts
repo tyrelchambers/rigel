@@ -5,6 +5,7 @@ import { kubectl, type KubectlResult } from "./kubectl.js";
 import type { SuggestedAction } from "./action.js";
 import { emptyAlertState, type AlertState } from "./alerts.js";
 import type { ThreadTurn } from "./threadHistory.js";
+import type { OutboxItem } from "./outreach.js";
 
 /**
  * The agent's externally-visible state, persisted to the `assistant-state`
@@ -77,7 +78,8 @@ export interface QueueReconcileResult {
  * present AND detection for that incident kind actually ran this tick — so an
  * empty/failed detection never wrongly clears the queue. Items we can't confirm
  * (no fingerprint, or their kind wasn't checked this tick) are kept until a long
- * TTL backstop expires them. Pure — returns the partition, mutates nothing.
+ * TTL backstop expires them. A question an open case asked lives as long as the
+ * case does: a symptom that pauses does not answer it. Pure.
  */
 export function reconcileQueue(
   queue: QueuedSuggestion[],
@@ -85,10 +87,15 @@ export function reconcileQueue(
   checkedKinds: ReadonlySet<string>,
   nowMs: number,
   ttlMs: number,
+  openCases: ReadonlySet<string> = new Set(),
 ): QueueReconcileResult {
   const kept: QueuedSuggestion[] = [];
   const cleared: { item: QueuedSuggestion; reason: string }[] = [];
   for (const item of queue) {
+    if (item.caseId && openCases.has(item.caseId)) {
+      kept.push(item);
+      continue;
+    }
     const fp = item.fingerprint;
     if (fp && present.has(fp)) {
       kept.push(item); // condition still active — keep awaiting approval
@@ -231,6 +238,11 @@ export interface AssistantState {
   verifications?: PendingVerification[];
   failedFixes?: FailedFix[];
   delivery?: DeliveryOutage;
+  /** What the next daily brief will say, newest first. */
+  outbox?: OutboxItem[];
+  /** The last daily brief: when it was due, and the cases it asked about, in the
+   *  order it numbered them. */
+  brief?: { at: string; asks: string[] };
 }
 
 export interface FailedFix {
@@ -424,6 +436,24 @@ export const FIX_PR_REPEAT_MS = 24 * 3_600_000;
 export function problemKey(fingerprint: string): string {
   const [kind = "", ns = "", , ...reason] = fingerprint.split("|");
   return [kind, ns, ...reason].join("|");
+}
+
+const POD_KINDS = new Set(["unhealthyPod", "stuckPod"]);
+/** What a controller adds to a pod's name: a template hash and five characters, five characters, or an ordinal. */
+const POD_SUFFIX = /(-[a-z0-9]{6,10}-[a-z0-9]{5}|-[a-z0-9]{5}|-\d+)$/;
+
+/** What an incident is about: its workload for a pod, its own name otherwise. A
+ *  logged error is told apart by its text, whichever pod logged it. */
+function subjectOf(fingerprint: string): string {
+  const [kind = "", , name = ""] = fingerprint.split("|");
+  if (kind === "loggedError") return "";
+  return POD_KINDS.has(kind) ? name.replace(POD_SUFFIX, "") : name;
+}
+
+/** Are two fingerprints the same trouble with the same thing, even if a rollout
+ *  or a restart changed the pod's name in between? */
+export function sameProblem(a: string, b: string): boolean {
+  return a === b || (problemKey(a) === problemKey(b) && subjectOf(a) === subjectOf(b));
 }
 
 /** The last day's attempt at this problem in this app, if there was one. */

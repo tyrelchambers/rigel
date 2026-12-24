@@ -100,6 +100,10 @@ export function parseSyncEvents(raw: unknown): MatrixSyncResult {
   return { events: out, invites, nextBatch };
 }
 
+/** Matrix has no short message limit, only a 64KB event, which carries the text
+ *  twice (plain and HTML). */
+export const MATRIX_CHUNK = 12_000;
+
 /** Is `sender` on the allowlist? Exact match on the trimmed Matrix id. */
 export function isAllowedSender(sender: string, allow: string[]): boolean {
   const s = sender.trim();
@@ -207,10 +211,10 @@ export async function handleMatrixInbound(
     h.log?.(`matrix: message from ${ev.sender} in ${ev.roomId}`);
     const work = async (): Promise<void> => {
       await withTyping((on) => h.setTyping(ev.roomId, on), async () => {
-        const progress = progressSender((chunk) => h.reply(ev.roomId, chunk));
+        const progress = progressSender((chunk) => h.reply(ev.roomId, chunk), MATRIX_CHUNK);
         const reply = await respondSafely(h, ev.body, ev.sender, ev.timestamp, ev.roomId, progress.sink);
         await progress.drain();
-        for (const chunk of chunkText(reply)) {
+        for (const chunk of chunkText(reply, MATRIX_CHUNK)) {
           await h.reply(ev.roomId, chunk);
         }
       });

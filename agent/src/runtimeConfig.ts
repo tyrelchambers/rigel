@@ -43,6 +43,8 @@ export interface RuntimeConfig {
   legacyModel: ModelSelection;
   autofix: AutofixConfig;
   digests: DigestSubscription[];
+  /** When the operator is off, and where they are. */
+  hours: OperatorHours;
   digestRunNow?: DigestRunNow;
   /** Operator approvals of queued fix PRs from the desktop; each is acted on once
    *  (by token) when it still matches a queued item. */
@@ -139,6 +141,39 @@ export function parseHHMM(raw: string): number | null {
   return h * 60 + mi;
 }
 
+export interface OperatorHours {
+  /** Quiet hours, "HH:MM" local time. The daily brief goes out at `end`. */
+  start: string;
+  end: string;
+  /** IANA timezone. */
+  timezone: string;
+}
+
+const QUIET_START = "22:00";
+const QUIET_END = "07:00";
+
+function isTimezone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Parse `window` ("HH:MM-HH:MM") and `timezone`. Without a `timezone`, a
+ *  scheduled digest already says where the operator is; failing that, UTC. */
+export function parseOperatorHours(data: Record<string, string>): OperatorHours {
+  const [start = "", end = ""] = (data.window ?? "").split("-").map((s) => s.trim());
+  const valid = parseHHMM(start) !== null && parseHHMM(end) !== null;
+  const zones = [data.timezone?.trim(), ...parseDigestsFromConfig(data).map((d) => d.timezone)];
+  return {
+    start: valid ? start : QUIET_START,
+    end: valid ? end : QUIET_END,
+    timezone: zones.find((z): z is string => !!z && isTimezone(z)) ?? "UTC",
+  };
+}
+
 export function parseDigestsFromConfig(data: Record<string, string>): DigestSubscription[] {
   return parseDigests(data["digests"]);
 }
@@ -174,6 +209,7 @@ function disabledDefaults(cfg: Config): RuntimeConfig {
     legacyModel: parseModelSelection({}, "worker", cfg.workerModel),
     autofix: parseAutofixConfig({}),
     digests: [],
+    hours: parseOperatorHours({}),
     approvedFixes: [],
     notifyAllowlist: null,
   };
@@ -215,6 +251,7 @@ export async function readRuntimeConfig(cfg: Config): Promise<RuntimeConfig> {
     legacyModel: parseModelSelection(data, "worker", cfg.workerModel),
     autofix: parseAutofixConfig(data),
     digests: parseDigestsFromConfig(data),
+    hours: parseOperatorHours(data),
     digestRunNow: parseDigestRunNow(data),
     approvedFixes: parseApprovedFixes(data.approvedFixes),
     notifyAllowlist: parseNotifyAllowlist(data),

@@ -415,10 +415,12 @@ const OUR_CORDONED_NODE = {
 const mutated = (verb: string) => vi.mocked(kubectl).mock.calls.some((c) => c[0]?.[0] === verb);
 
 const ON = { enabled: "true", webhookUrl: "http://hook" };
+/** A case reply that interrupts the operator with `message`. */
+const urgent = (message: string, findings = "Findings."): string => findings + "\n```tell\n" + JSON.stringify({ level: "urgent", message }) + "\n```";
 
 describe("tick() — cases", () => {
-  test("confirmed trouble opens a case, runs a turn beside the loop and sends its report as written", async () => {
-    caseSays("memos was crash-looping on a bad flag. I rolled it back and it is serving again.");
+  test("confirmed trouble opens a case, runs a turn beside the loop and sends its message as written", async () => {
+    caseSays(urgent("memos was down. I rolled it back and it is serving again.", "Bad flag in the last rollout."));
     const { captured } = wireCluster({ configData: ON });
     const loop = createLoopState();
     await tickAndSettle(makeConfig(), newCb(), loop);
@@ -428,9 +430,9 @@ describe("tick() — cases", () => {
     expect(turn.systemPrompt).toMatch(/YOU ARE WORKING A CASE ON YOUR OWN/);
     expect(turn.systemPrompt).toMatch(/THE FIXED FLOOR/);
     expect(JSON.parse(turn.settingsJson).hooks.PreToolUse[0].matcher).toBe("Bash");
-    expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.anything(), "memos was crash-looping on a bad flag. I rolled it back and it is serving again.");
+    expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.anything(), "memos was down. I rolled it back and it is serving again.");
     const c = captured()!.cases![0]!;
-    expect(c).toMatchObject({ status: "watching", turns: 1, sessionId: "case-s1", scope: "ns:default", fingerprints: [CRASH_FP] });
+    expect(c).toMatchObject({ status: "watching", turns: 1, sessionId: "case-s1", scope: "ns:default", fingerprints: [CRASH_FP], report: "Bad flag in the last rollout." });
     expect(c.id).toBe(turn.env.RIGEL_ORIGIN);
     expect(captured()!.audit[0]).toMatchObject({ outcome: "success", fingerprint: CRASH_FP, actor: "autonomous" });
     expect(loop.caseRuns.size).toBe(0);
@@ -469,7 +471,8 @@ describe("tick() — cases", () => {
     });
     expect(mutated("delete")).toBe(false);
     expect(s.audit[0]).toMatchObject({ outcome: "queued" });
-    expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.anything(), "The data volume is full and the old claim is unused.");
+    expect(vi.mocked(deliver)).not.toHaveBeenCalled();
+    expect(s.outbox).toEqual([expect.objectContaining({ caseId: s.cases![0]!.id, text: "The data volume is full and the old claim is unused." })]);
   });
 
   test("a harmless finding is silenced without a message", async () => {
@@ -515,9 +518,9 @@ describe("tick() — cases", () => {
     expect(vi.mocked(runModel).mock.calls.some((c) => String((c[0] as any).prompt).includes("I'm stuck on this after 4 attempts"))).toBe(true);
   });
 
-  test("resolves once the trouble has stayed gone, and says so", async () => {
+  test("an outage the operator was told about is closed out once it has stayed gone", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    caseSays("Rolled memos back; it is serving.");
+    caseSays(urgent("memos is down."));
     const first = wireCluster({ configData: ON });
     const loop = createLoopState();
     await tickAndSettle(makeConfig(), newCb(), loop);
@@ -530,7 +533,7 @@ describe("tick() — cases", () => {
     const later = wireCluster({ configData: ON, pods: [], stateSeed: healthy.captured() as never });
     await tick(makeConfig(), newCb(), loop);
     expect(later.captured()!.cases![0]!.status).toBe("resolved");
-    expect(vi.mocked(runModel).mock.calls.some((c) => String((c[0] as any).prompt).includes("✓ Resolved and holding steady"))).toBe(true);
+    expect(vi.mocked(runModel).mock.calls.some((c) => String((c[0] as any).prompt).includes("nothing was changed, so it could happen again"))).toBe(true);
     expect(caseCalls()).toHaveLength(1);
   });
 
@@ -575,10 +578,10 @@ describe("tick() — cases", () => {
 
   test("a pull request for a workload with no connected repo is not opened, and the operator is told", async () => {
     caseSays("Needs a manifest change.\n```action\n" + JSON.stringify(OPEN_FIX_PR) + "\n```");
-    wireCluster({ configData: ON });
+    const { captured } = wireCluster({ configData: ON });
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
     expect(dispatchedAFix()).toBe(false);
-    expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("I don't know which repository"));
+    expect(captured()!.outbox![0]!.text).toContain("I don't know which repository");
   });
 
   test("changes the assistant made are drained from the journal into the audit log with their snapshot", async () => {
@@ -623,10 +626,59 @@ describe("tick() — cases", () => {
   });
 
   test("broadcast honors the notify allowlist", async () => {
-    caseSays("Restarted memos.");
+    caseSays(urgent("Restarted memos."));
     wireCluster({ configData: { ...ON, signalApiUrl: "http://sig", signalNumber: "+15550000000", signalRecipients: "+15551112222", notifyChannels: "webhook" } });
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
     expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.objectContaining({ notifyAllowlist: ["webhook"] }), expect.any(String));
+  });
+});
+
+describe("tick() — what the operator hears", () => {
+  const CONFIG = { ...ON, window: "22:00-07:00", timezone: "America/Toronto" };
+  const webhook = (ready: number) => ({ metadata: { name: "cert-manager-webhook", namespace: "cert-manager" }, spec: { replicas: 1 }, status: { readyReplicas: ready, replicas: 1 } });
+  const ASK = `The CPU limit is far too low, so it fails its health checks.
+\`\`\`tell
+{"level":"brief","message":"cert-manager keeps restarting because its CPU limit is too low. Your sites are fine."}
+\`\`\`
+\`\`\`ask
+{"question":"Shall I raise the limit?","command":["set","resources","deploy/cert-manager-webhook","-n","cert-manager","--limits=cpu=200m"],"label":"Raise the limit"}
+\`\`\``;
+
+  test("a component that flaps all day is one question in one brief", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    caseSays(ASK);
+    const loop = createLoopState();
+    let state: AssistantState | undefined;
+    const at = async (time: string, ready: number): Promise<void> => {
+      vi.setSystemTime(Date.parse(time));
+      const { captured } = wireCluster({ configData: CONFIG, pods: [], deployments: [webhook(ready)], stateSeed: state as never });
+      liveState = true;
+      resetStateWriteCache();
+      await tick(makeConfig(), newCb(), loop);
+      await casesIdle(loop);
+      state = captured() ?? state;
+    };
+    const flap = async (day: string, hour: string): Promise<void> => {
+      await at(`${day}T${hour}:01:00Z`, 0);
+      await at(`${day}T${hour}:05:00Z`, 1);
+      await at(`${day}T${hour}:09:00Z`, 1);
+    };
+    await flap("2026-12-24", "04");
+    expect(vi.mocked(deliver)).not.toHaveBeenCalled();
+    await at("2026-12-24T12:00:30Z", 1);
+    expect(vi.mocked(deliver)).toHaveBeenCalledTimes(1);
+    const brief = vi.mocked(runModel).mock.calls.map((c) => String((c[0] as any).prompt)).find((p) => p.includes("Write the brief"))!;
+    expect(brief).toContain("Shall I raise the limit?");
+    expect(brief).toContain("7:00 AM");
+    for (const hour of ["15", "17", "19", "20"]) await flap("2026-12-24", hour);
+    await at("2026-12-25T12:00:30Z", 1);
+
+    expect(vi.mocked(deliver)).toHaveBeenCalledTimes(1);
+    expect(caseCalls()).toHaveLength(1);
+    expect(state!.cases).toHaveLength(1);
+    expect(state!.cases![0]).toMatchObject({ status: "waiting", ask: "Shall I raise the limit?" });
+    // Whenever they answer, there is still something to say yes to.
+    expect(state!.queue).toHaveLength(1);
   });
 });
 
@@ -727,7 +779,7 @@ describe("pollInbound() — threads", () => {
     await chatTick(makeConfig(), newCb(), createLoopState());
     const saved = first.captured()!;
     expect(saved.threadHistory!["signal:+15550002222"]![0]).toMatchObject({ q: "why is api down?", a: "api was OOMKilled; I raised its limit." });
-    expect(vi.mocked(runModel).mock.calls[0]![0]).toMatchObject({ prompt: "why is api down?" });
+    expect(vi.mocked(runModel).mock.calls[0]![0]).toMatchObject({ prompt: expect.stringMatching(/^\[It is .*\]\n\nwhy is api down\?$/) });
 
     // A new pod: no in-memory session, only what the state ConfigMap holds.
     vi.mocked(runModel).mockClear();
@@ -749,7 +801,7 @@ describe("pollInbound() — threads", () => {
     await chatTick(makeConfig(), newCb(), loop);
     texts("and the database?", 2);
     await chatTick(makeConfig(), newCb(), loop);
-    expect(vi.mocked(runModel).mock.calls[1]![0]).toMatchObject({ resumeSessionId: "s1", prompt: "and the database?" });
+    expect(vi.mocked(runModel).mock.calls[1]![0]).toMatchObject({ resumeSessionId: "s1", prompt: expect.stringMatching(/^\[It is .*\]\n\nand the database\?$/) });
   });
 
   test("the kill-switch pauses chat", async () => {
@@ -950,7 +1002,7 @@ describe("tick() — keeping the database up", () => {
   });
 
   test("an outage with no known fix becomes a case and its report reaches the operator", async () => {
-    caseSays("The postgres database is down: both replicas are stuck in recovery. I have not changed anything.\n```ask\n{\"question\":\"Restore from last night's backup?\"}\n```");
+    caseSays(urgent("The postgres database is down: both replicas are stuck in recovery. I have not changed anything.") + "\n```ask\n{\"question\":\"Restore from last night's backup?\"}\n```");
     const { captured } = wireCluster({ configData: ON, pods: [replica("postgres-24")], clusters: [{ ...STUCK, spec: { instances: 3 } }] });
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
     expect(patched()).toBe(false);
@@ -958,7 +1010,7 @@ describe("tick() — keeping the database up", () => {
     expect(captured()!.cases![0]).toMatchObject({ status: "waiting", scope: "ns:default" });
   });
 
-  test("a known fix that didn't work is reported and remembered", async () => {
+  test("a known fix that didn't work is remembered and left to the case", async () => {
     const atMs = Date.now() - 11 * 60_000;
     const { captured } = wireCluster({
       configData: ON, pods: [],
@@ -968,11 +1020,11 @@ describe("tick() — keeping the database up", () => {
     await tick(makeConfig(), newCb(), createLoopState());
     expect(captured()!.verifications).toEqual([]);
     expect(captured()!.failedFixes).toEqual([expect.objectContaining({ label: "Restart memos", why: "memos has 0 of 1 copies running" })]);
-    expect(vi.mocked(runModel)).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining("That didn't fix it") }));
+    expect(vi.mocked(deliver)).not.toHaveBeenCalled();
   });
 
   test("when no channel gets through, the update is held and shown in the app", async () => {
-    caseSays("memos was down; I restarted it.");
+    caseSays(urgent("memos was down; I restarted it."));
     vi.mocked(deliver).mockResolvedValueOnce({ delivered: [], failed: ["matrix"] });
     const { captured } = wireCluster({ configData: ON });
     await tickAndSettle(makeConfig(), newCb(), createLoopState());
@@ -980,11 +1032,15 @@ describe("tick() — keeping the database up", () => {
     expect(captured()!.report).toContain("I can't reach you on matrix");
   });
 
-  test("the first update that lands carries what was missed", async () => {
+  test("the first update that lands carries what was missed, and waits for the morning", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-01-01T03:00:00Z") });
     const { captured } = wireCluster({
       configData: ON, pods: [],
       stateSeed: { audit: [], queue: [], report: "⚠️ I can't reach you on matrix. What you missed: x", delivery: { since: "t", channels: ["matrix"], missed: ["The API went down; I restarted it."] } },
     });
+    await tick(makeConfig(), newCb(), createLoopState());
+    expect(vi.mocked(deliver)).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.parse("2026-01-01T09:00:00Z"));
     await tick(makeConfig(), newCb(), createLoopState());
     expect(vi.mocked(deliver)).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("The API went down; I restarted it."));
     expect(captured()!.delivery).toBeUndefined();

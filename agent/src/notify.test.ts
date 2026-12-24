@@ -1,6 +1,6 @@
 // agent/src/notify.test.ts
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { notifyMatrix, receiveMatrix, markMatrixRead, setMatrixTyping, notifyDiscord, sendToChannel, notifyTargets, deliver } from "./notify.js";
+import { matrixContent, notifyMatrix, receiveMatrix, markMatrixRead, setMatrixTyping, notifyDiscord, sendToChannel, notifyTargets, deliver } from "./notify.js";
 import type { RuntimeConfig } from "./runtimeConfig.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -33,14 +33,24 @@ describe("notifyMatrix", () => {
     expect(call.url).toContain("/send/m.room.message/");
     expect(call.init.method).toBe("PUT");
     expect((call.init.headers as Record<string, string>).authorization).toBe("Bearer tok");
-    expect(JSON.parse(String(call.init.body))).toEqual({ msgtype: "m.text", body: "hello" });
+    expect(JSON.parse(String(call.init.body))).toEqual({ msgtype: "m.text", body: "hello", format: "org.matrix.custom.html", formatted_body: "<p>hello</p>" });
   });
 
-  test("chunks a long message into multiple PUTs", async () => {
+  test("renders Markdown for the room and leaves it out of the plain text", () => {
+    const c = matrixContent("**Mealie** is up.\n\n- run `ls`\n- <img src=x>");
+    expect(c.body).toBe("Mealie is up.\n\n- run ls\n- <img src=x>");
+    expect(c.formatted_body).toContain("<strong>Mealie</strong>");
+    expect(c.formatted_body).toContain("<code>ls</code>");
+    expect(c.formatted_body).not.toContain("<img");
+  });
+
+  test("a message only splits near the size Matrix allows", async () => {
     const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     await notifyMatrix("https://hs", "tok", "!r", "x".repeat(3000));
-    expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await notifyMatrix("https://hs", "tok", "!r", "x".repeat(30_000));
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(2);
   });
 
   test("never throws when fetch rejects", async () => {

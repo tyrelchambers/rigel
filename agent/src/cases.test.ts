@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { HANDOVER_MS, handOver, settlePullRequest,
-  applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, casesContext, CASE_SETTLE_MS, MAX_CASE_TURNS,
+  applyCaseFailure, applyCaseReply, assignIncidents, casePrompt, casesContext, CASE_SETTLE_MS, MAX_CASE_TURNS, REOPEN_MS, tellOf, WAITING_CLEAR_MS,
   keepSteer, noteCase, steerCase, parseCaseNotes, parseCaseReply, scopeOf, sweepCases, type CaseIncident, type CaseRecord,
 } from "./cases.js";
 
@@ -31,7 +31,7 @@ describe("assignIncidents", () => {
 
   test("new trouble joins the case being watched and brings its next look forward", () => {
     const watching = open1({ status: "watching", nextCheckAt: T0 + 600_000 });
-    const { cases, opened } = assignIncidents([watching], [inc("api-2")], T0 + 1000);
+    const { cases, opened } = assignIncidents([watching], [inc("worker-1")], T0 + 1000);
     expect(opened).toEqual([]);
     expect(cases[0]!.fingerprints).toHaveLength(2);
     expect(cases[0]!.nextCheckAt).toBe(T0 + 1000);
@@ -39,10 +39,35 @@ describe("assignIncidents", () => {
 
   test("a case waiting on the operator, parked or stuck does not absorb new trouble", () => {
     for (const status of ["waiting", "parked", "stuck"] as const) {
-      const { cases, opened } = assignIncidents([open1({ status })], [inc("api-2")], T0 + 1000);
+      const { cases, opened } = assignIncidents([open1({ status })], [inc("worker-1")], T0 + 1000);
       expect(opened).toHaveLength(1);
       expect(cases).toHaveLength(2);
     }
+  });
+
+  test("trouble that returns within a week reopens its case, session and all", () => {
+    const closed = open1({ status: "resolved", closedFrom: "watching", resolvedAt: new Date(T0).toISOString(), sessionId: "s1", turns: 3, summary: "api keeps crashing" });
+    const { cases, opened } = assignIncidents([closed], [inc("api-1")], T0 + 3_600_000);
+    expect(opened).toEqual([]);
+    expect(cases).toHaveLength(1);
+    expect(cases[0]).toMatchObject({ id: closed.id, status: "working", turns: 0, sessionId: "s1", summary: "api keeps crashing", nextCheckAt: T0 + 3_600_000 });
+    expect(casePrompt(cases[0]!, { incidents: [inc("api-1")] })).toMatch(/This is back/);
+    expect(assignIncidents([closed], [inc("api-1")], T0 + REOPEN_MS + 1).opened).toHaveLength(1);
+    expect(assignIncidents([closed], [inc("worker-1")], T0 + 1000).opened).toHaveLength(1);
+  });
+
+  test("a case the operator left alone stays left alone when its trouble returns", () => {
+    const closed = open1({ status: "resolved", closedFrom: "parked", resolvedAt: new Date(T0).toISOString() });
+    const { cases } = assignIncidents([closed], [inc("api-1")], T0 + 1000);
+    expect(cases[0]).toMatchObject({ status: "parked", nextCheckAt: undefined });
+  });
+
+  test("another pod of the same workload is the same trouble, even while waiting", () => {
+    const pod = (n: string) => inc(`shop-api-77cbf4c6c-${n}`);
+    const waiting = { ...assignIncidents([], [pod("s2c45")], T0).cases[0]!, status: "waiting" as const };
+    const { cases, opened } = assignIncidents([waiting], [pod("8zlps")], T0 + 1000);
+    expect(opened).toEqual([]);
+    expect(cases[0]!.fingerprints).toHaveLength(2);
   });
 
   test("scopeOf", () => {
@@ -90,13 +115,19 @@ describe("sweepCases", () => {
     expect(out.cases[0]!.status).toBe("waiting");
   });
 
-  test("waiting, parked and stuck cases hold without a turn, and resolve when it clears", () => {
+  test("waiting, parked and stuck cases hold without a turn, and close when it clears", () => {
     for (const status of ["waiting", "parked", "stuck"] as const) {
       const c = open1({ status, nextCheckAt: undefined });
       expect(sweep([c], [fp], T0 + 3_600_000).dispatch).toEqual([]);
       const cleared = sweep([{ ...c, clearSince: T0 }], [], T0 + CASE_SETTLE_MS);
-      expect(cleared.resolved).toHaveLength(1);
+      expect(cleared.resolved).toHaveLength(status === "waiting" ? 0 : 1);
     }
+  });
+
+  test("a question outlives a pause in the symptom, but not two quiet days", () => {
+    const c = open1({ status: "waiting", ask: "Raise the limit?", clearSince: T0 });
+    expect(sweep([c], [], T0 + WAITING_CLEAR_MS - 1).cases[0]).toMatchObject({ status: "waiting", ask: "Raise the limit?" });
+    expect(sweep([c], [], T0 + WAITING_CLEAR_MS).resolved).toHaveLength(1);
   });
 
   test("out of turns: the case goes stuck instead of being run again", () => {
@@ -108,9 +139,9 @@ describe("sweepCases", () => {
   });
 
   test("old resolved cases are pruned, open ones never", () => {
-    const resolved = Array.from({ length: 30 }, (_, i) => open1({ id: `r${i}`, status: "resolved" }));
+    const resolved = Array.from({ length: 50 }, (_, i) => open1({ id: `r${i}`, status: "resolved" }));
     const out = sweep([open1({ id: "open", status: "parked" }), ...resolved], [fp], T0);
-    expect(out.cases.filter((c) => c.status === "resolved")).toHaveLength(20);
+    expect(out.cases.filter((c) => c.status === "resolved")).toHaveLength(40);
     expect(out.cases.some((c) => c.id === "open")).toBe(true);
   });
 });
@@ -162,6 +193,26 @@ describe("parseCaseReply", () => {
   test("a malformed or foreign block is ignored, never executed", () => {
     const r = parseCaseReply('Done.\n```ask\nnot json\n```\n```action\n{"kind":"command","args":["delete","ns","x"]}\n```');
     expect(r).toEqual({ message: "Done." });
+  });
+});
+
+describe("what a turn tells the operator", () => {
+  const tell = (level: string, message = "Short.") => "Long findings.\n```tell\n" + JSON.stringify({ level, message }) + "\n```";
+  const ask = '\n```ask\n{"question":"Raise it?"}\n```';
+  test("the message is separate from the findings", () => {
+    const r = parseCaseReply(tell("urgent"));
+    expect(r.message).toBe("Long findings.");
+    expect(tellOf(r)).toEqual({ level: "urgent", message: "Short." });
+    expect(applyCaseReply(open1(), r, "s", 0, T0)).toMatchObject({ report: "Long findings.", summary: "Short." });
+  });
+  test("a missing or unknown level waits for the brief", () => {
+    expect(tellOf(parseCaseReply("Fixed it."))).toEqual({ level: "brief", message: "Fixed it." });
+    expect(tellOf(parseCaseReply(tell("shout"))).level).toBe("brief");
+  });
+  test("a question is never dropped, and nothing else can claim to be one", () => {
+    expect(tellOf(parseCaseReply(tell("none") + ask)).level).toBe("brief");
+    expect(tellOf(parseCaseReply(tell("question") + ask)).level).toBe("question");
+    expect(tellOf(parseCaseReply(tell("question"))).level).toBe("brief");
   });
 });
 

@@ -223,13 +223,12 @@ describe("handleMatrixInbound", () => {
     expect(h.setTyping).not.toHaveBeenCalled();
   });
 
-  test("chunks a long reply into multiple sends to the same room", async () => {
+  test("sends a long reply as one message", async () => {
     const raw = syncOneRoom("!alpha:hs", [
       { type: "m.room.message", event_id: "$1", sender: "@me:hs", origin_server_ts: 5, content: { msgtype: "m.text", body: "explain" } },
     ]);
     const h = fakeHandlers({ sync: vi.fn(async () => raw), respond: vi.fn(async () => "x".repeat(3000)) });
     await handleMatrixInbound(CTX, h, new SeenEventIds());
-    expect(h.replies.length).toBeGreaterThan(1);
-    expect(h.replies.every(([r]) => r === "!alpha:hs")).toBe(true);
+    expect(h.replies).toEqual([["!alpha:hs", "x".repeat(3000)]]);
   });
 });
