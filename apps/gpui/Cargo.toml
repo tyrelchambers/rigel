@@ -1,6 +1,6 @@
 [package]
 name = "rigel-gpui"
-version = "1.6.1"
+version = "1.6.2"
 edition = "2024"
 publish = false
 description = "The Rigel desktop app: Kubernetes with an AI assistant, built with GPUI"
