@@ -753,11 +753,15 @@ fn display_runs(input: &TextInput, window: &Window) -> (SharedString, Vec<TextRu
     (display_text, runs)
 }
 
+/// The (font size, line height) of the text style in effect.
+fn text_metrics(window: &Window) -> (Pixels, Pixels) {
+    (window.text_style().font_size.to_pixels(window.rem_size()), window.line_height())
+}
+
 /// Wrap `text` to `width`: one (byte offset, top y, line) per hard line, and the total height.
-fn shape_wrapped(text: SharedString, runs: &[TextRun], width: Pixels, window: &Window) -> (Vec<(usize, Pixels, WrappedLine)>, Pixels) {
-    let style = window.text_style();
-    let font_size = style.font_size.to_pixels(window.rem_size());
-    let lh = window.line_height();
+/// Takes the metrics because layout measures after the field's text style is
+/// gone from the window, where `text_metrics` would give the window's defaults.
+fn shape_wrapped(text: SharedString, runs: &[TextRun], width: Pixels, (font_size, lh): (Pixels, Pixels), window: &Window) -> (Vec<(usize, Pixels, WrappedLine)>, Pixels) {
     let lines = window.text_system().shape_text(text, font_size, runs, Some(width), None).unwrap_or_default();
     let mut out = Vec::new();
     let (mut offset, mut y) = (0, px(0.));
@@ -799,14 +803,15 @@ impl Element for TextElement {
         };
         // Grow with the wrapped content between min and max lines.
         let (text, runs) = display_runs(input, window);
-        let lh = window.line_height();
+        let metrics = text_metrics(window);
+        let lh = metrics.1;
         let id = window.request_measured_layout(style, move |known, available, window, _cx| {
             let width = known.width.or(match available.width {
                 gpui::AvailableSpace::Definite(w) => Some(w),
                 _ => None,
             });
             let h = match width {
-                Some(w) => shape_wrapped(text.clone(), &runs, w, window).1,
+                Some(w) => shape_wrapped(text.clone(), &runs, w, metrics, window).1,
                 None => lh,
             };
             let h = h.max(lh * min as f32).min(lh * max as f32);
@@ -988,9 +993,10 @@ impl Element for TextElement {
 impl TextElement {
     fn prepaint_wrapped(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> PrepaintState {
         let input = self.input.read(cx);
-        let lh = window.line_height();
+        let metrics = text_metrics(window);
+        let lh = metrics.1;
         let (text, runs) = display_runs(input, window);
-        let (wrapped, total) = shape_wrapped(text, &runs, bounds.size.width, window);
+        let (wrapped, total) = shape_wrapped(text, &runs, bounds.size.width, metrics, window);
         let pos_of = |offset: usize| -> Point<Pixels> {
             if input.content.is_empty() {
                 return point(px(0.), px(0.));

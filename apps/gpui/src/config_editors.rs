@@ -31,6 +31,10 @@ pub const KINDS: [&str; 5] = ["configmaps", "configmaps-missing", "secrets", "se
 
 const MASK: &str = "••••••••••••";
 
+/// A Secret value field starts as a one-line input and grows with its text up
+/// to this many lines, then scrolls: any more would run past the visible form.
+const SECRET_LINES: (usize, usize) = (1, 12);
+
 /// The app handles every page's events in one place (`app/pages.rs`).
 pub type ConfigEvent = crate::app::PageEvent;
 
@@ -292,7 +296,7 @@ impl ConfigEditors {
             .unwrap_or_default();
         let rows = live.as_ref().map_or_else(|| vec![KvRow::default()], cl::seed_secret_rows);
         let masked = ty == "kubernetes.io/basic-auth";
-        let rows = rows.iter().map(|r| self.kv_edit(r, Some((2, 8)), masked, "key", cx)).collect();
+        let rows = rows.iter().map(|r| self.kv_edit(r, Some(SECRET_LINES), masked, "key", cx)).collect();
         let docker = [
             self.input("ghcr.io", &docker.server, None, false, cx),
             self.input("user", &docker.username, None, false, cx),
@@ -426,7 +430,7 @@ impl ConfigEditors {
             return;
         }
         let masked = ty == "kubernetes.io/basic-auth";
-        let rows: Vec<KvEdit> = cl::rows_for_type(ty).iter().map(|r| self.kv_edit(r, Some((2, 8)), masked, "key", cx)).collect();
+        let rows: Vec<KvEdit> = cl::rows_for_type(ty).iter().map(|r| self.kv_edit(r, Some(SECRET_LINES), masked, "key", cx)).collect();
         if let Some(Editor { form: Form::Secret(s), .. }) = self.editor.as_mut() {
             s.ty = ty;
             s.rows = rows;
@@ -1224,7 +1228,7 @@ impl ConfigEditors {
                 |this, f, cx| {
                     if let Form::Secret(s) = f {
                         let masked = s.ty == "kubernetes.io/basic-auth";
-                        let r = this.kv_edit(&KvRow::default(), Some((2, 8)), masked, "key", cx);
+                        let r = this.kv_edit(&KvRow::default(), Some(SECRET_LINES), masked, "key", cx);
                         s.rows.push(r);
                     }
                 },
