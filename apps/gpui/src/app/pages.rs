@@ -109,7 +109,7 @@ impl Pages {
             compose: page(cx.new(|cx| ComposeMigrate::new(window, cx)), subs, window, cx),
             accounts: page(cx.new(Accounts::new), subs, window, cx),
             overview: page(cx.new(crate::overview_tools::OverviewTools::new), subs, window, cx),
-            pull_requests: page(cx.new(crate::pull_requests::PullRequests::new), subs, window, cx),
+            pull_requests: page(cx.new(|cx| crate::pull_requests::PullRequests::new(window, cx)), subs, window, cx),
         }
     }
 }
@@ -177,6 +177,10 @@ impl RigelApp {
     pub(super) fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.panel == Panel::Databases {
             self.databases_poll(cx);
+        }
+        if self.panel != Panel::Overview {
+            // Coming back to the Overview reads the PR statuses afresh.
+            self.pages.pull_requests.update(cx, |p, _| p.refresh());
         }
         crate::yaml_schema::set_active((!self.is_demo()).then(|| self.kube_context()));
         let pages = &self.pages;

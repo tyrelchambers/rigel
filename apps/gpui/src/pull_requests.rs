@@ -4,15 +4,16 @@
 //!
 //! The status comes from polling, not webhooks: a webhook needs a public
 //! address to deliver to, which a desktop app and most clusters don't have.
-//! One GraphQL request covers every PR that can still change, so asking every
-//! 30 s while the Overview is open is far below GitHub's rate limit. Merged
-//! PRs are final and are only read once.
+//! While the Overview is on screen, one GraphQL request every 10 s or so covers
+//! every PR that is still open (GitHub allows 5,000 an hour). Everything is also
+//! read when the Overview opens, when the window gets focus back, and from the
+//! card's refresh button. Merged PRs are final and read once.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use gpui::{AnyElement, Context, EventEmitter, FontWeight, Rgba, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, EventEmitter, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use crate::app::PageEvent;
@@ -22,14 +23,17 @@ use crate::store::Store;
 use crate::theme as t;
 use crate::ui::{self, icon, mono, sans};
 
-/// How long a PR's status stays fresh.
-const STALE: Duration = Duration::from_secs(30);
+/// How often open PRs are read again. Just under the app clock's slowest redraw
+/// (10 s), so no redraw comes too early and waits for the next.
+const EVERY: Duration = Duration::from_secs(9);
+/// The same after GitHub or the cluster turned a request down.
+const EVERY_FAILING: Duration = Duration::from_secs(60);
 /// PRs per GraphQL request.
 const BATCH: usize = 25;
 /// Merged and closed PRs shown before "Show more".
 const FINISHED_SHOWN: usize = 3;
 /// Checks and files listed in an expanded row.
-const LISTED: usize = 8;
+const LISTED: usize = 5;
 
 // ── model ──────────────────────────────────────────────────────────────────
 
@@ -80,13 +84,6 @@ pub struct Check {
     pub url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct FileChange {
-    pub path: String,
-    pub additions: u64,
-    pub deletions: u64,
-}
-
 /// What GitHub says about one PR.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrDetail {
@@ -95,17 +92,14 @@ pub struct PrDetail {
     /// When it was merged, closed or opened, whichever the state is about.
     pub at: Option<DateTime<Utc>>,
     pub merged_by: Option<String>,
-    pub merge_commit: Option<String>,
-    pub additions: u64,
-    pub deletions: u64,
     pub changed_files: u64,
-    pub files: Vec<FileChange>,
+    pub files: Vec<String>,
     pub head: String,
     pub base: String,
     /// GitHub's reviewDecision; None when the repo requires no review.
     pub decision: Option<String>,
-    /// (login, state) of each reviewer's standing review.
-    pub reviews: Vec<(String, String)>,
+    /// The state of each reviewer's standing review.
+    pub reviews: Vec<String>,
     pub conflicts: bool,
     pub checks: Vec<Check>,
 }
@@ -158,23 +152,18 @@ pub fn parse_detail(pr: &Value) -> PrDetail {
         title: s(pr, "title"),
         at: time(at),
         merged_by: some(&pr["mergedBy"]["login"]),
-        merge_commit: some(&pr["mergeCommit"]["abbreviatedOid"]),
-        additions: pr["additions"].as_u64().unwrap_or(0),
-        deletions: pr["deletions"].as_u64().unwrap_or(0),
         changed_files: pr["changedFiles"].as_u64().unwrap_or(0),
-        files: nodes(&pr["files"])
-            .map(|f| FileChange { path: s(f, "path"), additions: f["additions"].as_u64().unwrap_or(0), deletions: f["deletions"].as_u64().unwrap_or(0) })
-            .collect(),
+        files: nodes(&pr["files"]).map(|f| s(f, "path")).collect(),
         head: s(pr, "headRefName"),
         base: s(pr, "baseRefName"),
         decision: some(&pr["reviewDecision"]),
-        reviews: nodes(&pr["latestOpinionatedReviews"]).map(|r| (some(&r["author"]["login"]).unwrap_or_else(|| "ghost".into()), s(r, "state"))).collect(),
+        reviews: nodes(&pr["latestOpinionatedReviews"]).map(|r| s(r, "state")).collect(),
         conflicts: pr["mergeable"] == "CONFLICTING",
         checks,
     }
 }
 
-const FIELDS: &str = "fragment F on PullRequest { title state isDraft mergeable createdAt mergedAt closedAt mergedBy { login } mergeCommit { abbreviatedOid } additions deletions changedFiles headRefName baseRefName reviewDecision files(first: 20) { nodes { path additions deletions } } latestOpinionatedReviews(first: 10) { nodes { state author { login } } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } }";
+const FIELDS: &str = "fragment F on PullRequest { title state isDraft mergeable createdAt mergedAt closedAt mergedBy { login } changedFiles headRefName baseRefName reviewDecision files(first: 5) { nodes { path } } latestOpinionatedReviews(first: 10) { nodes { state } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } }";
 
 /// One GraphQL request for several PRs; the nth is aliased `p{n}`.
 pub fn status_query(prs: &[(String, String, u64)]) -> Value {
@@ -198,17 +187,10 @@ pub fn parse_answer(v: &Value, n: usize) -> Result<Vec<Option<PrDetail>>, String
     Ok((0..n).map(|i| Some(&v["data"][format!("p{i}")]["pullRequest"]).filter(|p| p.is_object()).map(parse_detail)).collect())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Origin {
-    Chat,
-    Agent,
-}
-
 /// One row of the card, from what Rigel recorded when it opened the PR.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrRow {
     pub key: String,
-    pub origin: Origin,
     pub pr_url: Option<String>,
     pub number: Option<u64>,
     pub repo_slug: String,
@@ -228,7 +210,6 @@ pub fn merge_pr_rows(chat: &[Value], agent: &[Value]) -> Vec<PrRow> {
         .iter()
         .map(|c| PrRow {
             key: s(c, "id"),
-            origin: Origin::Chat,
             pr_url: c["prUrl"].as_str().map(String::from),
             number: c["number"].as_u64(),
             repo_slug: s(c, "repoSlug"),
@@ -244,7 +225,6 @@ pub fn merge_pr_rows(chat: &[Value], agent: &[Value]) -> Vec<PrRow> {
         let repo = s(a, "repo");
         PrRow {
             key: format!("{}|{}|{}", s(a, "fingerprint"), s(a, "filePath"), s(a, "at")),
-            origin: Origin::Agent,
             number: url.as_deref().and_then(pr_parts).map(|p| p.2),
             pr_url: url,
             repo_slug: crate::repo_fix::parse_repo_slug(&repo).map(|(o, r)| format!("{o}/{r}")).unwrap_or_else(|| if repo.is_empty() { s(a, "app") } else { repo }),
@@ -286,21 +266,6 @@ fn pr_sources(store: &Store) -> (Vec<Value>, Vec<Value>) {
     (chat, agent)
 }
 
-/// "5 checks passed", "1 of 5 checks failed", "2 of 5 checks running".
-fn checks_line(checks: &[Check]) -> Option<(Outcome, String)> {
-    let worst = checks.iter().map(|c| c.outcome).min()?;
-    let (n, total) = (checks.iter().filter(|c| c.outcome == worst).count(), checks.len());
-    let noun = if total == 1 { "check" } else { "checks" };
-    Some((
-        worst,
-        match worst {
-            Outcome::Passed => format!("{total} {noun} passed"),
-            Outcome::Failed => format!("{n} of {total} {noun} failed"),
-            Outcome::Running => format!("{n} of {total} {noun} running"),
-        },
-    ))
-}
-
 fn outcome_color(o: Outcome) -> Rgba {
     match o {
         Outcome::Failed => t::bad(),
@@ -310,7 +275,7 @@ fn outcome_color(o: Outcome) -> Rgba {
 }
 
 fn review_line(d: &PrDetail) -> Option<(&'static str, Rgba)> {
-    let any = |state: &str| d.reviews.iter().any(|r| r.1 == state);
+    let any = |state: &str| d.reviews.iter().any(|r| r == state);
     match d.decision.as_deref() {
         Some("CHANGES_REQUESTED") => Some(("Changes requested", t::bad())),
         Some("APPROVED") => Some(("Approved", t::ok())),
@@ -332,7 +297,7 @@ fn summary(states: &[Option<PrState>]) -> String {
         .join(" · ")
 }
 
-// ── polling ────────────────────────────────────────────────────────────────
+// ── asking GitHub ────────────────────────────────────────────────────────────────
 
 /// Why the statuses couldn't be refreshed.
 #[derive(Clone, Debug, PartialEq)]
@@ -344,13 +309,13 @@ enum Trouble {
 type Answers = Vec<(String, Option<PrDetail>)>;
 
 /// Blocking: the current status of each PR URL.
-fn fetch(context: &str, urls: Vec<String>) -> (Answers, Option<Trouble>) {
-    let Some(token) = crate::repo_fix::load_token(context) else { return (Vec::new(), Some(Trouble::NotConnected)) };
+fn fetch(token: Option<&str>, urls: Vec<String>) -> (Answers, Option<Trouble>) {
+    let Some(token) = token else { return (Vec::new(), Some(Trouble::NotConnected)) };
     let asked: Vec<(String, (String, String, u64))> = urls.into_iter().filter_map(|u| pr_parts(&u).map(|p| (u, p))).collect();
     let mut out = Vec::new();
     for batch in asked.chunks(BATCH) {
         let prs: Vec<_> = batch.iter().map(|b| b.1.clone()).collect();
-        match crate::repo_fix::github(&token, "POST", "/graphql", Some(&status_query(&prs))).and_then(|v| parse_answer(&v, prs.len())) {
+        match crate::repo_fix::github(token, "POST", "/graphql", Some(&status_query(&prs))).and_then(|v| parse_answer(&v, prs.len())) {
             Ok(details) => out.extend(batch.iter().map(|b| b.0.clone()).zip(details)),
             Err(e) => return (out, Some(Trouble::Failed(e))),
         }
@@ -358,54 +323,79 @@ fn fetch(context: &str, urls: Vec<String>) -> (Answers, Option<Trouble>) {
     (out, None)
 }
 
-struct Poll {
-    context: String,
-    at: Instant,
-    urls: HashSet<String>,
-}
-
 pub struct PullRequests {
     /// What GitHub said by URL; None when the account can't see that PR.
     details: HashMap<String, Option<PrDetail>>,
-    last: Option<Poll>,
-    polling: bool,
+    /// The cluster these belong to.
+    context: String,
+    /// The URLs already asked about since the last refresh.
+    asked: HashSet<String>,
+    asking: bool,
+    asked_at: Option<Instant>,
+    /// The GitHub token, kept while it works so each request doesn't read the Secret.
+    token: Option<String>,
     trouble: Option<Trouble>,
     /// Keys of the rows showing their details.
     expanded: HashSet<String>,
     show_all: bool,
+    _focus: Subscription,
 }
 
 impl EventEmitter<PageEvent> for PullRequests {}
 
 impl PullRequests {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
-        PullRequests { details: HashMap::new(), last: None, polling: false, trouble: None, expanded: HashSet::new(), show_all: false }
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.refresh();
+                cx.notify();
+            }
+        });
+        PullRequests { details: HashMap::new(), context: String::new(), asked: HashSet::new(), asking: false, asked_at: None, token: None, trouble: None, expanded: HashSet::new(), show_all: false, _focus: focus }
     }
 
-    /// Ask GitHub again about the PRs that can still change, on a background
-    /// thread. Called on every draw; the app's clock redraws at least every 10 s.
-    fn poll(&mut self, rows: &[PrRow], context: &str, cx: &mut Context<Self>) {
-        if self.polling {
+    /// Ask GitHub again the next time the card is drawn.
+    pub fn refresh(&mut self) {
+        self.asked.clear();
+    }
+
+    /// Ask GitHub, on a background thread, about the PRs that are due. Called on every draw.
+    fn ask(&mut self, rows: &[PrRow], context: &str, cx: &mut Context<Self>) {
+        if self.asking {
             return;
         }
-        if self.last.as_ref().is_some_and(|l| l.context != context) {
+        if self.context != context {
+            self.context = context.to_string();
             self.details.clear();
+            self.asked.clear();
             self.trouble = None;
-            self.last = None;
+            self.token = None;
+        }
+        let every = if self.trouble.is_some() { EVERY_FAILING } else { EVERY };
+        if self.asked_at.is_some_and(|at| at.elapsed() >= every) {
+            // Closed PRs rarely reopen; they wait for the next refresh.
+            let details = &self.details;
+            self.asked.retain(|u| matches!(details.get(u), Some(Some(d)) if d.state.finished()));
         }
         let merged = |u: &String| matches!(self.details.get(u), Some(Some(d)) if d.state == PrState::Merged);
-        let urls: Vec<String> = rows.iter().filter_map(|r| r.pr_url.clone()).filter(|u| !merged(u)).collect();
-        if urls.is_empty() || self.last.as_ref().is_some_and(|l| l.at.elapsed() < STALE && urls.iter().all(|u| l.urls.contains(u))) {
+        let urls: Vec<String> = rows.iter().filter_map(|r| r.pr_url.clone()).filter(|u| !self.asked.contains(u) && !merged(u)).collect();
+        if urls.is_empty() {
             return;
         }
-        self.polling = true;
-        self.last = Some(Poll { context: context.to_string(), at: Instant::now(), urls: urls.iter().cloned().collect() });
-        let ctx = context.to_string();
-        let task = cx.background_spawn(async move { fetch(&ctx, urls) });
+        self.asking = true;
+        self.asked_at = Some(Instant::now());
+        self.asked.extend(urls.iter().cloned());
+        let (ctx, token) = (context.to_string(), self.token.take());
+        let task = cx.background_spawn(async move {
+            let token = token.or_else(|| crate::repo_fix::load_token(&ctx));
+            let (answers, trouble) = fetch(token.as_deref(), urls);
+            (answers, token.filter(|_| trouble.is_none()), trouble)
+        });
         cx.spawn(async move |this, cx| {
-            let (answers, trouble) = task.await;
+            let (answers, token, trouble) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.polling = false;
+                this.asking = false;
+                this.token = token;
                 this.details.extend(answers);
                 this.trouble = trouble;
                 cx.notify();
@@ -426,7 +416,7 @@ impl PullRequests {
         } else {
             let (chat, agent) = pr_sources(store);
             let rows = merge_pr_rows(&chat, &agent);
-            self.poll(&rows, context, cx);
+            self.ask(&rows, context, cx);
             rows
         };
         let states: Vec<Option<PrState>> = rows.iter().filter(|r| !r.failed).map(|r| self.state_of(r)).collect();
@@ -444,9 +434,7 @@ impl PullRequests {
             .child(mono(11.).text_color(t::fg3()).child(summary(&states)))
             .when(!demo && !rows.is_empty(), |d| {
                 d.child(ui::icon_button("ov-pr-refresh", "refresh-cw", 24., t::fg2()).tooltip(ui::tip("Check GitHub now")).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(l) = &mut this.last {
-                        l.urls.clear();
-                    }
+                    this.refresh();
                     cx.notify();
                 })))
             });
@@ -526,11 +514,9 @@ impl PullRequests {
                 let when = d.at.map(|at| ui::ago_words(at, now)).unwrap_or_default();
                 let by = d.merged_by.as_ref().map(|b| format!(" by {b}")).unwrap_or_default();
                 meta.push(format!("{verb} {when}{by}"));
-                meta.push(format!("+{} −{} in {} file{}", d.additions, d.deletions, d.changed_files, if d.changed_files == 1 { "" } else { "s" }));
             }
             None => meta.extend(opened.map(|o| if row.failed { format!("tried {o}") } else { format!("opened {o}") })),
         }
-        meta.push(if row.origin == Origin::Chat { "from chat".into() } else { "from the assistant".into() });
         let unseen = matches!(answer, Some(None));
         if unseen {
             meta.push("the connected GitHub account can't see it".into());
@@ -540,7 +526,7 @@ impl PullRequests {
             _ if row.failed => Some(ui::status_chip("Failed to open", t::bad(), false)),
             Some(st) => Some(ui::status_chip(st.label(), tint, matches!(st, PrState::Draft | PrState::Merged))),
             None if unseen => Some(ui::status_chip("Unknown", t::fg2(), true)),
-            None if self.polling => Some(ui::status_chip("Checking…", t::fg2(), true)),
+            None if self.asking => Some(ui::status_chip("Checking…", t::fg2(), true)),
             None => None,
         };
         let mut chips = div().flex().flex_none().items_center().gap(px(6.));
@@ -548,7 +534,6 @@ impl PullRequests {
             if d.conflicts {
                 chips = chips.child(ui::status_chip("Merge conflicts", t::bad(), false));
             }
-            chips = chips.children(checks_line(&d.checks).map(|(o, text)| ui::status_chip(text, outcome_color(o), false)));
             chips = chips.children(review_line(d).map(|(text, color)| ui::status_chip(text, color, false)));
         }
         let sync = (state == Some(PrState::Merged) && can_sync).then(|| {
@@ -608,63 +593,45 @@ impl PullRequests {
     }
 }
 
-/// An expanded row: branch, reviews, checks and changed files.
+/// An expanded row: branch, checks and changed files, each its own section.
+/// Anything deeper is left to GitHub.
 fn details(row: usize, d: &PrDetail) -> gpui::Div {
-    let line = |label: &'static str, body: AnyElement| {
-        div().flex().gap(px(12.)).child(sans(12.).w(px(72.)).flex_none().text_color(t::fg2()).child(label)).child(div().flex_1().min_w(px(0.)).child(body))
+    let section = |label: &'static str, items: Vec<AnyElement>, total: usize| {
+        let more = total.saturating_sub(items.len());
+        div()
+            .flex()
+            .gap(px(12.))
+            .py(px(14.))
+            .border_t_1()
+            .border_color(t::border())
+            .child(sans(12.).w(px(72.)).flex_none().font_weight(FontWeight::MEDIUM).text_color(t::fg2()).child(label))
+            .child(div().flex().flex_col().flex_1().gap(px(8.)).min_w(px(0.)).children(items).when(more > 0, |d| d.child(sans(12.).text_color(t::fg2()).child(format!("and {more} more")))))
     };
-    let more = |n: usize| (n > 0).then(|| sans(12.).text_color(t::fg2()).child(format!("and {n} more")));
-    let mut out = div().flex().flex_col().gap(px(10.)).pl(px(44.)).pr(px(16.)).pb(px(14.)).child(line("Branch", mono(12.).truncate().child(format!("{} → {}", d.head, d.base)).into_any_element()));
-    if let Some(c) = &d.merge_commit {
-        out = out.child(line("Merged as", mono(12.).child(c.clone()).into_any_element()));
-    }
-    if !d.reviews.is_empty() {
-        let mut list = div().flex().flex_col().gap(px(4.));
-        for (who, state) in &d.reviews {
-            let (word, color) = match state.as_str() {
-                "APPROVED" => ("approved", t::ok()),
-                "CHANGES_REQUESTED" => ("requested changes", t::bad()),
-                _ => ("review dismissed", t::fg2()),
-            };
-            list = list.child(div().flex().gap(px(6.)).child(mono(12.).child(who.clone())).child(sans(12.).text_color(color).child(word)));
-        }
-        out = out.child(line("Reviews", list.into_any_element()));
-    }
-    if !d.checks.is_empty() {
-        let mut list = div().flex().flex_col().gap(px(4.));
-        for (i, c) in d.checks.iter().take(LISTED).enumerate() {
-            let glyph = match c.outcome {
-                Outcome::Failed => "circle-x",
-                Outcome::Running => "clock",
-                Outcome::Passed => "circle-check",
-            };
-            let url = c.url.clone();
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("ov-pr-check-{row}-{i}")))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon(glyph, 12., outcome_color(c.outcome)))
-                    .child(sans(12.).min_w(px(0.)).truncate().child(c.name.clone()))
-                    .when_some(url, |d, u| d.cursor_pointer().hover(|s| s.underline()).on_click(move |_, _, cx| cx.open_url(&u))),
-            );
-        }
-        out = out.child(line("Checks", list.children(more(d.checks.len().saturating_sub(LISTED))).into_any_element()));
-    }
-    let mut files = div().flex().flex_col().gap(px(4.));
-    for f in d.files.iter().take(LISTED) {
-        files = files.child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(mono(12.).min_w(px(0.)).truncate().child(f.path.clone()))
-                .child(mono(12.).flex_none().text_color(t::ok_soft()).child(format!("+{}", f.additions)))
-                .child(mono(12.).flex_none().text_color(t::bad_soft()).child(format!("−{}", f.deletions))),
-        );
-    }
-    let unlisted = (d.changed_files as usize).saturating_sub(d.files.len().min(LISTED));
-    out.child(line("Files", files.children(more(unlisted)).into_any_element()))
+    let checks = d.checks.iter().take(LISTED).enumerate().map(|(i, c)| {
+        let glyph = match c.outcome {
+            Outcome::Failed => "circle-x",
+            Outcome::Running => "clock",
+            Outcome::Passed => "circle-check",
+        };
+        div()
+            .id(SharedString::from(format!("ov-pr-check-{row}-{i}")))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(icon(glyph, 12., outcome_color(c.outcome)))
+            .child(sans(12.).min_w(px(0.)).truncate().child(c.name.clone()))
+            .when_some(c.url.clone(), |d, u| d.cursor_pointer().hover(|s| s.underline()).on_click(move |_, _, cx| cx.open_url(&u)))
+            .into_any_element()
+    });
+    let files = d.files.iter().take(LISTED).map(|f| mono(12.).truncate().child(f.clone()).into_any_element());
+    div()
+        .flex()
+        .flex_col()
+        .pl(px(44.))
+        .pr(px(16.))
+        .child(section("Branch", vec![mono(12.).truncate().child(format!("{} → {}", d.head, d.base)).into_any_element()], 1))
+        .when(!d.checks.is_empty(), |s| s.child(section("Checks", checks.collect(), d.checks.len())))
+        .when(d.changed_files > 0, |s| s.child(section("Files", files.collect(), d.changed_files as usize)))
 }
 
 fn empty() -> gpui::Div {
@@ -691,48 +658,43 @@ fn demo_prs(now: DateTime<Utc>) -> (Vec<PrRow>, HashMap<String, Option<PrDetail>
     let url = |n: u64| format!("https://github.com/acme/shop/pull/{n}");
     let run = |name: &str, conclusion: &str| json!({"__typename": "CheckRun", "name": name, "status": if conclusion.is_empty() { "IN_PROGRESS" } else { "COMPLETED" }, "conclusion": conclusion});
     let commits = |checks: Vec<Value>| json!({"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": checks}}}}]});
-    let file = |path: &str, a: u64, d: u64| json!({"path": path, "additions": a, "deletions": d});
+    let file = |path: &str| json!({"path": path});
     let prs = [
         (
-            Origin::Agent,
             42,
             35,
-            json!({"title": "Handle an empty cart at checkout", "state": "OPEN", "createdAt": ago(35), "additions": 33, "deletions": 3, "changedFiles": 2, "headRefName": "rigel/empty-cart", "baseRefName": "main",
-                "files": {"nodes": [file("src/checkout.ts", 12, 3), file("src/checkout.test.ts", 21, 0)]},
+            json!({"title": "Handle an empty cart at checkout", "state": "OPEN", "createdAt": ago(35), "changedFiles": 2, "headRefName": "rigel/empty-cart", "baseRefName": "main",
+                "files": {"nodes": [file("src/checkout.ts"), file("src/checkout.test.ts")]},
                 "commits": commits(vec![run("build", "SUCCESS"), run("test", "FAILURE"), run("lint", "SUCCESS")])}),
         ),
         (
-            Origin::Chat,
             41,
             190,
-            json!({"title": "Raise the api memory limit to 512Mi", "state": "OPEN", "createdAt": ago(190), "additions": 1, "deletions": 1, "changedFiles": 1, "headRefName": "rigel/api-memory", "baseRefName": "main", "reviewDecision": "APPROVED",
-                "latestOpinionatedReviews": {"nodes": [{"state": "APPROVED", "author": {"login": "octocat"}}]},
-                "files": {"nodes": [file("k8s/api.yaml", 1, 1)]},
+            json!({"title": "Raise the api memory limit to 512Mi", "state": "OPEN", "createdAt": ago(190), "changedFiles": 1, "headRefName": "rigel/api-memory", "baseRefName": "main", "reviewDecision": "APPROVED",
+                "latestOpinionatedReviews": {"nodes": [{"state": "APPROVED"}]},
+                "files": {"nodes": [file("k8s/api.yaml")]},
                 "commits": commits(vec![run("build", "SUCCESS"), run("test", "SUCCESS")])}),
         ),
         (
-            Origin::Chat,
             38,
             2900,
-            json!({"title": "Add a readiness probe to web", "state": "MERGED", "mergedAt": ago(1500), "additions": 6, "deletions": 0, "mergedBy": {"login": "octocat"}, "mergeCommit": {"abbreviatedOid": "3f9c1ab"}, "changedFiles": 1, "headRefName": "rigel/web-probe", "baseRefName": "main",
-                "files": {"nodes": [file("k8s/web.yaml", 6, 0)]},
+            json!({"title": "Add a readiness probe to web", "state": "MERGED", "mergedAt": ago(1500), "mergedBy": {"login": "octocat"}, "changedFiles": 1, "headRefName": "rigel/web-probe", "baseRefName": "main",
+                "files": {"nodes": [file("k8s/web.yaml")]},
                 "commits": commits(vec![run("build", "SUCCESS"), run("test", "SUCCESS")])}),
         ),
         (
-            Origin::Chat,
             35,
             7300,
-            json!({"title": "Pin redis to 7.2", "state": "CLOSED", "closedAt": ago(6100), "additions": 1, "deletions": 1, "changedFiles": 1, "headRefName": "rigel/pin-redis", "baseRefName": "main", "files": {"nodes": [file("k8s/redis.yaml", 1, 1)]}}),
+            json!({"title": "Pin redis to 7.2", "state": "CLOSED", "closedAt": ago(6100), "changedFiles": 1, "headRefName": "rigel/pin-redis", "baseRefName": "main", "files": {"nodes": [file("k8s/redis.yaml")]}}),
         ),
     ];
     let mut details = HashMap::new();
     let rows = prs
         .into_iter()
-        .map(|(origin, n, mins, pr)| {
+        .map(|(n, mins, pr)| {
             details.insert(url(n), Some(parse_detail(&pr)));
             PrRow {
                 key: n.to_string(),
-                origin,
                 pr_url: Some(url(n)),
                 number: Some(n),
                 repo_slug: "acme/shop".into(),
@@ -761,7 +723,7 @@ mod tests {
         ];
         let rows = merge_pr_rows(&chat, &agent);
         assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Bump", "Fix", "Nope"]);
-        assert_eq!((rows[0].origin, rows[0].number, rows[0].repo_slug.as_str()), (Origin::Agent, Some(4), "o/r"));
+        assert_eq!((rows[0].number, rows[0].repo_slug.as_str()), (Some(4), "o/r"));
         assert_eq!(rows[0].recorded, Some(PrState::Merged));
         assert!(rows[2].failed && rows[2].repo_slug == "db");
     }
@@ -791,17 +753,14 @@ mod tests {
     }
 
     #[test]
-    fn sums_up_checks() {
+    fn reads_checks() {
         let check = |v: Value| parse_check(&v);
         let ok = check(json!({"__typename": "CheckRun", "name": "a", "status": "COMPLETED", "conclusion": "SKIPPED"}));
         let bad = check(json!({"__typename": "CheckRun", "name": "b", "status": "COMPLETED", "conclusion": "TIMED_OUT"}));
         let run = check(json!({"__typename": "CheckRun", "name": "c", "status": "QUEUED", "conclusion": null}));
         let status = check(json!({"__typename": "StatusContext", "context": "d", "state": "PENDING"}));
         assert_eq!(status, Check { name: "d".into(), outcome: Outcome::Running, url: None });
-        assert_eq!(checks_line(&[]), None);
-        assert_eq!(checks_line(&[ok.clone()]), Some((Outcome::Passed, "1 check passed".into())));
-        assert_eq!(checks_line(&[ok.clone(), run.clone()]), Some((Outcome::Running, "1 of 2 checks running".into())));
-        assert_eq!(checks_line(&[ok, run, bad]), Some((Outcome::Failed, "1 of 3 checks failed".into())));
+        assert_eq!([ok.outcome, bad.outcome, run.outcome], [Outcome::Passed, Outcome::Failed, Outcome::Running]);
     }
 
     #[test]
