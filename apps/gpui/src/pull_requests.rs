@@ -32,7 +32,7 @@ const EVERY_FAILING: Duration = Duration::from_secs(60);
 const BATCH: usize = 25;
 /// Merged and closed PRs shown before "Show more".
 const FINISHED_SHOWN: usize = 3;
-/// Checks and files listed in an expanded row.
+/// Checks listed in an expanded row.
 const LISTED: usize = 5;
 
 // ── model ──────────────────────────────────────────────────────────────────
@@ -59,7 +59,7 @@ impl PrState {
         match self {
             PrState::Open => ("git-pull-request", t::ok()),
             PrState::Draft => ("git-pull-request-draft", t::fg2()),
-            PrState::Merged => ("git-merge", t::violet()),
+            PrState::Merged => ("git-merge", t::accent()),
             PrState::Closed => ("git-pull-request-closed", t::bad()),
         }
     }
@@ -92,8 +92,6 @@ pub struct PrDetail {
     /// When it was merged, closed or opened, whichever the state is about.
     pub at: Option<DateTime<Utc>>,
     pub merged_by: Option<String>,
-    pub changed_files: u64,
-    pub files: Vec<String>,
     pub head: String,
     pub base: String,
     /// GitHub's reviewDecision; None when the repo requires no review.
@@ -152,8 +150,6 @@ pub fn parse_detail(pr: &Value) -> PrDetail {
         title: s(pr, "title"),
         at: time(at),
         merged_by: some(&pr["mergedBy"]["login"]),
-        changed_files: pr["changedFiles"].as_u64().unwrap_or(0),
-        files: nodes(&pr["files"]).map(|f| s(f, "path")).collect(),
         head: s(pr, "headRefName"),
         base: s(pr, "baseRefName"),
         decision: some(&pr["reviewDecision"]),
@@ -163,7 +159,7 @@ pub fn parse_detail(pr: &Value) -> PrDetail {
     }
 }
 
-const FIELDS: &str = "fragment F on PullRequest { title state isDraft mergeable createdAt mergedAt closedAt mergedBy { login } changedFiles headRefName baseRefName reviewDecision files(first: 5) { nodes { path } } latestOpinionatedReviews(first: 10) { nodes { state } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } }";
+const FIELDS: &str = "fragment F on PullRequest { title state isDraft mergeable createdAt mergedAt closedAt mergedBy { login } headRefName baseRefName reviewDecision latestOpinionatedReviews(first: 10) { nodes { state } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } }";
 
 /// One GraphQL request for several PRs; the nth is aliased `p{n}`.
 pub fn status_query(prs: &[(String, String, u64)]) -> Value {
@@ -274,15 +270,12 @@ fn outcome_color(o: Outcome) -> Rgba {
     }
 }
 
-fn review_line(d: &PrDetail) -> Option<(&'static str, Rgba)> {
+/// Approved: by GitHub's decision, or by a reviewer where none is required.
+fn approved(d: &PrDetail) -> bool {
     let any = |state: &str| d.reviews.iter().any(|r| r == state);
     match d.decision.as_deref() {
-        Some("CHANGES_REQUESTED") => Some(("Changes requested", t::bad())),
-        Some("APPROVED") => Some(("Approved", t::ok())),
-        Some("REVIEW_REQUIRED") => Some(("Review needed", t::warn())),
-        _ if any("CHANGES_REQUESTED") => Some(("Changes requested", t::bad())),
-        _ if any("APPROVED") => Some(("Approved", t::ok())),
-        _ => None,
+        Some(decision) => decision == "APPROVED",
+        None => any("APPROVED") && !any("CHANGES_REQUESTED"),
     }
 }
 
@@ -509,33 +502,37 @@ impl PullRequests {
                 let verb = match d.state {
                     PrState::Merged => "merged",
                     PrState::Closed => "closed",
-                    _ => "opened",
+                    PrState::Draft => "draft opened",
+                    PrState::Open => "opened",
                 };
                 let when = d.at.map(|at| ui::ago_words(at, now)).unwrap_or_default();
                 let by = d.merged_by.as_ref().map(|b| format!(" by {b}")).unwrap_or_default();
                 meta.push(format!("{verb} {when}{by}"));
             }
-            None => meta.extend(opened.map(|o| if row.failed { format!("tried {o}") } else { format!("opened {o}") })),
+            None => meta.extend(opened.map(|o| if row.failed { format!("couldn't be opened, tried {o}") } else { format!("opened {o}") })),
         }
         let unseen = matches!(answer, Some(None));
         if unseen {
             meta.push("the connected GitHub account can't see it".into());
         }
 
-        let chip = match state {
-            _ if row.failed => Some(ui::status_chip("Failed to open", t::bad(), false)),
-            Some(st) => Some(ui::status_chip(st.label(), tint, matches!(st, PrState::Draft | PrState::Merged))),
-            None if unseen => Some(ui::status_chip("Unknown", t::fg2(), true)),
-            None if self.asking => Some(ui::status_chip("Checking…", t::fg2(), true)),
-            None => None,
-        };
-        let mut chips = div().flex().flex_none().items_center().gap(px(6.));
-        if let Some(d) = detail.filter(|d| !d.state.finished()) {
-            if d.conflicts {
-                chips = chips.child(ui::status_chip("Merge conflicts", t::bad(), false));
-            }
-            chips = chips.children(review_line(d).map(|(text, color)| ui::status_chip(text, color, false)));
+        if answer.is_none() && self.asking {
+            meta.push("checking…".into());
         }
+        let check = detail.is_some_and(approved).then(|| {
+            div()
+                .id(("ov-pr-approved", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(16.))
+                .rounded_full()
+                .bg(t::ok())
+                .child(icon("check", 11., gpui::white().into()))
+                .tooltip(ui::tip("Approved"))
+        });
+        let conflicts = detail.is_some_and(|d| d.conflicts && !d.state.finished()).then(|| ui::status_chip("Merge conflicts", t::bad(), false));
         let sync = (state == Some(PrState::Merged) && can_sync).then(|| {
             let source = row.source.clone();
             ui::button(("ov-pr-sync", i), Some("refresh-cw"), "Sync now").on_click(cx.listener(move |_, _, _, cx| {
@@ -566,7 +563,7 @@ impl PullRequests {
                     cx.notify();
                 }))
             })
-            .child(icon(glyph, 16., tint))
+            .child(div().id(("ov-pr-state", i)).flex_none().child(icon(glyph, 16., tint)).tooltip(ui::tip(if row.failed { "Failed" } else { state.map_or("Unknown", PrState::label) })))
             .child(
                 div()
                     .flex()
@@ -581,11 +578,11 @@ impl PullRequests {
                             .gap(px(8.))
                             .min_w(px(0.))
                             .child(sans(14.).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).truncate().child(title))
-                            .children(chip),
+                            .children(check),
                     )
                     .child(mono(11.).truncate().text_color(t::fg3()).child(meta.join(" · "))),
             )
-            .child(chips)
+            .children(conflicts)
             .children(sync)
             .children(link)
             .when(detail.is_some(), |d| d.child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t::fg2())));
@@ -593,7 +590,7 @@ impl PullRequests {
     }
 }
 
-/// An expanded row: branch, checks and changed files, each its own section.
+/// An expanded row: branch and checks, each its own section.
 /// Anything deeper is left to GitHub.
 fn details(row: usize, d: &PrDetail) -> gpui::Div {
     let section = |label: &'static str, items: Vec<AnyElement>, total: usize| {
@@ -623,7 +620,6 @@ fn details(row: usize, d: &PrDetail) -> gpui::Div {
             .when_some(c.url.clone(), |d, u| d.cursor_pointer().hover(|s| s.underline()).on_click(move |_, _, cx| cx.open_url(&u)))
             .into_any_element()
     });
-    let files = d.files.iter().take(LISTED).map(|f| mono(12.).truncate().child(f.clone()).into_any_element());
     div()
         .flex()
         .flex_col()
@@ -631,7 +627,6 @@ fn details(row: usize, d: &PrDetail) -> gpui::Div {
         .pr(px(16.))
         .child(section("Branch", vec![mono(12.).truncate().child(format!("{} → {}", d.head, d.base)).into_any_element()], 1))
         .when(!d.checks.is_empty(), |s| s.child(section("Checks", checks.collect(), d.checks.len())))
-        .when(d.changed_files > 0, |s| s.child(section("Files", files.collect(), d.changed_files as usize)))
 }
 
 fn empty() -> gpui::Div {
@@ -658,34 +653,30 @@ fn demo_prs(now: DateTime<Utc>) -> (Vec<PrRow>, HashMap<String, Option<PrDetail>
     let url = |n: u64| format!("https://github.com/acme/shop/pull/{n}");
     let run = |name: &str, conclusion: &str| json!({"__typename": "CheckRun", "name": name, "status": if conclusion.is_empty() { "IN_PROGRESS" } else { "COMPLETED" }, "conclusion": conclusion});
     let commits = |checks: Vec<Value>| json!({"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": checks}}}}]});
-    let file = |path: &str| json!({"path": path});
     let prs = [
         (
             42,
             35,
-            json!({"title": "Handle an empty cart at checkout", "state": "OPEN", "createdAt": ago(35), "changedFiles": 2, "headRefName": "rigel/empty-cart", "baseRefName": "main",
-                "files": {"nodes": [file("src/checkout.ts"), file("src/checkout.test.ts")]},
+            json!({"title": "Handle an empty cart at checkout", "state": "OPEN", "createdAt": ago(35), "headRefName": "rigel/empty-cart", "baseRefName": "main",
                 "commits": commits(vec![run("build", "SUCCESS"), run("test", "FAILURE"), run("lint", "SUCCESS")])}),
         ),
         (
             41,
             190,
-            json!({"title": "Raise the api memory limit to 512Mi", "state": "OPEN", "createdAt": ago(190), "changedFiles": 1, "headRefName": "rigel/api-memory", "baseRefName": "main", "reviewDecision": "APPROVED",
+            json!({"title": "Raise the api memory limit to 512Mi", "state": "OPEN", "createdAt": ago(190), "headRefName": "rigel/api-memory", "baseRefName": "main", "reviewDecision": "APPROVED",
                 "latestOpinionatedReviews": {"nodes": [{"state": "APPROVED"}]},
-                "files": {"nodes": [file("k8s/api.yaml")]},
                 "commits": commits(vec![run("build", "SUCCESS"), run("test", "SUCCESS")])}),
         ),
         (
             38,
             2900,
-            json!({"title": "Add a readiness probe to web", "state": "MERGED", "mergedAt": ago(1500), "mergedBy": {"login": "octocat"}, "changedFiles": 1, "headRefName": "rigel/web-probe", "baseRefName": "main",
-                "files": {"nodes": [file("k8s/web.yaml")]},
+            json!({"title": "Add a readiness probe to web", "state": "MERGED", "mergedAt": ago(1500), "mergedBy": {"login": "octocat"}, "headRefName": "rigel/web-probe", "baseRefName": "main",
                 "commits": commits(vec![run("build", "SUCCESS"), run("test", "SUCCESS")])}),
         ),
         (
             35,
             7300,
-            json!({"title": "Pin redis to 7.2", "state": "CLOSED", "closedAt": ago(6100), "changedFiles": 1, "headRefName": "rigel/pin-redis", "baseRefName": "main", "files": {"nodes": [file("k8s/redis.yaml")]}}),
+            json!({"title": "Pin redis to 7.2", "state": "CLOSED", "closedAt": ago(6100), "headRefName": "rigel/pin-redis", "baseRefName": "main"}),
         ),
     ];
     let mut details = HashMap::new();
@@ -761,6 +752,17 @@ mod tests {
         let status = check(json!({"__typename": "StatusContext", "context": "d", "state": "PENDING"}));
         assert_eq!(status, Check { name: "d".into(), outcome: Outcome::Running, url: None });
         assert_eq!([ok.outcome, bad.outcome, run.outcome], [Outcome::Passed, Outcome::Failed, Outcome::Running]);
+    }
+
+    #[test]
+    fn knows_when_approved() {
+        let review = |state: &str| json!({"nodes": [{"state": state}]});
+        assert!(approved(&parse_detail(&json!({"reviewDecision": "APPROVED"}))));
+        assert!(approved(&parse_detail(&json!({"latestOpinionatedReviews": review("APPROVED")}))));
+        // One approval where the repo wants more.
+        assert!(!approved(&parse_detail(&json!({"reviewDecision": "REVIEW_REQUIRED", "latestOpinionatedReviews": review("APPROVED")}))));
+        assert!(!approved(&parse_detail(&json!({"latestOpinionatedReviews": review("CHANGES_REQUESTED")}))));
+        assert!(!approved(&parse_detail(&json!({}))));
     }
 
     #[test]
