@@ -144,7 +144,7 @@ impl Panel {
     /// Kinds this page needs watched.
     pub fn kinds(self) -> &'static [Kind] {
         match self {
-            // configmaps: the Pending PRs card's ledger and the agent's state.
+            // configmaps: the Pull requests card's ledger and the agent's state.
             Panel::Overview => &["clusters.postgresql.cnpg.io", "statefulsets", "configmaps"],
             Panel::Issues => &[
                 "statefulsets",

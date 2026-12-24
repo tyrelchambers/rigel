@@ -77,6 +77,7 @@ pub(crate) struct Pages {
     pub(crate) deployments: Entity<crate::deployment_dialogs::DeploymentDialogs>,
     /// Overview's purge picker, Pending PRs and metrics-server install.
     pub(crate) overview: Entity<crate::overview_tools::OverviewTools>,
+    pub(crate) pull_requests: Entity<crate::pull_requests::PullRequests>,
 }
 
 impl Pages {
@@ -108,6 +109,7 @@ impl Pages {
             compose: page(cx.new(|cx| ComposeMigrate::new(window, cx)), subs, window, cx),
             accounts: page(cx.new(Accounts::new), subs, window, cx),
             overview: page(cx.new(crate::overview_tools::OverviewTools::new), subs, window, cx),
+            pull_requests: page(cx.new(crate::pull_requests::PullRequests::new), subs, window, cx),
         }
     }
 }
