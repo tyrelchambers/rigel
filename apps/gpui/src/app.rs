@@ -2049,7 +2049,7 @@ impl RigelApp {
             r.render_card(cx)
         });
         let store = &self.store;
-        let prs_card = self.pages.overview.update(cx, |o, cx| o.prs_card(store, &ctx, demo, cx));
+        let prs_card = self.pages.pull_requests.update(cx, |p, cx| p.render_card(store, &ctx, demo, cx));
         let header_actions = self.pages.overview.update(cx, |o, cx| o.header_actions(cx));
         let groups = crate::issues::roll_up(&self.pages.issues_page.update(cx, |p, cx| p.live(s, ns.as_ref(), &ctx, demo, cx)));
         let mut issue_list = div().flex().flex_col().gap(px(4.));

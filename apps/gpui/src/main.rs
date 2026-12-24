@@ -75,6 +75,7 @@ mod pods;
 mod plugins;
 mod prefs;
 mod plugins_page;
+mod pull_requests;
 mod purge;
 mod rbac;
 mod rbac_page;
