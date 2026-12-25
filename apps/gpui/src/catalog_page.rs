@@ -1498,7 +1498,12 @@ impl Catalog {
     fn sync_updates(&mut self, store: &Store, cx: &mut Context<Self>) {
         if self.targets.as_ref().is_none_or(|(g, _)| *g != store.generation) || self.context != store.context {
             let wls = cu::scan(store);
-            let t = cu::targets(catalog(), &wls, &cu::pod_digests(store));
+            let mut t = cu::targets(catalog(), &wls, &cu::pod_digests(store));
+            for t in &mut t {
+                if let Via::Helm(h) = &mut t.via {
+                    h.deployed = crate::helm::deployed_chart(store, &h.namespace, &h.release);
+                }
+            }
             self.targets = Some((store.generation, t));
             self.wls = wls;
         }

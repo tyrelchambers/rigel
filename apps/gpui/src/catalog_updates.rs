@@ -369,10 +369,13 @@ impl Resp {
 }
 
 fn http(url: &str, headers: &[(&str, String)], head: bool) -> Result<Resp, String> {
-    let mut cmd = std::process::Command::new(crate::actions::find_program("curl"));
-    cmd.args(["-sS", "--max-time", "20", "-A", "rigel"]);
     // -I already prints the headers; -D - would print them a second time.
-    cmd.arg(if head { "-I" } else { "-D-" });
+    http_with(url, headers, &[if head { "-I" } else { "-D-" }], 20)
+}
+
+fn http_with(url: &str, headers: &[(&str, String)], flags: &[&str], seconds: u32) -> Result<Resp, String> {
+    let mut cmd = std::process::Command::new(crate::actions::find_program("curl"));
+    cmd.args(["-sS", "-A", "rigel", "--max-time"]).arg(seconds.to_string()).args(flags);
     for (k, v) in headers {
         cmd.arg("-H").arg(format!("{k}: {v}"));
     }
@@ -669,10 +672,16 @@ pub fn chart_index_versions(index: &str, chart: &str) -> Option<Vec<String>> {
     Some(entries[chart].as_vec().map(|l| l.iter().filter_map(|e| e["version"].as_str().filter(|v| !v.is_empty()).map(str::to_string)).collect()).unwrap_or_default())
 }
 
-/// Every version of `chart` its repo's index.yaml lists.
+/// Every version of `chart` its repo's index.yaml lists. Follows redirects,
+/// like Helm: many repos moved behind one.
 pub fn repo_chart_versions(repo_url: &str, chart: &str) -> Result<Vec<String>, String> {
-    let index = http(&format!("{}/index.yaml", repo_url.trim_end_matches('/')), &[], false).ok().filter(|r| (200..300).contains(&r.status));
-    index.and_then(|r| chart_index_versions(&r.body, chart)).ok_or_else(|| format!("could not read the chart index at {repo_url}"))
+    let r = http_with(&format!("{}/index.yaml", repo_url.trim_end_matches('/')), &[], &["-D-", "-L", "--proto-redir", "=http,https", "--compressed"], 60)
+        .map_err(|e| format!("Couldn\u{2019}t reach the chart repo at {repo_url}: {e}"))?;
+    if !(200..300).contains(&r.status) {
+        return Err(format!("The chart repo at {repo_url} answered with HTTP {}.", r.status));
+    }
+    let versions = chart_index_versions(&r.body, chart).ok_or_else(|| format!("The chart repo at {repo_url} sent an index Rigel couldn\u{2019}t read."))?;
+    if versions.is_empty() { Err(format!("The chart repo at {repo_url} doesn\u{2019}t list a chart called {chart}.")) } else { Ok(versions) }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -682,40 +691,53 @@ pub struct HelmVia {
     pub repo_name: String,
     pub repo_url: String,
     pub chart: String,
+    /// (chart, version) the release runs now, from the store.
+    pub deployed: Option<(String, String)>,
 }
 
-/// One Helm release against its chart repo (server/updates.ts resolveChart).
-pub fn check_chart(h: &HelmVia, context: &str) -> UpdateResult {
-    let label = format!("{}/{}", h.namespace, h.release);
-    let unknown = |cur: Option<String>, reason: String| UpdateResult { chart: Some(h.chart.clone()), ..UpdateResult::unknown(&label, cur, reason) };
-    if !crate::helm::dns1123(&h.release) || !crate::helm::dns1123(&h.namespace) {
-        return unknown(None, "release and namespace must be valid DNS-1123 names".into());
-    }
-    if !(h.repo_url.starts_with("https://") || h.repo_url.starts_with("http://")) {
-        return unknown(None, "repo URL must be an http(s) URL".into());
-    }
-    let mut args = vec!["status".to_string(), "-n".into(), h.namespace.clone(), "-o".into(), "json".into()];
+/// The chart a release runs, asked from Helm. Only for when the release isn't
+/// in the store. Not `helm status`: its JSON leaves the chart out.
+fn chart_from_helm(h: &HelmVia, context: &str) -> Result<(String, String), String> {
+    let mut args = vec!["get".to_string(), "metadata".into(), "-n".into(), h.namespace.clone(), "-o".into(), "json".into()];
     if !context.is_empty() {
         args.extend(["--kube-context".into(), context.into()]);
     }
     args.extend(["--".into(), h.release.clone()]);
-    let out = std::process::Command::new(crate::actions::find_program("helm")).args(&args).output();
-    let meta = out.ok().filter(|o| o.status.success()).and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).map(|v| v["chart"]["metadata"].clone());
-    let (Some(name), Some(version)) = (meta.as_ref().and_then(|m| m["name"].as_str()), meta.as_ref().and_then(|m| m["version"].as_str())) else {
-        return unknown(None, format!("could not read Helm release {label}"));
+    let out = crate::actions::command("helm").args(&args).output().map_err(|e| format!("couldn\u{2019}t start helm: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    parse_helm_metadata(&out.stdout).ok_or_else(|| "helm didn\u{2019}t report its chart".into())
+}
+
+fn parse_helm_metadata(json: &[u8]) -> Option<(String, String)> {
+    let v: Value = serde_json::from_slice(json).ok()?;
+    Some((v["chart"].as_str()?.to_string(), v["version"].as_str()?.to_string()))
+}
+
+/// One Helm release against its chart repo.
+pub fn check_chart(h: &HelmVia, context: &str) -> UpdateResult {
+    let label = format!("{}/{}", h.namespace, h.release);
+    let unknown = |cur: Option<String>, reason: String| UpdateResult { chart: Some(h.chart.clone()), ..UpdateResult::unknown(&label, cur, reason) };
+    if !crate::helm::dns1123(&h.release) || !crate::helm::dns1123(&h.namespace) {
+        return unknown(None, "The release and namespace must be valid Kubernetes names.".into());
+    }
+    if !(h.repo_url.starts_with("https://") || h.repo_url.starts_with("http://")) {
+        return unknown(None, "The chart repo must be an http(s) address.".into());
+    }
+    let (name, version) = match h.deployed.clone().map_or_else(|| chart_from_helm(h, context), Ok) {
+        Ok(c) => c,
+        Err(e) => return unknown(None, format!("Couldn\u{2019}t read the Helm release {label}: {e}")),
     };
     if name != h.chart {
-        return unknown(Some(version.into()), format!("release {label} runs chart {name}, not {}", h.chart));
+        return unknown(Some(version), format!("The release {label} runs the chart {name}, not {}.", h.chart));
     }
-    let Ok(versions) = repo_chart_versions(&h.repo_url, &h.chart) else {
-        return unknown(Some(version.into()), format!("could not read the chart index at {}", h.repo_url));
+    let versions = match repo_chart_versions(&h.repo_url, &h.chart) {
+        Ok(v) => v,
+        Err(e) => return unknown(Some(version), e),
     };
-    let mut r = match status_from_tags(version, &versions) {
-        Status::Unknown(reason) => return unknown(Some(version.into()), reason),
-        st => UpdateResult::from_status(&label, Some(version.into()), st, Kind::Version),
-    };
-    r.chart = Some(h.chart.clone());
-    r
+    let st = status_from_tags(&version, &versions);
+    UpdateResult { chart: Some(h.chart.clone()), ..UpdateResult::from_status(&label, Some(version), st, Kind::Version) }
 }
 
 // ── update targets (updateTargets.ts) ──────────────────────────────────────
@@ -747,7 +769,7 @@ impl Target {
     /// changes when the app is updated, so an old result never outlives it.
     pub fn key(&self) -> String {
         match &self.via {
-            Via::Helm(h) => format!("helm:{}/{}@{}", h.namespace, h.release, self.chart_label.as_deref().unwrap_or_default()),
+            Via::Helm(h) => format!("helm:{}/{}@{}", h.namespace, h.release, h.deployed.as_ref().map(|(_, v)| v.as_str()).or(self.chart_label.as_deref()).unwrap_or_default()),
             _ => match parse_image_ref(&self.image).and_then(|r| r.tag).and_then(|t| parse_version(&t)) {
                 Some(_) => self.image.clone(),
                 None => format!("{}#{}", self.image, self.running_digest.as_deref().unwrap_or_default()),
@@ -820,7 +842,7 @@ pub fn update_via(app: &CatalogApp, w: &Wl) -> Via {
         let (true, Some(release)) = (helm_managed, release) else {
             return Via::Blocked(format!("{} installs from a Helm chart, but this workload has no Helm release metadata — upgrade it with helm, not by swapping the image.", app.name));
         };
-        return Via::Helm(HelmVia { release: release.into(), namespace: rel_ns, repo_name, repo_url, chart });
+        return Via::Helm(HelmVia { release: release.into(), namespace: rel_ns, repo_name, repo_url, chart, deployed: None });
     }
     if helm_managed {
         let which = release.map(|r| format!(" {rel_ns}/{r}")).unwrap_or_default();
@@ -1112,11 +1134,47 @@ mod tests {
                 s.spawn(move || check(a));
             }
         });
+        // A Helm app behind its chart repo, at the version from its release.
+        let plane = HelmVia {
+            release: "plane".into(),
+            namespace: "apps".into(),
+            repo_name: "plane".into(),
+            repo_url: "https://raw.githubusercontent.com/makeplane/helm-charts/gh-pages".into(),
+            chart: "plane-ce".into(),
+            deployed: Some(("plane-ce".into(), "1.0.0".into())),
+        };
+        let r = check_chart(&plane, "");
+        println!("plane chart 1.0.0 -> {:?} {:?}", r.latest, r.reason);
+        assert!(r.update_available);
         // An image with no versions: the build behind `latest`, and an older one.
         let image = "excalidraw/excalidraw:latest";
         let now = Repo::new(&parse_image_ref(image).unwrap()).digest("latest");
         assert!(!check_image(image, now.as_deref(), None).update_available);
         assert_eq!(check_image(image, Some("sha256:old"), None).latest.as_deref(), Some("latest"));
+    }
+
+    /// `helm status -o json` leaves the chart out, so the version has to come
+    /// from the release itself (or `helm get metadata`).
+    #[test]
+    fn helm_release_versions() {
+        let app = crate::catalog_page::catalog().iter().find(|a| a.id == "plane").unwrap();
+        let w = Wl {
+            kind: "deployment",
+            name: "plane-api".into(),
+            namespace: "apps".into(),
+            labels: serde_json::json!({"app.kubernetes.io/managed-by": "Helm"}),
+            annotations: serde_json::json!({"meta.helm.sh/release-name": "plane", "meta.helm.sh/release-namespace": "apps"}),
+            containers: vec![("api".into(), "makeplane/plane-backend:v1.4.2".into())],
+        };
+        let mut t = targets(std::slice::from_ref(app), &[w], &[]).remove(0);
+        let before = t.key();
+        let Via::Helm(h) = &mut t.via else { panic!("not a Helm target") };
+        h.deployed = Some(("plane-ce".into(), "1.6.2".into()));
+        // The key follows the release's version, so an upgrade drops the old result.
+        assert_eq!(t.key(), "helm:apps/plane@1.6.2");
+        assert_ne!(t.key(), before);
+        assert_eq!(parse_helm_metadata(br#"{"name":"plane","chart":"plane-ce","version":"1.6.2","appVersion":"1.4.2"}"#), Some(("plane-ce".into(), "1.6.2".into())));
+        assert_eq!(parse_helm_metadata(br#"{"name":"plane","info":{"status":"deployed"}}"#), None);
     }
 
     #[test]

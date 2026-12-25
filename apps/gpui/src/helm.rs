@@ -129,6 +129,34 @@ pub fn find(store: &Store, key: &Key) -> Option<Release> {
     releases(store).into_iter().find(|r| r.namespace == key.0 && r.name == key.1)
 }
 
+/// (chart, version) a release runs now, without gathering every release.
+pub fn deployed_chart(store: &Store, namespace: &str, release: &str) -> Option<(String, String)> {
+    let ours = |k: &Key| (k.0 == namespace).then(|| parse_secret_name(&k.1)).flatten().filter(|(r, _)| r == release).map(|(_, n)| n);
+    let mut revisions: Vec<(i64, &Key, &Value)> = store.of("secrets").iter().filter_map(|(k, v)| ours(k).map(|n| (n, k, v))).collect();
+    revisions.sort_by(|a, b| b.0.cmp(&a.0));
+    CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        let mut newest = None;
+        for (n, k, v) in revisions {
+            let rv = v["metadata"]["resourceVersion"].as_str().unwrap_or_default();
+            if cache.get(k).is_none_or(|e| e.0 != rv) {
+                let Some(p) = v["data"]["release"].as_str().and_then(decode) else { continue };
+                cache.insert(k.clone(), (rv.to_string(), release.to_string(), revision_of(n, &p)));
+            }
+            let r = &cache[k].2;
+            let chart = (r.chart_name.clone(), r.chart_version.clone());
+            if chart.0.is_empty() || chart.1.is_empty() {
+                continue;
+            }
+            if r.status == "deployed" {
+                return Some(chart);
+            }
+            newest.get_or_insert(chart);
+        }
+        newest
+    })
+}
+
 pub const GROUPS: [&str; 3] = ["Needs attention", "Changing", "Deployed"];
 const STUCK_MINUTES: i64 = 10;
 
@@ -358,6 +386,23 @@ mod tests {
         let v = decode(&secret_value(r#"{"name":"web","info":{"status":"deployed"}}"#)).unwrap();
         assert_eq!(v["info"]["status"], "deployed");
         assert!(decode("not base64!").is_none());
+    }
+
+    #[test]
+    fn deployed_chart_is_the_live_revision() {
+        let mut store = Store::default();
+        let mut add = |rel: &str, n: i64, status: &str, ver: &str| {
+            let name = format!("sh.helm.release.v1.{rel}.v{n}");
+            let data = secret_value(&format!(r#"{{"info":{{"status":"{status}"}},"chart":{{"metadata":{{"name":"plane-ce","version":"{ver}"}}}}}}"#));
+            let v = serde_json::json!({"type": "helm.sh/release.v1", "metadata": {"name": name, "namespace": "apps", "resourceVersion": n.to_string()}, "data": {"release": data}});
+            store.raw.entry("secrets").or_default().insert(("apps".into(), name), v);
+        };
+        add("plane", 1, "superseded", "1.0.0");
+        add("plane", 2, "deployed", "1.1.0");
+        add("plane", 3, "failed", "1.2.0");
+        add("planet", 9, "deployed", "9.9.9");
+        assert_eq!(deployed_chart(&store, "apps", "plane"), Some(("plane-ce".into(), "1.1.0".into())));
+        assert_eq!(deployed_chart(&store, "other", "plane"), None);
     }
 
     #[test]
