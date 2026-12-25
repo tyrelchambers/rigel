@@ -1036,15 +1036,10 @@ impl Render for RigelApp {
         root = root.children(self.sidebar_overlays(window, cx));
         let clusters = self.cluster_overlays(window, cx);
         let sheet = self.confirm.as_ref().filter(|_| wizard_sheet).map(|c| actions::render_sheet(c, cx));
-        // Toasts sit at the bottom centre of what is left of the page beside
-        // the sidebar, an open drawer and the chat, above the terminal.
-        let left = self.sidebar_width();
-        let mut right = self.viewport_w - if self.chat_open { self.chat_w } else { 0. };
-        if self.selected.is_some() && right - DRAWER_W - left > 480. {
-            right -= DRAWER_W;
-        }
+        // Toasts sit at the bottom centre of the whole window, whatever panels
+        // are open, and above the terminal.
         let terminal = self.terminal.as_ref().filter(|_| self.terminal_open).map_or(0., |t| t.read(cx).height);
-        self.toasts.update(cx, |t, _| t.place((left + right) / 2., terminal + 44.));
+        self.toasts.update(cx, |t, _| t.place(self.viewport_w / 2., terminal + 44.));
         root.children(self.page_overlays(window, cx)).children(clusters).children(sheet).child(self.toasts.clone()).into_any_element()
     }
 }

@@ -1,5 +1,5 @@
 //! Toasts for confirmed actions, file copies and new clusters: one solid
-//! Rigel-blue pill at the bottom centre of the page (design/rigel.pen,
+//! Rigel-blue pill at the bottom centre of the window (design/rigel.pen,
 //! "Toasts · Proposed", look B), red when something fails.
 //!
 //! The confirm sheet closes as soon as the user confirms and the command runs
@@ -136,7 +136,7 @@ pub struct ActionToasts {
     items: Vec<Toast>,
     next: u64,
     hovered: bool,
-    /// The page's centre and the space under it, in window coordinates.
+    /// The window's centre and the space under the toasts.
     centre: f32,
     bottom: f32,
 }
@@ -321,7 +321,7 @@ impl ActionToasts {
         .detach();
     }
 
-    /// Where the page is: the app calls this as it draws, before the toasts.
+    /// Where the toasts go: the app calls this as it draws, before the toasts.
     pub fn place(&mut self, centre: f32, bottom: f32) {
         self.centre = centre;
         self.bottom = bottom;
