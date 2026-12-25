@@ -155,6 +155,14 @@ pub fn newest_stable_tag(tags: &[String], flavorless_only: bool) -> Option<Strin
     best.map(|(t, _)| t.clone())
 }
 
+/// The tag whose digest a moving `tag` is compared with: the newest version tag,
+/// or `latest` itself when the image publishes no version tags (Excalidraw).
+/// Comparing `latest` with itself only says something when the digest the pod
+/// pulled is known, so without one there's nothing to compare.
+fn moving_tag_target(tags: &[String], tag: &str, running_digest: Option<&str>) -> Option<String> {
+    newest_stable_tag(tags, true).or_else(|| (tag == "latest" && running_digest.is_some()).then(|| tag.to_string()))
+}
+
 pub fn pick_latest(tags: &[String], current: &str) -> Option<String> {
     let cur = parse_version(current)?;
     let mut best: Option<(&String, Version)> = None;
@@ -272,6 +280,13 @@ impl UpdateResult {
             Some(Status::Unknown(r)) => Self::unknown(image, current, r),
             Some(Status::Available(c, l)) => UpdateResult { image: image.into(), current_tag: Some(c), latest: Some(l), update_available: true, kind, reason: None, chart: None },
             Some(Status::UpToDate(c)) => UpdateResult { image: image.into(), current_tag: Some(c), latest: None, update_available: false, kind, reason: None, chart: None },
+        }
+    }
+    /// "1.2 → 1.3", or "newer latest" for a new build of the same tag.
+    pub fn change_label(&self, latest: &str) -> String {
+        match self.current_tag.as_deref() {
+            Some(c) if c == latest => format!("newer {latest}"),
+            c => format!("{} → {latest}", c.unwrap_or("?")),
         }
     }
     /// Shown as current right after the user updated it (no re-check).
@@ -468,7 +483,7 @@ pub fn check_image(image: &str, running_digest: Option<&str>) -> UpdateResult {
     if let (Some(tag), Some(reg)) = (&r.tag, reg)
         && parse_version(tag).is_none()
         && let Ok(tags) = list_tags(reg, &r.repository)
-        && let Some(newest) = newest_stable_tag(&tags, true)
+        && let Some(newest) = moving_tag_target(&tags, tag, running_digest)
         && let Ok(Some(newest_digest)) = resolve_digest(reg, &r.repository, &newest)
     {
         let cur = running_digest.map(str::to_string).or_else(|| resolve_digest(reg, &r.repository, tag).ok().flatten());
@@ -755,6 +770,12 @@ mod tests {
         assert_eq!(pick_latest(&tags(&["16-alpine", "17-alpine", "17-bookworm"]), "16-alpine").as_deref(), Some("17-alpine"));
         assert_eq!(pick_latest(&tags(&["39", "4.124.0"]), "4.123.0").as_deref(), Some("4.124.0"));
         assert_eq!(newest_stable_tag(&tags(&["2.43.0-alpine", "2.42.0", "2.41.0"]), true).as_deref(), Some("2.42.0"));
+        // No version tags: `latest` is compared with itself, but only against a digest the pod pulled.
+        let unversioned = tags(&["latest", "sha-4bfc5bb"]);
+        assert_eq!(moving_tag_target(&unversioned, "latest", Some("sha256:1")).as_deref(), Some("latest"));
+        assert_eq!(moving_tag_target(&unversioned, "latest", None), None);
+        assert_eq!(moving_tag_target(&unversioned, "sha-4bfc5bb", Some("sha256:1")), None);
+        assert_eq!(moving_tag_target(&tags(&["latest", "2.42.0"]), "latest", None).as_deref(), Some("2.42.0"));
         assert_eq!(status_from_release("x/y:1.23", "v1.23.0"), Some(Status::UpToDate("1.23".into())));
         assert_eq!(status_from_release("x/y:1.23", "v1.24.0"), Some(Status::Available("1.23".into(), "v1.24.0".into())));
         assert_eq!(owner_repo("https://github.com/plausible/analytics.git").as_deref(), Some("plausible/analytics"));

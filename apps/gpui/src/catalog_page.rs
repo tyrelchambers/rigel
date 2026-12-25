@@ -1520,6 +1520,15 @@ impl Catalog {
                     ..Action::new("ui:helmUpgrade")
                 }
             }
+            // A newer build of the same tag: setting the same image changes nothing, a restart pulls it.
+            Via::Image if current.as_deref() == Some(to.as_str()) => Action {
+                label: Some(format!("Restart {} to pull the newer {to}", t.app_id)),
+                name: Some(t.workload_name.clone()),
+                namespace: Some(t.namespace.clone()),
+                resource_kind: Some(t.workload_kind.to_string()),
+                notice: Some(format!("There's a newer build of the {to} tag. Restarting pulls it if the container's imagePullPolicy is Always.")),
+                ..Action::new("restart")
+            },
             Via::Image => {
                 let image = cu::with_tag(&t.image, &to);
                 self.pending_updates.insert(t.app_id.clone(), image.clone());
@@ -1617,7 +1626,7 @@ impl Catalog {
                 let latest = r.latest.clone().unwrap_or_default();
                 let stop = self.next_stops.get(&t.key()).cloned();
                 let tt = t.clone();
-                row.child(chip(t::warn(), t::warn().alpha(0.1), t::warn().alpha(0.3), "arrow-up", format!("{} → {latest}", r.current_tag.as_deref().unwrap_or("?"))))
+                row.child(chip(t::warn(), t::warn().alpha(0.1), t::warn().alpha(0.3), "arrow-up", r.change_label(&latest)))
                     .child(
                         div()
                             .id(gpui::ElementId::Name(format!("cat-upd-{}", t.app_id).into()))
@@ -1816,7 +1825,7 @@ impl Catalog {
         if is_installed {
             // InstalledStatusLine.
             let status = match (&result, &latest) {
-                (Some(r), Some(l)) => div().flex().items_center().gap(px(5.)).child(icon("circle-arrow-up", 12., t::warn())).child(mono(12.).text_color(t::warn()).child(format!("{} → {l}", r.current_tag.as_deref().unwrap_or("?")))),
+                (Some(r), Some(l)) => div().flex().items_center().gap(px(5.)).child(icon("circle-arrow-up", 12., t::warn())).child(mono(12.).text_color(t::warn()).child(r.change_label(l))),
                 (Some(r), None) if r.kind == "unknown" => div().flex().items_center().gap(px(5.)).child(icon("circle-question-mark", 12., t::fg3())).child(mono(12.).text_color(t::fg3()).child("version unknown")),
                 (Some(_), None) => div().flex().items_center().gap(px(5.)).child(icon("circle-check", 12., t::ok())).child(mono(12.).text_color(t::ok()).child("up to date")),
                 (None, _) => div().child(mono(12.).text_color(t::fg3()).child("not checked")),
