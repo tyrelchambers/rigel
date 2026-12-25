@@ -203,7 +203,7 @@ pub fn upgrade_action(c: &Candidate, to: &str, fixes: &[String]) -> Action {
     let (mut upgrade, mut notice) = (None, None);
     if let Some(u) = rules {
         let mut n = crate::catalog_upgrade::notes(u, Some(&c.current), to, None, None, &Default::default());
-        n.points.insert(0, crate::catalog_upgrade::Point { lead: "Fixes the removed APIs".into(), text: fix_line });
+        n.points.insert(0, crate::catalog_upgrade::Point { part: crate::catalog_upgrade::Part::Changes, lead: "Fixes the removed APIs".into(), text: fix_line });
         upgrade = Some(n);
     } else {
         notice = Some(match cu::major_upgrade_warning(&format!("chart:{}", c.current), to) {

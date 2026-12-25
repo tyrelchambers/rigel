@@ -1317,12 +1317,10 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         Some(_) => None,
     };
 
-    let mut body = modal::body();
+    // An upgrade's notes and links get sections of their own around the command.
+    let mut body = if c.action.upgrade.is_some() { modal::section("Command to run") } else { modal::body() };
     if let Some(n) = c.action.notice.as_ref() {
         body = body.child(modal::notice(n.clone()));
-    }
-    if let Some(n) = c.action.upgrade.as_ref() {
-        body = body.child(modal::upgrade_notes(n));
     }
 
     if let Some(r) = &c.replicas {
@@ -1491,8 +1489,12 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
         )
         .child(
             modal::card("confirm", modal::WIDE, kind)
+                .when(c.action.upgrade.is_some(), modal::tall)
                 .child(modal::header(header_icon, title, tag, Some(description.into()), kind))
-                .child(body)
+                .child(match &c.action.upgrade {
+                    Some(n) => modal::sections("confirm-sections").children(modal::upgrade_sections(n)).child(body).children(modal::upgrade_links(n)).into_any_element(),
+                    None => body.into_any_element(),
+                })
                 .child(footer),
         )
         .into_any_element()
@@ -1686,11 +1688,8 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
                 .children(result.filter(|r| !r.2.is_empty()).map(|r| crate::modal::output_block(("batch-out", i), r.2.clone(), r.1, 120.))),
         );
     }
-    let mut body = crate::modal::body();
-    if let Some(n) = b.actions.iter().find_map(|a| a.upgrade.as_ref()) {
-        body = body.child(div().id("batch-notes").max_h(px(260.)).overflow_y_scroll().child(crate::modal::upgrade_notes(n)));
-    }
-    body = body.child(list);
+    let upgrade = b.actions.iter().find_map(|a| a.upgrade.as_ref());
+    let mut body = if upgrade.is_some() { crate::modal::section("Commands to run, in order") } else { crate::modal::body() }.child(list);
     // One action's notice names its own workload; with several, say it once for all.
     let notices: Vec<&String> = b.actions.iter().filter_map(|a| a.notice.as_ref()).collect();
     let workloads: std::collections::HashSet<String> = b.actions.iter().map(|a| a.target().to_string()).collect();
@@ -1730,6 +1729,7 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| close_batch(this, window, cx)))
         .child(
             crate::modal::card("batch", crate::modal::WIDE + 40., kind)
+                .when(b.actions.iter().any(|a| a.upgrade.is_some()), crate::modal::tall)
                 .child(crate::modal::header(
                     "list-checks",
                     format!("Run {n} action{}", if n == 1 { "" } else { "s" }),
@@ -1737,7 +1737,10 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
                     Some("Review each command before it runs. They run in order and stop at the first failure.".into()),
                     kind,
                 ))
-                .child(body)
+                .child(match upgrade {
+                    Some(n) => crate::modal::sections("batch-sections").children(crate::modal::upgrade_sections(n)).child(body).children(crate::modal::upgrade_links(n)).into_any_element(),
+                    None => body.into_any_element(),
+                })
                 .child(footer),
         )
         .into_any_element()

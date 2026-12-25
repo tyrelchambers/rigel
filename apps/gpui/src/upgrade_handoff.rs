@@ -121,9 +121,14 @@ pub fn render(c: &Confirm, h: &Handoff, ready: Option<bool>, cx: &mut Context<Ri
     modal::backdrop("handoff-backdrop")
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| actions::close(this, window, cx)))
         .child(
-            modal::card("handoff", modal::WIDE, Kind::Run)
+            modal::tall(modal::card("handoff", modal::WIDE, Kind::Run))
                 .child(modal::header("list-checks", c.action.title(), None, Some("This upgrade takes more than one step.".into()), Kind::Run))
-                .child(modal::body().child(modal::upgrade_notes(&h.notes)).child(sans(12.5).line_height(gpui::px(19.)).text_color(t::fg()).child(how)))
+                .child(
+                    modal::sections("handoff-sections")
+                        .children(modal::upgrade_sections(&h.notes))
+                        .child(modal::section("How the agent does it").child(sans(12.5).line_height(gpui::px(19.)).text_color(t::fg2()).child(how)))
+                        .children(modal::upgrade_links(&h.notes)),
+                )
                 .child(footer),
         )
         .into_any_element()
@@ -141,7 +146,7 @@ mod tests {
         let a = action(&up, None);
         let h = a.handoff.unwrap();
         assert_eq!(h.display, "Upgrade GitLab from 10.0.1 to 10.9.0, step by step.");
-        for want in ["Upgrade GitLab from 10.0.1 to 10.9.0.", "- Helm release \"gl\" in namespace \"ci\"", "- Stops on the way: 10.2, 10.5, 10.8", "- Back up first", "https://docs.gitlab.com"] {
+        for want in ["Upgrade GitLab from 10.0.1 to 10.9.0.", "- Helm release \"gl\" in namespace \"ci\"", "- Versions to go through: 10.0.1, then 10.2, then 10.5, then 10.8, then 10.9.0", "- Back up first", "https://docs.gitlab.com"] {
             assert!(h.prompt.contains(want), "missing {want} in:\n{}", h.prompt);
         }
     }

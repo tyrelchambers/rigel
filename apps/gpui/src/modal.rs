@@ -236,31 +236,99 @@ pub fn notice(text: impl Into<SharedString>) -> Div {
         .child(sans(12.).line_height(px(18.)).text_color(t::warn_soft()).child(text.into()))
 }
 
-/// What to know before an upgrade: a point per line, then the links.
-pub fn upgrade_notes(n: &crate::catalog_upgrade::Notes) -> Div {
-    let mut list = div().flex().flex_col().gap(px(8.));
-    for p in &n.points {
-        let text = if p.text.is_empty() { p.lead.clone() } else { format!("{}  {}", p.lead, p.text) };
-        let lead = HighlightStyle { color: Some(Hsla::from(t::fg())), font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
-        list = list.child(
-            div()
-                .flex()
-                .gap(px(10.))
-                .child(div().flex_none().mt(px(7.5)).size(px(4.)).rounded_full().bg(t::fg2()))
-                .child(sans(12.5).line_height(px(19.)).text_color(t::fg2()).flex_1().min_w_0().child(StyledText::new(text).with_highlights([(0..p.lead.len(), lead)]))),
-        );
-    }
-    let mut links = div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(4.));
-    for (i, (label, url)) in n.links.iter().enumerate() {
-        links = links.child(link(("upgrade-link", i), label.clone(), url.clone()));
-    }
+/// One section of a sectioned modal: a rule above it, a title, then its content.
+pub fn section(title: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(10.))
-        .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child("Before you upgrade"))
-        .child(list)
-        .when(!n.links.is_empty(), |d| d.child(links))
+        .flex_none()
+        .gap(px(12.))
+        .px(px(20.))
+        .pt(px(16.))
+        .pb(px(18.))
+        .border_t_1()
+        .border_color(t::border())
+        .child(sans(13.).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child(title.into()))
+}
+
+/// A [`card`] that holds [`sections`]: it may use most of the window's height.
+pub fn tall(card: Stateful<Div>) -> Stateful<Div> {
+    card.mt(px(56.)).max_h(gpui::relative(0.9))
+}
+
+/// The scrolling column of [`section`]s between a header and a footer, so the
+/// buttons stay in view however long the notes are.
+pub fn sections(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+    div().id(id).flex().flex_col().mt(px(16.)).min_h_0().overflow_y_scroll()
+}
+
+/// What an upgrade needs, how it goes and what changes: a section each.
+pub fn upgrade_sections(n: &crate::catalog_upgrade::Notes) -> Vec<Div> {
+    use crate::catalog_upgrade::Part;
+    [(Part::Before, "Before you start"), (Part::Steps, "Upgrade steps"), (Part::Changes, "What changes")]
+        .into_iter()
+        .filter_map(|(part, title)| {
+            let points = n.of(part);
+            let path = part == Part::Steps && !n.path.is_empty();
+            if points.is_empty() && !path {
+                return None;
+            }
+            let list = points.into_iter().map(|p| {
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(div().flex_none().mt(px(7.5)).size(px(4.)).rounded_full().bg(t::fg2()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(sans(12.5).line_height(px(19.)).font_weight(FontWeight::MEDIUM).text_color(t::fg()).child(p.lead.clone()))
+                            .when(!p.text.is_empty(), |d| d.child(sans(12.5).line_height(px(19.)).text_color(t::fg2()).child(p.text.clone()))),
+                    )
+            });
+            Some(section(title).when(path, |d| d.child(version_path(&n.path))).child(div().flex().flex_col().gap(px(10.)).children(list)))
+        })
+        .collect()
+}
+
+/// "10.0.1 → 10.2 → 10.5": the versions an upgrade goes through.
+fn version_path(path: &[String]) -> Div {
+    let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
+    for (i, v) in path.iter().enumerate() {
+        if i > 0 {
+            row = row.child(icon("arrow-right", 12., t::fg2()));
+        }
+        let last = i + 1 == path.len();
+        row = row.child(if v == "…" {
+            sans(12.5).text_color(t::fg2()).child("required stops")
+        } else {
+            mono(12.)
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .bg(t::hover())
+                .border_1()
+                .border_color(if last { t::border_strong() } else { t::border() })
+                .text_color(if last { t::fg() } else { t::fg2() })
+                .child(v.clone())
+        });
+    }
+    row
+}
+
+/// The upgrade's links, one per line with the site each goes to.
+pub fn upgrade_links(n: &crate::catalog_upgrade::Notes) -> Option<Div> {
+    if n.links.is_empty() {
+        return None;
+    }
+    let rows = n.links.iter().enumerate().map(|(i, (label, url))| {
+        let host = url.split_once("://").map_or(url.as_str(), |(_, r)| r).split('/').next().unwrap_or_default().to_string();
+        div().flex().items_center().gap(px(10.)).child(link(("upgrade-link", i), label.clone(), url.clone())).child(sans(12.).text_color(t::fg2()).child(host))
+    });
+    Some(section("Helpful links").child(div().flex().flex_col().gap(px(8.)).children(rows)))
 }
 
 /// A web link that opens in the browser.

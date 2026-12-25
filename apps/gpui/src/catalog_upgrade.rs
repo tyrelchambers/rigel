@@ -275,17 +275,32 @@ pub fn fetch_release_notes(repo_url: &str, current: &str, latest: &str) -> Optio
     Some(ReleaseNotes { url: format!("https://github.com/{repo}/releases"), tags, flagged })
 }
 
+/// The section of the upgrade dialog a point belongs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// To have in place first: a backup, a newer dependency.
+    Before,
+    /// How the upgrade goes.
+    Steps,
+    /// What the new versions change.
+    Changes,
+}
+
 /// One thing to know before an upgrade: a short lead and the detail.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Point {
+    pub part: Part,
     pub lead: String,
     pub text: String,
 }
 
-/// What the upgrade dialogs show above the command (`modal::upgrade_notes`).
+/// What the upgrade dialogs show around the command (`modal::upgrade_sections`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Notes {
     pub points: Vec<Point>,
+    /// The versions this goes through, first to last. "…" stands for stops
+    /// that only the notes describe. Empty when the running version is unknown.
+    pub path: Vec<String>,
     /// (label, URL)
     pub links: Vec<(String, String)>,
     /// YYYY-MM-DD the rules were last checked against upstream.
@@ -293,14 +308,19 @@ pub struct Notes {
 }
 
 impl Notes {
-    pub fn add(&mut self, lead: impl Into<String>, text: impl Into<String>) {
-        self.points.push(Point { lead: lead.into(), text: text.into() });
+    pub fn add(&mut self, part: Part, lead: impl Into<String>, text: impl Into<String>) {
+        self.points.push(Point { part, lead: lead.into(), text: text.into() });
     }
 
-    /// The points and links as a Markdown list, for the agent's prompt.
+    pub fn of(&self, part: Part) -> Vec<&Point> {
+        self.points.iter().filter(|p| p.part == part).collect()
+    }
+
+    /// The path, points and links as a Markdown list, for the agent's prompt.
     pub fn markdown(&self) -> String {
+        let path = (self.path.len() > 2).then(|| format!("- Versions to go through: {}", self.path.join(", then ")));
         let points = self.points.iter().map(|p| if p.text.is_empty() { format!("- {}", p.lead) } else { format!("- {}: {}", p.lead, p.text) });
-        points.chain(self.links.iter().map(|(l, u)| format!("- {l}: {u}"))).collect::<Vec<_>>().join("\n")
+        path.into_iter().chain(points).chain(self.links.iter().map(|(l, u)| format!("- {l}: {u}"))).collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -309,54 +329,62 @@ impl Notes {
 pub fn notes(u: &Upgrade, current: Option<&str>, latest: &str, container: Option<&str>, releases: Option<&ReleaseNotes>, plan: &Plan) -> Notes {
     let mut n = Notes { checked: u.verified.clone(), ..Notes::default() };
     if !u.notes.trim().is_empty() {
-        n.add(strategy_label(&u.strategy), u.notes.trim());
+        n.add(Part::Steps, strategy_label(&u.strategy), u.notes.trim());
+    }
+    if let Some(cur) = current {
+        n.path.push(cur.to_string());
+        if plan.by_agent {
+            let stops = stops_between(u, cur, latest);
+            if stops.is_empty() && u.strategy == "stepped" {
+                n.path.push("…".into());
+            }
+            n.path.extend(stops.into_iter().map(String::from));
+        }
+        n.path.push(latest.to_string());
     }
     if plan.by_agent {
-        let stops = current.map(|c| stops_between(u, c, latest)).unwrap_or_default();
-        if !stops.is_empty() {
-            n.add("Stops on the way", stops.join(", "));
-        }
+        // The path has the stops.
     } else if let Some(after) = &plan.then_latest {
-        n.add("Required stop", format!("This updates to {latest} first. Once it\u{2019}s running, update again to continue toward {after}."));
+        n.add(Part::Steps, "Required stop", format!("This updates to {latest} first. Once it\u{2019}s running, update again to continue toward {after}."));
     } else if let Some(s) = current.and_then(|cur| skipped_stop(u, cur, latest)) {
-        n.add("Skips a required stop", s);
+        n.add(Part::Steps, "Skips a required stop", s);
     }
     if plan.lockstep_moved {
-        n.add("Move together", format!("{} go to {latest} in this run.", u.lockstep.join(", ")));
+        n.add(Part::Steps, "Move together", format!("{} go to {latest} in this run.", u.lockstep.join(", ")));
     } else if !u.lockstep.is_empty() {
         let which = container.map(|c| format!("This only changes the {c} container. ")).unwrap_or_default();
-        n.add("Move together", format!("{which}{} must all run the same tag.", u.lockstep.join(", ")));
+        n.add(Part::Steps, "Move together", format!("{which}{} must all run the same tag.", u.lockstep.join(", ")));
     }
     if !plan.also_moved.is_empty() {
-        n.add("Also updated", format!("{} to {latest}.", plan.also_moved.join(", ")));
+        n.add(Part::Steps, "Also updated", format!("{} to {latest}.", plan.also_moved.join(", ")));
     }
     for j in &u.jobs {
         let lead = format!("{} Job", capitalized(&j.component));
         if plan.by_agent {
-            n.add(lead, format!("Has to run with the new tag {} the app rolls.", j.when));
+            n.add(Part::Steps, lead, format!("Has to run with the new tag {} the app rolls.", j.when));
         } else if plan.jobs_rerun.contains(&j.component) {
-            n.add(lead, format!("Runs again with {latest} {} the app rolls. The run stops if it fails.", j.when));
+            n.add(Part::Steps, lead, format!("Runs again with {latest} {} the app rolls. The run stops if it fails.", j.when));
         } else {
-            n.add(lead, format!("Rigel couldn\u{2019}t find it. It has to run with the new tag {} the app rolls.", j.when));
+            n.add(Part::Steps, lead, format!("Rigel couldn\u{2019}t find it. It has to run with the new tag {} the app rolls.", j.when));
         }
     }
     for c in &u.commands {
-        n.add(format!("Run {} the app rolls", c.when), c.run.clone());
+        n.add(Part::Steps, format!("Run {} the app rolls", c.when), c.run.clone());
     }
     for d in &u.deps {
         let min = d.min_version.as_deref().map(|m| format!(" {m} or newer")).unwrap_or_default();
-        n.add(format!("Needs {}{min}", d.image), d.note.clone().unwrap_or_default());
+        n.add(Part::Before, format!("Needs {}{min}", d.image), d.note.clone().unwrap_or_default());
     }
     for b in current.map(|c| crossed_breaking(u, c, latest)).unwrap_or_else(|| u.breaking.iter().collect()) {
-        n.add(format!("New in {}", b.at), b.note.clone());
+        n.add(Part::Changes, format!("New in {}", b.at), b.note.clone());
     }
     let no_undo = "Rolling back the version won\u{2019}t undo its migrations, only restoring a backup will.";
     match (u.backup.as_deref(), u.reversible) {
-        (Some("required"), Some(false)) => n.add("Back up first", no_undo),
-        (Some("required"), _) => n.add("Back up first", ""),
-        (Some(_), Some(false)) => n.add("Backup recommended", no_undo),
-        (Some(_), _) => n.add("Backup recommended", ""),
-        (None, Some(false)) => n.add("Can\u{2019}t be rolled back", "Rolling back the version won\u{2019}t undo its migrations."),
+        (Some("required"), Some(false)) => n.add(Part::Before, "Back up first", no_undo),
+        (Some("required"), _) => n.add(Part::Before, "Back up first", ""),
+        (Some(_), Some(false)) => n.add(Part::Before, "Backup recommended", no_undo),
+        (Some(_), _) => n.add(Part::Before, "Backup recommended", ""),
+        (None, Some(false)) => n.add(Part::Before, "Can\u{2019}t be rolled back", "Rolling back the version won\u{2019}t undo its migrations."),
         _ => {}
     }
     if !u.docs_url.is_empty() {
@@ -364,7 +392,7 @@ pub fn notes(u: &Upgrade, current: Option<&str>, latest: &str, container: Option
     }
     if let Some(r) = releases.filter(|r| !r.tags.is_empty()) {
         if !r.flagged.is_empty() {
-            n.add("Breaking changes or migrations", format!("Mentioned in the release notes for {}.", r.flagged.join(", ")));
+            n.add(Part::Changes, "Breaking changes or migrations", format!("Mentioned in the release notes for {}.", r.flagged.join(", ")));
         }
         let s = if r.tags.len() == 1 { "" } else { "s" };
         n.links.push((format!("Release notes ({} release{s})", r.tags.len()), r.url.clone()));
