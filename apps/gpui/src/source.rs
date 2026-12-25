@@ -835,6 +835,16 @@ mod demo {
         let mut d = mk("payments", "orders-api".into(), "acme/orders:v1.4.0", 2, 3 * 86400);
         d.env = json!([{"name": "DATABASE_URL", "value": "postgres://orders@orders-db:5432/orders"}]);
         deps.push(d);
+        // Catalog apps for the Apps page: two it detects, and one split over
+        // mirrored images that has to be linked.
+        for (ns, name, image, days) in [
+            ("tools", "vaultwarden", "vaultwarden/server:1.36.0", 40),
+            ("tools", "jellyfin", "jellyfin/jellyfin:10.11.11", 60),
+            ("data", "tables-backend", "registry.example.com/baserow-backend:2.2.2", 90),
+            ("data", "tables-web", "registry.example.com/baserow-web-frontend:2.2.2", 90),
+        ] {
+            deps.push(mk(ns, name.into(), image, 1, days * 86400));
+        }
         let mut placed: i64 = deps.iter().map(|d| d.replicas).sum();
         let mut n = 0;
         while (placed as usize) < total_pods {
