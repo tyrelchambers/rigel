@@ -256,7 +256,7 @@ impl FilesSheet {
         let name = path.rsplit('/').find(|s| !s.is_empty()).unwrap_or("root").to_string();
         let label = format!("Download {name}");
         if self.demo {
-            self.toasts.update(cx, |t, cx| t.success(label, Some("Demo cluster: nothing was copied.".into()), cx));
+            self.toasts.update(cx, |t, cx| t.refuse("Nothing to download".into(), "The demo cluster's files aren't real.".into(), cx));
             return;
         }
         let Some(t) = self.target() else { return };
@@ -273,7 +273,7 @@ impl FilesSheet {
     fn download_volume(&mut self, mount: String, name: String, cx: &mut Context<Self>) {
         let label = format!("Download volume {name}");
         if self.demo {
-            self.toasts.update(cx, |t, cx| t.success(label, Some("Demo cluster: nothing was copied.".into()), cx));
+            self.toasts.update(cx, |t, cx| t.refuse("Nothing to download".into(), "The demo cluster's files aren't real.".into(), cx));
             return;
         }
         let Some(t) = self.target() else { return };
@@ -326,9 +326,8 @@ impl FilesSheet {
     fn upload(&mut self, local: PathBuf, dest: String, cx: &mut Context<Self>) {
         let Some(key) = self.key.clone() else { return };
         if pf::local_size(&local) > pf::COPY_MAX {
-            let label = format!("Upload {}", local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-            let id = self.toasts.update(cx, |t, cx| t.start(label, false, cx));
-            self.toasts.update(cx, |t, cx| t.finish(id, Some("Files over 2 GB can't be uploaded yet.".into()), cx));
+            let title = format!("Can't upload {}", local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            self.toasts.update(cx, |t, cx| t.refuse(title, "Files over 2 GB can't be uploaded yet.".into(), cx));
             return;
         }
         let (storage, read_only) = self.storage(&dest);
