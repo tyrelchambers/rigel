@@ -1196,7 +1196,7 @@ pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) 
         c.state = RunState::Running;
         None
     } else {
-        // Electron's REST kinds get the plain loading toast; the rest stream.
+        // These two have no output worth opening; the rest keep it in the toast.
         let streamed = !matches!(a.kind.as_str(), "applyManifest" | "mergePullRequest");
         let label = a.title();
         let id = app.toasts.update(cx, |t, cx| t.start(label, streamed, cx));
@@ -1222,8 +1222,8 @@ pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) 
                     let open = std::mem::replace(&mut app.chat_action, chat_label);
                     app.action_finished(&shell_quote(&argv_shown), res.ok, &res.output, cx);
                     app.chat_action = open;
-                    // A streamed run's output is in the toast already; the plain toast describes it.
-                    let error = (!res.ok).then(|| if streamed { "Command failed".to_string() } else { crate::action_toast::trim_err(&res.output) });
+                    // The toast can open a streamed run's output, so it only needs the line that says why.
+                    let error = (!res.ok).then(|| if streamed { crate::action_toast::reason(&res.output) } else { crate::action_toast::trim_err(&res.output) });
                     app.toasts.update(cx, |t, cx| t.finish(id, error, cx));
                 }
                 None => {

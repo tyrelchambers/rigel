@@ -138,8 +138,8 @@ mod tests {
         let up = Upgrading { name: &app.name, rules, current: Some("10.0.1"), latest: "10.9.0", running: vec!["Helm release \"gl\" in namespace \"ci\"".into()] };
         let a = action(&up, None);
         let h = a.handoff.unwrap();
-        assert_eq!(h.display, "Upgrade GitLab from 10.0.1 to 10.9.0, step by step.");
-        for want in ["Upgrade GitLab from 10.0.1 to 10.9.0.", "- Helm release \"gl\" in namespace \"ci\"", "- Versions to go through: 10.0.1, then 10.2, then 10.5, then 10.8, then 10.9.0", "- Back up first", "https://docs.gitlab.com"] {
+        assert_eq!(h.display, "Upgrade GitLab CE from 10.0.1 to 10.9.0, step by step.");
+        for want in ["Upgrade GitLab CE from 10.0.1 to 10.9.0.", "- Helm release \"gl\" in namespace \"ci\"", "- Versions to go through: 10.0.1, then 10.2, then 10.5, then 10.8, then 10.9.0", "- Back up first", "https://docs.gitlab.com"] {
             assert!(h.prompt.contains(want), "missing {want} in:\n{}", h.prompt);
         }
     }
