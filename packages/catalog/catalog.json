@@ -2961,7 +2961,9 @@
       "self-hosted"
     ],
     "matchImages": [
-      "baserow/baserow"
+      "baserow/baserow",
+      "baserow/backend",
+      "baserow/web-frontend"
     ],
     "requirements": {
       "cpuRequest": "500m",
@@ -2980,7 +2982,7 @@
       "upgrade": {
         "strategy": "image",
         "backup": "recommended",
-        "notes": "The all-in-one image migrates on start, and direct jumps are supported. Back up the data volume and keep the old tag until the new one is verified.",
+        "notes": "The all-in-one image migrates on start, and direct jumps are supported. With the separate images, baserow/backend and baserow/web-frontend must share a tag. Back up the data volume and keep the old tag until the new one is verified.",
         "docsURL": "https://baserow.io/docs/installation/install-with-docker",
         "verified": "2026-12-17"
       }

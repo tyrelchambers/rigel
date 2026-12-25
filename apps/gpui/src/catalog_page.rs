@@ -6,7 +6,7 @@
 
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     rc::Rc,
     sync::OnceLock,
     time::{Duration, Instant},
@@ -16,12 +16,12 @@ use gpui::{
     AnyElement, ClipboardItem, Context, Entity, EventEmitter, FontWeight, MouseButton, Rgba, Subscription, canvas, div,
     prelude::*, px,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     actions::{self, Action, RunResult, shell_quote},
-    catalog_updates::{self as cu, Target, UpdateResult, Via, Wl},
-    catalog_upgrade::{Plan, Upgrade},
+    catalog_updates::{self as cu, Kind, Likeness, Target, UpdateResult, Via, Wl},
+    catalog_upgrade::Plan,
     helm_page::{Source, install_commands},
     input::{InputEvent, TextInput},
     model::PodState,
@@ -809,12 +809,55 @@ enum Scope {
 /// The app handles every page's events in one place (`app/pages.rs`).
 pub type CatalogEvent = crate::app::PageEvent;
 
-/// LinkWorkloadPickerSheet: pick the workload (then container) an app runs as.
+/// (kind, namespace, name) of a workload.
+type WlKey = (&'static str, String, String);
+
+fn wl_key(w: &Wl) -> WlKey {
+    (w.kind, w.namespace.clone(), w.name.clone())
+}
+
+/// Pick the workloads an app runs as: one or several, with the container to
+/// follow where a workload has more than one.
 pub struct LinkPicker {
     app_id: String,
     search: Entity<TextInput>,
-    container_step: Option<Wl>,
+    /// The links as they were when the picker opened.
+    linked: BTreeMap<WlKey, Option<String>>,
+    picked: BTreeMap<WlKey, Option<String>>,
 }
+
+/// One saved update check.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Check {
+    /// Unix seconds.
+    at: i64,
+    result: UpdateResult,
+    /// Upstream releases between the running and target version.
+    #[serde(default)]
+    notes: Option<crate::catalog_upgrade::ReleaseNotes>,
+    /// A required stop short of the newest tag (stepped apps).
+    #[serde(default)]
+    stop: Option<String>,
+}
+
+/// Check results kept between launches, so opening the page never has to ask
+/// the registries. Keys start with the context.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    checks: HashMap<String, Check>,
+    /// "Might be installed" suggestions the user turned down.
+    dismissed: HashSet<String>,
+}
+
+/// A saved check's time.
+fn when(at: i64) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::from_timestamp(at, 0)
+}
+
+const SAVED_FILE: &str = "gpui-catalog-checks.json";
+/// Checks running at once.
+const CHECKS_AT_ONCE: usize = 4;
 
 pub struct Catalog {
     search: Entity<TextInput>,
@@ -825,21 +868,23 @@ pub struct Catalog {
     pub wizard: Option<Wizard>,
     grid_w: Rc<Cell<f32>>,
     tick: bool,
-    /// Update checks by updateKey: (started, result; None while checking).
-    updates: HashMap<String, (Instant, Option<UpdateResult>)>,
-    /// Upstream release notes for an available update, by target key.
-    release_notes: HashMap<String, crate::catalog_upgrade::ReleaseNotes>,
-    /// Images the user just updated: shown as current with no re-check.
-    updated_images: HashSet<String>,
-    /// app id → the image its [Update] moves it to, until the watch shows it.
-    pending_updates: HashMap<String, String>,
+    saved: Saved,
+    /// Checks waiting to start (saved key, context, target), and those not done yet.
+    queue: VecDeque<(String, String, Target)>,
+    checking: HashSet<String>,
+    /// (done, total) of the run "Check for updates" started.
+    progress: (usize, usize),
+    /// app id → its target key when the user updated or linked it. Once the
+    /// key changes, that one app is checked again.
+    recheck: HashMap<String, String>,
     targets: Option<(u64, Vec<Target>)>,
     /// The scanned workloads and context behind `targets`, for lockstep images
     /// and migrate Jobs an update moves too.
     wls: Vec<Wl>,
     context: String,
-    /// A required stop short of the newest tag, by target key (stepped apps).
-    next_stops: HashMap<String, String>,
+    /// Unlinked workloads that look like an app that isn't detected, for the
+    /// store generation they were worked out at.
+    maybe: Option<(u64, Vec<(&'static CatalogApp, Vec<Wl>)>)>,
     pub link: Option<LinkPicker>,
     _subs: Vec<Subscription>,
 }
@@ -866,14 +911,15 @@ impl Catalog {
             wizard: None,
             grid_w: Rc::new(Cell::new(0.)),
             tick: false,
-            updates: HashMap::new(),
-            release_notes: HashMap::new(),
-            updated_images: HashSet::new(),
-            pending_updates: HashMap::new(),
+            saved: crate::prefs::load_json(SAVED_FILE).unwrap_or_default(),
+            queue: VecDeque::new(),
+            checking: HashSet::new(),
+            progress: (0, 0),
+            recheck: HashMap::new(),
             targets: None,
             wls: Vec::new(),
             context: String::new(),
-            next_stops: HashMap::new(),
+            maybe: None,
             link: None,
             _subs: subs,
         }
@@ -889,10 +935,8 @@ impl Catalog {
             if w.step != Step::Applying {
                 self.wizard = None;
             }
-        } else if let Some(l) = self.link.as_mut() {
-            if l.container_step.take().is_none() {
-                self.link = None;
-            }
+        } else if self.link.is_some() {
+            self.link = None;
         } else {
             self.detail = None;
         }
@@ -1131,7 +1175,12 @@ impl Catalog {
             .filter(|a| self.category.is_none_or(|c| a.category == c))
             .filter(|a| matches_search(a, &q))
             .collect();
-        list.sort_by_key(|a| a.name.to_lowercase());
+        // Installed: apps with an update first, once a run is over.
+        let has_update = |a: &CatalogApp| self.scope == Scope::Installed && self.checking.is_empty() && self.target(&a.id).and_then(|t| self.check_for(&t)).is_some_and(|c| c.result.update_available);
+        list.sort_by_key(|a| (!has_update(a), a.name.to_lowercase()));
+        let maybe = if self.scope == Scope::Installed { self.maybe_installed(store, &inst) } else { vec![] };
+        let maybe: Vec<_> = maybe.into_iter().filter(|(a, _)| self.category.is_none_or(|c| a.category == c) && matches_search(a, &q)).collect();
+        let strip = (self.scope == Scope::Installed && !inst.is_empty()).then(|| self.check_strip(cx));
 
         let search = div()
             .flex()
@@ -1255,7 +1304,19 @@ impl Catalog {
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
-                    .child(div().relative().p(px(20.)).child(div().relative().child(measure).child(body))),
+                    .child(
+                        div().relative().p(px(20.)).child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_col()
+                                .gap(px(16.))
+                                .child(measure)
+                                .children(strip)
+                                .child(body)
+                                .when(!maybe.is_empty(), |d| d.child(self.maybe_section(maybe, cx))),
+                        ),
+                    ),
             )
             .into_any_element()
     }
@@ -1410,104 +1471,259 @@ impl Catalog {
         self.targets.as_ref()?.1.iter().find(|t| t.app_id == app_id).cloned()
     }
 
-    /// Recompute targets when the cluster changes, settle just-updated apps,
-    /// and start any check that is missing or older than ten minutes.
+    fn saved_key(&self, t: &Target) -> String {
+        format!("{}\n{}", self.context, t.key())
+    }
+
+    fn check_for(&self, t: &Target) -> Option<&Check> {
+        self.saved.checks.get(&self.saved_key(t))
+    }
+
+    fn is_checking(&self, t: &Target) -> bool {
+        self.checking.contains(&self.saved_key(t))
+    }
+
+    fn save(&mut self) {
+        // The demo cluster's results aren't worth keeping.
+        if self.context == "demo" {
+            return;
+        }
+        let cutoff = chrono::Utc::now().timestamp() - 60 * 86400;
+        self.saved.checks.retain(|_, c| c.at > cutoff);
+        crate::prefs::save_json(SAVED_FILE, &self.saved);
+    }
+
+    /// Recompute targets when the cluster changes, and check again the apps the
+    /// user just updated or linked. Nothing else is checked without asking.
     fn sync_updates(&mut self, store: &Store, cx: &mut Context<Self>) {
-        if self.targets.as_ref().is_none_or(|(g, _)| *g != store.generation) {
+        if self.targets.as_ref().is_none_or(|(g, _)| *g != store.generation) || self.context != store.context {
             let wls = cu::scan(store);
-            let t = cu::targets(catalog(), &wls, &cu::pod_digests(store));
+            let mut t = cu::targets(catalog(), &wls, &cu::pod_digests(store));
+            for t in &mut t {
+                if let Via::Helm(h) = &mut t.via {
+                    h.deployed = crate::helm::deployed_chart(store, &h.namespace, &h.release);
+                }
+            }
             self.targets = Some((store.generation, t));
             self.wls = wls;
         }
         self.context = store.context.clone();
-        let targets = self.targets.as_ref().map(|t| t.1.clone()).unwrap_or_default();
-        self.pending_updates.retain(|app, img| {
-            if targets.iter().any(|t| &t.app_id == app && &t.image == img) {
-                self.updated_images.insert(img.clone());
-                false
-            } else {
-                true
-            }
-        });
-        let context = store.context.clone();
-        for t in targets {
-            let key = t.key();
-            match &t.via {
-                Via::Blocked(_) => continue,
-                Via::Image if self.updated_images.contains(&t.image) => continue,
-                _ => {}
-            }
-            if self.updates.get(&key).is_some_and(|(at, r)| r.is_none() || at.elapsed() < Duration::from_secs(600)) {
-                continue;
-            }
-            self.updates.insert(key.clone(), (Instant::now(), None));
-            let ctx = context.clone();
-            let task = cx.background_spawn(async move {
-                let r = match &t.via {
-                    Via::Helm(h) => cu::check_chart(h, &ctx),
-                    _ => cu::check_image(&t.image, t.running_digest.as_deref()),
-                };
-                let app = catalog().iter().find(|a| a.id == t.app_id);
-                // An app that must stop on the way: the furthest tag allowed now.
-                let stop = match (&t.via, r.update_available, r.kind, &r.current_tag) {
-                    (Via::Image, true, "version", Some(cur)) => app
-                        .and_then(|a| a.install.as_ref()?.upgrade.as_ref())
-                        .filter(|u| u.steps.is_some())
-                        .and_then(|u| crate::catalog_upgrade::next_stop(u, cur, &cu::image_tags(&t.image)?)),
-                    _ => None,
-                };
-                // The releases between running and target, for the confirm sheet.
-                // Image updates only: a chart's version isn't the app's release tag.
-                let notes = match (&t.via, r.update_available, &r.current_tag, stop.as_ref().or(r.latest.as_ref())) {
-                    (Via::Image, true, Some(cur), Some(to)) => app.and_then(|a| a.repo_url.as_deref()).and_then(|url| crate::catalog_upgrade::fetch_release_notes(url, cur, to)),
-                    _ => None,
-                };
-                (r, notes, stop)
-            });
-            cx.spawn(async move |this, cx| {
-                let (r, notes, stop) = task.await;
-                let _ = this.update(cx, |this, cx| {
-                    match notes {
-                        Some(n) => this.release_notes.insert(key.clone(), n),
-                        None => this.release_notes.remove(&key),
-                    };
-                    match stop {
-                        Some(s) => this.next_stops.insert(key.clone(), s),
-                        None => this.next_stops.remove(&key),
-                    };
-                    this.updates.insert(key, (Instant::now(), Some(r)));
-                    cx.notify();
-                });
-            })
-            .detach();
+        if self.recheck.is_empty() {
+            return;
         }
+        let changed: Vec<Target> = self.targets.iter().flat_map(|(_, t)| t).filter(|t| self.recheck.get(&t.app_id).is_some_and(|old| *old != t.key())).cloned().collect();
+        if changed.is_empty() {
+            return;
+        }
+        for t in &changed {
+            self.recheck.remove(&t.app_id);
+        }
+        self.start_checks(changed, cx);
     }
 
-    /// updateResultFor: (result, checking).
-    fn status_for(&self, t: &Target) -> (Option<UpdateResult>, bool) {
-        match &t.via {
-            Via::Blocked(reason) => return (Some(UpdateResult::unknown(&t.image, None, reason.clone())), false),
-            Via::Image if self.updated_images.contains(&t.image) => return (Some(UpdateResult::just_updated(&t.image)), false),
-            _ => {}
+    /// Check for updates: every installed app, a few at a time.
+    fn check_all(&mut self, cx: &mut Context<Self>) {
+        let all = self.targets.as_ref().map(|t| t.1.clone()).unwrap_or_default();
+        self.start_checks(all, cx);
+    }
+
+    fn start_checks(&mut self, targets: Vec<Target>, cx: &mut Context<Self>) {
+        if self.checking.is_empty() {
+            self.progress = (0, 0);
         }
-        match self.updates.get(&t.key()) {
-            Some((_, Some(r))) => (Some(r.clone()), false),
-            Some((_, None)) => (None, true),
-            None => (None, false),
+        let running = self.checking.len() - self.queue.len();
+        for t in targets {
+            let key = self.saved_key(&t);
+            if self.checking.insert(key.clone()) {
+                self.progress.1 += 1;
+                self.queue.push_back((key, self.context.clone(), t));
+            }
         }
+        for _ in running..CHECKS_AT_ONCE.min(running + self.queue.len()) {
+            self.next_check(cx);
+        }
+        cx.notify();
+    }
+
+    /// Run the next queued check, then the one after it.
+    fn next_check(&mut self, cx: &mut Context<Self>) {
+        let Some((key, context, t)) = self.queue.pop_front() else { return };
+        let task = cx.background_spawn(async move {
+            let app = Self::app(&t.app_id);
+            let result = match &t.via {
+                Via::Helm(h) => cu::check_chart(h, &context),
+                _ => cu::check_image(&t.image, t.running_digest.as_deref(), app),
+            };
+            let by_version = !matches!(t.via, Via::Helm(_)) && result.update_available && result.kind == Kind::Version;
+            // An app that must stop on the way: the furthest tag allowed now.
+            let stop = match &result.current_tag {
+                Some(cur) if by_version && !result.upstream => app
+                    .and_then(|a| a.install.as_ref()?.upgrade.as_ref())
+                    .filter(|u| u.steps.is_some())
+                    .and_then(|u| crate::catalog_upgrade::next_stop(u, cur, &cu::image_tags(&t.image)?)),
+                _ => None,
+            };
+            // The releases between running and target, for the confirm sheet.
+            // Image updates only: a chart's version isn't the app's release tag.
+            let notes = match (&result.current_tag, stop.as_ref().or(result.latest.as_ref())) {
+                (Some(cur), Some(to)) if by_version => app.and_then(|a| a.repo_url.as_deref()).and_then(|url| crate::catalog_upgrade::fetch_release_notes(url, cur, to)),
+                _ => None,
+            };
+            Check { at: chrono::Utc::now().timestamp(), result, notes, stop }
+        });
+        cx.spawn(async move |this, cx| {
+            let check = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.checking.remove(&key);
+                this.progress.0 += 1;
+                this.saved.checks.insert(key, check);
+                if this.checking.is_empty() {
+                    this.save();
+                }
+                this.next_check(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The line above the Installed grid: what the last check found, and the
+    /// button that checks every installed app.
+    fn check_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let targets = self.targets.as_ref().map(|t| t.1.as_slice()).unwrap_or_default();
+        let checks: Vec<&Check> = targets.iter().filter_map(|t| self.check_for(t)).collect();
+        let busy = !self.checking.is_empty();
+        let summary = if busy {
+            let (done, total) = self.progress;
+            div().flex().items_center().gap(px(8.)).child(crate::rigel_mark::rigel_loader(13., t::fg2())).child(sans(12.5).text_color(t::fg2()).child(format!("Checking {} of {total}…", (done + 1).min(total))))
+        } else if checks.is_empty() {
+            div().child(sans(12.5).text_color(t::fg3()).child("Not checked for updates yet."))
+        } else {
+            let updates = checks.iter().filter(|c| c.result.update_available).count();
+            let unknown = checks.iter().filter(|c| c.result.is_unknown()).count();
+            let unchecked = targets.len() - checks.len();
+            let mut rest = Vec::new();
+            if unknown > 0 {
+                rest.push(format!("{unknown} couldn\u{2019}t be checked"));
+            }
+            if unchecked > 0 {
+                rest.push(format!("{unchecked} not checked yet"));
+            }
+            rest.push(format!("checked {}", ui::ago(checks.iter().map(|c| c.at).min().and_then(when))));
+            let (text, color) = match updates {
+                0 if unknown + unchecked == 0 => ("Everything is up to date".to_string(), t::ok()),
+                0 => ("No updates found".to_string(), t::fg()),
+                1 => ("1 update available".to_string(), t::warn()),
+                n => (format!("{n} updates available"), t::warn()),
+            };
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(sans(12.5).font_weight(FontWeight::MEDIUM).text_color(color).child(text))
+                .child(sans(12.5).text_color(t::fg3()).child(rest.join(" · ")))
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(summary.flex_1().min_w_0())
+            .child(ui::button("cat-check-all", Some("refresh-cw"), "Check for updates").flex_none().when(busy, |d| d.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
+                if this.checking.is_empty() {
+                    this.check_all(cx);
+                }
+            })))
+            .into_any_element()
+    }
+
+    // ── apps that look installed but aren't detected ───────────────────────
+
+    /// Apps with no match whose image or labels show up on unlinked workloads.
+    fn maybe_installed(&mut self, store: &Store, inst: &HashMap<String, Option<Workload>>) -> Vec<(&'static CatalogApp, Vec<Wl>)> {
+        if self.maybe.as_ref().is_none_or(|(g, _)| *g != store.generation) {
+            // A workload already counted for one app isn't offered for another.
+            let taken: HashSet<(&str, &str, &str)> = self.targets.iter().flat_map(|(_, t)| t).map(|t| (t.workload_kind, t.namespace.as_str(), t.workload_name.as_str())).collect();
+            let found = catalog()
+                .iter()
+                .filter(|a| !inst.contains_key(&a.id))
+                .filter_map(|a| {
+                    let ws: Vec<Wl> = cu::suggest(a, &self.wls)
+                        .into_iter()
+                        .filter(|(w, l)| *l == Likeness::Strong && !taken.contains(&(w.kind, w.namespace.as_str(), w.name.as_str())))
+                        .map(|(w, _)| w.clone())
+                        .collect();
+                    (!ws.is_empty()).then_some((a, ws))
+                })
+                .collect();
+            self.maybe = Some((store.generation, found));
+        }
+        let list = self.maybe.as_ref().map(|m| m.1.as_slice()).unwrap_or_default();
+        list.iter().filter(|(a, _)| !self.saved.dismissed.contains(&self.dismiss_key(&a.id))).cloned().collect()
+    }
+
+    fn dismiss_key(&self, app_id: &str) -> String {
+        format!("{}\n{app_id}", self.context)
+    }
+
+    fn maybe_section(&self, list: Vec<(&'static CatalogApp, Vec<Wl>)>, cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = div().flex().flex_col().rounded(px(10.8)).bg(t::elevated()).border_1().border_color(t::border_strong()).overflow_hidden();
+        for (i, (app, ws)) in list.into_iter().enumerate() {
+            let names: Vec<String> = ws.iter().take(3).map(|w| format!("{}/{}", w.namespace, w.name)).collect();
+            let more = if ws.len() > 3 { format!(" and {} more", ws.len() - 3) } else { String::new() };
+            let id = app.id.as_str();
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .when(i > 0, |d| d.border_t_1().border_color(t::border()))
+                    .child(icon(icon_for(&app.icon_system_name), 18., t::fg2()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(sans(13.).font_weight(FontWeight::MEDIUM).child(app.name.clone()))
+                            .child(mono(11.).text_color(t::fg3()).truncate().child(format!("{}{more}", names.join(", ")))),
+                    )
+                    .child(ui::button(gpui::ElementId::Name(format!("cat-notit-{id}").into()), None, format!("Not {}", app.name)).flex_none().on_click(cx.listener(move |this, _, _, cx| {
+                        let key = this.dismiss_key(id);
+                        this.saved.dismissed.insert(key);
+                        this.save();
+                        cx.notify();
+                    })))
+                    .child(ui::button(gpui::ElementId::Name(format!("cat-review-{id}").into()), Some("link"), "Review and link").flex_none().on_click(cx.listener(move |this, _, window, cx| this.open_link(id, window, cx)))),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pt(px(8.))
+            .child(ui::section_title("Might be installed"))
+            .child(sans(12.5).text_color(t::fg3()).child("These workloads look like catalog apps, but their images don\u{2019}t match. Link them to track their versions."))
+            .child(rows)
+            .into_any_element()
     }
 
     /// onUpdate: a chart upgrade for Helm installs, else a setImage; both
     /// through the confirm sheet with the exact command.
     fn start_update(&mut self, t: &Target, latest: &str, cx: &mut Context<Self>) {
-        let current = self.updates.get(&t.key()).and_then(|(_, r)| r.as_ref()).and_then(|r| r.current_tag.clone());
+        let check = self.check_for(t).cloned();
+        let current = check.as_ref().and_then(|c| c.result.current_tag.clone());
         // The app's own upgrade rules replace the generic major-version warning.
         let upgrade = catalog().iter().find(|a| a.id == t.app_id).and_then(|a| a.install.as_ref()).and_then(|i| i.upgrade.clone());
-        let notes = self.release_notes.get(&t.key()).cloned();
+        let notes = check.as_ref().and_then(|c| c.notes.clone());
         // A stepped app goes to its next required stop, not straight to the newest tag.
-        let stop = self.next_stops.get(&t.key()).cloned().filter(|_| matches!(t.via, Via::Image));
+        let stop = check.and_then(|c| c.stop).filter(|_| matches!(t.via, Via::Image));
         let to = stop.clone().unwrap_or_else(|| latest.to_string());
         let mut plan = Plan { then_latest: stop.map(|_| latest.to_string()), ..Plan::default() };
+        self.recheck.insert(t.app_id.clone(), t.key());
         let action = match &t.via {
             Via::Helm(h) => {
                 let rules = upgrade.as_ref().map(|u| crate::catalog_upgrade::notice(u, current.as_deref(), latest, None, notes.as_ref(), &plan));
@@ -1520,9 +1736,17 @@ impl Catalog {
                     ..Action::new("ui:helmUpgrade")
                 }
             }
+            // A newer build of the same tag: setting the same image changes nothing, a restart pulls it.
+            Via::Image if current.as_deref() == Some(to.as_str()) => Action {
+                label: Some(format!("Restart {} to pull the newer {to}", t.app_id)),
+                name: Some(t.workload_name.clone()),
+                namespace: Some(t.namespace.clone()),
+                resource_kind: Some(t.workload_kind.to_string()),
+                notice: Some(format!("There's a newer build of the {to} tag. Restarting pulls it if the container's imagePullPolicy is Always.")),
+                ..Action::new("restart")
+            },
             Via::Image => {
                 let image = cu::with_tag(&t.image, &to);
-                self.pending_updates.insert(t.app_id.clone(), image.clone());
                 let main = Action {
                     label: Some(format!("Update {} to {to}", t.app_id)),
                     name: Some(t.workload_name.clone()),
@@ -1537,8 +1761,12 @@ impl Catalog {
                     cx.emit(CatalogEvent::Confirm(Action { notice, ..main }));
                     return;
                 };
-                let lockstep = lockstep_actions(&u, t, &self.wls, &to);
-                plan.lockstep_moved = !lockstep.is_empty();
+                let moves = cu::companions(t, &u.lockstep, &self.wls);
+                let in_lockstep = |img: &str| u.lockstep.iter().any(|l| repo_paths_match(&image_repo_path(img), &image_repo_path(l)));
+                plan.lockstep_moved = moves.iter().any(|(_, _, img)| in_lockstep(img));
+                plan.also_moved = moves.iter().filter(|(_, _, img)| !in_lockstep(img)).map(|(w, _, _)| w.name.clone()).collect();
+                plan.also_moved.dedup();
+                let lockstep = companion_actions(&moves, &to);
                 if u.jobs.is_empty() {
                     let notice = Some(crate::catalog_upgrade::notice(&u, current.as_deref(), &to, Some(&t.container), notes.as_ref(), &plan));
                     let mut list = vec![Action { notice, ..main }];
@@ -1593,7 +1821,23 @@ impl Catalog {
     }
 
     fn update_row(&self, t: &Target, cx: &mut Context<Self>) -> AnyElement {
-        let (result, checking) = self.status_for(t);
+        let check = self.check_for(t);
+        let result = check.map(|c| &c.result);
+        let recheck = |label: &'static str| {
+            let tt = t.clone();
+            div()
+                .id(gpui::ElementId::Name(format!("cat-chk-{}", t.app_id).into()))
+                .flex_none()
+                .cursor_pointer()
+                .text_color(t::fg2())
+                .hover(|s| s.text_color(t::accent()))
+                .child(sans(11.).font_weight(FontWeight::MEDIUM).child(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.start_checks(vec![tt.clone()], cx);
+                }))
+        };
+        let version = |r: &UpdateResult| r.current_tag.clone().unwrap_or_else(|| "?".into());
         let chip = |fg: Rgba, bg: Rgba, border: Rgba, ic: &'static str, text: String| {
             div()
                 .flex()
@@ -1610,39 +1854,43 @@ impl Catalog {
                 .child(mono(10.).truncate().text_color(fg).child(text))
         };
         let row = div().flex().items_center().justify_between().gap(px(6.)).min_h(px(22.));
-        let el = match (&result, checking) {
-            (None, true) => row.justify_start().child(crate::rigel_mark::rigel_loader(11., t::fg2())).child(sans(11.).text_color(t::fg2()).child("Checking for updates…")),
-            (None, false) => row.child(sans(11.).text_color(t::fg3()).child("Not checked")),
-            (Some(r), _) if r.update_available && r.latest.is_some() => {
+        let el = match result {
+            _ if self.is_checking(t) => row.justify_start().child(crate::rigel_mark::rigel_loader(11., t::fg2())).child(sans(11.).text_color(t::fg2()).child("Checking for updates…")),
+            None => row.child(sans(11.).text_color(t::fg3()).child("Not checked")).child(recheck("Check")),
+            Some(r) if r.update_available && r.latest.is_some() => {
                 let latest = r.latest.clone().unwrap_or_default();
-                let stop = self.next_stops.get(&t.key()).cloned();
+                let row = row.child(chip(t::warn(), t::warn().alpha(0.1), t::warn().alpha(0.3), "arrow-up", r.change_label(&latest)));
+                if matches!(t.via, Via::Blocked(_)) || r.upstream {
+                    // Newer, but not a tag this card can swap in. The sheet says why.
+                    return row.child(sans(11.).flex_none().text_color(t::fg3()).child(if r.upstream { "Upstream" } else { "Update with Helm" })).into_any_element();
+                }
+                let stop = check.and_then(|c| c.stop.clone());
                 let tt = t.clone();
-                row.child(chip(t::warn(), t::warn().alpha(0.1), t::warn().alpha(0.3), "arrow-up", format!("{} → {latest}", r.current_tag.as_deref().unwrap_or("?"))))
-                    .child(
-                        div()
-                            .id(gpui::ElementId::Name(format!("cat-upd-{}", t.app_id).into()))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(4.))
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded(px(4.8))
-                            .border_1()
-                            .border_color(t::warn().alpha(0.3))
-                            .bg(t::warn().alpha(0.06))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t::warn().alpha(0.12)).border_color(t::warn().alpha(0.5)))
-                            .child(icon("rotate-cw", 11., t::warn()))
-                            .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::warn()).child(stop.map(|s| format!("Update to {s}")).unwrap_or_else(|| "Update".into())))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.start_update(&tt, &latest, cx);
-                            })),
-                    )
+                row.child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("cat-upd-{}", t.app_id).into()))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(4.8))
+                        .border_1()
+                        .border_color(t::warn().alpha(0.3))
+                        .bg(t::warn().alpha(0.06))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t::warn().alpha(0.12)).border_color(t::warn().alpha(0.5)))
+                        .child(icon("rotate-cw", 11., t::warn()))
+                        .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::warn()).child(stop.map(|s| format!("Update to {s}")).unwrap_or_else(|| "Update".into())))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.start_update(&tt, &latest, cx);
+                        })),
+                )
             }
-            (Some(r), _) if r.kind == "unknown" => row.child(chip(t::fg3(), t::elevated(), t::border_strong(), "circle-question-mark", "version unknown".into())),
-            (Some(_), _) => row.child(chip(t::ok(), t::ok().alpha(0.1), t::ok().alpha(0.3), "check", "up to date".into())),
+            Some(r) if r.is_unknown() => row.child(chip(t::fg3(), t::elevated(), t::border_strong(), "circle-question-mark", format!("{} · couldn\u{2019}t check", version(r)))).child(recheck("Try again")),
+            Some(r) => row.child(chip(t::ok(), t::ok().alpha(0.1), t::ok().alpha(0.3), "check", format!("{} · up to date", version(r)))),
         };
         el.into_any_element()
     }
@@ -1657,129 +1905,202 @@ impl Catalog {
         self._subs.push(sub);
         let f = gpui::Focusable::focus_handle(&search, cx);
         window.focus(&f, cx);
-        self.link = Some(LinkPicker { app_id: app_id.to_string(), search, container_step: None });
+        let linked: BTreeMap<WlKey, Option<String>> = self.wls.iter().filter(|w| w.bound() == Some(app_id)).map(|w| (wl_key(w), w.bound_container().map(str::to_string))).collect();
+        // Nothing linked yet: tick the workloads that clearly look like it.
+        let picked = match Self::app(app_id).filter(|_| linked.is_empty()) {
+            Some(app) => cu::suggest(app, &self.wls).into_iter().filter(|(_, l)| *l == Likeness::Strong).map(|(w, _)| (wl_key(w), default_container(app, w))).collect(),
+            None => linked.clone(),
+        };
+        self.link = Some(LinkPicker { app_id: app_id.to_string(), search, linked, picked });
         self.detail = None;
         cx.notify();
     }
 
-    /// onLinkPicked → linkCatalogApp through the confirm sheet.
-    fn pick_link(&mut self, w: &Wl, container: Option<String>, cx: &mut Context<Self>) {
-        let Some(l) = self.link.take() else { return };
-        cx.emit(CatalogEvent::Confirm(Action {
-            label: Some(format!("Link {}/{} to {}", w.kind, w.name, l.app_id)),
-            name: Some(w.name.clone()),
-            namespace: Some(w.namespace.clone()),
-            resource_kind: Some(w.kind.to_string()),
-            app_id: Some(l.app_id.clone()),
-            container,
-            ..Action::new("linkCatalogApp")
-        }));
+    fn toggle_link(&mut self, w: &Wl, cx: &mut Context<Self>) {
+        let Some(l) = self.link.as_mut() else { return };
+        let key = wl_key(w);
+        if l.picked.remove(&key).is_none() {
+            let container = Self::app(&l.app_id).and_then(|a| default_container(a, w));
+            l.picked.insert(key, container);
+        }
         cx.notify();
     }
 
-    fn render_link(&mut self, store: &Store, cx: &mut Context<Self>) -> AnyElement {
+    /// The picker's changes, reviewed as exact commands before they run.
+    fn apply_links(&mut self, cx: &mut Context<Self>) {
+        let Some(l) = self.link.take() else { return };
+        let mut list = link_actions(&l.app_id, &l.linked, &l.picked);
+        if list.is_empty() {
+            return;
+        }
+        // Check the app once its links are in place.
+        self.recheck.insert(l.app_id.clone(), self.target(&l.app_id).map(|t| t.key()).unwrap_or_default());
+        cx.emit(if list.len() == 1 { CatalogEvent::Confirm(list.remove(0)) } else { CatalogEvent::Batch(list) });
+        cx.notify();
+    }
+
+    fn render_link(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let l = self.link.as_ref().expect("link picker open");
         let Some(app) = Self::app(&l.app_id) else { return div().into_any_element() };
-        let body = if let Some(w) = l.container_step.clone() {
-            let mut list = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border()).overflow_hidden();
-            for (i, (name, image)) in w.containers.iter().enumerate() {
-                let (ww, name2) = (w.clone(), name.clone());
-                list = list.child(
-                    div()
-                        .id(("link-ctr", i))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .px(px(10.))
-                        .py(px(8.))
-                        .when(i + 1 < w.containers.len(), |d| d.border_b_1().border_color(t::border()))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t::hover()))
-                        .child(mono(12.).child(name.clone()))
-                        .when(!image.is_empty(), |d| d.child(mono(10.).text_color(t::fg3()).child(image.clone())))
-                        .on_click(cx.listener(move |this, _, _, cx| this.pick_link(&ww, Some(name2.clone()), cx))),
-                );
-            }
-            div().flex().flex_col().gap(px(12.)).child(sans(13.).text_color(t::fg2()).child(format!("Pick which container of {} backs {}.", w.name, app.name))).child(list)
-        } else {
-            let q = l.search.read(cx).text().trim().to_lowercase();
-            let all = cu::scan(store);
-            let mut groups: BTreeMap<String, Vec<Wl>> = BTreeMap::new();
-            for w in all.iter().filter(|w| !w.name.is_empty()) {
-                if q.is_empty() || w.name.to_lowercase().contains(&q) || w.namespace.to_lowercase().contains(&q) {
-                    groups.entry(w.namespace.clone()).or_default().push(w.clone());
-                }
-            }
-            let search = div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(34.))
-                .px(px(10.))
-                .rounded(px(6.))
-                .bg(t::sunken())
-                .border_1()
-                .border_color(t::border_strong())
-                .child(icon("search", 13., t::fg3()))
-                .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_size(px(13.)).child(l.search.clone()));
-            let mut list = div().flex().flex_col().gap(px(12.));
-            if all.is_empty() {
-                list = list.child(sans(13.).text_color(t::fg3()).py(px(12.)).child("No workloads"));
-            } else if groups.is_empty() {
-                list = list.child(sans(13.).text_color(t::fg3()).py(px(12.)).child("No matches."));
-            }
-            let mut n = 0usize;
-            for (ns, mut ws) in groups {
-                ws.sort_by(|a, b| a.name.cmp(&b.name));
-                let mut g = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border()).overflow_hidden();
-                let len = ws.len();
-                for (i, w) in ws.into_iter().enumerate() {
-                    n += 1;
-                    let ww = w.clone();
-                    let bound = w.bound().filter(|b| *b != app.id).map(str::to_string);
-                    g = g.child(
+        let q = l.search.read(cx).text().trim().to_lowercase();
+        let shown = |w: &Wl| !w.name.is_empty() && (q.is_empty() || w.name.to_lowercase().contains(&q) || w.namespace.to_lowercase().contains(&q) || w.containers.iter().any(|(_, i)| i.to_lowercase().contains(&q)));
+        let likely: Vec<WlKey> = cu::suggest(app, &self.wls).iter().map(|(w, _)| wl_key(w)).collect();
+        // Linked and likely workloads first, then the rest by namespace.
+        let is_top = |w: &Wl| l.linked.contains_key(&wl_key(w)) || likely.contains(&wl_key(w));
+        let mut groups: Vec<(String, Vec<&Wl>)> = Vec::new();
+        let top: Vec<&Wl> = self.wls.iter().filter(|w| shown(w) && is_top(w)).collect();
+        if !top.is_empty() {
+            groups.push((if l.linked.is_empty() { format!("Looks like {}", app.name) } else { "Linked and likely".into() }, top));
+        }
+        let has_top = !groups.is_empty();
+        let mut by_ns: BTreeMap<String, Vec<&Wl>> = BTreeMap::new();
+        for w in self.wls.iter().filter(|w| shown(w) && !is_top(w)) {
+            by_ns.entry(w.namespace.clone()).or_default().push(w);
+        }
+        groups.extend(by_ns);
+
+        let search = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(34.))
+            .px(px(10.))
+            .rounded(px(6.))
+            .bg(t::sunken())
+            .border_1()
+            .border_color(t::border_strong())
+            .child(icon("search", 13., t::fg3()))
+            .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_size(px(13.)).child(l.search.clone()));
+        let mut list = div().flex().flex_col().gap(px(12.));
+        if self.wls.is_empty() {
+            list = list.child(sans(13.).text_color(t::fg3()).py(px(12.)).child("No workloads"));
+        } else if groups.is_empty() {
+            list = list.child(sans(13.).text_color(t::fg3()).py(px(12.)).child("No matches."));
+        }
+        for (gi, (title, mut ws)) in groups.into_iter().enumerate() {
+            ws.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
+            let mut g = div().flex().flex_col().rounded(px(6.)).border_1().border_color(t::border()).overflow_hidden();
+            for (i, w) in ws.into_iter().enumerate() {
+                let picked = l.picked.get(&wl_key(w));
+                let on = picked.is_some();
+                let other = w.bound().filter(|b| *b != app.id).map(|b| format!("linked to {}", Self::app(b).map_or(b, |a| a.name.as_str())));
+                let image = w.containers.iter().map(|(_, i)| i.as_str()).collect::<Vec<_>>().join(", ");
+                let ww = w.clone();
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .flex_1()
+                    .min_w_0()
+                    .child(
                         div()
-                            .id(("link-wl", n))
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .px(px(10.))
-                            .py(px(6.))
-                            .when(i + 1 < len, |d| d.border_b_1().border_color(t::border()))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t::hover()))
-                            .child(mono(10.).flex_none().text_color(t::fg3()).px(px(6.)).py(px(2.)).rounded(px(4.8)).bg(t::white_a(0x0d)).child(w.kind))
-                            .child(mono(12.).truncate().child(w.name.clone()))
+                            .child(mono(12.).truncate().child(if has_top && gi == 0 { format!("{}/{}", w.namespace, w.name) } else { w.name.clone() }))
+                            .child(mono(10.).flex_none().text_color(t::fg3()).child(w.kind))
                             .child(div().flex_1())
-                            .children(bound.map(|b| mono(10.).flex_none().text_color(t::fg3()).child(format!("bound to {b}"))))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if ww.containers.len() > 1 {
+                            .children(other.map(|o| sans(11.).flex_none().text_color(t::fg3()).child(o))),
+                    )
+                    .child(mono(10.5).truncate().text_color(t::fg3()).child(image));
+                // Which container's version to follow, when there is a choice.
+                if let Some(chosen) = picked.filter(|_| w.containers.len() > 1) {
+                    let mut chips = div().flex().flex_wrap().items_center().gap(px(6.)).pt(px(3.)).child(sans(11.).text_color(t::fg3()).child("Follow"));
+                    for (ci, (name, _)) in w.containers.iter().enumerate() {
+                        let active = chosen.as_deref() == Some(name.as_str());
+                        let (key, name2) = (wl_key(w), name.clone());
+                        chips = chips.child(
+                            div()
+                                .id(gpui::ElementId::Name(format!("link-ctr-{}-{}-{}-{ci}", w.kind, w.namespace, w.name).into()))
+                                .px(px(7.))
+                                .py(px(2.))
+                                .rounded(px(4.8))
+                                .border_1()
+                                .cursor_pointer()
+                                .border_color(if active { t::accent_line() } else { t::border_strong() })
+                                .bg(if active { t::accent_faint() } else { t::transparent() })
+                                .child(mono(10.5).text_color(if active { t::accent() } else { t::fg2() }).child(name.clone()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     if let Some(l) = this.link.as_mut() {
-                                        l.container_step = Some(ww.clone());
+                                        l.picked.insert(key.clone(), Some(name2.clone()));
                                     }
                                     cx.notify();
-                                } else {
-                                    this.pick_link(&ww, None, cx);
-                                }
-                            })),
-                    );
+                                })),
+                        );
+                    }
+                    col = col.child(chips);
                 }
-                list = list.child(div().flex().flex_col().gap(px(4.)).child(mono(10.).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).px(px(4.)).child(ns.to_uppercase())).child(g));
+                g = g.child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("link-wl-{}-{}-{}", w.kind, w.namespace, w.name).into()))
+                        .flex()
+                        .items_start()
+                        .gap(px(10.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .when(i > 0, |d| d.border_t_1().border_color(t::border()))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t::hover()))
+                        .child(
+                            div()
+                                .flex_none()
+                                .mt(px(1.))
+                                .size(px(15.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .border_color(if on { t::accent() } else { t::border_strong() })
+                                .bg(if on { t::accent() } else { t::transparent() })
+                                .when(on, |d| d.child(icon("check", 11., t::inverse()))),
+                        )
+                        .child(col)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_link(&ww, cx))),
+                );
             }
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(sans(13.).text_color(t::fg2()).child("Pick the Deployment, StatefulSet, or DaemonSet that runs this app. The next step shows the exact kubectl command."))
-                .child(search)
-                .child(list)
+            list = list.child(div().flex().flex_col().gap(px(6.)).child(sans(11.5).font_weight(FontWeight::MEDIUM).text_color(t::fg3()).px(px(2.)).child(title)).child(g));
+        }
+
+        let changes = link_actions(&l.app_id, &l.linked, &l.picked);
+        let n = l.picked.len();
+        let label = match (changes.len(), l.linked.is_empty(), n) {
+            (_, true, 0 | 1) => "Link workload".to_string(),
+            (_, true, n) => format!("Link {n} workloads"),
+            (_, false, 0) => "Unlink".to_string(),
+            _ => "Save links".to_string(),
         };
-        let title = if l.container_step.is_some() { "Choose a container".to_string() } else { format!("Link a workload to {}", app.name) };
+        let kind = crate::modal::Kind::Run;
+        let app_id = app.id.clone();
+        let footer = crate::modal::footer(false)
+            .child(ui::button("link-ask", Some("rigel"), "Ask Rigel to find it").on_click(cx.listener(move |this, _, _, cx| {
+                this.link = None;
+                if let Some(app) = Self::app(&app_id) {
+                    // Links proposed in the chat count as linked here too.
+                    this.recheck.insert(app.id.clone(), this.target(&app.id).map(|t| t.key()).unwrap_or_default());
+                    cx.emit(CatalogEvent::Ask(find_prompt(app), Some(format!("Find the workloads that run {} so I can link them.", app.name))));
+                }
+                cx.notify();
+            })))
+            .child(ui::button("link-cancel", None, "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                this.link = None;
+                cx.notify();
+            })))
+            .child(crate::modal::action_button("link-apply", None, label, kind, !changes.is_empty()).when(!changes.is_empty(), |d| d.on_click(cx.listener(|this, _, _, cx| this.apply_links(cx)))));
         let content = div()
             .flex()
             .flex_col()
-            .child(div().flex().items_center().gap(px(8.)).px(px(20.)).pt(px(18.)).pb(px(6.)).child(icon("link", 16., t::fg())).child(sans(16.).font_weight(FontWeight::SEMIBOLD).child(title)))
-            .child(div().id("link-body").max_h(px(560.)).overflow_y_scroll().px(px(20.)).pt(px(8.)).pb(px(20.)).child(body));
+            .child(crate::modal::header(
+                "link",
+                format!("Link workloads to {}", app.name),
+                None,
+                Some("Tick every workload that is part of this app. You\u{2019}ll see the exact commands before anything changes.".into()),
+                kind,
+            ))
+            .child(crate::modal::body().child(search).child(div().id("link-body").max_h(px(440.)).overflow_y_scroll().child(list)))
+            .child(footer);
         modal("cat-link", 672., cx, content, |this, cx| {
             this.link = None;
             cx.notify();
@@ -1793,7 +2114,7 @@ impl Catalog {
             return Some(self.render_wizard(store, cx));
         }
         if self.link.is_some() {
-            return Some(self.render_link(store, cx));
+            return Some(self.render_link(cx));
         }
         let id = self.detail.clone()?;
         let app = Self::app(&id)?;
@@ -1811,13 +2132,17 @@ impl Catalog {
         let section = |title: &'static str| div().flex().flex_col().gap(px(8.)).child(ui::section_title(title));
         let mut left = div().flex().flex_col().gap(px(18.)).flex_1().min_w(px(0.));
         let target = self.target(&app.id);
-        let (result, _) = target.as_ref().map(|t| self.status_for(t)).unwrap_or((None, false));
+        let checking = target.as_ref().is_some_and(|t| self.is_checking(t));
+        let check = target.as_ref().and_then(|t| self.check_for(t)).cloned();
+        let result = check.as_ref().map(|c| c.result.clone());
         let latest = result.as_ref().filter(|r| r.update_available).and_then(|r| r.latest.clone());
+        let blocked = target.as_ref().and_then(|t| if let Via::Blocked(why) = &t.via { Some(why.clone()) } else { None });
         if is_installed {
             // InstalledStatusLine.
             let status = match (&result, &latest) {
-                (Some(r), Some(l)) => div().flex().items_center().gap(px(5.)).child(icon("circle-arrow-up", 12., t::warn())).child(mono(12.).text_color(t::warn()).child(format!("{} → {l}", r.current_tag.as_deref().unwrap_or("?")))),
-                (Some(r), None) if r.kind == "unknown" => div().flex().items_center().gap(px(5.)).child(icon("circle-question-mark", 12., t::fg3())).child(mono(12.).text_color(t::fg3()).child("version unknown")),
+                _ if checking => div().flex().items_center().gap(px(5.)).child(crate::rigel_mark::rigel_loader(12., t::fg2())).child(mono(12.).text_color(t::fg2()).child("checking…")),
+                (Some(r), Some(l)) => div().flex().items_center().gap(px(5.)).child(icon("circle-arrow-up", 12., t::warn())).child(mono(12.).text_color(t::warn()).child(r.change_label(l))),
+                (Some(r), None) if r.is_unknown() => div().flex().items_center().gap(px(5.)).child(icon("circle-question-mark", 12., t::fg3())).child(mono(12.).text_color(t::fg3()).child("couldn\u{2019}t check")),
                 (Some(_), None) => div().flex().items_center().gap(px(5.)).child(icon("circle-check", 12., t::ok())).child(mono(12.).text_color(t::ok()).child("up to date")),
                 (None, _) => div().child(mono(12.).text_color(t::fg3()).child("not checked")),
             };
@@ -1828,7 +2153,17 @@ impl Catalog {
                 (None, Some(t)) => ("Image", t.image.clone()),
                 (None, None) => ("Image", fallback_image.unwrap_or_else(|| "—".into())),
             };
-            let reason = result.as_ref().filter(|r| r.kind == "unknown").and_then(|r| r.reason.clone());
+            // Why there is no answer, or no one-click update.
+            let reason = match &result {
+                Some(r) if r.is_unknown() => r.reason.clone(),
+                Some(r) if r.update_available && r.upstream => Some("This workload runs its own copy of the image. The newer version is the app\u{2019}s upstream release, so publish it to that registry first, or switch the image.".to_string()),
+                Some(r) if r.update_available => blocked,
+                _ => None,
+            };
+            let current = result.as_ref().and_then(|r| r.current_tag.clone()).or_else(|| target.as_ref().and_then(|t| cu::parse_image_ref(&t.image)).and_then(|r| r.tag));
+            let check_btn = target.clone().map(|t| {
+                ui::button("cat-check-one", Some("refresh-cw"), "Check now").flex_none().when(checking, |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, _, cx| this.start_checks(vec![t.clone()], cx)))
+            });
             left = left.child(
                 section("Installed").child(
                     div()
@@ -1844,8 +2179,11 @@ impl Catalog {
                             div()
                                 .flex()
                                 .gap(px(24.))
-                                .child(kv("Version", mono(12.).child(result.as_ref().and_then(|r| r.current_tag.clone()).unwrap_or_else(|| "—".into()))))
-                                .child(kv("Status", status)),
+                                .child(kv("Version", mono(12.).child(current.unwrap_or_else(|| "—".into()))))
+                                .child(kv("Status", status))
+                                .when_some(check.as_ref().map(|c| c.at), |d, at| d.child(kv("Checked", sans(12.).text_color(t::fg2()).child(ui::ago(when(at))))))
+                                .child(div().flex_1())
+                                .children(check_btn),
                         )
                         .child(kv(image_label, mono(11.).text_color(t::fg2()).child(image)))
                         .children(reason.map(|r| sans(12.).text_color(t::fg3()).line_height(px(17.)).child(r))),
@@ -1878,45 +2216,28 @@ impl Catalog {
         if let Some(n) = app.notes.as_ref().filter(|n| !n.is_empty()) {
             left = left.child(section("Notes").child(sans(13.).text_color(t::fg2()).line_height(px(19.)).child(n.clone())));
         }
-        // Workload binding (Link / Unlink) — every app.
-        let binding = cu::scan(store).into_iter().find(|w| w.bound() == Some(app.id.as_str()) && !w.name.is_empty());
-        let link_sec = if let Some(b) = binding {
-            let bb = b.clone();
-            let app_id = app.id.clone();
-            let mut line = div()
-                .flex()
-                .flex_wrap()
-                .text_size(px(12.))
-                .text_color(t::fg2())
-                .child("Bound to\u{a0}")
-                .child(mono(12.).text_color(t::fg()).child(format!("{}/{}", b.kind, b.name)))
-                .child("\u{a0}in\u{a0}")
-                .child(mono(12.).text_color(t::fg()).child(b.namespace.clone()));
-            if let Some(c) = b.bound_container() {
-                line = line.child("\u{a0}· container\u{a0}").child(mono(12.).text_color(t::fg()).child(c.to_string()));
-            }
-            div().flex().flex_col().gap(px(8.)).items_start().child(line).child(ui::button("cat-unlink", Some("unlink"), "Unlink").on_click(cx.listener(move |this, _, _, cx| {
-                this.detail = None;
-                cx.emit(CatalogEvent::Confirm(Action {
-                    label: Some(format!("Unlink {}/{} from {app_id}", bb.kind, bb.name)),
-                    name: Some(bb.name.clone()),
-                    namespace: Some(bb.namespace.clone()),
-                    resource_kind: Some(bb.kind.to_string()),
-                    ..Action::new("unlinkCatalogApp")
-                }));
-                cx.notify();
-            })))
-        } else {
-            let app_id = app.id.clone();
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .items_start()
-                .child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("Manually bind this app to a running workload when auto-detection can't match its image (mirror, private registry, or fork)."))
-                .child(ui::button("cat-link", Some("link"), "Link a workload…").on_click(cx.listener(move |this, _, window, cx| this.open_link(&app_id, window, cx))))
-        };
-        left = left.child(section("Linked workload").child(link_sec));
+        // Workload links: every app, one or several.
+        let links: Vec<&Wl> = self.wls.iter().filter(|w| w.bound() == Some(app.id.as_str()) && !w.name.is_empty()).collect();
+        let app_id = app.id.clone();
+        let edit = ui::button("cat-link", Some("link"), if links.is_empty() { "Link workloads…" } else { "Edit links…" }).on_click(cx.listener(move |this, _, window, cx| this.open_link(&app_id, window, cx)));
+        let mut link_sec = div().flex().flex_col().gap(px(8.)).items_start();
+        if links.is_empty() {
+            link_sec = link_sec.child(sans(12.).text_color(t::fg2()).line_height(px(18.)).child("Link the workloads that run this app when Rigel can\u{2019}t match their images (a mirror, a private registry or a fork)."));
+        }
+        for w in links {
+            let container = w.bound_container().map(|c| format!(" · {c}")).unwrap_or_default();
+            link_sec = link_sec.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon("link", 11., t::fg3()))
+                    .child(mono(12.).child(format!("{}/{}{container}", w.namespace, w.name)))
+                    .child(mono(10.).text_color(t::fg3()).child(w.kind)),
+            );
+        }
+        let link_sec = link_sec.child(edit);
+        left = left.child(section("Linked workloads").child(link_sec));
         let cell = |ic: &'static str, label: &'static str, value: String| {
             div()
                 .flex()
@@ -1954,8 +2275,10 @@ impl Catalog {
 
         let mut footer = div().flex().items_center().gap(px(8.)).px(px(20.)).py(px(12.)).border_t_1().border_color(t::border()).child(ui::kbd("esc")).child(sans(11.).text_color(t::fg3()).child("close")).child(div().flex_1());
         if is_installed {
-            if let (Some(l), Some(t)) = (latest.clone(), target.clone()) {
-                footer = footer.child(primary("cat-update", format!("Update to {l}"), true).child(icon("rotate-cw", 13., t::inverse())).flex_row_reverse().on_click(cx.listener(move |this, _, _, cx| {
+            let one_click = target.clone().filter(|t| !matches!(t.via, Via::Blocked(_)) && result.as_ref().is_some_and(|r| !r.upstream));
+            if let (Some(l), Some(t)) = (latest.clone(), one_click) {
+                let to = check.as_ref().and_then(|c| c.stop.clone()).unwrap_or_else(|| l.clone());
+                footer = footer.child(primary("cat-update", format!("Update to {to}"), true).child(icon("rotate-cw", 13., t::inverse())).flex_row_reverse().on_click(cx.listener(move |this, _, _, cx| {
                     this.detail = None;
                     this.start_update(&t, &l, cx);
                     cx.notify();
@@ -2566,36 +2889,52 @@ fn group_by<T, K: Ord, F: Fn(&T) -> K>(v: Vec<T>, f: F) -> BTreeMap<K, Vec<T>> {
     m
 }
 
-/// setImage for the other images that must move with `t` (the app's lockstep
-/// list), in the same namespace and, where labelled, the same instance.
-fn lockstep_actions(u: &Upgrade, t: &Target, wls: &[Wl], tag: &str) -> Vec<Action> {
-    let main_repo = image_repo_path(&t.image);
-    let inst = |w: &Wl| w.labels["app.kubernetes.io/instance"].as_str().map(str::to_string);
-    let main_inst = wls.iter().find(|w| w.name == t.workload_name && w.namespace == t.namespace).and_then(inst);
-    let mut out = Vec::new();
-    for l in &u.lockstep {
-        let lp = image_repo_path(l);
-        if repo_paths_match(&main_repo, &lp) {
-            continue;
-        }
-        for w in wls.iter().filter(|w| w.namespace == t.namespace && (main_inst.is_none() || inst(w) == main_inst)) {
-            for (c, img) in &w.containers {
-                if (w.name == t.workload_name && *c == t.container) || !repo_paths_match(&image_repo_path(img), &lp) {
-                    continue;
-                }
-                out.push(Action {
-                    label: Some(format!("Move {}/{} to {tag}", w.name, c)),
-                    name: Some(w.name.clone()),
-                    namespace: Some(w.namespace.clone()),
-                    resource_kind: Some(w.kind.to_string()),
-                    container: Some(c.clone()),
-                    image: Some(cu::with_tag(img, tag)),
-                    ..Action::new("setImage")
-                });
-            }
-        }
+/// setImage for the other containers that move with an update.
+fn companion_actions(moves: &[(&Wl, &str, &str)], tag: &str) -> Vec<Action> {
+    moves
+        .iter()
+        .map(|(w, c, img)| Action {
+            label: Some(format!("Move {}/{c} to {tag}", w.name)),
+            name: Some(w.name.clone()),
+            namespace: Some(w.namespace.clone()),
+            resource_kind: Some(w.kind.to_string()),
+            container: Some(c.to_string()),
+            image: Some(cu::with_tag(img, tag)),
+            ..Action::new("setImage")
+        })
+        .collect()
+}
+
+/// The container whose version stands for the app: its own image, else one
+/// that looks like it, else the first. None when there is only one.
+fn default_container(app: &CatalogApp, w: &Wl) -> Option<String> {
+    if w.containers.len() < 2 {
+        return None;
     }
-    out
+    let own = |i: &str| app.match_images.iter().any(|m| repo_paths_match(&image_repo_path(i), &image_repo_path(m)));
+    let like = |i: &str| i.to_lowercase().contains(&app.id);
+    w.containers.iter().find(|(_, i)| own(i)).or_else(|| w.containers.iter().find(|(_, i)| like(i))).or_else(|| w.containers.first()).map(|(n, _)| n.clone())
+}
+
+/// What the picker changed: links to add (or move to another container), and
+/// links to remove.
+fn link_actions(app_id: &str, before: &BTreeMap<WlKey, Option<String>>, after: &BTreeMap<WlKey, Option<String>>) -> Vec<Action> {
+    let act = |kind: &str, verb: String, (k, ns, name): &WlKey| Action { label: Some(verb), name: Some(name.clone()), namespace: Some(ns.clone()), resource_kind: Some(k.to_string()), ..Action::new(kind) };
+    let added = after.iter().filter(|(k, c)| before.get(*k) != Some(*c)).map(|(k, c)| Action { app_id: Some(app_id.to_string()), container: c.clone(), ..act("linkCatalogApp", format!("Link {}/{} to {app_id}", k.0, k.2), k) });
+    let removed = before.keys().filter(|k| !after.contains_key(*k)).map(|k| act("unlinkCatalogApp", format!("Unlink {}/{} from {app_id}", k.0, k.2), k));
+    added.chain(removed).collect()
+}
+
+/// Ask Rigel to find an app's workloads. It proposes the links; the user confirms.
+fn find_prompt(app: &CatalogApp) -> String {
+    format!(
+        "Find which workloads in this cluster run {name} (catalog id `{id}`, usual images: {images}). Rigel couldn\u{2019}t match them, so they may use a mirror, a fork, or separate images for each part of the app.\n\n\
+         Look at every Deployment, StatefulSet and DaemonSet in all namespaces: images, labels, environment variable names, ports, and which Services and Ingresses point at them. Only read; change nothing.\n\n\
+         Then list each workload you think is part of {name} with a short reason and how sure you are. Leave out databases, caches and other shared services. For each match, add one action button of kind `linkCatalogApp` with `resourceKind` (deployment, statefulset or daemonset), `name`, `namespace`, `appId` set to `{id}`, and `container` when the workload has more than one, so I can confirm which ones to link. If nothing matches, say so.",
+        name = app.name,
+        id = app.id,
+        images = app.match_images.join(", "),
+    )
 }
 
 /// Delete the finished Job, apply it again with the new tag, and wait for it.
@@ -2754,12 +3093,24 @@ mod tests {
             namespace: "media".into(),
             container: "main".into(),
             running_digest: None,
+            chart_label: None,
             via: Via::Image,
         };
         let u = catalog().iter().find(|a| a.id == "immich").and_then(|a| a.install.as_ref()?.upgrade.clone()).unwrap();
-        let acts = lockstep_actions(&u, &t, &wls, "v2.8.0");
+        let acts = companion_actions(&cu::companions(&t, &u.lockstep, &wls), "v2.8.0");
         assert_eq!(acts.len(), 1);
         assert_eq!(acts[0].name.as_deref(), Some("photos-ml"));
         assert_eq!(acts[0].image.as_deref(), Some("ghcr.io/immich-app/immich-machine-learning:v2.8.0"));
+    }
+
+    #[test]
+    fn link_changes_become_actions() {
+        let k = |n: &str| ("deployment", "tables".to_string(), n.to_string());
+        let before = BTreeMap::from([(k("api"), None), (k("old"), None)]);
+        let after = BTreeMap::from([(k("api"), None), (k("web"), Some("app".to_string()))]);
+        let acts = link_actions("baserow", &before, &after);
+        let seen: Vec<_> = acts.iter().map(|a| (a.kind.as_str(), a.name.as_deref().unwrap(), a.app_id.as_deref(), a.container.as_deref())).collect();
+        assert_eq!(seen, [("linkCatalogApp", "web", Some("baserow"), Some("app")), ("unlinkCatalogApp", "old", None, None)]);
+        assert!(link_actions("baserow", &before, &before).is_empty());
     }
 }

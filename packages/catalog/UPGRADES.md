@@ -114,7 +114,7 @@ How each catalog app moves to a newer version. Each entry keeps only rules that 
 <a id="baserow"></a>
 ## Baserow
 
-**Image swap.** The all-in-one image migrates on start, and direct jumps are supported. Back up the data volume and keep the old tag until the new one is verified.
+**Image swap.** The all-in-one image migrates on start, and direct jumps are supported. With the separate images, baserow/backend and baserow/web-frontend must share a tag. Back up the data volume and keep the old tag until the new one is verified.
 
 - Backup: recommended
 

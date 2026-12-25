@@ -3,7 +3,7 @@
 //! update confirm sheet shows from them, plus the upstream release notes
 //! between the running and target version, fetched when the update is found.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::catalog_updates::{Version, get_json, owner_repo, parse_version, pick_latest, version_less, with_tag};
@@ -218,12 +218,14 @@ pub struct Plan {
     pub then_latest: Option<String>,
     /// Lockstep images were found and move in the same run.
     pub lockstep_moved: bool,
+    /// Other workloads of the app that move in the same run.
+    pub also_moved: Vec<String>,
     /// Migrate Jobs found and re-run in the same run (by component).
     pub jobs_rerun: Vec<String>,
 }
 
 /// Upstream releases between the running and target version.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct ReleaseNotes {
     pub url: String,
     /// Tags in (current, latest], oldest first.
@@ -279,6 +281,9 @@ pub fn notice(u: &Upgrade, current: Option<&str>, latest: &str, container: Optio
     } else if !u.lockstep.is_empty() {
         let which = container.map(|c| format!("This only changes the {c} container; ")).unwrap_or_default();
         out.push(format!("{which}{} must all move to the same tag.", u.lockstep.join(", ")));
+    }
+    if !plan.also_moved.is_empty() {
+        out.push(format!("Also moves {} to {latest}.", plan.also_moved.join(", ")));
     }
     for j in &u.jobs {
         if plan.jobs_rerun.contains(&j.component) {
