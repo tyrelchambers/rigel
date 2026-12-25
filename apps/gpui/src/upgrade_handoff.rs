@@ -13,8 +13,7 @@ use crate::app::RigelApp;
 use crate::catalog_upgrade::{Notes, Plan, Upgrade};
 use crate::modal::{self, Kind};
 use crate::panels::Panel;
-use crate::theme as t;
-use crate::ui::{self, sans};
+use crate::ui;
 
 /// The step the app can still run on its own, when that's safe.
 #[derive(Clone, Debug, PartialEq)]
@@ -104,11 +103,6 @@ fn run_single(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp
 /// `ready` is whether an agent is connected (None while that's still loading).
 pub fn render(c: &Confirm, h: &Handoff, ready: Option<bool>, cx: &mut Context<RigelApp>) -> AnyElement {
     let connected = ready != Some(false);
-    let how = if connected {
-        "The agent plans the steps, then does them one at a time and checks each one. You approve every change before it runs."
-    } else {
-        "An AI agent can do this one step at a time, with your approval for each change. Connect one to get started."
-    };
     let primary = if connected {
         modal::action_button("handoff-go", Some("rigel"), "Hand to agent", Kind::Run, true)
     } else {
@@ -126,7 +120,6 @@ pub fn render(c: &Confirm, h: &Handoff, ready: Option<bool>, cx: &mut Context<Ri
                 .child(
                     modal::sections("handoff-sections")
                         .children(modal::upgrade_sections(&h.notes))
-                        .child(modal::section("How the agent does it").child(sans(12.5).line_height(gpui::px(19.)).text_color(t::fg2()).child(how)))
                         .children(modal::upgrade_links(&h.notes)),
                 )
                 .child(footer),
