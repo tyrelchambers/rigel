@@ -278,7 +278,8 @@ pub fn fetch_release_notes(repo_url: &str, current: &str, latest: &str) -> Optio
 /// The section of the upgrade dialog a point belongs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// To have in place first: a backup, a newer dependency.
+    /// To have in place first: a backup, a newer dependency. Only the agent is
+    /// told; the dialog leaves it out.
     Before,
     /// How the upgrade goes.
     Steps,

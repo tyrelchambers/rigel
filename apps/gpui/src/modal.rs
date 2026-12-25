@@ -262,10 +262,11 @@ pub fn sections(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
     div().id(id).flex().flex_col().mt(px(16.)).min_h_0().overflow_y_scroll()
 }
 
-/// What an upgrade needs, how it goes and what changes: a section each.
+/// How an upgrade goes and what changes: a section each. What to do before it
+/// (`Part::Before`) only goes to the agent.
 pub fn upgrade_sections(n: &crate::catalog_upgrade::Notes) -> Vec<Div> {
     use crate::catalog_upgrade::Part;
-    [(Part::Before, "Before you start"), (Part::Steps, "Upgrade steps"), (Part::Changes, "What changes")]
+    [(Part::Steps, "Upgrade steps"), (Part::Changes, "What changes")]
         .into_iter()
         .filter_map(|(part, title)| {
             let points = n.of(part);
@@ -297,14 +298,14 @@ pub fn upgrade_sections(n: &crate::catalog_upgrade::Notes) -> Vec<Div> {
 /// "10.0.1 → 10.2 → 10.5": the versions an upgrade goes through.
 fn version_path(path: &[String]) -> Div {
     let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
+    // "…" stands for stops only the notes below spell out.
+    let path: Vec<&String> = path.iter().filter(|v| *v != "…").collect();
     for (i, v) in path.iter().enumerate() {
         if i > 0 {
             row = row.child(icon("arrow-right", 12., t::fg2()));
         }
         let last = i + 1 == path.len();
-        row = row.child(if v == "…" {
-            sans(12.5).text_color(t::fg2()).child("required stops")
-        } else {
+        row = row.child(
             mono(12.)
                 .px(px(8.))
                 .py(px(3.))
@@ -313,8 +314,8 @@ fn version_path(path: &[String]) -> Div {
                 .border_1()
                 .border_color(if last { t::border_strong() } else { t::border() })
                 .text_color(if last { t::fg() } else { t::fg2() })
-                .child(v.clone())
-        });
+                .child(v.to_string()),
+        );
     }
     row
 }
