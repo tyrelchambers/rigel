@@ -62,6 +62,8 @@ pub fn action_waits(a: &Action) -> Option<&'static str> {
         "sshCommand" => return Some("it runs on a server, outside the cluster"),
         "proposeRepoFix" | "adoptWorkload" => return Some("it opens a pull request"),
         "mergePullRequest" => return Some("it merges a pull request"),
+        // A chart can migrate its data on the way up, and a rollback won't undo that.
+        "helmUpgrade" => return Some("a chart upgrade can't always be rolled back"),
         "debugContainer" => return Some("it opens a terminal session"),
         _ => {}
     }
@@ -177,7 +179,7 @@ mod tests {
 
     #[test]
     fn deletes_and_unknowns_wait() {
-        for kind in ["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "sshCommand", "proposeRepoFix", "mergePullRequest", "debugContainer", "ui:helmUninstall", "somethingNew"] {
+        for kind in ["deletePod", "deleteWorkload", "deleteNamespace", "deleteResource", "drain", "purge", "sshCommand", "proposeRepoFix", "mergePullRequest", "debugContainer", "helmUpgrade", "ui:helmUninstall", "somethingNew"] {
             assert!(waits(json!({"kind": kind, "name": "x"})), "{kind}");
         }
         assert!(waits(json!({"kind": "restart", "name": "web", "destructive": true})));

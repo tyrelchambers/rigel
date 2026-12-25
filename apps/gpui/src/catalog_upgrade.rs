@@ -103,12 +103,17 @@ pub fn skipped_stop(u: &Upgrade, current: &str, latest: &str) -> Option<String> 
             skips.then(|| "This skips minor versions; upstream requires one minor at a time.".to_string())
         }
         Steps::Rule(_) => None,
-        Steps::Stops(stops) => {
-            // A stop below the target that this jump passes over (the target itself is fine).
-            let passed: Vec<&String> = stops.iter().filter(|s| parse_version(s).is_some_and(|v| version_less(&cur, &v) && version_less(&v, &next) && !same_line(&v, &next))).collect();
-            (!passed.is_empty()).then(|| format!("This jumps past {}; upstream requires stopping there first.", passed.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")))
+        Steps::Stops(_) => {
+            let passed = stops_between(u, current, latest);
+            (!passed.is_empty()).then(|| format!("This jumps past {}; upstream requires stopping there first.", passed.join(", ")))
         }
     }
+}
+
+/// The listed stops a jump passes over (the target itself is fine).
+fn stops_between<'a>(u: &'a Upgrade, current: &str, latest: &str) -> Vec<&'a str> {
+    let (Some(Steps::Stops(stops)), Some(cur), Some(next)) = (&u.steps, parse_version(current), parse_version(latest)) else { return Vec::new() };
+    stops.iter().map(String::as_str).filter(|s| parse_version(s).is_some_and(|v| version_less(&cur, &v) && !same_line(&v, &cur) && version_less(&v, &next) && !same_line(&v, &next))).collect()
 }
 
 /// A stop like "10.2" is satisfied by any 10.2.x target.
@@ -222,6 +227,9 @@ pub struct Plan {
     pub also_moved: Vec<String>,
     /// Migrate Jobs found and re-run in the same run (by component).
     pub jobs_rerun: Vec<String>,
+    /// The agent takes the whole upgrade, so the notes say what it involves
+    /// rather than what one command does.
+    pub by_agent: bool,
 }
 
 /// Upstream releases between the running and target version.
@@ -267,57 +275,164 @@ pub fn fetch_release_notes(repo_url: &str, current: &str, latest: &str) -> Optio
     Some(ReleaseNotes { url: format!("https://github.com/{repo}/releases"), tags, flagged })
 }
 
-/// The confirm-sheet notice for updating `app` from `current` to `latest`.
+/// The section of the upgrade dialog a point belongs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// To have in place first: a backup, a newer dependency.
+    Before,
+    /// How the upgrade goes.
+    Steps,
+    /// What the new versions change.
+    Changes,
+}
+
+/// One thing to know before an upgrade: a short lead and the detail.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Point {
+    pub part: Part,
+    pub lead: String,
+    pub text: String,
+}
+
+/// What the upgrade dialogs show around the command (`modal::upgrade_sections`).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Notes {
+    pub points: Vec<Point>,
+    /// The versions this goes through, first to last. "…" stands for stops
+    /// that only the notes describe. Empty when the running version is unknown.
+    pub path: Vec<String>,
+    /// (label, URL)
+    pub links: Vec<(String, String)>,
+    /// YYYY-MM-DD the rules were last checked against upstream.
+    pub checked: String,
+}
+
+impl Notes {
+    pub fn add(&mut self, part: Part, lead: impl Into<String>, text: impl Into<String>) {
+        self.points.push(Point { part, lead: lead.into(), text: text.into() });
+    }
+
+    pub fn of(&self, part: Part) -> Vec<&Point> {
+        self.points.iter().filter(|p| p.part == part).collect()
+    }
+
+    /// The path, points and links as a Markdown list, for the agent's prompt.
+    pub fn markdown(&self) -> String {
+        let path = (self.path.len() > 2).then(|| format!("- Versions to go through: {}", self.path.join(", then ")));
+        let points = self.points.iter().map(|p| if p.text.is_empty() { format!("- {}", p.lead) } else { format!("- {}: {}", p.lead, p.text) });
+        path.into_iter().chain(points).chain(self.links.iter().map(|(l, u)| format!("- {l}: {u}"))).collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// The notes for updating an app from `current` to `latest`.
 /// `container` is the one container this update changes.
-pub fn notice(u: &Upgrade, current: Option<&str>, latest: &str, container: Option<&str>, notes: Option<&ReleaseNotes>, plan: &Plan) -> String {
-    let mut out: Vec<String> = vec![format!("{}: {}", strategy_label(&u.strategy), u.notes.trim())];
-    if let Some(after) = &plan.then_latest {
-        out.push(format!("Required stop: this updates to {latest} first. Once it's running, update again to continue toward {after}."));
+pub fn notes(u: &Upgrade, current: Option<&str>, latest: &str, container: Option<&str>, releases: Option<&ReleaseNotes>, plan: &Plan) -> Notes {
+    let mut n = Notes { checked: u.verified.clone(), ..Notes::default() };
+    if !u.notes.trim().is_empty() {
+        n.add(Part::Steps, strategy_label(&u.strategy), u.notes.trim());
+    }
+    if let Some(cur) = current {
+        n.path.push(cur.to_string());
+        if plan.by_agent {
+            let stops = stops_between(u, cur, latest);
+            if stops.is_empty() && u.strategy == "stepped" {
+                n.path.push("…".into());
+            }
+            n.path.extend(stops.into_iter().map(String::from));
+        }
+        n.path.push(latest.to_string());
+    }
+    if plan.by_agent {
+        // The path has the stops.
+    } else if let Some(after) = &plan.then_latest {
+        n.add(Part::Steps, "Required stop", format!("This updates to {latest} first. Once it\u{2019}s running, update again to continue toward {after}."));
     } else if let Some(s) = current.and_then(|cur| skipped_stop(u, cur, latest)) {
-        out.push(s);
+        n.add(Part::Steps, "Skips a required stop", s);
     }
     if plan.lockstep_moved {
-        out.push(format!("{} move to {latest} together in this run.", u.lockstep.join(", ")));
+        n.add(Part::Steps, "Move together", format!("{} go to {latest} in this run.", u.lockstep.join(", ")));
     } else if !u.lockstep.is_empty() {
-        let which = container.map(|c| format!("This only changes the {c} container; ")).unwrap_or_default();
-        out.push(format!("{which}{} must all move to the same tag.", u.lockstep.join(", ")));
+        let which = container.map(|c| format!("This only changes the {c} container. ")).unwrap_or_default();
+        n.add(Part::Steps, "Move together", format!("{which}{} must all run the same tag.", u.lockstep.join(", ")));
     }
     if !plan.also_moved.is_empty() {
-        out.push(format!("Also moves {} to {latest}.", plan.also_moved.join(", ")));
+        n.add(Part::Steps, "Also updated", format!("{} to {latest}.", plan.also_moved.join(", ")));
     }
     for j in &u.jobs {
-        if plan.jobs_rerun.contains(&j.component) {
-            out.push(format!("The {} Job runs again with {latest} {} the app rolls, and the run stops if it fails.", j.component, j.when));
+        let lead = format!("{} Job", capitalized(&j.component));
+        if plan.by_agent {
+            n.add(Part::Steps, lead, format!("Has to run with the new tag {} the app rolls.", j.when));
+        } else if plan.jobs_rerun.contains(&j.component) {
+            n.add(Part::Steps, lead, format!("Runs again with {latest} {} the app rolls. The run stops if it fails.", j.when));
         } else {
-            out.push(format!("Couldn't find this app's {} Job. Run it with the new tag {} the app rolls, by hand.", j.component, j.when));
+            n.add(Part::Steps, lead, format!("Rigel couldn\u{2019}t find it. It has to run with the new tag {} the app rolls.", j.when));
         }
     }
     for c in &u.commands {
-        out.push(format!("Run {} the app rolls: {}", c.when, c.run));
+        n.add(Part::Steps, format!("Run {} the app rolls", c.when), c.run.clone());
     }
     for d in &u.deps {
         let min = d.min_version.as_deref().map(|m| format!(" {m} or newer")).unwrap_or_default();
-        let note = d.note.as_deref().map(|n| format!(" {n}")).unwrap_or_default();
-        out.push(format!("Needs {}{min}.{note}", d.image));
+        n.add(Part::Before, format!("Needs {}{min}", d.image), d.note.clone().unwrap_or_default());
     }
     for b in current.map(|c| crossed_breaking(u, c, latest)).unwrap_or_else(|| u.breaking.iter().collect()) {
-        out.push(format!("From {}: {}", b.at, b.note));
+        n.add(Part::Changes, format!("New in {}", b.at), b.note.clone());
     }
+    let no_undo = "Rolling back the version won\u{2019}t undo its migrations, only restoring a backup will.";
     match (u.backup.as_deref(), u.reversible) {
-        (Some("required"), Some(false)) => out.push("Back up first. Rolling back the tag won't undo migrations; restore the backup instead.".into()),
-        (Some("required"), _) => out.push("Back up first.".into()),
-        (Some(_), Some(false)) => out.push("A backup is recommended. Rolling back the tag won't undo migrations.".into()),
-        (Some(_), _) => out.push("A backup is recommended.".into()),
-        (None, Some(false)) => out.push("Rolling back the tag won't undo migrations.".into()),
+        (Some("required"), Some(false)) => n.add(Part::Before, "Back up first", no_undo),
+        (Some("required"), _) => n.add(Part::Before, "Back up first", ""),
+        (Some(_), Some(false)) => n.add(Part::Before, "Backup recommended", no_undo),
+        (Some(_), _) => n.add(Part::Before, "Backup recommended", ""),
+        (None, Some(false)) => n.add(Part::Before, "Can\u{2019}t be rolled back", "Rolling back the version won\u{2019}t undo its migrations."),
         _ => {}
     }
-    if let Some(n) = notes.filter(|n| !n.tags.is_empty()) {
-        let flagged = if n.flagged.is_empty() { String::new() } else { format!(" {} mention breaking changes or migrations: {}.", n.flagged.len(), n.flagged.join(", ")) };
-        let s = if n.tags.len() == 1 { "" } else { "s" };
-        out.push(format!("{} upstream release{s} in this jump.{flagged} Release notes: {}", n.tags.len(), n.url));
+    if !u.docs_url.is_empty() {
+        n.links.push(("Upgrade guide".into(), u.docs_url.clone()));
     }
-    out.push(format!("Upgrade docs: {} (checked {})", u.docs_url, u.verified));
-    out.join("\n\n")
+    if let Some(r) = releases.filter(|r| !r.tags.is_empty()) {
+        if !r.flagged.is_empty() {
+            n.add(Part::Changes, "Breaking changes or migrations", format!("Mentioned in the release notes for {}.", r.flagged.join(", ")));
+        }
+        let s = if r.tags.len() == 1 { "" } else { "s" };
+        n.links.push((format!("Release notes ({} release{s})", r.tags.len()), r.url.clone()));
+    }
+    n
+}
+
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// Does getting from `current` to `latest` take more than the one command the
+/// app can run: versions to stop at, hand steps, or a dependency to move first?
+/// Those upgrades go to the agent (`upgrade_handoff.rs`).
+pub fn multi_step(u: &Upgrade, current: Option<&str>, latest: &str) -> bool {
+    let by_hand = matches!(u.strategy.as_str(), "stepped" | "manual");
+    let (Some(cur), Some(next)) = (current.and_then(parse_version), parse_version(latest)) else {
+        // A moving tag: nothing says how far the jump is.
+        return by_hand && current != Some(latest);
+    };
+    let current = current.unwrap_or_default();
+    if skipped_stop(u, current, latest).is_some() {
+        return true;
+    }
+    if !crossed_breaking(u, current, latest).is_empty() && (by_hand || !u.deps.is_empty()) {
+        return true;
+    }
+    let part = |v: &Version, i: usize| v.components.get(i).copied().unwrap_or(0);
+    if (0..2).all(|i| part(&cur, i) == part(&next, i)) {
+        // A patch release of the same line.
+        return false;
+    }
+    u.strategy == "manual" || !u.commands.is_empty() || (u.strategy == "stepped" && u.steps.is_none())
+}
+
+/// May the app go straight to `to`? Not past a required stop, nor when the
+/// app has stops that only its notes describe.
+pub fn direct_ok(u: &Upgrade, current: Option<&str>, to: &str) -> bool {
+    current.is_none_or(|c| skipped_stop(u, c, to).is_none()) && !(u.strategy == "stepped" && u.steps.is_none() && multi_step(u, current, to))
 }
 
 #[cfg(test)]
@@ -375,14 +490,40 @@ mod tests {
     }
 
     #[test]
-    fn notice_lists_what_matters() {
+    fn notes_list_what_matters() {
         let u = up(json!({"strategy": "image", "lockstep": ["a/server", "a/ml"], "backup": "required", "reversible": false, "notes": "Migrations run on start.", "docsURL": "https://x/upgrade", "verified": "2026-12-17"}));
-        let n = notice(&u, Some("1.0.0"), "1.1.0", Some("server"), Some(&ReleaseNotes { url: "https://github.com/a/b/releases".into(), tags: vec!["v1.1.0".into()], flagged: vec![] }), &Plan::default());
-        assert!(n.starts_with("Image swap: Migrations run on start."));
-        assert!(n.contains("This only changes the server container; a/server, a/ml must all move to the same tag."));
-        assert!(n.contains("Back up first. Rolling back the tag won't undo migrations"));
-        assert!(n.contains("1 upstream release in this jump. Release notes: https://github.com/a/b/releases"));
-        assert!(n.ends_with("Upgrade docs: https://x/upgrade (checked 2026-12-17)"));
+        let n = notes(&u, Some("1.0.0"), "1.1.0", Some("server"), Some(&ReleaseNotes { url: "https://github.com/a/b/releases".into(), tags: vec!["v1.1.0".into()], flagged: vec!["v1.1.0".into()] }), &Plan::default());
+        let leads: Vec<&str> = n.points.iter().map(|p| p.lead.as_str()).collect();
+        assert_eq!(leads, ["Image swap", "Move together", "Back up first", "Breaking changes or migrations"]);
+        assert_eq!(n.points[1].text, "This only changes the server container. a/server, a/ml must all run the same tag.");
+        assert_eq!(n.links, [("Upgrade guide".to_string(), "https://x/upgrade".to_string()), ("Release notes (1 release)".to_string(), "https://github.com/a/b/releases".to_string())]);
+        assert_eq!(n.checked, "2026-12-17");
+        assert!(n.markdown().starts_with("- Image swap: Migrations run on start.\n"));
+        assert!(n.markdown().ends_with("- Release notes (1 release): https://github.com/a/b/releases"));
+    }
+
+    #[test]
+    fn multi_step_upgrades() {
+        let app = |id: &str| crate::catalog_page::catalog().iter().find(|a| a.id == id).unwrap().install.as_ref().unwrap().upgrade.clone().unwrap();
+        let multi = |id: &str, from: &str, to: &str| multi_step(&app(id), Some(from), to);
+        // Stops that only the notes describe: never one command, except a patch.
+        assert!(multi("signoz", "0.127.0", "1.1.3"));
+        assert!(!direct_ok(&app("signoz"), Some("0.127.0"), "1.1.3"));
+        assert!(!multi("signoz", "1.1.2", "1.1.3") && direct_ok(&app("signoz"), Some("1.1.2"), "1.1.3"));
+        // One major at a time.
+        assert!(multi("nextcloud", "30.0.1", "32.0.0") && !multi("nextcloud", "31.0.0", "32.0.0"));
+        assert!(!direct_ok(&app("nextcloud"), Some("30.0.1"), "32.0.0") && direct_ok(&app("nextcloud"), Some("30.0.1"), "31.0.9"));
+        // A crossed change that needs hand work, on a stepped chart.
+        assert!(multi("sentry", "33.1.0", "34.0.0") && !multi("sentry", "31.0.0", "32.0.0"));
+        // Needs MySQL first.
+        assert!(multi("ghost", "5.100.0", "6.1.0") && !multi("ghost", "6.0.0", "6.1.0"));
+        // Hand steps, and commands to run around the update.
+        assert!(multi("jellyfin", "10.11.0", "12.0.0") && !multi("jellyfin", "10.11.0", "10.11.2"));
+        assert!(multi("jupyterhub", "5.3.0", "5.4.0"));
+        // Plain image swaps stay one click.
+        assert!(!multi("vaultwarden", "1.34.0", "1.35.0") && !multi("immich", "2.0.0", "3.0.0"));
+        // A newer build of the same moving tag is only a restart.
+        assert!(!multi_step(&app("jellyfin"), Some("latest"), "latest"));
     }
 
     #[test]

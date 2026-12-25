@@ -42,7 +42,7 @@ pub fn system_prompt(context: Option<&str>, read_contexts: &[String], ssh_hosts:
         )
     };
 
-    BASE.replacen(NO_CONTEXT, &format!("{ctx_line}{fanout_line}{ssh_line}"), 1) + WATCH_TEXT + DEBUG_TEXT
+    BASE.replacen(NO_CONTEXT, &format!("{ctx_line}{fanout_line}{ssh_line}"), 1) + WATCH_TEXT + DEBUG_TEXT + HELM_TEXT
 }
 
 /// Added to a turn's system prompt while the user has "Approve all" on for the
@@ -53,12 +53,17 @@ APPROVE ALL IS ON for this chat. The user asked for their request to be carried 
 - Raise an action block ONLY for work the user asked for. If you think something else should change, or there are alternatives to choose from, say so in prose or raise a ```question block. Nothing runs from a reply that has a question in it.
 - Carry a multi-step request through to the end, for example scale down, back up, upgrade, scale back up. Put steps in one reply only when each can start as soon as the one before it returns. When a step has to finish first (a backup, a rollout), raise it alone, check it with reads, use `rigel watch` if it takes long, and go on once it is done. Never upgrade before the backup has completed.
 - Don't ask "shall I go ahead?" and don't tell the user to click anything.
-- You still can't change the cluster through Bash; use action blocks. Deletes, drains, commands inside pods, SSH commands, pull requests and anything that can lose data still wait for the user's click. Never look for another way to do one of those."#;
+- You still can't change the cluster through Bash; use action blocks. Deletes, drains, Helm chart upgrades, commands inside pods, SSH commands, pull requests and anything that can lose data still wait for the user's click. Never look for another way to do one of those."#;
 
 /// Native-only: the debug container action block (pod_shell.rs).
 const DEBUG_TEXT: &str = r#"
 
 DEBUG CONTAINERS. You can't open an interactive shell yourself (kubectl exec, attach and debug are denied). When a diagnosis needs a look inside a running container that your reads can't give (its files, its view of the network, a process's state), and especially when the image has no shell (distroless, scratch), offer the user a session with a ```action block {"kind":"debugContainer","label":"<short label>","pod":"<pod>","namespace":"<ns>","container":"<target container>","image":"busybox:1.37"}. Rigel shows the exact kubectl debug command, adds an ephemeral container that shares the target's processes (its files are under /proc/1/root), and opens it in the user's terminal. Use "image":"nicolaka/netshoot:latest" when the user needs network tools (dig, curl, tcpdump). Say what to run once the session opens. The debug container stays listed on the pod until the pod is replaced, so offer it only when it helps."#;
+
+/// Native-only: the Helm chart upgrade action block (`helm::upgrade_argv`).
+const HELM_TEXT: &str = r#"
+
+HELM CHART UPGRADES. To move a Helm release to another chart version or change its values, raise a ```action block {"kind":"helmUpgrade","label":"<short label>","name":"<release>","namespace":"<ns>","repo":"<chart repo https URL>","chart":"<chart name>","version":"<exact chart version>","values":{...}}. Rigel shows the exact `helm upgrade` command and runs it. The release keeps its own values on top of the new chart's defaults; put in "values" only the settings to change, and null to drop one the new chart no longer accepts, or leave it out. Check the target version first with `helm show chart` / `helm show values` / `helm template` and --repo and --version. Never change the images of a Helm-managed workload directly, and never print secret values from `helm get values`. If a change isn't possible with this block (removing a hook, --force), say so and give the user the command."#;
 
 /// Native-only: how to hand a long wait to the app (`watch.rs`). Appended
 /// after the shared prompt so the part generated from TypeScript stays equal.
@@ -87,7 +92,7 @@ mod tests {
     #[test]
     fn matches_typescript_fixtures() {
         let tail = &super::BASE[super::BASE.find("\n\nINVESTIGATE BEFORE ANSWERING").unwrap()..];
-        assert_eq!(system_prompt(None, &[], &[]), format!("{}{}{}", super::BASE, super::WATCH_TEXT, super::DEBUG_TEXT));
+        assert_eq!(system_prompt(None, &[], &[]), format!("{}{}{}{}", super::BASE, super::WATCH_TEXT, super::DEBUG_TEXT, super::HELM_TEXT));
         let cases: [(&str, Option<&str>, Vec<String>, Vec<String>); 4] = [
             ("ctx", Some("prod"), v(&["prod"]), v(&[])),
             ("fanout", Some("dev"), v(&["dev", "prod", "stage"]), v(&[])),
@@ -96,7 +101,7 @@ mod tests {
         ];
         for (name, ctx, reads, hosts) in cases {
             let path = format!("{}/assets/prompts/fixtures/{name}.txt", env!("CARGO_MANIFEST_DIR"));
-            let want = std::fs::read_to_string(&path).unwrap() + tail + super::WATCH_TEXT + super::DEBUG_TEXT;
+            let want = std::fs::read_to_string(&path).unwrap() + tail + super::WATCH_TEXT + super::DEBUG_TEXT + super::HELM_TEXT;
             assert!(system_prompt(ctx, &reads, &hosts) == want, "{name} differs from {path}");
         }
     }

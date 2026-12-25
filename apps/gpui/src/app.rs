@@ -102,14 +102,14 @@ pub struct RigelApp {
     ns_context: String,
     /// A page render that panicked: the message, shown with Try again / Reload.
     crash: Option<String>,
-    chat_open: bool,
+    pub(crate) chat_open: bool,
     chat_w: f32,
     /// Window width at the last render, for layouts that depend on room left.
     viewport_w: f32,
     /// The page just left, whose drawers and menus close on the next frame.
     left_page: Option<Panel>,
     chat_resizing: bool,
-    chat: Entity<ChatPane>,
+    pub(crate) chat: Entity<ChatPane>,
     /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
     pub(crate) chat_action: Option<String>,
     /// Progress toasts for confirmed actions running in the background.
@@ -570,7 +570,7 @@ impl RigelApp {
 
     // ── navigation and interaction ─────────────────────────────────────────
 
-    fn navigate(&mut self, p: Panel) {
+    pub(crate) fn navigate(&mut self, p: Panel) {
         if p != self.panel {
             self.back.push(self.panel);
             self.fwd.clear();
@@ -1019,7 +1019,10 @@ impl Render for RigelApp {
         // wizard, after the rail's overlays below.
         let wizard_sheet = self.confirm.as_ref().is_some_and(|c| c.action.kind.starts_with("ui:cluster"));
         if let Some(c) = self.confirm.as_ref().filter(|_| !wizard_sheet) {
-            root = root.child(actions::render_sheet(c, cx));
+            root = root.child(match &c.action.handoff {
+                Some(h) => crate::upgrade_handoff::render(c, h, self.chat.read(cx).agent_ready(), cx),
+                None => actions::render_sheet(c, cx),
+            });
         }
         if let Some(b) = &self.batch {
             root = root.child(actions::render_batch(b, cx));

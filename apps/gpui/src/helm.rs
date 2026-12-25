@@ -334,9 +334,12 @@ pub fn uninstall_argv(release: &str, namespace: &str, context: &str) -> Result<V
     Ok(v)
 }
 
-/// The Apps page's chart [Update]: `helm upgrade --reuse-values` to a newer
-/// chart version, naming the repo by URL so no `helm repo add` is needed.
-pub fn upgrade_argv(release: &str, namespace: &str, repo_url: &str, chart: &str, version: &str, context: &str) -> Result<Vec<String>, String> {
+/// A chart upgrade to another version, naming the repo by URL so no
+/// `helm repo add` is needed. The new chart's own defaults apply, with the
+/// release's values on top: plain `--reuse-values` would keep the old chart's
+/// defaults, and a chart that added a setting then fails or misbehaves.
+/// `values` reads more values from stdin, which win over both.
+pub fn upgrade_argv(release: &str, namespace: &str, repo_url: &str, chart: &str, version: &str, values: bool, context: &str) -> Result<Vec<String>, String> {
     validate(release, namespace)?;
     let ok = |v: &str| !v.is_empty() && !v.starts_with('-') && !v.contains(char::is_whitespace);
     if !ok(chart) || !ok(version) {
@@ -345,7 +348,10 @@ pub fn upgrade_argv(release: &str, namespace: &str, repo_url: &str, chart: &str,
     if !(repo_url.starts_with("https://") || repo_url.starts_with("http://")) || !ok(repo_url) {
         return Err("repo URL must be an http(s) URL".into());
     }
-    let mut v: Vec<String> = ["helm", "upgrade", "--repo", repo_url, "--version", version, "--reuse-values", "-n", namespace].map(String::from).to_vec();
+    let mut v: Vec<String> = ["helm", "upgrade", "--repo", repo_url, "--version", version, "--reset-then-reuse-values", "-n", namespace].map(String::from).to_vec();
+    if values {
+        v.extend(["-f".into(), "-".into()]);
+    }
     v.extend(ctx_args(context));
     v.extend(["--".into(), release.into(), chart.into()]);
     Ok(v)
@@ -367,10 +373,12 @@ mod tests {
 
     #[test]
     fn upgrade_args() {
-        let v = upgrade_argv("sz", "obs", "https://charts.example.com", "signoz", "0.50.0", "c").unwrap();
-        assert_eq!(v.join(" "), "helm upgrade --repo https://charts.example.com --version 0.50.0 --reuse-values -n obs --kube-context c -- sz signoz");
-        assert!(upgrade_argv("sz", "obs", "file:///x", "signoz", "1", "").is_err());
-        assert!(upgrade_argv("sz", "obs", "https://x", "--post-renderer", "1", "").is_err());
+        let v = upgrade_argv("sz", "obs", "https://charts.example.com", "signoz", "0.50.0", false, "c").unwrap();
+        assert_eq!(v.join(" "), "helm upgrade --repo https://charts.example.com --version 0.50.0 --reset-then-reuse-values -n obs --kube-context c -- sz signoz");
+        let v = upgrade_argv("sz", "obs", "https://charts.example.com", "signoz", "0.50.0", true, "").unwrap();
+        assert!(v.join(" ").ends_with("-n obs -f - -- sz signoz"));
+        assert!(upgrade_argv("sz", "obs", "file:///x", "signoz", "1", false, "").is_err());
+        assert!(upgrade_argv("sz", "obs", "https://x", "--post-renderer", "1", false, "").is_err());
     }
     use std::io::Write;
 

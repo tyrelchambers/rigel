@@ -31,6 +31,8 @@ pub fn border_strong() -> Rgba { rgb(0x3f3f46) }
 /// Primary: Rigel blue. The one filled button per view, focus, links, selection.
 pub fn accent() -> Rgba { rgb(0xcad8ff) }
 pub fn primary() -> Rgba { accent() }
+/// A web link in text. A plain link blue: the accent is too pale to read as one.
+pub fn link() -> Rgba { rgb(0x60a5fa) }
 pub fn primary_hover() -> Rgba { rgb(0xdce5ff) }
 pub fn accent_dim() -> Rgba { accent_a(0x1a) }
 pub fn accent_faint() -> Rgba { accent_a(0x14) }
