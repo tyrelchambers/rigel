@@ -342,6 +342,13 @@ impl UpdateResult {
             Status::UpToDate(c) => known(c, None),
         }
     }
+    /// "1.2 → 1.3", or "newer latest" for a new build of the same tag.
+    pub fn change_label(&self, latest: &str) -> String {
+        match self.current_tag.as_deref() {
+            Some(c) if c == latest => format!("newer {latest}"),
+            c => format!("{} → {latest}", c.unwrap_or("?")),
+        }
+    }
     pub fn is_unknown(&self) -> bool {
         self.kind == Kind::Unknown
     }
@@ -575,10 +582,18 @@ fn check_version_tag(repo: &Repo, tag: &str, running_digest: Option<&str>) -> St
     st
 }
 
-/// A moving tag (`latest`, `stable`), by digest.
+/// A tag that moves to each new build (`latest`, `stable`), unlike a pinned
+/// build (`sha-4bfc5bb`).
+fn is_channel(tag: &str) -> bool {
+    !tag.chars().any(|c| c.is_ascii_digit()) && !is_commit_hash(&tag.to_lowercase())
+}
+
+/// A tag that isn't a version, by digest.
 fn check_moving_tag(repo: &Repo, tag: &str, running_digest: Option<&str>) -> Status {
     let Some(running) = running_digest else { return Status::Unknown(format!("The tag {tag} isn\u{2019}t a version, and no running pod shows which build it pulled.")) };
-    if repo.digest(tag).as_deref() == Some(running) {
+    // Only a tag that moves says anything by matching itself.
+    let own = if is_channel(tag) { repo.digest(tag) } else { None };
+    if own.as_deref() == Some(running) {
         return Status::UpToDate(tag.into());
     }
     let tags = match repo.tags() {
@@ -586,6 +601,10 @@ fn check_moving_tag(repo: &Repo, tag: &str, running_digest: Option<&str>) -> Sta
         Err(e) => return Status::Unknown(e),
     };
     let Some(newest) = newest_stable_tag(&tags) else {
+        // No versions (Excalidraw): a newer build of the same tag.
+        if own.is_some() {
+            return Status::Available(tag.into(), tag.into());
+        }
         // Builds only (`sha-…`): `latest` is the only thing to compare with.
         return match repo.digest("latest") {
             Some(d) if d == running => Status::UpToDate(tag.into()),
@@ -1007,6 +1026,14 @@ mod tests {
     }
 
     #[test]
+    fn channels_move_and_builds_do_not() {
+        assert!(is_channel("latest") && is_channel("stable-alpine"));
+        assert!(!is_channel("sha-4bfc5bb") && !is_channel("abcdefa"));
+        let r = UpdateResult::from_status("a/b:latest", None, Status::Available("latest".into(), "latest".into()), Kind::Digest);
+        assert_eq!(r.change_label("latest"), "newer latest");
+    }
+
+    #[test]
     fn up_to_date_needs_something_to_compare_with() {
         assert_eq!(status_from_tags("1.2", &tags(&["1.2"])), Status::UpToDate("1.2".into()));
         assert_eq!(status_from_tags("1.2", &tags(&["1.1", "1.2"])), Status::UpToDate("1.2".into()));
@@ -1085,6 +1112,11 @@ mod tests {
                 s.spawn(move || check(a));
             }
         });
+        // An image with no versions: the build behind `latest`, and an older one.
+        let image = "excalidraw/excalidraw:latest";
+        let now = Repo::new(&parse_image_ref(image).unwrap()).digest("latest");
+        assert!(!check_image(image, now.as_deref(), None).update_available);
+        assert_eq!(check_image(image, Some("sha256:old"), None).latest.as_deref(), Some("latest"));
     }
 
     #[test]
