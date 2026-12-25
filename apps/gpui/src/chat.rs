@@ -1062,6 +1062,11 @@ impl ChatPane {
         !self.agent_list.iter().any(|(id, _, c)| *id == self.active_agent && *c == agents::Connection::Connected)
     }
 
+    /// Is the active agent connected? None until the agents have been looked up.
+    pub fn agent_ready(&self) -> Option<bool> {
+        (!self.agent_list.is_empty()).then(|| !self.not_configured())
+    }
+
     /// Before a frame: field inputs for open question forms, and a PR status
     /// fetch for each pull-request URL not seen yet (`usePrStatus`).
     fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2435,6 +2440,7 @@ fn action_icon(kind: &str) -> &'static str {
         "createNamespace" => "file-plus",
         "linkCatalogApp" | "unlinkCatalogApp" => "git-branch",
         "command" | "sshCommand" => "terminal",
+        "helmUpgrade" => "circle-arrow-up",
         "applyManifest" => "package",
         _ => "settings",
     }

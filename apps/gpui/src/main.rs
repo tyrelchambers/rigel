@@ -119,6 +119,7 @@ mod timeline_store;
 mod theme;
 mod ui;
 mod related;
+mod upgrade_handoff;
 mod yaml_sheet;
 mod yaml_schema;
 

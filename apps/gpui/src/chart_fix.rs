@@ -197,26 +197,38 @@ fn render(c: &Candidate, version: &str, values: &str, target: Release) -> Result
 
 /// The chart upgrade the confirm modal runs, with the app's upgrade rules.
 pub fn upgrade_action(c: &Candidate, to: &str, fixes: &[String]) -> Action {
-    let rules = catalog()
-        .iter()
-        .find(|a| a.id == c.app_id)
-        .and_then(|a| a.install.as_ref())
-        .and_then(|i| i.upgrade.as_ref())
-        .map(|u| crate::catalog_upgrade::notice(u, Some(&c.current), to, None, None, &Default::default()));
+    let rules = catalog().iter().find(|a| a.id == c.app_id).and_then(|a| a.install.as_ref()).and_then(|i| i.upgrade.as_ref());
     let what = if fixes.is_empty() { "the removed APIs".to_string() } else { fixes.join(", ") };
     let fix_line = format!("{} {to} no longer renders {what}.", c.chart);
-    let notice = match rules.or_else(|| cu::major_upgrade_warning(&format!("chart:{}", c.current), to)) {
-        Some(r) => format!("{fix_line}\n\n{r}"),
-        None => fix_line,
-    };
-    Action {
+    let (mut upgrade, mut notice) = (None, None);
+    if let Some(u) = rules {
+        let mut n = crate::catalog_upgrade::notes(u, Some(&c.current), to, None, None, &Default::default());
+        n.points.insert(0, crate::catalog_upgrade::Point { lead: "Fixes the removed APIs".into(), text: fix_line });
+        upgrade = Some(n);
+    } else {
+        notice = Some(match cu::major_upgrade_warning(&format!("chart:{}", c.current), to) {
+            Some(r) => format!("{fix_line}\n\n{r}"),
+            None => fix_line,
+        });
+    }
+    let direct = Action {
         label: Some(format!("Upgrade {} chart {} → {to}", c.app_id, c.current)),
         name: Some(c.release.clone()),
         namespace: Some(c.namespace.clone()),
         helm_chart: Some((c.repo_url.clone(), c.chart.clone(), to.to_string())),
-        notice: Some(notice),
+        notice,
+        upgrade,
         ..Action::new("ui:helmUpgrade")
-    }
+    };
+    let Some(u) = rules.filter(|u| crate::catalog_upgrade::multi_step(u, Some(&c.current), to)) else { return direct };
+    let single = crate::catalog_upgrade::direct_ok(u, Some(&c.current), to).then(|| ("Update without the agent".to_string(), crate::upgrade_handoff::Single::Action(Box::new(direct))));
+    let up = crate::upgrade_handoff::Upgrading { name: &c.app_name, rules: u, current: Some(&c.current), latest: to, running: vec![running_chart(&c.release, &c.namespace, &c.chart, &c.current, &c.repo_url)] };
+    crate::upgrade_handoff::action(&up, single)
+}
+
+/// A Helm release in one line, for the agent.
+pub fn running_chart(release: &str, namespace: &str, chart: &str, version: &str, repo_url: &str) -> String {
+    format!("Helm release \"{release}\" in namespace \"{namespace}\": chart {chart} {version}, from {repo_url}")
 }
 
 #[cfg(test)]
@@ -285,7 +297,11 @@ mod tests {
         let a = upgrade_action(&c, "1.12.0", &["policy/v1beta1 PodDisruptionBudget".into()]);
         assert_eq!(a.kind, "ui:helmUpgrade");
         assert_eq!(a.helm_chart.as_ref().unwrap().2, "1.12.0");
-        assert!(a.notice.unwrap().starts_with("harbor 1.12.0 no longer renders policy/v1beta1 PodDisruptionBudget."));
+        assert_eq!(a.upgrade.unwrap().points[0].text, "harbor 1.12.0 no longer renders policy/v1beta1 PodDisruptionBudget.");
+        // A chart that can't get there in one go is handed to the agent.
+        let c = candidate(&release("gitlab", "10.0.1")).expect("gitlab is a catalog Helm app");
+        let h = upgrade_action(&c, "10.9.0", &[]).handoff.expect("a hand-off");
+        assert!(h.single.is_none() && h.prompt.contains("chart gitlab 10.0.1"));
         assert!(Outcome::Newest.note(&c).unwrap().contains("newest chart"));
     }
 }

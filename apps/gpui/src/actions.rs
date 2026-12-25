@@ -81,6 +81,19 @@ pub struct Action {
     /// never by chat blocks.
     #[serde(skip)]
     pub notice: Option<String>,
+    /// An app upgrade's points to know first (set by pages, never by chat blocks).
+    #[serde(skip)]
+    pub upgrade: Option<crate::catalog_upgrade::Notes>,
+    /// ui:handoff only: an upgrade offered to the agent instead of a command
+    /// (set by pages, never by chat blocks).
+    #[serde(skip)]
+    pub handoff: Option<Box<crate::upgrade_handoff::Handoff>>,
+    /// helmUpgrade: the chart repo's URL, the chart, the version to move to,
+    /// and the values to change (they go in on stdin).
+    pub repo: Option<String>,
+    pub chart: Option<String>,
+    pub version: Option<String>,
+    pub values: Option<Value>,
     /// applyManifest only: what the sheet shows instead of `manifest`, when the
     /// manifest carries a credential (set by pages, never by chat blocks).
     #[serde(skip)]
@@ -138,6 +151,22 @@ impl Action {
     fn target(&self) -> &str {
         self.name.as_deref().or(self.deployment.as_deref()).unwrap_or("")
     }
+    /// helmUpgrade: the changed values as YAML, None when there are none.
+    pub fn helm_values(&self) -> Result<Option<String>, String> {
+        match self.values.as_ref().filter(|_| self.kind == "helmUpgrade") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Object(o)) if o.is_empty() => Ok(None),
+            Some(v @ Value::Object(_)) => Ok(Some(ui::to_yaml(v))),
+            Some(_) => Err("values must be an object of the settings to change".into()),
+        }
+    }
+    /// What the command reads on stdin.
+    fn stdin(&self) -> Option<String> {
+        match self.kind.as_str() {
+            "applyManifest" | "ui:deleteManifest" => self.manifest.clone(),
+            _ => self.helm_values().ok().flatten(),
+        }
+    }
     fn workload_kind(&self) -> &str {
         self.resource_kind.as_deref().unwrap_or("deployment")
     }
@@ -188,7 +217,7 @@ impl Action {
         match self.kind.as_str() {
             "sshCommand" => "ssh",
             "mergePullRequest" => "curl",
-            "ui:helmRollback" | "ui:helmUninstall" | "ui:helmUpgrade" => "helm",
+            "ui:helmRollback" | "ui:helmUninstall" | "ui:helmUpgrade" | "helmUpgrade" => "helm",
             _ => "kubectl",
         }
     }
@@ -520,7 +549,11 @@ pub fn full_argv(a: &Action, context: &str) -> Result<Vec<String>, String> {
         "ui:helmUninstall" => return crate::helm::uninstall_argv(a.target(), a.namespace.as_deref().unwrap_or(""), context),
         "ui:helmUpgrade" => {
             let (repo_url, chart, version) = a.helm_chart.as_ref().ok_or("missing chart")?;
-            return crate::helm::upgrade_argv(a.target(), a.namespace.as_deref().unwrap_or(""), repo_url, chart, version, context);
+            return crate::helm::upgrade_argv(a.target(), a.namespace.as_deref().unwrap_or(""), repo_url, chart, version, false, context);
+        }
+        "helmUpgrade" => {
+            let (repo, chart, version) = (need(a.repo.as_deref(), "repo")?, need(a.chart.as_deref(), "chart")?, need(a.version.as_deref(), "version")?);
+            return crate::helm::upgrade_argv(a.target(), a.namespace.as_deref().unwrap_or(""), &repo, &chart, &version, a.helm_values()?.is_some(), context);
         }
         _ => {}
     }
@@ -904,7 +937,7 @@ pub fn is_batchable(a: &Action) -> bool {
     if a.kind == "applyManifest" && a.apply_source.as_deref() == Some(CATALOG_UPDATE) {
         return true;
     }
-    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix" | "adoptWorkload" | "mergePullRequest" | "debugContainer" | "ui:debugNode") && !(a.kind == "sshCommand" && a.sudo == Some(true))
+    !matches!(a.kind.as_str(), "purge" | "applyManifest" | "proposeRepoFix" | "adoptWorkload" | "mergePullRequest" | "debugContainer" | "ui:debugNode" | "helmUpgrade") && !(a.kind == "sshCommand" && a.sudo == Some(true))
 }
 
 /// `apply_source` of the Job a catalog update re-runs: it runs inside the
@@ -1076,7 +1109,7 @@ pub fn run_approved(
     };
     note_write(&context, &a);
     let shown = shell_quote(&argv);
-    let stdin = a.manifest.clone().filter(|_| a.kind == "applyManifest");
+    let stdin = a.stdin();
     // No toast: the chat shows each command and its result, and toasts would
     // cover the composer's Stop button.
     let task = cx.background_spawn(async move { execute(&argv, stdin.as_deref()) });
@@ -1093,6 +1126,10 @@ pub fn run_approved(
 }
 
 pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) {
+    if app.confirm.as_ref().is_some_and(|c| c.action.handoff.is_some()) {
+        crate::upgrade_handoff::run(app, window, cx);
+        return;
+    }
     let Some(c) = app.confirm.as_mut() else { return };
     if !matches!(c.state, RunState::Ready) || c.demo {
         return;
@@ -1118,7 +1155,7 @@ pub fn run(app: &mut RigelApp, window: &mut Window, cx: &mut Context<RigelApp>) 
         return;
     }
     let argv_shown = argv.clone();
-    let stdin = if matches!(a.kind.as_str(), "applyManifest" | "ui:deleteManifest") { a.manifest.clone() } else { None };
+    let stdin = a.stdin();
     let ledger = a.apply_source.clone().filter(|_| a.kind == "applyManifest").map(|src| (c.context.clone(), src));
     let password = c.password.as_ref().map(|p| p.read(cx).text().to_string());
     if let Some(p) = &c.password {
@@ -1284,6 +1321,9 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
     if let Some(n) = c.action.notice.as_ref() {
         body = body.child(modal::notice(n.clone()));
     }
+    if let Some(n) = c.action.upgrade.as_ref() {
+        body = body.child(modal::upgrade_notes(n));
+    }
 
     if let Some(r) = &c.replicas {
         body = body.child(
@@ -1384,6 +1424,9 @@ pub fn render_sheet(c: &Confirm, cx: &mut Context<RigelApp>) -> AnyElement {
 
     if let Some(m) = c.action.manifest_preview.as_ref().or(c.action.manifest.as_ref()).filter(|_| matches!(c.action.kind.as_str(), "applyManifest" | "ui:deleteManifest")) {
         body = body.child(modal::label("With this manifest on stdin")).child(modal::yaml_block("confirm-manifest", &shown_manifest(m), 240.));
+    }
+    if let Ok(Some(v)) = c.action.helm_values() {
+        body = body.child(modal::label("With these values on stdin, over the release\u{2019}s own")).child(modal::yaml_block("confirm-values", &v, 240.));
     }
     if c.action.apply_source.is_some() && is_apply {
         body = body.child(sans(11.5).line_height(px(17.)).text_color(t::fg2()).child(format!(
@@ -1570,7 +1613,7 @@ pub fn run_batch(app: &mut RigelApp, cx: &mut Context<RigelApp>) {
         return;
     }
     let jobs: Vec<(Vec<String>, Option<String>)> =
-        b.argvs.iter().zip(&b.actions).map(|(argv, a)| (argv.clone().unwrap(), a.manifest.clone().filter(|_| a.kind == "applyManifest"))).collect();
+        b.argvs.iter().zip(&b.actions).map(|(argv, a)| (argv.clone().unwrap(), a.stdin())).collect();
     b.state = BatchState::Running(0);
     cx.spawn(async move |this, cx| {
         for (i, (argv, stdin)) in jobs.into_iter().enumerate() {
@@ -1643,7 +1686,11 @@ pub fn render_batch(b: &BatchConfirm, cx: &mut Context<RigelApp>) -> AnyElement 
                 .children(result.filter(|r| !r.2.is_empty()).map(|r| crate::modal::output_block(("batch-out", i), r.2.clone(), r.1, 120.))),
         );
     }
-    let mut body = crate::modal::body().child(list);
+    let mut body = crate::modal::body();
+    if let Some(n) = b.actions.iter().find_map(|a| a.upgrade.as_ref()) {
+        body = body.child(div().id("batch-notes").max_h(px(260.)).overflow_y_scroll().child(crate::modal::upgrade_notes(n)));
+    }
+    body = body.child(list);
     // One action's notice names its own workload; with several, say it once for all.
     let notices: Vec<&String> = b.actions.iter().filter_map(|a| a.notice.as_ref()).collect();
     let workloads: std::collections::HashSet<String> = b.actions.iter().map(|a| a.target().to_string()).collect();
@@ -1772,6 +1819,26 @@ mod tests {
         assert!(build_args(&a(json!({"kind":"mergePullRequest","prUrl":"not a url"}))).is_err());
         assert!(!is_batchable(&m));
         assert!(!is_batchable(&a(json!({"kind":"adoptWorkload","name":"api"}))));
+    }
+
+    #[test]
+    fn helm_upgrade_from_chat() {
+        let mut v = json!({"kind":"helmUpgrade","label":"x","name":"sz","namespace":"obs","repo":"https://charts.example.com","chart":"signoz","version":"1.0.0"});
+        let act = a(v.clone());
+        assert_eq!(full_argv(&act, "c").unwrap().join(" "), "helm upgrade --repo https://charts.example.com --version 1.0.0 --reset-then-reuse-values -n obs --kube-context c -- sz signoz");
+        assert_eq!(act.stdin(), None);
+        assert!(!is_batchable(&act));
+        // Changed values go in on stdin; null drops a setting.
+        v["values"] = json!({"clickhouse": {"replicas": 1}, "queryService": null});
+        let act = a(v.clone());
+        assert!(full_argv(&act, "c").unwrap().join(" ").contains("-n obs -f - --kube-context c"));
+        let yaml = act.stdin().unwrap();
+        assert!(yaml.contains("replicas: 1") && yaml.contains("queryService: null"), "{yaml}");
+        v["values"] = json!("--set x=y");
+        assert!(full_argv(&a(v.clone()), "c").is_err());
+        v["values"] = Value::Null;
+        v["repo"] = json!("file:///tmp/x");
+        assert!(full_argv(&a(v), "c").is_err());
     }
 
     #[test]

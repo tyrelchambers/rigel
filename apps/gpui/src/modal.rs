@@ -236,6 +236,48 @@ pub fn notice(text: impl Into<SharedString>) -> Div {
         .child(sans(12.).line_height(px(18.)).text_color(t::warn_soft()).child(text.into()))
 }
 
+/// What to know before an upgrade: a point per line, then the links.
+pub fn upgrade_notes(n: &crate::catalog_upgrade::Notes) -> Div {
+    let mut list = div().flex().flex_col().gap(px(8.));
+    for p in &n.points {
+        let text = if p.text.is_empty() { p.lead.clone() } else { format!("{}  {}", p.lead, p.text) };
+        let lead = HighlightStyle { color: Some(Hsla::from(t::fg())), font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
+        list = list.child(
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(div().flex_none().mt(px(7.5)).size(px(4.)).rounded_full().bg(t::fg2()))
+                .child(sans(12.5).line_height(px(19.)).text_color(t::fg2()).flex_1().min_w_0().child(StyledText::new(text).with_highlights([(0..p.lead.len(), lead)]))),
+        );
+    }
+    let mut links = div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(4.));
+    for (i, (label, url)) in n.links.iter().enumerate() {
+        links = links.child(link(("upgrade-link", i), label.clone(), url.clone()));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(sans(12.5).font_weight(FontWeight::SEMIBOLD).text_color(t::fg()).child("Before you upgrade"))
+        .child(list)
+        .when(!n.links.is_empty(), |d| d.child(links))
+}
+
+/// A web link that opens in the browser.
+pub fn link(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, url: String) -> Stateful<Div> {
+    sans(12.5)
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .text_color(t::link())
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .child(label.into())
+        .child(icon("external-link", 11., t::link()))
+        .on_click(move |_, _, cx| cx.open_url(&url))
+}
+
 /// "Done" / "Failed" after a run that stays in the modal.
 pub fn result_line(ok: bool, label: impl Into<SharedString>) -> Div {
     let c = if ok { t::ok_soft() } else { t::bad_soft() };

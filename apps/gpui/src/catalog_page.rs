@@ -22,6 +22,7 @@ use crate::{
     actions::{self, Action, RunResult, shell_quote},
     catalog_updates::{self as cu, Kind, Likeness, Target, UpdateResult, Via, Wl},
     catalog_upgrade::Plan,
+    upgrade_handoff::{Single, Upgrading},
     helm_page::{Source, install_commands},
     input::{InputEvent, TextInput},
     model::PodState,
@@ -947,6 +948,11 @@ impl Catalog {
         catalog().iter().find(|a| a.id == id)
     }
 
+    /// The app's upgrade rules.
+    fn rules(id: &str) -> Option<&'static crate::catalog_upgrade::Upgrade> {
+        Self::app(id)?.install.as_ref()?.upgrade.as_ref()
+    }
+
     fn open_wizard(&mut self, app: CatalogApp, store: &Store, context: String, demo: bool, cx: &mut Context<Self>) {
         let field = |cx: &mut Context<Self>, ph: &str, v: &str| {
             cx.new(|cx| {
@@ -1556,11 +1562,14 @@ impl Catalog {
             };
             let by_version = !matches!(t.via, Via::Helm(_)) && result.update_available && result.kind == Kind::Version;
             // An app that must stop on the way: the furthest tag allowed now.
+            let versions = || match &t.via {
+                Via::Helm(h) => cu::repo_chart_versions(&h.repo_url, &h.chart).ok(),
+                _ => cu::image_tags(&t.image),
+            };
             let stop = match &result.current_tag {
-                Some(cur) if by_version && !result.upstream => app
-                    .and_then(|a| a.install.as_ref()?.upgrade.as_ref())
+                Some(cur) if result.update_available && result.kind == Kind::Version && !result.upstream => Self::rules(&t.app_id)
                     .filter(|u| u.steps.is_some())
-                    .and_then(|u| crate::catalog_upgrade::next_stop(u, cur, &cu::image_tags(&t.image)?)),
+                    .and_then(|u| crate::catalog_upgrade::next_stop(u, cur, &versions()?)),
                 _ => None,
             };
             // The releases between running and target, for the confirm sheet.
@@ -1713,26 +1722,43 @@ impl Catalog {
 
     /// onUpdate: a chart upgrade for Helm installs, else a setImage; both
     /// through the confirm sheet with the exact command.
-    fn start_update(&mut self, t: &Target, latest: &str, cx: &mut Context<Self>) {
+    ///
+    /// An upgrade that takes several steps is offered to the agent instead
+    /// (`upgrade_handoff.rs`), unless `direct` asks for the one step.
+    fn start_update(&mut self, t: &Target, latest: &str, direct: bool, cx: &mut Context<Self>) {
         let check = self.check_for(t).cloned();
         let current = check.as_ref().and_then(|c| c.result.current_tag.clone());
         // The app's own upgrade rules replace the generic major-version warning.
-        let upgrade = catalog().iter().find(|a| a.id == t.app_id).and_then(|a| a.install.as_ref()).and_then(|i| i.upgrade.clone());
+        let upgrade = Self::rules(&t.app_id).cloned();
         let notes = check.as_ref().and_then(|c| c.notes.clone());
         // A stepped app goes to its next required stop, not straight to the newest tag.
-        let stop = check.and_then(|c| c.stop).filter(|_| matches!(t.via, Via::Image));
+        let stop = check.and_then(|c| c.stop);
         let to = stop.clone().unwrap_or_else(|| latest.to_string());
+        let known = Some((Self::app(&t.app_id), upgrade.as_ref())).filter(|_| !direct && !matches!(t.via, Via::Blocked(_)));
+        if let Some((Some(app), Some(u))) = known
+            && crate::catalog_upgrade::multi_step(u, current.as_deref(), latest)
+        {
+            self.recheck.insert(t.app_id.clone(), t.key());
+            let single = crate::catalog_upgrade::direct_ok(u, current.as_deref(), &to).then(|| {
+                let label = if to == latest { "Update without the agent".to_string() } else { format!("Only update to {to}") };
+                (label, Single::App { app_id: t.app_id.clone(), latest: latest.to_string() })
+            });
+            let up = Upgrading { name: &app.name, rules: u, current: current.as_deref(), latest, running: self.running(t, current.as_deref(), u) };
+            cx.emit(CatalogEvent::Confirm(crate::upgrade_handoff::action(&up, single)));
+            return;
+        }
         let mut plan = Plan { then_latest: stop.map(|_| latest.to_string()), ..Plan::default() };
         self.recheck.insert(t.app_id.clone(), t.key());
         let action = match &t.via {
             Via::Helm(h) => {
-                let rules = upgrade.as_ref().map(|u| crate::catalog_upgrade::notice(u, current.as_deref(), latest, None, notes.as_ref(), &plan));
+                let rules = upgrade.as_ref().map(|u| crate::catalog_upgrade::notes(u, current.as_deref(), &to, None, notes.as_ref(), &plan));
                 Action {
-                    label: Some(format!("Upgrade {} chart to {latest}", t.app_id)),
+                    label: Some(format!("Upgrade {} chart to {to}", t.app_id)),
                     name: Some(h.release.clone()),
                     namespace: Some(h.namespace.clone()),
-                    helm_chart: Some((h.repo_url.clone(), h.chart.clone(), latest.to_string())),
-                    notice: rules.or_else(|| current.as_ref().and_then(|c| cu::major_upgrade_warning(&format!("chart:{c}"), latest))),
+                    helm_chart: Some((h.repo_url.clone(), h.chart.clone(), to.clone())),
+                    notice: current.as_ref().filter(|_| rules.is_none()).and_then(|c| cu::major_upgrade_warning(&format!("chart:{c}"), &to)),
+                    upgrade: rules,
                     ..Action::new("ui:helmUpgrade")
                 }
             }
@@ -1768,8 +1794,8 @@ impl Catalog {
                 plan.also_moved.dedup();
                 let lockstep = companion_actions(&moves, &to);
                 if u.jobs.is_empty() {
-                    let notice = Some(crate::catalog_upgrade::notice(&u, current.as_deref(), &to, Some(&t.container), notes.as_ref(), &plan));
-                    let mut list = vec![Action { notice, ..main }];
+                    let upgrade = Some(crate::catalog_upgrade::notes(&u, current.as_deref(), &to, Some(&t.container), notes.as_ref(), &plan));
+                    let mut list = vec![Action { upgrade, ..main }];
                     if lockstep.is_empty() {
                         cx.emit(CatalogEvent::Confirm(list.remove(0)));
                     } else {
@@ -1797,9 +1823,9 @@ impl Catalog {
                             plan.jobs_rerun.push(j.component.clone());
                             if j.when == "after" { after.extend(steps) } else { before.extend(steps) }
                         }
-                        let notice = Some(crate::catalog_upgrade::notice(&u, current.as_deref(), &to, Some(&t.container), notes.as_ref(), &plan));
+                        let upgrade = Some(crate::catalog_upgrade::notes(&u, current.as_deref(), &to, Some(&t.container), notes.as_ref(), &plan));
                         let mut list = before;
-                        list.push(Action { notice, ..main });
+                        list.push(Action { upgrade, ..main });
                         list.extend(lockstep);
                         if !after.is_empty() {
                             list.push(Action {
@@ -1818,6 +1844,33 @@ impl Catalog {
             Via::Blocked(_) => return,
         };
         cx.emit(CatalogEvent::Confirm(action));
+    }
+
+    /// The sheet's "without the agent" button: this app's one-step update.
+    pub fn update_directly(&mut self, app_id: &str, latest: &str, cx: &mut Context<Self>) {
+        if let Some(t) = self.target(app_id) {
+            self.start_update(&t, latest, true, cx);
+        }
+    }
+
+    /// What `t` runs as, one line each, for the agent.
+    fn running(&self, t: &Target, current: Option<&str>, u: &crate::catalog_upgrade::Upgrade) -> Vec<String> {
+        if let Via::Helm(h) = &t.via {
+            return vec![crate::chart_fix::running_chart(&h.release, &h.namespace, &h.chart, current.unwrap_or("(unknown version)"), &h.repo_url)];
+        }
+        let line = |kind: &str, ns: &str, name: &str, container: &str, image: &str| format!("{kind} {ns}/{name}, container {container}: {image}");
+        let mut out = vec![line(t.workload_kind, &t.namespace, &t.workload_name, &t.container, &t.image)];
+        out.extend(cu::companions(t, &u.lockstep, &self.wls).into_iter().map(|(w, c, img)| line(w.kind, &w.namespace, &w.name, c, img)));
+        out
+    }
+
+    /// What the Update button says: the version it goes to in one step.
+    fn update_label(app_id: &str, r: &UpdateResult, latest: &str, stop: Option<&str>) -> String {
+        let several = Self::rules(app_id).is_some_and(|u| crate::catalog_upgrade::multi_step(u, r.current_tag.as_deref(), latest));
+        match stop.filter(|_| !several) {
+            Some(s) => format!("Update to {s}"),
+            None => "Update".into(),
+        }
     }
 
     fn update_row(&self, t: &Target, cx: &mut Context<Self>) -> AnyElement {
@@ -1882,10 +1935,10 @@ impl Catalog {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::warn().alpha(0.12)).border_color(t::warn().alpha(0.5)))
                         .child(icon("rotate-cw", 11., t::warn()))
-                        .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::warn()).child(stop.map(|s| format!("Update to {s}")).unwrap_or_else(|| "Update".into())))
+                        .child(sans(10.).font_weight(FontWeight::MEDIUM).text_color(t::warn()).child(Self::update_label(&t.app_id, r, &latest, stop.as_deref())))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.start_update(&tt, &latest, cx);
+                            this.start_update(&tt, &latest, false, cx);
                         })),
                 )
             }
@@ -2277,10 +2330,11 @@ impl Catalog {
         if is_installed {
             let one_click = target.clone().filter(|t| !matches!(t.via, Via::Blocked(_)) && result.as_ref().is_some_and(|r| !r.upstream));
             if let (Some(l), Some(t)) = (latest.clone(), one_click) {
-                let to = check.as_ref().and_then(|c| c.stop.clone()).unwrap_or_else(|| l.clone());
+                let several = Self::rules(&app.id).is_some_and(|u| crate::catalog_upgrade::multi_step(u, result.as_ref().and_then(|r| r.current_tag.as_deref()), &l));
+                let to = check.as_ref().and_then(|c| c.stop.clone()).filter(|_| !several).unwrap_or_else(|| l.clone());
                 footer = footer.child(primary("cat-update", format!("Update to {to}"), true).child(icon("rotate-cw", 13., t::inverse())).flex_row_reverse().on_click(cx.listener(move |this, _, _, cx| {
                     this.detail = None;
-                    this.start_update(&t, &l, cx);
+                    this.start_update(&t, &l, false, cx);
                     cx.notify();
                 })));
             }
