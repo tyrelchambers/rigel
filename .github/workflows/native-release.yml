@@ -53,7 +53,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/gpui -> target
-          key: ${{ matrix.name }}
+          # Filled on master by native-cache.yml. A cache saved on a tag can't
+          # be restored by anything else, so tag runs don't save one.
+          shared-key: native-${{ matrix.name }}
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
       - name: Version
         id: version
@@ -65,17 +68,9 @@ jobs:
             exit 1
           fi
 
-      # GPUI's Linux backends (X11 + Wayland, wgpu/Vulkan renderer) and font stack.
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential clang cmake pkg-config \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
-            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libxcb-randr0-dev libxcb-xfixes0-dev \
-            libfontconfig1-dev libfreetype-dev libzstd-dev libasound2-dev libssl-dev \
-            desktop-file-utils file
+        run: scripts/linux-deps.sh
 
       # runtime_shaders compiles the Metal shaders at launch, so no Metal
       # toolchain (xcrun metal) is needed on the runner.
