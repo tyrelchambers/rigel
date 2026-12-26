@@ -272,6 +272,9 @@ impl ChatPane {
     /// `at` (the chat header chip or the status bar chip), or close it.
     pub fn show_watch_list(&mut self, at: Option<WatchListAt>, cx: &mut Context<Self>) {
         self.watch_list_at = at;
+        if at.is_some() {
+            self.watch_titles = load_sessions().into_iter().map(|e| (e.id, e.title)).collect();
+        }
         cx.notify();
     }
 
@@ -322,7 +325,8 @@ impl ChatPane {
     /// Every chat's running watches and reminders: the popover the
     /// "watching" chips open. Each row leads with the time that matters (left
     /// until due, or how long a stalled watch has been silent), then the name
-    /// the agent gave it, when it was set and when it's due, and Cancel.
+    /// the agent gave it, when it was set and when it's due, the chat it
+    /// reports to (a click opens it), and Cancel.
     pub fn watch_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let now = now_ms();
         let running: Vec<&Watch> = self.watches.iter().filter(|w| w.running()).collect();
@@ -387,6 +391,24 @@ impl ChatPane {
             };
             let color = if late { t::warn() } else { t::accent() };
             let id = w.id.clone();
+            let conv = w.conversation_id.clone();
+            let title = self.chat_title(&conv);
+            let gone = title.is_none();
+            let chat = sans(12.)
+                .id(("watch-chat", i))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .min_w_0()
+                .text_color(t::fg2())
+                .child(div().flex_none().child(icon("message-square", 11., t::fg3())))
+                .child(div().min_w_0().truncate().child(title.unwrap_or_else(|| "Deleted chat".into())))
+                .when(!gone, |d| {
+                    d.cursor_pointer().hover(|s| s.text_color(t::fg())).on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_watch_list(None, cx);
+                        this.open_by_id(&conv, cx);
+                    }))
+                });
             rows = rows.child(
                 div()
                     .flex()
@@ -415,7 +437,8 @@ impl ChatPane {
                             .min_w(px(0.))
                             .gap(px(2.))
                             .child(sel(format!("watch-name-{}", w.id), w.spec.label.clone(), 13., t::fg(), FontWeight::SEMIBOLD))
-                            .child(sel(format!("watch-times-{}", w.id), format!("Set {} · due {}", hm(w.started_ms), hm(due)), 12., if late { t::warn() } else { t::fg3() }, FontWeight::NORMAL)),
+                            .child(sel(format!("watch-times-{}", w.id), format!("Set {} · due {}", hm(w.started_ms), hm(due)), 12., if late { t::warn() } else { t::fg3() }, FontWeight::NORMAL))
+                            .child(chat),
                     )
                     .child(
                         sans(12.)

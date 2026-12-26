@@ -59,6 +59,8 @@ pub enum ChatPaneEvent {
     /// "Open Settings" (empty state, `false`) or the header gear (`true`:
     /// straight to the AI agents tab, like /settings?tab=agents).
     OpenSettings(bool),
+    /// A chat was opened from outside the pane: make sure the pane shows.
+    Show,
     Close,
 }
 
@@ -363,6 +365,8 @@ pub struct ChatPane {
     watch_list_closed: Option<Instant>,
     /// The watch list's filter: 0 all, 1 reminders, 2 watches.
     watch_filter: u8,
+    /// The saved chats' titles by id, read when the watch list opens.
+    watch_titles: HashMap<String, String>,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
@@ -465,6 +469,7 @@ impl ChatPane {
             watch_list_at: None,
             watch_list_closed: None,
             watch_filter: 0,
+            watch_titles: HashMap::new(),
         };
         pane.save_watches();
         // The watch clock: runs due checks, hands ended watches back to the
@@ -1354,12 +1359,19 @@ impl ChatPane {
         };
         let actions = parsed.as_ref().map(|p| p.actions.as_slice()).unwrap_or(&[]);
         let badges = collect_repo_badges(actions, &m.text, &self.git_sources);
-        row.child(if badges.is_empty() { msg } else { div().flex().flex_col().gap(px(4.)).child(msg).child(self.badge_row(mi, &badges)).into_any_element() }).into_any_element()
+        row.child(if badges.is_empty() {
+            msg
+        } else {
+            // Under the reply's text, not its avatar (24px and an 8px gap).
+            div().flex().flex_col().gap(px(8.)).child(msg).child(div().when(parsed.is_some(), |d| d.pl(px(32.))).child(self.badge_row(mi, &badges))).into_any_element()
+        })
+        .into_any_element()
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let session = self.conv.session_by_agent.get(&self.active_agent).map(|s| s.chars().take(8).collect::<String>());
         let others = self.others_chip(cx);
+        let watching = self.watch_header_chip(cx);
         div()
             .flex()
             .flex_none()
@@ -1370,12 +1382,12 @@ impl ChatPane {
             .border_b_1()
             .border_color(t::border())
             .child(crate::rigel_mark::rigel_mark(18., t::fg()))
-            // Narrow panes: the title gives way, so the buttons always fit.
-            .child(sans(12.).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
+            // The title gives way to the chips, so the buttons always fit.
+            .when(others.is_none() || watching.is_none(), |d| d.child(sans(12.).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child("Rigel assistant")))
             .children(session.filter(|_| others.is_none()).map(|s| mono(10.).text_color(t::fg3()).child(s)))
             .child(div().flex_1())
             .children(others)
-            .children(self.watch_header_chip(cx))
+            .children(watching)
             .child(icon_button("chat-copy", "copy", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.transcript()));
             })))
@@ -1433,8 +1445,8 @@ impl ChatPane {
             );
         }
         for (i, e) in shown {
-            let entry = e.clone();
             let id = e.id.clone();
+            let open = e.id.clone();
             let current = e.id == self.conv.conversation_id;
             col = col.child(
                 div()
@@ -1468,7 +1480,7 @@ impl ChatPane {
                         cx.stop_propagation();
                         this.delete_conversation(&id, cx);
                     })))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(entry.clone(), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_by_id(&open, cx))),
             );
         }
         col.into_any_element()
@@ -1830,25 +1842,36 @@ impl ChatPane {
     /// RepoBadge / ChatPrBadge: the GitHub mark per repo the message touches,
     /// tinted by the PR's state and opening it when it has a URL.
     fn badge_row(&self, mi: usize, badges: &[(String, Option<String>)]) -> AnyElement {
-        let mut row = div().flex().flex_wrap().gap(px(4.));
+        let mut row = div().flex().flex_wrap().gap(px(6.));
         for (bi, (slug, href)) in badges.iter().enumerate() {
             let status = href.as_ref().and_then(|h| self.pr_status.get(h).copied().flatten());
-            let (color, hover) = match status.map(|s| s.1) {
-                Some("open") => (t::warn(), t::warn()),
-                Some("merged") => (crate::theme::merged(), crate::theme::merged()),
-                _ => (t::fg3(), t::fg()),
+            let (bg, border, border_hover) = match status.map(|s| s.1) {
+                Some("open") => (t::warn_a(0x1f), t::warn_a(0x66), t::warn()),
+                Some("merged") => (with_alpha(t::merged(), 0x1f), with_alpha(t::merged(), 0x66), t::merged()),
+                _ => (t::white_a(0x0a), t::border_strong(), t::fg3()),
             };
-            let label = [Some(slug.clone()), status.map(|s| format!("#{}", s.0)), status.map(|s| format!("· {}", s.1))].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            // The number is in the link, so it shows before GitHub answers.
+            let number = href.as_deref().and_then(crate::repo_fix::pr_parts).map(|(_, _, n)| format!("#{n}"));
+            let label = [Some(slug.clone()), number.clone(), status.map(|s| format!("· {}", s.1))].into_iter().flatten().collect::<Vec<_>>().join(" ");
             let href = href.clone();
             row = row.child(
-                div()
+                sans(12.)
                     .id(("repo-badge", mi * 100 + bi))
+                    .flex()
                     .flex_none()
-                    .rounded(px(4.8))
-                    .text_color(color)
-                    .hover(move |s| s.text_color(hover))
-                    .when(href.is_some(), |d| d.cursor_pointer())
-                    .child(gpui::svg().path(SharedString::new_static(crate::assets::icon_path("brand-github"))).size(px(16.)).text_color(color))
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(9.))
+                    .py(px(3.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(border)
+                    .bg(bg)
+                    .text_color(t::fg())
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon("brand-github", 14., t::fg()))
+                    .child(number.unwrap_or_else(|| slug.clone()))
+                    .when(href.is_some(), |d| d.cursor_pointer().hover(move |s| s.border_color(border_hover)).child(icon("external-link", 12., t::fg2())))
                     .tooltip(move |_, cx| cx.new(|_| crate::ui::TextTip(label.clone().into())).into())
                     .on_click(move |_, _, cx| {
                         if let Some(h) = &href {

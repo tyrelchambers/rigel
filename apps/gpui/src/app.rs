@@ -294,6 +294,7 @@ impl RigelApp {
         cx.subscribe_in(&chat, window, |this, _chat, ev: &ChatPaneEvent, window, cx| {
             match ev {
                 ChatPaneEvent::Close => this.chat_open = false,
+                ChatPaneEvent::Show => this.chat_open = true,
                 ChatPaneEvent::OpenSettings(agents) => {
                     this.navigate(Panel::Settings);
                     if *agents {

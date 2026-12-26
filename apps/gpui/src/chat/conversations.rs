@@ -122,19 +122,27 @@ impl ChatPane {
         self.show(Conversation::new(), cx);
     }
 
-    /// Open a chat from the history, as it is now if it is still in memory.
-    pub(super) fn open_conversation(&mut self, e: ChatHistoryEntry, cx: &mut Context<Self>) {
-        if e.id == self.conv.conversation_id {
-            self.history = None;
-            self.follow();
-            cx.notify();
+    /// A chat's title, as the history shows it. `None` once it was deleted.
+    pub(super) fn chat_title(&self, id: &str) -> Option<String> {
+        let live = self.conversations().find(|c| c.conversation_id == id).map(|c| derive_title(&c.messages));
+        live.or_else(|| self.watch_titles.get(id).cloned())
+    }
+
+    /// Open a chat by id, as it is now if it is still in memory, showing the pane if it's hidden.
+    pub(super) fn open_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+        // Reads it into memory if it isn't there; nothing to open once deleted.
+        if !self.within_id(id, |_| {}) {
             return;
         }
-        let next = match self.others.iter().position(|c| c.conversation_id == e.id) {
-            Some(i) => self.others.remove(i),
-            None => Conversation::from_entry(e, &self.active_agent),
-        };
-        self.show(next, cx);
+        if self.conv.conversation_id == id {
+            self.history = None;
+            self.follow();
+        } else if let Some(i) = self.others.iter().position(|c| c.conversation_id == id) {
+            let next = self.others.remove(i);
+            self.show(next, cx);
+        }
+        cx.emit(ChatPaneEvent::Show);
+        cx.notify();
     }
 
     /// Delete a chat from the history, stopping it if it runs off screen.
@@ -195,12 +203,15 @@ impl ChatPane {
 
     /// What a chat in the history is doing, ahead of its age.
     pub(super) fn history_status(&self, id: &str) -> Option<AnyElement> {
-        let c = self.conversations().find(|c| c.conversation_id == id)?;
+        let c = self.conversations().find(|c| c.conversation_id == id);
+        let watching = self.watches.iter().any(|w| w.running() && w.conversation_id == id);
         let row = sans(11.).flex().flex_none().items_center().gap(px(5.)).text_color(t::fg()).font_weight(FontWeight::MEDIUM);
-        if c.busy() {
+        if c.is_some_and(|c| c.busy()) {
             Some(row.child(crate::rigel_mark::rigel_loader(11., t::fg())).child("Working").into_any_element())
-        } else if c.unread {
+        } else if c.is_some_and(|c| c.unread) {
             Some(row.child(unread_dot()).child("New reply").into_any_element())
+        } else if watching {
+            Some(row.child(icon("radar", 11., t::accent())).child("Watching").into_any_element())
         } else {
             None
         }
