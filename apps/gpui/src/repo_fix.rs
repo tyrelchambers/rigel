@@ -385,14 +385,11 @@ pub fn propose(context: &str, fix: &Fix) -> Result<Opened, String> {
     };
     let url = pr["html_url"].as_str().unwrap_or_default().to_string();
     let number = pr["number"].as_u64().unwrap_or(0);
-    // Labels are best-effort, like labelPullRequest.
+    // Labels and the ledger are best-effort here: the PR is already open.
     if number > 0 {
-        for (name, color, desc) in [("rigel", "38BDF8", "Opened by Rigel"), ("rigel:chat", "22D3EE", "Opened by Rigel from chat")] {
-            let _ = github(&token, "POST", &format!("/repos/{owner}/{repo}/labels"), Some(&json!({"name": name, "color": color, "description": desc})));
-        }
-        let _ = github(&token, "POST", &format!("/repos/{owner}/{repo}/issues/{number}/labels"), Some(&json!({"labels": ["rigel", "rigel:chat"]})));
+        let _ = label(&token, &owner, &repo, number);
     }
-    record(context, &json!({
+    let recorded = record(context, &json!({
         "id": uuid_like(),
         "prUrl": url,
         "number": number,
@@ -405,7 +402,94 @@ pub fn propose(context: &str, fix: &Fix) -> Result<Opened, String> {
         "createdAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         "origin": "chat",
     }));
+    if let Err(e) = recorded {
+        eprintln!("rigel: could not record PR {url} in the ledger: {e}");
+    }
     Ok(Opened { url, number, branch })
+}
+
+/// Put the `rigel` labels on a pull request, creating them in the repo first.
+fn label(token: &str, owner: &str, repo: &str, number: u64) -> Result<(), String> {
+    for (name, color, desc) in [("rigel", "38BDF8", "Opened by Rigel"), ("rigel:chat", "22D3EE", "Opened by Rigel from chat")] {
+        // Refused when the label already exists, which is fine.
+        let _ = github(token, "POST", &format!("/repos/{owner}/{repo}/labels"), Some(&json!({"name": name, "color": color, "description": desc})));
+    }
+    github(token, "POST", &format!("/repos/{owner}/{repo}/issues/{number}/labels"), Some(&json!({"labels": ["rigel", "rigel:chat"]}))).map(|_| ())
+}
+
+const RECORD_USAGE: &str = "usage: rigel-pr record --url <pr-url> [--source <deployment>] [--context <context>]";
+
+#[derive(Debug, Default, PartialEq)]
+struct RecordArgs {
+    url: String,
+    source: Option<String>,
+    context: Option<String>,
+}
+
+fn parse_record_args(args: &[String]) -> Result<RecordArgs, String> {
+    let Some(("record", rest)) = args.split_first().map(|(a, r)| (a.as_str(), r)) else {
+        return Err(RECORD_USAGE.into());
+    };
+    let mut out = RecordArgs::default();
+    let mut it = rest.iter();
+    while let Some(flag) = it.next() {
+        let mut value = || it.next().filter(|v| !v.is_empty()).cloned().ok_or(format!("{flag} needs a value\n{RECORD_USAGE}"));
+        match flag.as_str() {
+            "--url" => out.url = value()?,
+            "--source" => out.source = Some(value()?),
+            "--context" => out.context = Some(value()?),
+            _ => return Err(format!("unknown argument `{flag}`\n{RECORD_USAGE}")),
+        }
+    }
+    if out.url.is_empty() {
+        return Err(format!("--url is required\n{RECORD_USAGE}"));
+    }
+    Ok(out)
+}
+
+/// The GitOps repo a pull request belongs to and the deployment to sync once it
+/// merges. With several deployments there's no telling which one it changes, so
+/// none is named.
+fn infer_source(sources_json: &str, owner: &str, repo: &str) -> (String, String) {
+    let sources = crate::gitops::parse_sources(sources_json);
+    let Some(s) = sources.iter().find(|s| parse_repo_slug(&s.repo_url).is_some_and(|(o, r)| o.eq_ignore_ascii_case(owner) && r.eq_ignore_ascii_case(repo))) else {
+        return Default::default();
+    };
+    let only = match s.deployments.as_slice() {
+        [d] => d.name.clone(),
+        _ => String::new(),
+    };
+    (s.name.clone(), only)
+}
+
+/// `rigel-pr record`: label a pull request the agent opened itself and add it to
+/// the ledger, so it matches one opened by `propose`.
+pub fn record_cli(args: &[String]) -> Result<String, String> {
+    let a = parse_record_args(args)?;
+    let (owner, repo, number) = pr_parts(&a.url).ok_or_else(|| format!("not a pull request URL: {}", a.url))?;
+    let context = a.context.or_else(|| std::env::var("RIGEL_CONTEXT").ok()).unwrap_or_default();
+    let token = load_token(&context).ok_or("GitHub is not connected in Rigel")?;
+    let pr = github(&token, "GET", &format!("/repos/{owner}/{repo}/pulls/{number}"), None).map_err(|e| format!("could not read {}: {e}", a.url))?;
+    let (repo_name, only) = infer_source(&load_sources(&context), &owner, &repo);
+    let labelled = label(&token, &owner, &repo, number);
+    record(&context, &json!({
+        "id": uuid_like(),
+        "prUrl": pr["html_url"].as_str().unwrap_or(&a.url),
+        "number": number,
+        "repoSlug": format!("{owner}/{repo}"),
+        "repoName": repo_name,
+        "source": a.source.unwrap_or(only),
+        "title": pr["title"].as_str().unwrap_or_default(),
+        "branch": pr["head"]["ref"].as_str().unwrap_or_default(),
+        "filePath": "",
+        "createdAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "origin": "chat",
+    }))
+    .map_err(|e| format!("could not record {} in Rigel: {e}", a.url))?;
+    Ok(match labelled {
+        Ok(()) => format!("Recorded {owner}/{repo}#{number} in Rigel and labelled it on GitHub."),
+        Err(e) => format!("Recorded {owner}/{repo}#{number} in Rigel, but couldn't label it on GitHub: {e}"),
+    })
 }
 
 fn uuid_like() -> String {
@@ -426,15 +510,18 @@ pub fn add_record(list: Vec<Value>, rec: Value, now: chrono::DateTime<chrono::Ut
         .collect()
 }
 
-/// Best-effort append to the rigel-pull-requests ConfigMap (the Pending PRs card).
-fn record(context: &str, rec: &Value) {
+/// Add a pull request to the rigel-pull-requests ConfigMap (the Pending PRs card).
+fn record(context: &str, rec: &Value) -> Result<(), String> {
     let ns = state_namespace();
     let r = kubectl(context, &["get", "configmap", PULL_REQUESTS_CONFIGMAP, "-n", &ns, "-o", "json"]);
     let list: Vec<Value> = if r.ok {
         let v: Value = serde_json::from_str(&r.output).unwrap_or_default();
         v["data"][PULL_REQUESTS_DATA_KEY].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
-    } else {
+    } else if r.output.contains("NotFound") {
         Vec::new()
+    } else {
+        // Writing now would replace every PR already listed with just this one.
+        return Err(r.output);
     };
     let next = add_record(list, rec.clone(), chrono::Utc::now());
     let cm = json!({
@@ -448,9 +535,7 @@ fn record(context: &str, rec: &Value) {
     }
     argv.extend(["apply".into(), "-f".into(), "-".into()]);
     let res = execute(&argv, Some(&cm.to_string()));
-    if !res.ok {
-        eprintln!("rigel: could not record PR {} in the ledger: {}", rec["prUrl"], res.output);
-    }
+    if res.ok { Ok(()) } else { Err(res.output) }
 }
 
 // ── sheet ──────────────────────────────────────────────────────────────────
@@ -676,5 +761,28 @@ mod tests {
         let out = add_record(list, json!({"prUrl":"u1","createdAt": now.to_rfc3339(), "title":"new"}), now);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["title"], "new");
+    }
+
+    #[test]
+    fn record_args() {
+        let parse = |s: &str| parse_record_args(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        let url = "https://github.com/a/b/pull/7";
+        assert_eq!(parse(&format!("record --url {url}")).unwrap(), RecordArgs { url: url.into(), ..Default::default() });
+        assert_eq!(
+            parse(&format!("record --url {url} --source api --context prod")).unwrap(),
+            RecordArgs { url: url.into(), source: Some("api".into()), context: Some("prod".into()) }
+        );
+        for bad in ["", "record", "list", "record --url", "record --source api", "record --url u --nope x"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn infers_a_source_only_when_the_repo_has_one() {
+        let s = r#"[{"name":"one","repoURL":"https://github.com/Acme/One.git","branch":"main","deployments":[{"name":"api","path":"k8s"}]},
+                   {"name":"two","repoURL":"https://github.com/acme/two","branch":"main","deployments":[{"name":"web","path":"a"},{"name":"api","path":"b"}]}]"#;
+        assert_eq!(infer_source(s, "acme", "one"), ("one".into(), "api".into()));
+        assert_eq!(infer_source(s, "acme", "two"), ("two".into(), String::new()));
+        assert_eq!(infer_source(s, "acme", "three"), (String::new(), String::new()));
     }
 }
