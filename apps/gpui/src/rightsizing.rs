@@ -294,16 +294,17 @@ pub fn margins_for(workload: &Value, namespace: &Value) -> (Margins, MarginSourc
 pub fn parse_quantity(q: &str, cpu: bool) -> Option<f64> {
     let q = q.trim();
     if cpu {
-        let (n, mult) = if let Some(n) = q.strip_suffix('n') {
-            (n, 1e-9)
+        // Divided rather than multiplied by 1e-3, so 700m is 0.7 exactly.
+        let (n, div) = if let Some(n) = q.strip_suffix('n') {
+            (n, 1e9)
         } else if let Some(n) = q.strip_suffix('u') {
-            (n, 1e-6)
+            (n, 1e6)
         } else if let Some(n) = q.strip_suffix('m') {
-            (n, 1e-3)
+            (n, 1e3)
         } else {
             (q, 1.0)
         };
-        return n.parse::<f64>().ok().map(|v| v * mult);
+        return n.parse::<f64>().ok().map(|v| v / div);
     }
     const UNITS: [(&str, f64); 12] = [
         ("Ki", 1024.0),
@@ -581,26 +582,31 @@ pub fn detect_backends(context: &str) -> Vec<Backend> {
     Vec::new()
 }
 
-/// The five instant queries through the API-server proxy, in parallel. A
-/// failing query degrades to an empty result for that query.
+/// Usage history from the backend; empty when it can't be read.
 pub fn fetch_usage(context: &str, backend: &Backend, ns: &str) -> Vec<UsageRow> {
+    let get = |path: &str| {
+        let r = kubectl(context, &["get", "--raw", path]);
+        if r.ok { Ok(r.output) } else { Err(r.output) }
+    };
+    query_usage(&get, backend, ns).unwrap_or_default()
+}
+
+/// The five instant queries through the API-server proxy, in parallel. A
+/// failing query degrades to an empty result for that query; it's an error
+/// only when none got an answer.
+pub fn query_usage(get: &(dyn Fn(&str) -> Result<String, String> + Sync), backend: &Backend, ns: &str) -> Result<Vec<UsageRow>, String> {
     let base = backend.proxy_base();
     let queries = usage_queries(ns);
-    let results: Vec<Vec<(Value, f64)>> = std::thread::scope(|s| {
-        let handles: Vec<_> = queries
-            .iter()
-            .map(|q| {
-                let path = format!("{base}/api/v1/query?query={}", prom_encode(q));
-                s.spawn(move || {
-                    let r = kubectl(context, &["get", "--raw", &path]);
-                    if r.ok { parse_instant(&r.output) } else { vec![] }
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    let results: Vec<Result<String, String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = queries.iter().map(|q| format!("{base}/api/v1/query?query={}", prom_encode(q))).map(|path| s.spawn(move || get(&path))).collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("the query crashed".into()))).collect()
     });
-    let arr: [Vec<(Value, f64)>; 5] = results.try_into().unwrap_or_default();
-    merge_usage(&arr)
+    if let (true, Some(Err(e))) = (results.iter().all(Result::is_err), results.first()) {
+        return Err(e.clone());
+    }
+    let series: Vec<Vec<(Value, f64)>> = results.into_iter().map(|r| r.map(|text| parse_instant(&text)).unwrap_or_default()).collect();
+    let arr: [Vec<(Value, f64)>; 5] = series.try_into().unwrap_or_default();
+    Ok(merge_usage(&arr))
 }
 
 // ── display (displayHelper / workloadFit) ───────────────────────────────────

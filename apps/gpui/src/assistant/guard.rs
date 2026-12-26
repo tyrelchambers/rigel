@@ -158,13 +158,14 @@ fn write_wrapper(dir: &Path, exe: &str, logical_name: &str, real: &str, ssh_host
 }
 
 /// A dir holding the agent's commands, which run this binary's `--rigel` mode:
-/// `rigel` (`rigel watch`, `rigel remind`, `rigel changes`) and `rigel-pr`.
+/// `rigel` (`rigel watch`, `rigel remind`, `rigel changes`), `rigel-pr` and
+/// `rigel-audit`.
 /// Rewritten each time so they follow the installed app.
 pub fn rigel_bin() -> Option<PathBuf> {
     let dir = crate::prefs::data_file("bin")?;
     std::fs::create_dir_all(&dir).ok()?;
     let exe = guard_exe().ok()?;
-    for (name, mode) in [("rigel", "--rigel"), ("rigel-pr", "--rigel pr")] {
+    for (name, mode) in [("rigel", "--rigel"), ("rigel-pr", "--rigel pr"), ("rigel-audit", "--rigel audit")] {
         let path = dir.join(name);
         std::fs::write(&path, format!("#!/bin/sh\n# Rigel's `{name}` command for agents.\nexec {} {mode} \"$@\"\n", shell_quote(&exe))).ok()?;
         #[cfg(unix)]

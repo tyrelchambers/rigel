@@ -30,14 +30,14 @@ metrics backend is present, and those findings carry observed-usage `evidence`.
    **bytes**, `hoursCovered` is the metrics window.
 
    If the CLI exits non-zero, relay its stderr message verbatim and stop. Do not
-   retry with different flags, do not produce findings of your own, and do not
-   work around a plan-gate message.
+   retry with different flags, and do not produce findings of your own.
 
 2. Open with a one-line summary derived from `counts`. Read `metricsBackend`: if
    `used` is false, say so up front — the spec checks still ran, but CPU
-   throttling / memory pressure could not be evaluated. If `used` is true, mention
-   the backend (`flavor` in `namespace`) so the user knows where the evidence came
-   from. If `findings` is empty, say the audit passed and list what was checked,
+   throttling / memory pressure could not be evaluated. If it has a `reason`, a
+   metrics backend may be there but couldn't be read: give the reason. If `used`
+   is true, mention the backend (`flavor` in `namespace`) so the user knows where
+   the evidence came from. If `findings` is empty, say the audit passed and list what was checked,
    then stop.
 
    Otherwise present the findings grouped by each finding's `severity` field

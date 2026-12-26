@@ -37,6 +37,7 @@ mod assistant_reports;
 mod assistant_rules;
 mod assistant_tabs;
 mod assistant_talk;
+mod audit;
 mod catalog_page;
 mod channels;
 mod channels_page;

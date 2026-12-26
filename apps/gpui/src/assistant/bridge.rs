@@ -517,21 +517,15 @@ fn result_error(ev: &Value) -> String {
 
 /// `runClaude`. A `--resume` id the CLI can't find restarts once without it.
 fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Turn, emit: &mut dyn FnMut(AgentEvent)) {
-    let audit_bin = std::env::var("RIGEL_AUDIT_BIN_DIR").ok().filter(|d| !d.is_empty()).map(std::path::PathBuf::from);
-    let mut env = agent_env("claude", opts, config, audit_bin.as_deref());
-    // No paid tiers: every audit skill is available.
-    let unlocked = crate::assistant_rules::AUDIT_SKILLS.map(|a| a.0).join(",");
-    env.push(("RIGEL_UNLOCKED_AUDITS".into(), unlocked));
+    let mut env = agent_env("claude", opts, config, None);
     env.push(("RIGEL_SSH_HOSTS".into(), opts.ssh_hosts.join(",")));
-    let cwd = std::env::var("RIGEL_SKILLS_DIR").ok().filter(|d| !d.is_empty());
-    let cwd = cwd.as_deref().map(Path::new);
 
     let resume_missing = Cell::new(false);
     let has_session = opts.session_id.as_deref().is_some_and(|s| !s.is_empty());
     stream_process_with_input(
         &build_args(opts),
         &env,
-        cwd,
+        None,
         Some(prompt_text),
         turn,
         &mut |ev| {
@@ -563,7 +557,7 @@ fn run_claude(prompt_text: &str, opts: &TurnOpts, config: &UserConfig, turn: &Tu
     stream_process_with_input(
         &build_args(&fresh),
         &env,
-        cwd,
+        None,
         Some(&text),
         turn,
         &mut |ev| {

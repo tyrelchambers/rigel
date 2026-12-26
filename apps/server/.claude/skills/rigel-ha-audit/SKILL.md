@@ -29,8 +29,7 @@ whose loss takes every app down. It is always cluster-wide — there is no
    or `Deployment`), `name`, `namespace`, `rationale`, and `fix`.
 
    If the CLI exits non-zero, relay its stderr message verbatim and stop. Do not
-   retry with different flags, do not produce findings of your own, and do not
-   work around a plan-gate message.
+   retry with different flags, and do not produce findings of your own.
 
 2. Open with a one-line summary derived from `counts`. If `findings` is empty, say
    the audit passed and briefly list what was checked (control-plane/etcd quorum,
