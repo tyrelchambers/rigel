@@ -36,10 +36,14 @@ pub(super) struct Approval {
     pub turn_cluster: Option<String>,
     rounds: u32,
     failures: u32,
-    next_id: u64,
 }
 
 impl Approval {
+    /// A saved chat's approval.
+    pub fn on(cluster: Option<String>) -> Self {
+        Approval { cluster, ..Default::default() }
+    }
+
     pub fn user_spoke(&mut self) {
         self.rounds = 0;
         self.failures = 0;
@@ -66,18 +70,18 @@ impl ChatPane {
 
     /// Whether "Approve all" is on for this chat and the current cluster.
     pub(super) fn approving(&self) -> bool {
-        self.approval.cluster.as_ref() == Some(&self.cluster())
+        self.conv.approval.cluster.as_ref() == Some(&self.cluster())
     }
 
     /// A reply or approved actions are running.
     pub(super) fn busy(&self) -> bool {
-        self.turn.is_some() || self.auto.is_some()
+        self.conv.busy()
     }
 
     pub(super) fn set_approving(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.approval.cluster = on.then(|| self.cluster());
-        self.approval.user_spoke();
-        self.messages.push(make_message(
+        self.conv.approval.cluster = on.then(|| self.cluster());
+        self.conv.approval.user_spoke();
+        self.conv.messages.push(make_message(
             "system",
             if on {
                 "Approve all is on for this chat, on this cluster. Rigel runs the assistant's changes as it goes. Deletes, drains, commands inside pods or on servers, and pull requests still ask you."
@@ -88,7 +92,7 @@ impl ChatPane {
         if !on {
             self.stop_auto();
         }
-        self.transcript.set_follow_mode(gpui::FollowMode::Tail);
+        self.follow();
         self.persist();
         cx.notify();
     }
@@ -96,9 +100,9 @@ impl ChatPane {
     /// The proposed actions of the last reply, unless it also asks a question
     /// (the answer comes first).
     fn proposed(&self) -> Vec<(String, usize, SuggestedAction)> {
-        let start = self.turn_start.min(self.messages.len());
+        let start = self.conv.turn_start.min(self.conv.messages.len());
         let mut out = Vec::new();
-        for m in self.messages[start..].iter().filter(|m| m.role == "assistant") {
+        for m in self.conv.messages[start..].iter().filter(|m| m.role == "assistant") {
             let p = blocks::parse(&m.text);
             if !p.questions.is_empty() {
                 return Vec::new();
@@ -111,38 +115,38 @@ impl ChatPane {
     /// Start on what the last reply proposed. Stops at the first action that
     /// needs a click: later ones may depend on it.
     pub(super) fn start_auto(&mut self, cx: &mut Context<Self>) {
-        if !self.approving() || self.approval.turn_cluster != self.approval.cluster || self.busy() {
+        if !self.approving() || self.conv.approval.turn_cluster != self.conv.approval.cluster || self.busy() {
             return;
         }
         let actions = self.proposed();
         if actions.is_empty() {
             return;
         }
-        let paused = if self.approval.failures >= MAX_FAILURES {
+        let paused = if self.conv.approval.failures >= MAX_FAILURES {
             Some(format!("Approve all paused after {MAX_FAILURES} failed attempts in a row. Send a message to carry on, or run the next step yourself."))
-        } else if self.approval.rounds >= MAX_ROUNDS {
+        } else if self.conv.approval.rounds >= MAX_ROUNDS {
             Some(format!("Approve all paused after {MAX_ROUNDS} rounds of changes without hearing from you. Send a message to carry on."))
         } else {
             None
         };
         if let Some(text) = paused {
-            watch::os_notify("approve-all", "Rigel paused", &text, cx);
-            self.messages.push(make_message("system", text));
+            watch::os_notify(&format!("approve-{}", self.conv.conversation_id), "Rigel paused", &text, cx);
+            self.conv.messages.push(make_message("system", text));
             self.persist();
             return;
         }
         let n = actions.iter().position(|(_, _, a)| waits_for_yes(a).is_some()).unwrap_or(actions.len());
         let held: Vec<String> = actions[n..].iter().map(|(_, _, a)| a.label.clone()).collect();
         if let Some(first) = held.first() {
-            watch::os_notify("approve-all", "Rigel needs your yes", first, cx);
+            watch::os_notify(&format!("approve-{}", self.conv.conversation_id), "Rigel needs your yes", first, cx);
         }
         if n == 0 {
             return;
         }
-        self.approval.rounds += 1;
-        self.approval.next_id += 1;
-        self.auto = Some(AutoRun { id: self.approval.next_id, current: Default::default(), queue: actions.into_iter().take(n).collect(), total: n, ran: Vec::new(), held, stopped: false });
-        self.started = Some(Instant::now());
+        self.conv.approval.rounds += 1;
+        self.last_turn += 1;
+        self.conv.auto = Some(AutoRun { id: self.last_turn, current: Default::default(), queue: actions.into_iter().take(n).collect(), total: n, ran: Vec::new(), held, stopped: false });
+        self.conv.started = Some(Instant::now());
         self.sync_placeholder(cx);
         self.next_auto(cx);
     }
@@ -151,8 +155,8 @@ impl ChatPane {
         let cluster = self.cluster();
         let on = self.approving();
         // A message from the user is read before anything else runs.
-        let interrupted = !self.queued.is_empty() || self.turn.is_some() || !on;
-        let Some(auto) = self.auto.as_mut() else { return };
+        let interrupted = !self.conv.queued.is_empty() || self.conv.turn.is_some() || !on;
+        let Some(auto) = self.conv.auto.as_mut() else { return };
         let failed = auto.ran.last().is_some_and(|r| r.code != 0);
         if !auto.stopped && !failed && !interrupted {
             if let Some((message, index, action)) = auto.queue.pop_front() {
@@ -162,15 +166,15 @@ impl ChatPane {
                 return;
             }
         }
-        let Some(auto) = self.auto.take() else { return };
-        self.started = None;
+        let Some(auto) = self.conv.auto.take() else { return };
+        self.conv.started = None;
         let not_run: Vec<String> = auto.queue.into_iter().map(|(_, _, a)| a.label).collect();
-        if auto.stopped || self.turn.is_some() || !on {
+        if auto.stopped || self.conv.turn.is_some() || !on {
             if !not_run.is_empty() {
-                self.messages.push(make_message("system", format!("Not run: {}.", not_run.join(", "))));
+                self.conv.messages.push(make_message("system", format!("Not run: {}.", not_run.join(", "))));
             }
-            if self.turn.is_none() {
-                let queued = std::mem::take(&mut self.queued);
+            if self.conv.turn.is_none() {
+                let queued = std::mem::take(&mut self.conv.queued);
                 self.return_unsent(queued, cx);
             }
             self.sync_placeholder(cx);
@@ -179,43 +183,47 @@ impl ChatPane {
             return;
         }
         if failed {
-            self.approval.failures += 1;
+            self.conv.approval.failures += 1;
         } else {
-            self.approval.failures = 0;
+            self.conv.approval.failures = 0;
         }
         let mut prompt = blocks::approved_feedback(&auto.ran, &not_run, &auto.held);
-        let queued = std::mem::take(&mut self.queued);
+        let queued = std::mem::take(&mut self.conv.queued);
         if !queued.is_empty() {
-            self.approval.user_spoke();
+            self.conv.approval.user_spoke();
             for q in &queued {
-                self.messages.push(make_message("user", q.clone()));
+                self.conv.messages.push(make_message("user", q.clone()));
             }
             prompt = format!("{prompt}\n\nThe user wrote this meanwhile, so answer it first:\n{}", queued.join("\n\n"));
         }
-        let session = self.session_by_agent.get(&self.active_agent).cloned();
+        let session = self.conv.session_by_agent.get(&self.active_agent).cloned();
         self.run(prompt, session, cx);
     }
 
     /// One approved action finished: show it, then run the next or report back.
     pub fn approved_finished(&mut self, run: u64, command: String, ok: bool, output: String, cx: &mut Context<Self>) {
-        let Some(auto) = self.auto.as_mut().filter(|a| a.id == run) else { return };
+        self.within(|c| c.auto.as_ref().is_some_and(|a| a.id == run), |p| p.approved_step(command, ok, output, cx));
+    }
+
+    fn approved_step(&mut self, command: String, ok: bool, output: String, cx: &mut Context<Self>) {
+        let Some(auto) = self.conv.auto.as_mut() else { return };
         let (stdout, stderr) = if ok { (output, String::new()) } else { (String::new(), output) };
         let code = if ok { 0 } else { 1 };
         let (message, index, label) = &auto.current;
-        if let Some(m) = self.messages.iter_mut().find(|m| ok && m.id == *message) {
+        if let Some(m) = self.conv.messages.iter_mut().find(|m| ok && m.id == *message) {
             m.ran.push(*index);
         }
-        self.messages.push(make_message("system", format!("▶︎ {command}")));
-        self.messages.push(make_message("system", visible_summary(label, code, &stdout, &stderr)));
+        self.conv.messages.push(make_message("system", format!("▶︎ {command}")));
+        self.conv.messages.push(make_message("system", visible_summary(label, code, &stdout, &stderr)));
         auto.ran.push(blocks::BatchRun { command, code, stdout, stderr });
-        self.transcript.set_follow_mode(gpui::FollowMode::Tail);
+        self.follow();
         self.persist();
         self.next_auto(cx);
     }
 
     /// Stop after the action that is already running. True when there was one.
     pub(super) fn stop_auto(&mut self) -> bool {
-        match self.auto.as_mut() {
+        match self.conv.auto.as_mut() {
             Some(a) => {
                 a.stopped = true;
                 true
@@ -237,7 +245,7 @@ impl ChatPane {
 
     /// Under the newest reply's buttons: approve these and the rest of the chat.
     pub(super) fn approve_offer(&self, mi: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let fresh = mi + 1 == self.messages.len() && mi >= self.turn_start && self.approval.turn_cluster == Some(self.cluster());
+        let fresh = mi + 1 == self.conv.messages.len() && mi >= self.conv.turn_start && self.conv.approval.turn_cluster == Some(self.cluster());
         if self.approving() || self.busy() || !fresh || self.proposed().first().is_none_or(|(_, _, a)| waits_for_yes(a).is_some()) {
             return None;
         }
@@ -269,7 +277,7 @@ impl ChatPane {
 
     /// The strip above the composer while approved actions run.
     pub(super) fn render_auto(&self) -> Option<AnyElement> {
-        let a = self.auto.as_ref()?;
+        let a = self.conv.auto.as_ref()?;
         let step = (a.ran.len() + 1).min(a.total);
         Some(
             sans(12.)

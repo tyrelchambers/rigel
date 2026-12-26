@@ -110,8 +110,9 @@ pub struct RigelApp {
     left_page: Option<Panel>,
     chat_resizing: bool,
     pub(crate) chat: Entity<ChatPane>,
-    /// Label of the chat action whose confirm sheet is open, so its result goes back to the chat.
-    pub(crate) chat_action: Option<String>,
+    /// The chat action whose confirm sheet is open, so its result goes back to
+    /// the chat that proposed it: that chat's id and the action's label.
+    pub(crate) chat_action: Option<(String, String)>,
     /// Progress toasts for confirmed actions running in the background.
     pub(crate) toasts: Entity<crate::action_toast::ActionToasts>,
     /// The pod file browser sheet.
@@ -293,6 +294,7 @@ impl RigelApp {
         cx.subscribe_in(&chat, window, |this, _chat, ev: &ChatPaneEvent, window, cx| {
             match ev {
                 ChatPaneEvent::Close => this.chat_open = false,
+                ChatPaneEvent::Show => this.chat_open = true,
                 ChatPaneEvent::OpenSettings(agents) => {
                     this.navigate(Panel::Settings);
                     if *agents {
@@ -308,10 +310,10 @@ impl RigelApp {
                 }
                 ChatPaneEvent::RunAction(a) => match serde_json::from_value::<Action>(a.raw.clone()) {
                     Ok(action) => {
-                        this.chat_action = Some(a.label.clone());
+                        this.chat_action = Some((this.chat.read(cx).conversation_id(), a.label.clone()));
                         actions::open_confirm(this, action, window, cx);
                     }
-                    Err(e) => this.chat.update(cx, |c, cx| c.report_action_result(&a.label, &a.raw.to_string(), 1, "", &format!("Rigel couldn't read this action: {e}"), cx)),
+                    Err(e) => this.chat.update(cx, |c, cx| c.report_action_result(&c.conversation_id(), &a.label, &a.raw.to_string(), 1, "", &format!("Rigel couldn't read this action: {e}"), cx)),
                 },
                 ChatPaneEvent::RunApproved { run, action, cluster } => {
                     let run = *run;
@@ -324,6 +326,7 @@ impl RigelApp {
                     let parsed: Vec<(String, Action)> =
                         list.iter().filter_map(|a| serde_json::from_value::<Action>(a.raw.clone()).ok().map(|x| (a.label.clone(), x))).collect();
                     let ctx = this.kube_context();
+                    let conversation = this.chat.read(cx).conversation_id();
                     actions::open_batch_confirm(this, parsed.iter().map(|(_, a)| a.clone()).collect(), window, cx, move |app, ran, _, cx| {
                         // Electron reports the queued actions a failure stopped, not the ones filtered out.
                         let skipped: Vec<String> = parsed[ran.len()..]
@@ -332,7 +335,7 @@ impl RigelApp {
                             .collect();
                         let ran: Vec<(String, String, bool, String)> =
                             ran.into_iter().zip(parsed.iter()).map(|((cmd, ok, out), (label, _))| (label.clone(), cmd, ok, out)).collect();
-                        app.chat.update(cx, |c, cx| c.report_batch_result(ran, skipped, cx));
+                        app.chat.update(cx, |c, cx| c.report_batch_result(&conversation, ran, skipped, cx));
                     });
                 }
             }
@@ -1472,9 +1475,9 @@ impl RigelApp {
         if command.contains(crate::assistant::agents::USER_CONFIG_SECRET) {
             self.pages.issues_page.update(cx, |p, cx| p.reload_mutes(cx));
         }
-        if let Some(label) = self.chat_action.take() {
+        if let Some((conversation, label)) = self.chat_action.take() {
             let (stdout, stderr) = if ok { (output, "") } else { ("", output) };
-            self.chat.update(cx, |c, cx| c.report_action_result(&label, command, if ok { 0 } else { 1 }, stdout, stderr, cx));
+            self.chat.update(cx, |c, cx| c.report_action_result(&conversation, &label, command, if ok { 0 } else { 1 }, stdout, stderr, cx));
         }
     }
 
