@@ -1,7 +1,8 @@
 //! The assistant pane, ported from apps/web/src/shell/ChatPane.tsx: transcript,
-//! markdown, tool-call cards, action/question buttons and the composer. One
-//! agent turn at a time runs through `assistant::bridge`, and the conversation
-//! continues with `--resume` (one CLI session id per agent, as in Electron).
+//! markdown, tool-call cards, action/question buttons and the composer. Each
+//! chat runs one agent turn at a time through `assistant::bridge` and continues
+//! with `--resume` (one CLI session id per agent, as in Electron). Chats run side
+//! by side: leaving one doesn't stop it (`conversations.rs`).
 //!
 //! The message model is Electron's `ChatMessage` list, so the rules carry over
 //! unchanged: text deltas join the last assistant message with a blank line,
@@ -40,7 +41,9 @@ use crate::theme::{self as t, MONO, SANS};
 use crate::ui::{icon, icon_button, mono, sans};
 
 mod approve;
+mod conversations;
 mod watches;
+use conversations::Conversation;
 use watches::load_watches;
 
 pub enum ChatPaneEvent {
@@ -293,10 +296,13 @@ fn age(ms: u64) -> String {
 }
 
 pub struct ChatPane {
-    messages: Vec<ChatMessage>,
-    conversation_id: String,
-    created_at: u64,
-    session_by_agent: HashMap<String, String>,
+    /// The chat on screen, and the ones left that may still be running.
+    conv: Conversation,
+    others: Vec<Conversation>,
+    /// `conv` is briefly one of `others` (`within`): leave the screen alone.
+    offscreen: bool,
+    /// The last turn's number, across chats.
+    last_turn: u64,
     /// The agent turns run on (agents.json `activeAgentId`) and its picker lists.
     active_agent: String,
     agent_models: Vec<String>,
@@ -313,9 +319,6 @@ pub struct ChatPane {
     scope_open: bool,
     context_names: Vec<String>,
     input: Entity<TextInput>,
-    turn: Option<Turn>,
-    started: Option<Instant>,
-    live_thinking: String,
     thinking_open: bool,
     context: Option<String>,
     /// The chat-history list (not virtualized; it's short).
@@ -336,8 +339,6 @@ pub struct ChatPane {
     mentions_at: Option<Instant>,
     trigger: Option<Trigger>,
     trigger_sel: usize,
-    /// Bumped by New chat / Stop so a dropped turn's late events are ignored.
-    generation: u64,
     /// The pane's own focus, so Cmd-C reaches it after a click in the transcript.
     focus: gpui::FocusHandle,
     /// SuggestedQuestionList state per (message, question): answered blocks
@@ -362,17 +363,6 @@ pub struct ChatPane {
     watch_list_closed: Option<Instant>,
     /// The watch list's filter: 0 all, 1 reminders, 2 watches.
     watch_filter: u8,
-    /// Where the running turn's messages start, to find its watch blocks.
-    turn_start: usize,
-    /// The automatic retry after a reply promised to watch but started no
-    /// watch: 0 none, 1 queued, 2 running.
-    watch_nudge: u8,
-    /// Messages sent while a reply runs that the agent can't take mid-reply
-    /// (or that arrived as it ended): sent together once it finishes.
-    queued: Vec<String>,
-    /// "Approve all" for this chat, and the actions it is running.
-    approval: approve::Approval,
-    auto: Option<approve::AutoRun>,
 }
 
 impl EventEmitter<ChatPaneEvent> for ChatPane {}
@@ -419,10 +409,10 @@ impl ChatPane {
         })
         .detach();
         let mut pane = ChatPane {
-            messages: Vec::new(),
-            conversation_id: new_id(),
-            created_at: now_ms(),
-            session_by_agent: HashMap::new(),
+            conv: Conversation::new(),
+            others: Vec::new(),
+            offscreen: false,
+            last_turn: 0,
             active_agent: "claude".into(),
             agent_models: bridge::MODELS.iter().map(|(id, _)| id.to_string()).collect(),
             agent_efforts: bridge::EFFORTS.iter().map(|e| e.to_string()).collect(),
@@ -439,9 +429,6 @@ impl ChatPane {
             scope_open: false,
             context_names: kube::config::Kubeconfig::read().map(|k| k.contexts.into_iter().map(|c| c.name).collect()).unwrap_or_default(),
             input,
-            turn: None,
-            started: None,
-            live_thinking: String::new(),
             thinking_open: false,
             context,
             scroll: ScrollHandle::new(),
@@ -461,7 +448,6 @@ impl ChatPane {
             mentions_at: None,
             trigger: None,
             trigger_sel: 0,
-            generation: 0,
             focus: cx.focus_handle(),
             q_locked: HashSet::new(),
             q_open: HashMap::new(),
@@ -479,11 +465,6 @@ impl ChatPane {
             watch_list_at: None,
             watch_list_closed: None,
             watch_filter: 0,
-            turn_start: 0,
-            watch_nudge: 0,
-            queued: Vec::new(),
-            approval: Default::default(),
-            auto: None,
         };
         pane.save_watches();
         // The watch clock: runs due checks, hands ended watches back to the
@@ -499,7 +480,7 @@ impl ChatPane {
         .detach();
         // A relaunch restores the most recent conversation, like a refresh in Electron.
         if let Some(e) = load_sessions().into_iter().next() {
-            pane.restore(e);
+            pane.conv = Conversation::from_entry(e, &pane.active_agent);
         }
         // Suggestion chips refresh every 30s (useSuggestions' refetchInterval).
         cx.spawn(async move |this, cx| {
@@ -627,10 +608,10 @@ impl ChatPane {
         if new_thread {
             self.reset_conversation(cx);
         }
-        self.watch_nudge = 0;
-        self.approval.user_spoke();
-        self.messages.push(make_message("user", display.unwrap_or_else(|| prompt.clone())));
-        let session = if new_thread || fresh_session { None } else { self.session_by_agent.get(&self.active_agent).cloned() };
+        self.conv.watch_nudge = 0;
+        self.conv.approval.user_spoke();
+        self.conv.messages.push(make_message("user", display.unwrap_or_else(|| prompt.clone())));
+        let session = if new_thread || fresh_session { None } else { self.conv.session_by_agent.get(&self.active_agent).cloned() };
         self.run(prompt, session, cx);
     }
 
@@ -641,22 +622,22 @@ impl ChatPane {
             return;
         }
         self.input.update(cx, |i, cx| i.set_text("", cx));
-        if let Some(turn) = self.turn.as_ref().filter(|_| !text.starts_with('/')) {
+        if let Some(turn) = self.conv.turn.as_ref().filter(|_| !text.starts_with('/')) {
             // Mid-reply: Claude reads it between steps of this reply; other
             // agents get it as the next turn, once this one ends.
-            if self.queued.is_empty() && turn.steer(&text) {
-                self.messages.push(make_message("user", text));
-                self.transcript.set_follow_mode(gpui::FollowMode::Tail);
+            if self.conv.queued.is_empty() && turn.steer(&text) {
+                self.conv.messages.push(make_message("user", text));
+                self.follow();
                 self.persist();
             } else {
-                self.queued.push(text);
+                self.conv.queued.push(text);
             }
             cx.notify();
             return;
         }
-        if self.auto.is_some() && !matches!(text.as_str(), "/clear" | "/help" | "/?") {
+        if self.conv.auto.is_some() && !matches!(text.as_str(), "/clear" | "/help" | "/?") {
             // Read before the next approved action runs.
-            self.queued.push(text);
+            self.conv.queued.push(text);
             cx.notify();
             return;
         }
@@ -669,7 +650,7 @@ impl ChatPane {
                 .iter()
                 .map(|(n, arg, d)| format!("- `/{n}{}` — {d}", arg.map(|a| format!(" {a}")).unwrap_or_default()))
                 .collect();
-            self.messages.push(make_message("system", format!("Available commands:\n{}", lines.join("\n"))));
+            self.conv.messages.push(make_message("system", format!("Available commands:\n{}", lines.join("\n"))));
             self.persist();
             cx.notify();
             return;
@@ -677,23 +658,26 @@ impl ChatPane {
         self.submit(text, None, false, false, cx);
     }
 
-    /// Show how an approved action went and feed it back to the same session
-    /// (`visibleSummary` + `chatFeedback`).
     /// After a confirmed batch ran (in order, stopping at the first failure):
     /// a ▶︎ line and a ✓/✗ summary per action, then one `batchFeedback` turn.
-    /// `ran` holds (label, exact command, ok, output).
-    pub fn report_batch_result(&mut self, ran: Vec<(String, String, bool, String)>, skipped: Vec<String>, cx: &mut Context<Self>) {
+    /// `ran` holds (label, exact command, ok, output); `conversation` is the
+    /// chat that proposed it.
+    pub fn report_batch_result(&mut self, conversation: &str, ran: Vec<(String, String, bool, String)>, skipped: Vec<String>, cx: &mut Context<Self>) {
+        self.within_id(conversation, |p| p.batch_result(ran, skipped, cx));
+    }
+
+    fn batch_result(&mut self, ran: Vec<(String, String, bool, String)>, skipped: Vec<String>, cx: &mut Context<Self>) {
         let mut runs = Vec::new();
         for (label, command, ok, output) in ran {
-            self.messages.push(make_message("system", format!("▶︎ {command}")));
+            self.conv.messages.push(make_message("system", format!("▶︎ {command}")));
             let (stdout, stderr) = if ok { (output, String::new()) } else { (String::new(), output) };
             let code = if ok { 0 } else { 1 };
-            self.messages.push(make_message("system", visible_summary(&label, code, &stdout, &stderr)));
+            self.conv.messages.push(make_message("system", visible_summary(&label, code, &stdout, &stderr)));
             runs.push(blocks::BatchRun { command, code, stdout, stderr });
         }
         let feedback = blocks::batch_feedback(&runs, &skipped);
-        let session = self.session_by_agent.get(&self.active_agent).cloned();
-        self.approval.user_spoke();
+        let session = self.conv.session_by_agent.get(&self.active_agent).cloned();
+        self.conv.approval.user_spoke();
         if !self.busy() {
             self.run(feedback, session, cx);
         } else {
@@ -702,13 +686,20 @@ impl ChatPane {
         }
     }
 
-    pub fn report_action_result(&mut self, label: &str, command: &str, code: i32, stdout: &str, stderr: &str, cx: &mut Context<Self>) {
+    /// Show how a confirmed action went in the chat that proposed it, and feed
+    /// it back to the same session (`visibleSummary` + `chatFeedback`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn report_action_result(&mut self, conversation: &str, label: &str, command: &str, code: i32, stdout: &str, stderr: &str, cx: &mut Context<Self>) {
+        self.within_id(conversation, |p| p.action_result(label, command, code, stdout, stderr, cx));
+    }
+
+    fn action_result(&mut self, label: &str, command: &str, code: i32, stdout: &str, stderr: &str, cx: &mut Context<Self>) {
         let text = visible_summary(label, code, stdout, stderr);
-        self.messages.push(make_message("system", text));
+        self.conv.messages.push(make_message("system", text));
         let feedback = blocks::action_feedback(command, code, stdout, stderr);
-        self.approval.user_spoke();
+        self.conv.approval.user_spoke();
         if !self.busy() {
-            let session = self.session_by_agent.get(&self.active_agent).cloned();
+            let session = self.conv.session_by_agent.get(&self.active_agent).cloned();
             self.run(feedback, session, cx);
         } else {
             self.persist();
@@ -716,81 +707,48 @@ impl ChatPane {
         }
     }
 
-    fn reset_conversation(&mut self, cx: &mut Context<Self>) {
-        if let Some(t) = self.turn.take() {
-            t.stop();
-        }
-        self.queued.clear();
-        self.auto = None;
-        self.approval.cluster = None;
-        self.approval.turn_cluster = None;
-        self.sync_placeholder(cx);
-        self.generation += 1;
-        self.conversation_id = new_id();
-        self.created_at = now_ms();
-        self.messages.clear();
-        self.session_by_agent.clear();
-        self.started = None;
-        self.live_thinking.clear();
-        self.history = None;
-        cx.notify();
-    }
-
-    fn restore(&mut self, e: ChatHistoryEntry) {
-        self.conversation_id = e.id;
-        self.created_at = e.created_at;
-        self.messages = e.messages;
-        self.auto = None;
-        self.approval.cluster = e.approve_all;
-        self.approval.turn_cluster = None;
-        self.approval.user_spoke();
-        self.session_by_agent = e.session_by_agent;
-        if self.session_by_agent.is_empty() {
-            if let Some(s) = e.session_id {
-                self.session_by_agent.insert(self.active_agent.clone(), s);
-            }
-        }
-    }
-
-    fn persist(&self) {
-        if self.messages.is_empty() {
+    fn persist(&mut self) {
+        if self.conv.messages.is_empty() {
             return;
         }
-        let start = self.messages.len().saturating_sub(MAX_MESSAGES);
+        let start = self.conv.messages.len().saturating_sub(MAX_MESSAGES);
         let entry = ChatHistoryEntry {
-            id: self.conversation_id.clone(),
-            title: derive_title(&self.messages),
-            created_at: self.created_at,
+            id: self.conv.conversation_id.clone(),
+            title: derive_title(&self.conv.messages),
+            created_at: self.conv.created_at,
             updated_at: now_ms(),
-            session_id: self.session_by_agent.get(&self.active_agent).cloned(),
-            session_by_agent: self.session_by_agent.clone(),
-            messages: self.messages[start..].to_vec(),
-            approve_all: self.approval.cluster.clone(),
+            session_id: self.conv.session_by_agent.get(&self.active_agent).cloned(),
+            session_by_agent: self.conv.session_by_agent.clone(),
+            messages: self.conv.messages[start..].to_vec(),
+            approve_all: self.conv.approval.cluster.clone(),
         };
         let mut list: Vec<ChatHistoryEntry> = load_sessions().into_iter().filter(|e| e.id != entry.id).collect();
         list.insert(0, entry);
         list.truncate(MAX_SESSIONS);
         save_sessions(&list);
+        if self.history.is_some() {
+            self.history = Some(list);
+        }
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
         let mut unsent = Vec::new();
         if self.stop_auto() {
             // kubectl can't be called back: the running action finishes and is shown.
-            let queued = std::mem::take(&mut self.queued);
+            let queued = std::mem::take(&mut self.conv.queued);
             self.return_unsent(queued, cx);
             cx.notify();
             return;
         }
-        if let Some(t) = self.turn.take() {
+        if let Some(t) = self.conv.turn.take() {
             t.stop();
             unsent = t.take_unanswered();
         }
-        self.generation += 1;
-        self.started = None;
-        self.live_thinking.clear();
-        self.messages.push(make_message("system", "⏹ Stopped by user."));
-        unsent.append(&mut self.queued);
+        self.conv.generation = 0;
+        self.conv.started = None;
+        self.conv.live_thinking.clear();
+        self.conv.messages.push(make_message("system", "⏹ Stopped by user."));
+        unsent.append(&mut self.conv.queued);
         self.return_unsent(unsent, cx);
         self.sync_placeholder(cx);
         self.persist();
@@ -804,27 +762,39 @@ impl ChatPane {
             return;
         }
         let n = unsent.len();
-        let typed = self.input.read(cx).text().trim().to_string();
-        let text = unsent.into_iter().chain((!typed.is_empty()).then_some(typed)).collect::<Vec<_>>().join("\n\n");
-        self.input.update(cx, |i, cx| i.set_text(text, cx));
+        if self.offscreen {
+            self.conv.unsent.extend(unsent);
+        } else {
+            self.fill_composer(unsent, cx);
+        }
         let what = if n == 1 { "Your message wasn't sent, so it's back in the box below.".to_string() } else { format!("Your {n} messages weren't sent, so they're back in the box below.") };
-        self.messages.push(make_message("system", what));
+        self.conv.messages.push(make_message("system", what));
+    }
+
+    /// Put `texts` in the composer, ahead of what is typed there.
+    fn fill_composer(&self, texts: Vec<String>, cx: &mut Context<Self>) {
+        if texts.is_empty() {
+            return;
+        }
+        let typed = self.input.read(cx).text().trim().to_string();
+        let text = texts.into_iter().chain((!typed.is_empty()).then_some(typed)).collect::<Vec<_>>().join("\n\n");
+        self.input.update(cx, |i, cx| i.set_text(text, cx));
     }
 
     /// Once a reply ends: send what was queued during it as one turn, or
     /// hand it back to the composer if the reply failed.
     fn after_turn(&mut self, failed: bool, cx: &mut Context<Self>) {
-        let queued = std::mem::take(&mut self.queued);
+        let queued = std::mem::take(&mut self.conv.queued);
         if failed || self.not_configured() {
             self.return_unsent(queued, cx);
             self.persist();
         } else if !queued.is_empty() {
             for q in &queued {
-                self.messages.push(make_message("user", q.clone()));
+                self.conv.messages.push(make_message("user", q.clone()));
             }
-            self.watch_nudge = 0;
-            let session = self.session_by_agent.get(&self.active_agent).cloned();
-            self.approval.user_spoke();
+            self.conv.watch_nudge = 0;
+            let session = self.conv.session_by_agent.get(&self.active_agent).cloned();
+            self.conv.approval.user_spoke();
             self.run(queued.join("\n\n"), session, cx);
             return;
         } else {
@@ -835,8 +805,11 @@ impl ChatPane {
 
     /// The composer says what Send does while a reply runs.
     fn sync_placeholder(&self, cx: &mut Context<Self>) {
-        let p = match &self.turn {
-            None if self.auto.is_some() => "Queue a message; it's read before the next step…",
+        if self.offscreen {
+            return;
+        }
+        let p = match &self.conv.turn {
+            None if self.conv.auto.is_some() => "Queue a message; it's read before the next step…",
             None => "Ask Rigel…  (/ for commands, @ to mention a resource)",
             Some(_) if self.active_agent == "claude" => "Add to this reply… (read between steps)",
             Some(_) => "Queue a message for when this reply ends…",
@@ -858,29 +831,33 @@ impl ChatPane {
             effort: resolved.and_then(|c| c.effort),
             read_contexts,
             ssh_hosts: crate::actions::ssh::enabled_hosts(),
-            conversation: Some(self.conversation_id.clone()),
+            conversation: Some(self.conv.conversation_id.clone()),
             approve_all: self.approving(),
         };
         let (tx, mut rx) = unbounded::<AgentEvent>();
         // A new turn: anything still arriving from an earlier one is stale.
-        self.generation += 1;
-        self.turn_start = self.messages.len();
-        self.approval.turn_cluster = Some(self.cluster());
-        self.turn = Some(bridge::start(prompt, opts, tx));
+        self.last_turn += 1;
+        self.conv.generation = self.last_turn;
+        self.conv.turn_agent = self.active_agent.clone();
+        self.conv.turn_start = self.conv.messages.len();
+        self.conv.approval.turn_cluster = Some(self.cluster());
+        self.conv.turn = Some(bridge::start(prompt, opts, tx));
         self.sync_placeholder(cx);
-        self.started = Some(Instant::now());
-        self.live_thinking.clear();
-        self.history = None;
-        self.transcript.set_follow_mode(gpui::FollowMode::Tail);
+        self.conv.started = Some(Instant::now());
+        self.conv.live_thinking.clear();
+        if !self.offscreen {
+            self.history = None;
+        }
+        self.follow();
         self.persist();
-        let generation = self.generation;
+        let generation = self.conv.generation;
         // Tick the elapsed time and the rotating verb while the turn runs.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                 let running = this.update(cx, |pane, cx| {
                     cx.notify();
-                    pane.turn.is_some() && pane.generation == generation
+                    pane.conversations().any(|c| c.turn.is_some() && c.generation == generation)
                 });
                 if !matches!(running, Ok(true)) {
                     break;
@@ -895,19 +872,21 @@ impl ChatPane {
                     batch.push(e);
                 }
                 let alive = this.update(cx, |pane, cx| {
-                    if pane.generation != generation {
-                        return;
-                    }
-                    let mut failed = false;
-                    for e in batch {
-                        failed = matches!(e, AgentEvent::Error(_));
-                        pane.apply(e);
-                    }
-                    if pane.turn.is_none() && pane.generation == generation {
-                        pane.after_turn(failed, cx);
-                    }
-                    pane.transcript.set_follow_mode(gpui::FollowMode::Tail);
-                    cx.notify();
+                    pane.within(
+                        |c| c.generation == generation,
+                        |pane| {
+                            let mut failed = false;
+                            for e in batch {
+                                failed = matches!(e, AgentEvent::Error(_));
+                                pane.apply(e);
+                            }
+                            if pane.conv.turn.is_none() {
+                                pane.after_turn(failed, cx);
+                            }
+                            pane.follow();
+                            cx.notify();
+                        },
+                    );
                 });
                 if alive.is_err() {
                     return;
@@ -916,12 +895,14 @@ impl ChatPane {
             // The channel closed without Done or Error: the agent's thread died
             // (a panic). Say so instead of spinning forever.
             let _ = this.update(cx, |pane, cx| {
-                if pane.turn.is_some() && pane.generation == generation {
-                    pane.apply(AgentEvent::Error("The assistant stopped unexpectedly before replying. Send your message again.".into()));
-                    pane.turn = None;
-                    pane.after_turn(true, cx);
-                    cx.notify();
-                }
+                pane.within(
+                    |c| c.turn.is_some() && c.generation == generation,
+                    |pane| {
+                        pane.apply(AgentEvent::Error("The assistant stopped unexpectedly before replying. Send your message again.".into()));
+                        pane.after_turn(true, cx);
+                        cx.notify();
+                    },
+                );
             });
         })
         .detach();
@@ -931,25 +912,25 @@ impl ChatPane {
     fn apply(&mut self, e: AgentEvent) {
         match e {
             AgentEvent::Session(id) => {
-                self.session_by_agent.insert(self.active_agent.clone(), id);
+                self.conv.session_by_agent.insert(self.conv.turn_agent.clone(), id);
             }
-            AgentEvent::Thinking(text) => self.live_thinking.push_str(&text),
-            AgentEvent::Text(delta) => match self.messages.last_mut() {
+            AgentEvent::Thinking(text) => self.conv.live_thinking.push_str(&text),
+            AgentEvent::Text(delta) => match self.conv.messages.last_mut() {
                 Some(last) if last.role == "assistant" => {
                     if !last.text.is_empty() && !delta.is_empty() {
                         last.text.push_str("\n\n");
                     }
                     last.text.push_str(&delta);
                 }
-                _ => self.messages.push(make_message("assistant", delta)),
+                _ => self.conv.messages.push(make_message("assistant", delta)),
             },
             AgentEvent::Tool { id, name, command, description, input } => {
                 let mut m = make_message("system", "");
                 m.tool = Some(ToolActivity { id, name, command, description, input_json: input, status: "running".into(), output: None });
-                self.messages.push(m);
+                self.conv.messages.push(m);
             }
             AgentEvent::ToolResult { id, error, output } => {
-                for m in &mut self.messages {
+                for m in &mut self.conv.messages {
                     if let Some(t) = m.tool.as_mut().filter(|t| t.id == id) {
                         // A denial's own reason (e.g. the hook's "use rigel
                         // watch") beats the generic one the turn's end repeats.
@@ -962,32 +943,32 @@ impl ChatPane {
                 }
             }
             AgentEvent::Done => {
-                let secs = self.started.map_or(0, |s| (s.elapsed().as_millis() as f64 / 1000.0).round() as u64);
-                if !self.live_thinking.trim().is_empty() {
-                    if let Some(last) = self.messages.last_mut().filter(|m| m.role == "assistant") {
-                        last.thinking = Some(std::mem::take(&mut self.live_thinking));
+                let secs = self.conv.started.map_or(0, |s| (s.elapsed().as_millis() as f64 / 1000.0).round() as u64);
+                if !self.conv.live_thinking.trim().is_empty() {
+                    if let Some(last) = self.conv.messages.last_mut().filter(|m| m.role == "assistant") {
+                        last.thinking = Some(std::mem::take(&mut self.conv.live_thinking));
                         last.thinking_seconds = Some(secs);
                     }
                 }
-                if self.messages.last().is_some_and(|m| m.role == "user") {
-                    self.messages.push(make_message("system", EMPTY_TURN_NOTICE));
+                if self.conv.messages.last().is_some_and(|m| m.role == "user") {
+                    self.conv.messages.push(make_message("system", EMPTY_TURN_NOTICE));
                 }
-                if let Some(t) = &self.turn {
+                if let Some(t) = &self.conv.turn {
                     let mut unsent = t.take_unanswered();
-                    unsent.append(&mut self.queued);
-                    self.queued = unsent;
+                    unsent.append(&mut self.conv.queued);
+                    self.conv.queued = unsent;
                 }
                 self.start_turn_watches();
                 self.finish();
             }
             AgentEvent::Error(text) => {
                 // Messages handed in mid-reply that it never got to.
-                if let Some(t) = &self.turn {
+                if let Some(t) = &self.conv.turn {
                     let mut unsent = t.take_unanswered();
-                    unsent.append(&mut self.queued);
-                    self.queued = unsent;
+                    unsent.append(&mut self.conv.queued);
+                    self.conv.queued = unsent;
                 }
-                self.messages.push(make_message("system", format!("⚠︎ {text}")));
+                self.conv.messages.push(make_message("system", format!("⚠︎ {text}")));
                 self.start_turn_watches();
                 self.finish();
             }
@@ -995,15 +976,16 @@ impl ChatPane {
     }
 
     fn finish(&mut self) {
-        self.turn = None;
-        self.started = None;
-        self.live_thinking.clear();
+        self.conv.turn = None;
+        self.conv.started = None;
+        self.conv.live_thinking.clear();
+        self.conv.unread = self.offscreen;
         self.persist();
     }
 
     /// "Copy conversation" (`transcript`): role-labeled, action blocks hidden.
     fn transcript(&self) -> String {
-        self.messages
+        self.conv.messages
             .iter()
             .filter(|m| m.tool.is_none())
             .map(|m| match m.role.as_str() {
@@ -1049,7 +1031,7 @@ impl ChatPane {
                         p.agent_models = m.models;
                         p.agent_efforts = m.efforts;
                     }
-                    Err(e) => p.messages.push(make_message("system", format!("⚠︎ Couldn't switch the agent: {e}"))),
+                    Err(e) => p.conv.messages.push(make_message("system", format!("⚠︎ Couldn't switch the agent: {e}"))),
                 }
                 cx.notify();
             });
@@ -1072,7 +1054,7 @@ impl ChatPane {
     fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut wanted: Vec<(String, usize, usize, Vec<blocks::QuestionField>)> = Vec::new();
         let mut urls: Vec<String> = Vec::new();
-        for m in &self.messages {
+        for m in &self.conv.messages {
             if let Some(u) = pr_url_from_text(&m.text) {
                 urls.push(u);
             }
@@ -1131,7 +1113,7 @@ impl ChatPane {
         if self.busy() || self.q_locked.contains(&(mid.clone(), *qi)) {
             return;
         }
-        let Some(m) = self.messages.iter().find(|m| &m.id == mid) else { return };
+        let Some(m) = self.conv.messages.iter().find(|m| &m.id == mid) else { return };
         let Some(q) = blocks::parse(&m.text).questions.into_iter().nth(*qi) else { return };
         let Some(option) = q.options.get(*oi).cloned() else { return };
         let values: Vec<(String, String)> = match self.q_inputs.get(key) {
@@ -1279,11 +1261,11 @@ impl Render for ChatPane {
         // The transcript is a virtualized list: only messages on screen are
         // built each frame. Every message is remeasured (cheap: only visible
         // ones lay out) since streaming text and action states change heights.
-        let empty = self.history.is_none() && not_configured && self.messages.is_empty();
-        let count = self.messages.len() + empty as usize;
+        let empty = self.history.is_none() && not_configured && self.conv.messages.is_empty();
+        let count = self.conv.messages.len() + empty as usize;
         if self.transcript.item_count() != count {
             self.transcript.reset(count);
-            self.transcript.set_follow_mode(gpui::FollowMode::Tail);
+            self.follow();
         } else {
             self.transcript.remeasure_items(0..count);
         }
@@ -1339,9 +1321,9 @@ impl Render for ChatPane {
             .bg(t::elevated())
             .child(self.render_header(cx))
             .child(transcript)
-            .when(self.turn.is_some(), |d| d.child(self.render_thinking_pane(cx)))
+            .when(self.conv.turn.is_some(), |d| d.child(self.render_thinking_pane(cx)))
             .children(self.render_auto())
-            .when(!self.queued.is_empty(), |d| d.child(self.render_queued(cx)))
+            .when(!self.conv.queued.is_empty(), |d| d.child(self.render_queued(cx)))
             .when(!running && !self.suggestions.is_empty() && self.trigger.is_none(), |d| d.child(self.render_chips(cx)))
             .when(self.trigger.is_some(), |d| d.child(self.render_trigger(cx)))
             .child(self.render_composer(running, not_configured, cx))
@@ -1356,9 +1338,9 @@ impl ChatPane {
         if empty {
             return row.child(empty_state(cx)).into_any_element();
         }
-        let Some(m) = self.messages.get(ix) else { return div().into_any_element() };
+        let Some(m) = self.conv.messages.get(ix) else { return div().into_any_element() };
         let running = self.busy();
-        let last_assistant = self.messages.iter().rposition(|m| m.role == "assistant");
+        let last_assistant = self.conv.messages.iter().rposition(|m| m.role == "assistant");
         let mi = ix;
         let parsed = (m.role == "assistant").then(|| blocks::parse(&m.text));
         let msg = match m.role.as_str() {
@@ -1376,7 +1358,8 @@ impl ChatPane {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let session = self.session_by_agent.get(&self.active_agent).map(|s| s.chars().take(8).collect::<String>());
+        let session = self.conv.session_by_agent.get(&self.active_agent).map(|s| s.chars().take(8).collect::<String>());
+        let others = self.others_chip(cx);
         div()
             .flex()
             .flex_none()
@@ -1387,26 +1370,30 @@ impl ChatPane {
             .border_b_1()
             .border_color(t::border())
             .child(crate::rigel_mark::rigel_mark(18., t::fg()))
-            .child(sans(12.).font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
-            .children(session.map(|s| mono(10.).text_color(t::fg3()).child(s)))
+            // Narrow panes: the title gives way, so the buttons always fit.
+            .child(sans(12.).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child("Rigel assistant"))
+            .children(session.filter(|_| others.is_none()).map(|s| mono(10.).text_color(t::fg3()).child(s)))
             .child(div().flex_1())
+            .children(others)
             .children(self.watch_header_chip(cx))
             .child(icon_button("chat-copy", "copy", 22., t::fg2()).on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.transcript()));
             })))
             .child(icon_button("chat-new", "square-pen", 22., t::accent()).on_click(cx.listener(|this, _, _, cx| this.reset_conversation(cx))))
-            .child(icon_button("chat-history", "history", 22., if self.history.is_some() { t::accent() } else { t::fg2() }).on_click(cx.listener(|this, _, window, cx| {
-                this.history = if this.history.is_some() { None } else { Some(load_sessions()) };
-                if this.history.is_some() {
-                    this.history_query.update(cx, |i, cx| i.set_text("", cx));
-                    let f = this.history_query.focus_handle(cx);
-                    window.focus(&f, cx);
-                }
-                cx.notify();
-            })))
+            .child(icon_button("chat-history", "history", 22., if self.history.is_some() { t::accent() } else { t::fg2() }).on_click(cx.listener(|this, _, window, cx| this.toggle_history(window, cx))))
             .child(icon_button("chat-settings", "settings", 22., t::fg2()).on_click(cx.listener(|_, _, _, cx| cx.emit(ChatPaneEvent::OpenSettings(true)))))
             .child(icon_button("chat-close", "x", 22., t::fg2()).on_click(cx.listener(|_, _, _, cx| cx.emit(ChatPaneEvent::Close))))
             .into_any_element()
+    }
+
+    fn toggle_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = if self.history.is_some() { None } else { Some(load_sessions()) };
+        if self.history.is_some() {
+            self.history_query.update(cx, |i, cx| i.set_text("", cx));
+            let f = self.history_query.focus_handle(cx);
+            window.focus(&f, cx);
+        }
+        cx.notify();
     }
 
     fn render_history(&self, list: &[ChatHistoryEntry], cx: &mut Context<Self>) -> AnyElement {
@@ -1448,7 +1435,7 @@ impl ChatPane {
         for (i, e) in shown {
             let entry = e.clone();
             let id = e.id.clone();
-            let current = e.id == self.conversation_id;
+            let current = e.id == self.conv.conversation_id;
             col = col.child(
                 div()
                     .id(("hist", i))
@@ -1468,25 +1455,20 @@ impl ChatPane {
                             .flex_1()
                             .min_w(px(0.))
                             .child(sans(12.).text_color(t::fg()).overflow_hidden().text_ellipsis().whitespace_nowrap().child(e.title.clone()))
-                            .child(sans(11.).text_color(t::fg3()).child(format!("{} · {} messages", age(e.updated_at), e.messages.len()))),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .children(self.history_status(&e.id))
+                                    .child(sans(11.).text_color(t::fg3()).child(format!("{} · {} messages", age(e.updated_at), e.messages.len()))),
+                            ),
                     )
                     .child(icon_button(("hist-del", i), "trash-2", 22., t::fg3()).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        let list: Vec<ChatHistoryEntry> = load_sessions().into_iter().filter(|e| e.id != id).collect();
-                        save_sessions(&list);
-                        this.history = Some(list);
-                        cx.notify();
+                        this.delete_conversation(&id, cx);
                     })))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(t) = this.turn.take() {
-                            t.stop();
-                        }
-                        this.generation += 1;
-                        this.restore(entry.clone());
-                        this.history = None;
-                        this.transcript.set_follow_mode(gpui::FollowMode::Tail);
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(entry.clone(), cx))),
             );
         }
         col.into_any_element()
@@ -1620,7 +1602,7 @@ impl ChatPane {
     /// `SuggestedActionList`: the buttons, plus batch checkboxes and
     /// All / None / Run selected (N) when two or more are batchable.
     fn action_list(&self, mi: usize, msg_id: &str, actions: &[SuggestedAction], streaming: bool, cx: &mut Context<Self>) -> AnyElement {
-        let ran: &[usize] = self.messages.get(mi).map_or(&[], |m| &m.ran);
+        let ran: &[usize] = self.conv.messages.get(mi).map_or(&[], |m| &m.ran);
         let batchable: Vec<usize> = actions.iter().enumerate().filter(|(i, a)| a.batchable() && !ran.contains(i)).map(|(i, _)| i).collect();
         let show_batch = batchable.len() >= 2;
         let off = self.deselected.get(msg_id).cloned().unwrap_or_default();
@@ -1941,9 +1923,9 @@ impl ChatPane {
     /// The working indicator for the whole in-flight turn (`ThinkingPane`):
     /// rotating verb, elapsed seconds, and the live reasoning once it arrives.
     fn render_thinking_pane(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ms = self.started.map_or(0, |s| s.elapsed().as_millis());
+        let ms = self.conv.started.map_or(0, |s| s.elapsed().as_millis());
         let verb = THINKING_VERBS[(ms / 2500) as usize % THINKING_VERBS.len()];
-        let has = !self.live_thinking.trim().is_empty();
+        let has = !self.conv.live_thinking.trim().is_empty();
         let open = self.thinking_open && has;
         div()
             .flex()
@@ -1979,7 +1961,7 @@ impl ChatPane {
                         .mt(px(8.))
                         .max_h(px(90.))
                         .overflow_y_scroll()
-                        .child(sans(12.).italic().text_color(t::fg3()).line_height(px(17.)).child(self.live_thinking.clone())),
+                        .child(sans(12.).italic().text_color(t::fg3()).line_height(px(17.)).child(self.conv.live_thinking.clone())),
                 )
             })
             .into_any_element()
@@ -1988,7 +1970,7 @@ impl ChatPane {
     /// Messages waiting for the running reply to end, each removable.
     fn render_queued(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().flex().flex_col().flex_none().gap(px(4.)).px(px(16.)).pt(px(8.));
-        for (i, q) in self.queued.iter().enumerate() {
+        for (i, q) in self.conv.queued.iter().enumerate() {
             let first_line = q.lines().next().unwrap_or("").to_string();
             list = list.child(
                 sans(12.)
@@ -2010,15 +1992,15 @@ impl ChatPane {
                             .cursor_pointer()
                             .child(icon("x", 12., t::fg3()))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if i < this.queued.len() {
-                                    this.queued.remove(i);
+                                if i < this.conv.queued.len() {
+                                    this.conv.queued.remove(i);
                                 }
                                 cx.notify();
                             })),
                     ),
             );
         }
-        list.child(sans(11.).text_color(t::fg3()).child(if self.auto.is_some() { "Sends before the next step." } else { "Sends when this reply ends." })).into_any_element()
+        list.child(sans(11.).text_color(t::fg3()).child(if self.conv.auto.is_some() { "Sends before the next step." } else { "Sends when this reply ends." })).into_any_element()
     }
 
     fn render_trigger(&self, cx: &mut Context<Self>) -> AnyElement {

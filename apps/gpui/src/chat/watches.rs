@@ -73,13 +73,13 @@ impl ChatPane {
         let now = now_ms();
         self.import_watch_inbox();
         // A watch the agent started with `rigel watch` during this turn.
-        let turn_began = now.saturating_sub(self.started.map_or(0, |s| s.elapsed().as_millis() as u64));
-        let registered = self.watches.iter().any(|w| w.conversation_id == self.conversation_id && w.started_ms >= turn_began);
-        let start = self.turn_start.min(self.messages.len());
+        let turn_began = now.saturating_sub(self.conv.started.map_or(0, |s| s.elapsed().as_millis() as u64));
+        let registered = self.watches.iter().any(|w| w.conversation_id == self.conv.conversation_id && w.started_ms >= turn_began);
+        let start = self.conv.turn_start.min(self.conv.messages.len());
         let context = self.context.clone().or_else(|| kube::config::Kubeconfig::read().ok().and_then(|k| k.current_context));
         let (mut blocks_seen, mut claims) = (false, false);
         let mut new = Vec::new();
-        for m in self.messages[start..].iter().filter(|m| m.role == "assistant") {
+        for m in self.conv.messages[start..].iter().filter(|m| m.role == "assistant") {
             let parsed = blocks::parse(&m.text);
             claims |= watch::claims_watching(&parsed.display);
             for (i, sw) in parsed.watches.iter().enumerate() {
@@ -89,7 +89,7 @@ impl ChatPane {
                 if self.watches.iter().any(|w| w.id == id) {
                     continue;
                 }
-                let mut w = Watch::new(id, self.conversation_id.clone(), spec, context.clone(), now);
+                let mut w = Watch::new(id, self.conv.conversation_id.clone(), spec, context.clone(), now);
                 if let Err(e) = watch::check_allowed(&w.spec, context.as_deref()) {
                     w.end(WatchState::Failed, e, now);
                 }
@@ -100,18 +100,18 @@ impl ChatPane {
             self.watches.extend(new);
             self.save_watches();
         }
-        let retried = self.watch_nudge == 2;
-        self.watch_nudge = 0;
+        let retried = self.conv.watch_nudge == 2;
+        self.conv.watch_nudge = 0;
         // The retry turn must start the watch: an empty or evasive answer
         // to it gets the warning too, not silence.
         if (claims || retried) && !blocks_seen && !registered {
             if retried {
                 let mut m = make_message("system", "The assistant said it would keep watching but still didn't start a watch, so nothing is checking and it won't report back on its own.");
                 m.notice = Some("noWatch".into());
-                self.messages.push(m);
+                self.conv.messages.push(m);
             } else {
                 // Ask it once, right away, to start the watch it promised.
-                self.watch_nudge = 1;
+                self.conv.watch_nudge = 1;
             }
         }
     }
@@ -157,21 +157,33 @@ impl ChatPane {
             })
             .detach();
         }
-        if self.watch_nudge == 1 && !self.busy() && !self.not_configured() {
-            self.watch_nudge = 2;
-            self.messages.push(make_message("system", "No watch was started yet, so Rigel asked the assistant to start the one it promised."));
-            let session = self.session_by_agent.get(&self.active_agent).cloned();
-            self.run(watch::NUDGE_PROMPT.into(), session, cx);
-        }
-        // An ended watch goes back to the assistant once its conversation is
-        // open and idle, so it can report in its own words.
-        if !self.busy() && !self.not_configured() {
-            if let Some(w) = self.watches.iter_mut().find(|w| !w.running() && !w.reported && w.conversation_id == self.conversation_id) {
-                w.reported = true;
-                let prompt = watch::report_prompt(w, &clock);
-                self.save_watches();
-                let session = self.session_by_agent.get(&self.active_agent).cloned();
-                self.run(prompt, session, cx);
+        if !self.not_configured() {
+            let nudges: Vec<String> = self.conversations().filter(|c| c.watch_nudge == 1 && !c.busy()).map(|c| c.conversation_id.clone()).collect();
+            for id in nudges {
+                self.within_id(&id, |p| {
+                    p.conv.watch_nudge = 2;
+                    p.conv.messages.push(make_message("system", "No watch was started yet, so Rigel asked the assistant to start the one it promised."));
+                    let session = p.conv.session_by_agent.get(&p.active_agent).cloned();
+                    p.run(watch::NUDGE_PROMPT.into(), session, cx);
+                });
+            }
+            // An ended watch goes back to the assistant once its chat is
+            // idle, on screen or not, so it can report in its own words.
+            let ended: Vec<Watch> = self.watches.iter().filter(|w| !w.running() && !w.reported).cloned().collect();
+            for w in ended {
+                let mut waiting = false;
+                self.within_id(&w.conversation_id, |p| {
+                    waiting = p.busy();
+                    if !waiting {
+                        let session = p.conv.session_by_agent.get(&p.active_agent).cloned();
+                        p.run(watch::report_prompt(&w, &clock), session, cx);
+                    }
+                });
+                // Reported, or its chat was deleted.
+                if let Some(w) = self.watches.iter_mut().find(|x| x.id == w.id && !waiting) {
+                    w.reported = true;
+                    self.save_watches();
+                }
             }
         }
         if self.watches.iter().any(|w| w.running()) {
@@ -195,18 +207,13 @@ impl ChatPane {
         watch::os_notify(&w.id, &title, &body, cx);
         let mut m = make_message("system", text);
         m.notice = Some("watchEnded".into());
-        if w.conversation_id == self.conversation_id {
-            self.messages.push(m);
-            self.transcript.set_follow_mode(gpui::FollowMode::Tail);
-            self.persist();
-        } else {
-            let mut list = load_sessions();
-            if let Some(e) = list.iter_mut().find(|e| e.id == w.conversation_id) {
-                e.messages.push(m);
-                e.updated_at = now_ms();
-                save_sessions(&list);
-            }
-        }
+        let conv = w.conversation_id.clone();
+        self.within_id(&conv, |p| {
+            p.conv.messages.push(m);
+            p.conv.unread = p.offscreen;
+            p.follow();
+            p.persist();
+        });
     }
 
     fn watch_end_text(&self, w: &Watch) -> (String, String, String) {
@@ -253,18 +260,11 @@ impl ChatPane {
         let mut m = make_message("system", format!("⏹ {what} {}.", w.spec.label));
         m.notice = Some("watchEnded".into());
         let conv = w.conversation_id.clone();
-        if conv == self.conversation_id {
-            self.messages.push(m);
-        } else {
-            let mut list = load_sessions();
-            if let Some(e) = list.iter_mut().find(|e| e.id == conv) {
-                e.messages.push(m);
-                e.updated_at = now_ms();
-                save_sessions(&list);
-            }
-        }
+        self.within_id(&conv, |p| {
+            p.conv.messages.push(m);
+            p.persist();
+        });
         self.save_watches();
-        self.persist();
         cx.notify();
     }
 
