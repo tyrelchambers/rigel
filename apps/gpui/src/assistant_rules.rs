@@ -803,9 +803,18 @@ pub const AUDIT_SKILLS: [(&str, &str, &str, &str, &str); 4] = [
 ];
 
 
-/// The chat prompt that runs an audit skill.
-pub fn audit_command(kind: &str) -> String {
-    format!("/rigel-{kind}-audit")
+/// The chat prompt that runs an audit: the skill's own instructions, so every
+/// agent can follow them and nothing has to be installed.
+pub fn audit_prompt(kind: &str) -> String {
+    let skill = match kind {
+        "reliability" => include_str!("../../server/.claude/skills/rigel-reliability-audit/SKILL.md"),
+        "security" => include_str!("../../server/.claude/skills/rigel-security-audit/SKILL.md"),
+        "performance" => include_str!("../../server/.claude/skills/rigel-performance-audit/SKILL.md"),
+        _ => include_str!("../../server/.claude/skills/rigel-ha-audit/SKILL.md"),
+    };
+    // Without the front matter, which only a skill loader reads.
+    let body = skill.strip_prefix("---").and_then(|s| s.split_once("\n---")).map_or(skill, |(_, body)| body);
+    format!("Run this audit now.\n\n{}", body.trim())
 }
 
 #[cfg(test)]
@@ -996,8 +1005,12 @@ mod tests {
     }
 
     #[test]
-    fn audits_hand_off_their_skill() {
-        assert_eq!(audit_command("ha"), "/rigel-ha-audit");
+    fn audits_send_their_instructions() {
         assert_eq!(AUDIT_SKILLS.map(|s| s.0), ["reliability", "security", "performance", "ha"]);
+        for (kind, ..) in AUDIT_SKILLS {
+            let p = audit_prompt(kind);
+            assert!(p.starts_with("Run this audit now.\n\n# ") && p.contains(&format!("rigel-audit {kind} --json")), "{kind}: {p}");
+            assert!(!p.contains("allowed-tools:"), "{kind}");
+        }
     }
 }

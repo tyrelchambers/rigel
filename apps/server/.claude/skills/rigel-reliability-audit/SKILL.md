@@ -25,8 +25,7 @@ rules engine, not your judgment. Your job is to run it and present the results.
    `kind`, `namespace`, `name`, optional `container`, `rationale`, and `fix`.
 
    If the CLI exits non-zero, relay its stderr message verbatim and stop. Do not
-   retry with different flags, do not produce findings of your own, and do not
-   work around a plan-gate message.
+   retry with different flags, and do not produce findings of your own.
 
 2. Open with a one-line summary derived from `counts`. If `findings` is empty,
    say the audit passed and briefly list what was checked (single replicas,

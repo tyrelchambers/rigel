@@ -691,8 +691,9 @@ pub fn run_hook() {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn rigel_changes_is_a_read() {
+    fn rigels_own_reads_are_allowed() {
         assert!(super::classify_command("rigel changes --since 2h --namespace apps --name web --diff", Some("ctx"), &[]).allow);
+        assert!(super::classify_command("rigel-audit security --namespace apps --json | jq .counts", Some("ctx"), &[]).allow);
     }
 
     use super::*;

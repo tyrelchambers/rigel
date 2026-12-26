@@ -426,6 +426,7 @@ pub fn run_cli(args: &[String]) -> i32 {
     let result = match args.split_first() {
         Some((sub, rest)) if sub == "changes" => crate::timeline_cli::run(rest),
         Some((sub, rest)) if sub == "pr" => crate::repo_fix::record_cli(rest),
+        Some((sub, rest)) if sub == "audit" => crate::audit::run_cli(rest),
         _ => cli_watch(args),
     };
     match result {
