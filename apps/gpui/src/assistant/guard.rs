@@ -157,19 +157,21 @@ fn write_wrapper(dir: &Path, exe: &str, logical_name: &str, real: &str, ssh_host
     Ok(())
 }
 
-/// A dir holding the `rigel` command (`rigel watch`, `rigel remind`), which
-/// runs this binary's `--rigel` mode. Rewritten each time so it follows the
-/// installed app.
+/// A dir holding the agent's commands, which run this binary's `--rigel` mode:
+/// `rigel` (`rigel watch`, `rigel remind`, `rigel changes`) and `rigel-pr`.
+/// Rewritten each time so they follow the installed app.
 pub fn rigel_bin() -> Option<PathBuf> {
     let dir = crate::prefs::data_file("bin")?;
     std::fs::create_dir_all(&dir).ok()?;
     let exe = guard_exe().ok()?;
-    let path = dir.join("rigel");
-    std::fs::write(&path, format!("#!/bin/sh\n# Rigel's `rigel watch` / `rigel remind` for agents.\nexec {} --rigel \"$@\"\n", shell_quote(&exe))).ok()?;
-    #[cfg(unix)]
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).ok()?;
-    if crate::platform::WINDOWS {
-        std::fs::write(dir.join("rigel.cmd"), format!("@echo off\r\n\"{exe}\" --rigel %*\r\n")).ok()?;
+    for (name, mode) in [("rigel", "--rigel"), ("rigel-pr", "--rigel pr")] {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n# Rigel's `{name}` command for agents.\nexec {} {mode} \"$@\"\n", shell_quote(&exe))).ok()?;
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).ok()?;
+        if crate::platform::WINDOWS {
+            std::fs::write(dir.join(format!("{name}.cmd")), format!("@echo off\r\n\"{exe}\" {mode} %*\r\n")).ok()?;
+        }
     }
     Some(dir)
 }

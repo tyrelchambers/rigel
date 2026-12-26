@@ -423,7 +423,11 @@ const CLI_USAGE: &str = "usage:
 /// validate the watch, hand it to the running app for this conversation, and
 /// say what started. Exit 0 when it started, 1 with the reason when not.
 pub fn run_cli(args: &[String]) -> i32 {
-    let result = if args.first().is_some_and(|a| a == "changes") { crate::timeline_cli::run(&args[1..]) } else { cli_watch(args) };
+    let result = match args.split_first() {
+        Some((sub, rest)) if sub == "changes" => crate::timeline_cli::run(rest),
+        Some((sub, rest)) if sub == "pr" => crate::repo_fix::record_cli(rest),
+        _ => cli_watch(args),
+    };
     match result {
         Ok(msg) => {
             println!("{msg}");
