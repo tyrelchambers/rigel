@@ -1,11 +1,12 @@
 name: Native build cache
 
 # Compiles the native app's dependencies on master and saves them. Release tags
-# and new PRs can only restore caches saved on the default branch, so without
-# this every release in native-release.yml compiles from scratch.
+# can only restore caches saved on the default branch, so without this every
+# release in native-release.yml compiles from scratch.
 #
-# The daily run keeps the cache from expiring (7 days unused) and retries any OS
-# that failed or got no runner. It stops after the restore when nothing changed.
+# Runs only when the dependencies change, and stops after the restore if the
+# cache is already there. GitHub drops a cache after 7 unused days; the next
+# release is then slower, which costs less than keeping it warm every day.
 on:
   push:
     branches: [master]
@@ -14,8 +15,6 @@ on:
       - "apps/gpui/Cargo.toml"
       - "apps/gpui/rust-toolchain.toml"
       - ".github/workflows/native-cache.yml"
-  schedule:
-    - cron: "23 9 * * *"
   workflow_dispatch:
 
 permissions:
@@ -40,6 +39,7 @@ jobs:
           - { os: ubuntu-latest, name: linux-x64 }
           - { os: windows-latest, name: windows-x64 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash

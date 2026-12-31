@@ -25,6 +25,8 @@ them on one **draft** Release; you look it over and click Publish.
    git tag native-vX.Y.Z
    git push origin native-vX.Y.Z
    ```
+   Pull requests don't build the app, and master is only tested on Linux. To try
+   macOS and Windows before tagging, run the release workflow by hand on `master`.
 3. Watch **Actions → Release Rigel native (GPUI)** (about 25 minutes; Windows is
    the slowest).
 4. Review the draft release and click **Publish**. The marketing download page

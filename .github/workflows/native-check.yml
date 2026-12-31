@@ -1,0 +1,63 @@
+name: Native app check
+
+# Tests the native app on master, on Linux only (the cheapest runner). macOS and
+# Windows are built by native-release.yml, for release tags or by hand.
+on:
+  push:
+    branches: [master]
+    paths:
+      - "apps/gpui/**"
+      - "!apps/gpui/**/*.md"
+      - ".github/workflows/native-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Several merges in a row: only the newest one is worth testing.
+concurrency:
+  group: native-check
+  cancel-in-progress: true
+
+# Part of the cache key: keep CARGO_* and RUST* variables the same as in
+# native-cache.yml.
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/gpui
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/gpui -> target
+          shared-key: native-linux-x64
+          # Saved by native-cache.yml.
+          save-if: false
+
+      - name: Install Linux build dependencies
+        run: scripts/linux-deps.sh
+
+      - name: Test
+        run: cargo test --release --locked
+
+  notify-failure:
+    needs: [test]
+    if: failure()
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      workflow: Native app check
+    permissions:
+      issues: write

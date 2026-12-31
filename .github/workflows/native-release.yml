@@ -15,12 +15,10 @@ on:
   push:
     tags:
       - "native-v*"
+  # No pull_request trigger on purpose: a macOS + Windows + Linux build of every
+  # PR push was most of the repo's Actions usage. native-check.yml tests master
+  # on Linux; run this by hand to try the other two before a release.
   workflow_dispatch:
-  # Build (unsigned, no release) on PRs that touch the native app.
-  pull_request:
-    paths:
-      - "apps/gpui/**"
-      - ".github/workflows/native-release.yml"
 
 env:
   CARGO_TERM_COLOR: always
@@ -35,6 +33,7 @@ jobs:
           - { os: ubuntu-latest, name: linux-x64 }
           - { os: windows-latest, name: windows-x64 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -53,10 +52,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/gpui -> target
-          # Filled on master by native-cache.yml. A cache saved on a tag can't
-          # be restored by anything else, so tag runs don't save one.
+          # Filled on master by native-cache.yml; this workflow only reads it.
           shared-key: native-${{ matrix.name }}
-          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          save-if: false
 
       - name: Version
         id: version
@@ -199,6 +197,9 @@ jobs:
           name: rigel-native-${{ matrix.name }}
           path: ${{ env.PACKAGE_GLOB }}
           if-no-files-found: error
+          # The release job attaches these to the release, so don't store them
+          # for the default 90 days.
+          retention-days: 3
 
   release:
     if: startsWith(github.ref, 'refs/tags/native-v')
