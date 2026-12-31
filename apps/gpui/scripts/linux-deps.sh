@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install what the native app needs to build on Ubuntu: GPUI's Linux backends
 # (X11 + Wayland, wgpu/Vulkan renderer), the font stack and AppImage tools.
-# Used by native-release.yml and native-cache.yml.
+# Used by native-release.yml, native-cache.yml and native-check.yml.
 set -euo pipefail
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
